@@ -77,6 +77,17 @@ export function sliderRow(
   };
 }
 
+export function switchRow(parent: HTMLElement, label: string, onValue: (on: boolean) => void): Control<boolean> {
+  const row = labelled(parent, label);
+  const node = input(row, "checkbox");
+  node.addEventListener("change", () => {
+    onValue(node.checked);
+    // A focused checkbox would keep Space from the camera.
+    node.blur();
+  });
+  return { row, set: (value) => (node.checked = value) };
+}
+
 export function selectRow(
   parent: HTMLElement,
   label: string,

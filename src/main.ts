@@ -9,11 +9,12 @@ import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
-import { AdaptiveResolution, createDevice, GpuTimer, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
+import { AdaptiveResolution, createDevice, FramePacer, GpuTimer, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
 import { Editor } from "./editor/index.ts";
 import { Studio } from "./studio/index.ts";
+import { SettingsTab } from "./studio/settings.ts";
 import { SkyTab } from "./studio/sky.ts";
 import { WorldTab } from "./studio/world.ts";
 import { Rivers } from "./rivers/index.ts";
@@ -80,6 +81,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   studio.add(new BiomesTab(brush), brush);
   studio.add(new SkyTab(navigator));
   studio.add(new WorldTab(world, (load) => studio.replace(load)));
+  const pacer = new FramePacer(device.queue);
+  studio.add(new SettingsTab(pacer));
   await world.start();
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
@@ -156,7 +159,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
-    requestAnimationFrame(frame);
+    pacer.next(frame);
   };
   requestAnimationFrame(frame);
 }
