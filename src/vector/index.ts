@@ -72,6 +72,7 @@ export class Vectors implements VectorFeatures {
   private readonly listeners = new Set<(regions: readonly ChangedRegion[]) => void>();
   private readonly worker = new Worker(VECTOR_WORKER_URL, { type: "module" });
   private busy = false;
+  private failed = false;
   /** The band wanted at the camera's altitude, and the one to thin down to. */
   private band = 0;
   private coarse = 0;
@@ -105,6 +106,18 @@ export class Vectors implements VectorFeatures {
       this.insert(event.data);
       this.request();
     });
+    this.worker.addEventListener("error", (event) => {
+      // As with the plants' workers, the rest of the app carries on.
+      event.preventDefault();
+      this.worker.terminate();
+      this.failed = true;
+      console.error(`Rivers and lakes are off: ${VECTOR_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
+    });
+  }
+
+  /** The basins around the camera are loaded and shaped, or no more will come. */
+  get settled(): boolean {
+    return this.failed || (!this.busy && this.releveller.idle);
   }
 
   /** Call once per frame with the camera position in surface axes. */

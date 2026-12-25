@@ -37,6 +37,40 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+#loading {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  background: #000;
+  user-select: none;
+}
+
+#loading h1 {
+  margin: 0;
+  font-size: clamp(40px, 10vw, 96px);
+  line-height: 1.1;
+  letter-spacing: 0.08em;
+  /* Keeps the letters, not their trailing space, in the middle. */
+  text-indent: 0.08em;
+}
+
+#loading p {
+  margin: 8px 0 0;
+  font-size: 14px;
+  color: #7d8591;
+}
+
+/* The controls and the first-visit hint appear once the screen has gone. */
+body:has(> #loading) #ui {
+  visibility: hidden;
+}
+
 #ui [hidden], #ui.ui-hidden > :not(.fatal) {
   display: none;
 }

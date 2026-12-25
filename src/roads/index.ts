@@ -190,6 +190,10 @@ export class Roads {
     }
   }
 
+  get settled(): boolean {
+    return !this.pending;
+  }
+
   private release(): void {
     for (const key of this.meshes.keys()) this.destroy(key);
     this.pieces = [];

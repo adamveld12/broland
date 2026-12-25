@@ -83,6 +83,7 @@ export class Terrain {
   private readonly stale: number[] = [];
   /** Fades are off until the first view has loaded. */
   private loaded = false;
+  private fading = false;
 
   private readonly cache = new SlotCache(SLOTS);
   /** Min and max height per slot; inherited from the parent until read back. */
@@ -206,6 +207,11 @@ export class Terrain {
       + this.indices.size + this.detail.buffer.size;
   }
 
+  /** Every tile the last update wanted is drawn, current and done fading in. */
+  get settled(): boolean {
+    return this.requestCount === 0 && this.stale.length === 0 && !this.fading;
+  }
+
   /**
    * Marks the resident tiles that features changed within these regions. Each
    * is regenerated in place when in view, fine to coarse.
@@ -250,6 +256,7 @@ export class Terrain {
     this.requestCount = 0;
     this.produced = 0;
     this.stale.length = 0;
+    this.fading = false;
     this.camera.set(view, aspect);
     this.camera.waveHeight = this.ocean.maxHeight;
 
@@ -298,6 +305,7 @@ export class Terrain {
     if (this.staleSince[slot] >= 0) this.stale.push(slot);
     if (this.born[slot] === -1) this.born[slot] = this.loaded ? this.frame : -Infinity;
     const fade = Math.max(0, FADE_FRAMES - (this.frame - this.born[slot]));
+    if (fade > 0) this.fading = true;
 
     if (level < MAX_LEVEL && this.drawn < SLOTS) {
       const distance = this.camera.distance(chord2);

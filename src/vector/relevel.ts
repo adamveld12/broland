@@ -320,6 +320,10 @@ export class Releveller {
     for (const key of this.keys()) this.enqueue(key);
   }
 
+  get idle(): boolean {
+    return !this.job && this.queue.size === 0;
+  }
+
   /** Call once a frame; `distance` orders the queue, nearest first. */
   work(distance: (key: number) => number): void {
     // While a stroke goes on or a large stamp is still being applied, wait.

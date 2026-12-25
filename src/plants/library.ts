@@ -30,6 +30,8 @@ export class Library {
   readonly table: GPUBuffer;
   /** Set once everything is uploaded. */
   loaded: Loaded | null = null;
+  /** The flora will never arrive. */
+  failed = false;
   /** Distances at which each species goes from near to middle detail, and from there on. */
   readonly near = new Float32Array(MAX_SPECIES);
   readonly middle = new Float32Array(MAX_SPECIES);
@@ -56,6 +58,7 @@ export class Library {
     };
     worker.onerror = (event) => {
       event.preventDefault();
+      this.failed = true;
       console.error(`Plants are off: ${FLORA_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
   }

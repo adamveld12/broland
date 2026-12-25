@@ -231,6 +231,11 @@ export class Clouds implements CloudField {
       + 4 * MAP * (2 * MAP + PLANET_ROWS) + 2 * PARAMS_FLOATS * 4 + 64 + SHADOW_FLOATS * 4;
   }
 
+  /** The weather map shows the climate and the controls as they are. */
+  get settled(): boolean {
+    return this.changed === 0 && !this.weather.repainting;
+  }
+
   /** The climate was repainted; the weather follows once the changes pause. */
   climateChanged(): void {
     this.changed = performance.now();

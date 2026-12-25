@@ -23,7 +23,9 @@ export type ToWorker =
 
 export type FromWorker =
   | { type: "cell"; layer: number; cell: Cell; data: ArrayBuffer }
-  | { type: "evict"; layer: number; slot: number };
+  | { type: "evict"; layer: number; slot: number }
+  /** Nothing is left to build after the first `seen` messages, `taken` not counted. */
+  | { type: "idle"; seen: number };
 
 const MAX_ALTITUDE = 5_000;
 /** Cells the main thread may have waiting before the worker pauses. */
@@ -155,6 +157,9 @@ let building: Layer | null = null;
 let pos: Vec3 | null = null;
 let untaken = 0;
 let scheduled = false;
+let seen = 0;
+/** Whether the main thread has heard that nothing is left after message `seen`. */
+let told = false;
 // A message channel yields to the queue without the delay timers are clamped to.
 const channel = new MessageChannel();
 channel.port1.onmessage = work;
@@ -321,7 +326,11 @@ function work(): void {
   dropStale();
   const deadline = performance.now() + SLICE_MS;
   while (untaken < MAX_UNTAKEN) {
-    if (!building && !startStale() && !startNearest()) return;
+    if (!building && !startStale() && !startNearest()) {
+      if (!told) send({ type: "idle", seen });
+      told = true;
+      return;
+    }
     const cell = builder.step();
     if (cell) {
       (rebuilding ? replace : store)(building!, cell);
@@ -335,6 +344,10 @@ function work(): void {
 }
 
 onmessage = ({ data }: MessageEvent<ToWorker>): void => {
+  if (data.type !== "taken") {
+    seen++;
+    told = false;
+  }
   if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features, paint), features);
   else if (data.type === "features") {
     features.load(data.data);

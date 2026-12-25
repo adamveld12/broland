@@ -187,6 +187,11 @@ export class Rivers {
     return this.grid.gpuBytes + this.instances.size + this.gpuMeshBytes;
   }
 
+  /** The water found around the camera has its meshes. */
+  get settled(): boolean {
+    return this.found.length === 0 || (!this.pending && this.queried!.version === this.vectors.version);
+  }
+
   /**
    * Call before the scene pass. `width` and `height` are the render target's.
    * `dt` is real seconds, 0 while the simulation is paused.

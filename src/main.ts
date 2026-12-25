@@ -9,7 +9,7 @@ import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
-import { AdaptiveResolution, createDevice, FramePacer, GpuTimer, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
+import { AdaptiveResolution, createDevice, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
 import { Editor } from "./editor/index.ts";
@@ -25,6 +25,10 @@ import { featureSection } from "./vector/section.ts";
 import { World } from "./world/index.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
+  // Set once the world exists, which is before the first frame asks.
+  let complete = (): boolean => false;
+  // Before the first await and the other key listeners.
+  let loading: ((elapsed: number) => boolean) | null = holdLoading(() => complete());
   const { device, context, format } = await createDevice(canvas);
   let running = true;
   const fail = (message: string): void => {
@@ -92,6 +96,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   await world.start();
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
+  complete = () => terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled;
 
   let last = performance.now();
   let cpuMs = 0;
@@ -166,6 +171,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
+    if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };
   requestAnimationFrame(frame);

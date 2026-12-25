@@ -65,6 +65,11 @@ export class Plants implements ShadowCaster {
   private readonly repainted: ChangedRegion[] = [];
   private readonly repaintedTiles = new Set<number>();
   private paintSent = 0;
+  /** Messages the worker must act on, sent and answered by it having nothing left to build. */
+  private sent = 0;
+  private built = 0;
+  /** The placement worker failed. */
+  private off = false;
   private readonly right: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
   private readonly forward: MVec3 = [0, 0, 0];
@@ -93,6 +98,7 @@ export class Plants implements ShadowCaster {
       // A worker that cannot load or has crashed stays down; the rest of the app carries on.
       event.preventDefault();
       this.worker.terminate();
+      this.off = true;
       console.error(`Plants are off: ${PLANTS_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
     this.send({ type: "init", seed });
@@ -132,6 +138,12 @@ export class Plants implements ShadowCaster {
     for (const layer of this.layers) bytes += layer.instances.size + layer.cells.buffer.size;
     if (drawing) bytes += drawing.views.gpuBytes + drawing.near.gpuBytes;
     return bytes;
+  }
+
+  /** The cells and views around the camera are there, or plants are off and none will be. */
+  get settled(): boolean {
+    if (this.off || this.library.failed) return true;
+    return this.drawing !== null && this.built === this.sent && !this.drawing.views.baked;
   }
 
   /** Keeps trees and shrubs out of a circle (metres) around a unit surface direction. */
@@ -226,6 +238,7 @@ export class Plants implements ShadowCaster {
   }
 
   private send(message: ToWorker): void {
+    if (message !== TAKEN) this.sent++;
     this.worker.postMessage(message);
   }
 
@@ -277,6 +290,10 @@ export class Plants implements ShadowCaster {
     let uploads = 0;
     while (this.inboxAt < this.inbox.length && uploads < UPLOADS_PER_FRAME) {
       const message = this.inbox[this.inboxAt++];
+      if (message.type === "idle") {
+        this.built = message.seen;
+        continue;
+      }
       if (message.type === "evict") {
         this.layers[message.layer].slots[message.slot] = null;
         continue;

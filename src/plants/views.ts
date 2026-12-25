@@ -41,6 +41,8 @@ export class Views {
   private readonly shrubLayer = new Int16Array(256).fill(-1);
   private readonly shrubBaked = new Uint8Array(256);
   private frame = 0;
+  /** Whether the last update baked anything. */
+  baked = false;
   /** The nearest species found without views this frame. */
   private wanted = -1;
   private wantedDistance = Infinity;
@@ -132,9 +134,11 @@ export class Views {
     this.wantedDistance = Infinity;
     const last = this.frame++;
     const loaded = this.library.loaded;
+    this.baked = false;
     if (id < 0 || !loaded) return;
     const model = loaded.species[id];
     if (model.layer !== LAYER_TREE) {
+      this.baked = true;
       this.shrubBaked[id] = 1;
       this.bake(encoder, model, this.shrubLayer[id], false);
       this.library.setSlot(id, this.shrubLayer[id]);
@@ -152,6 +156,7 @@ export class Views {
     this.used[slot] = this.frame;
     this.near[slot] = distance;
     this.borrows[id] = -1;
+    this.baked = true;
     this.bake(encoder, model, slot, true);
     this.library.setSlot(id, slot);
     if (evicted < 0) return;
