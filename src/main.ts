@@ -18,6 +18,7 @@ import { SettingsTab } from "./studio/settings.ts";
 import { SkyTab } from "./studio/sky.ts";
 import { WorldTab } from "./studio/world.ts";
 import { Rivers } from "./rivers/index.ts";
+import { Roads } from "./roads/index.ts";
 import { Terrain } from "./terrain/index.ts";
 import { Vectors } from "./vector/index.ts";
 import { featureSection } from "./vector/section.ts";
@@ -58,6 +59,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   vectors.onChange((regions) => terrain.invalidate(regions));
   paint.onChange(({ regions }) => terrain.invalidate(regions));
   const rivers = new Rivers(device, vectors, uniforms.layout, lighting);
+  const roads = new Roads(device, vectors, heightField, uniforms.layout, lighting);
+  paint.onChange(({ regions }) => roads.invalidate(regions));
   const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors, paint);
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
@@ -76,7 +79,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     device, format, canvas, ui, paint, heightField, history: studio.history, frameLayout: uniforms.layout,
   });
   const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint)], navigator });
-  studio.add(editor.tab, editor);
+  studio.add(editor.tab, editor.toolFor(false));
+  studio.add(editor.roadsTab, editor.toolFor(true));
   studio.add(new TerrainTab(brush), brush);
   studio.add(new BiomesTab(brush), brush);
   studio.add(new SkyTab(navigator));
@@ -118,6 +122,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     ocean.update(view, waveStep, encoder);
     rivers.update(view, targets.width, targets.height, waveStep, encoder);
     plants.update(view, targets.width / targets.height, encoder);
+    roads.update(view, targets.width / targets.height);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, plants);
     cloudField.update(view, encoder);
@@ -130,6 +135,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     pass.setBindGroup(0, uniforms.bindGroup);
     terrain.draw(pass);
     plants.draw(pass);
+    roads.draw(pass);
     rivers.draw(pass);
     pass.end();
 
@@ -156,7 +162,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
     pacer.next(frame);

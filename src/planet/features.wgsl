@@ -15,12 +15,13 @@ const shape_ISLAND_FALL = 0.3;
 
 struct Shaped {
   height: f32,
-  // x: bed under water or wet edge, y: stony bank, z: road coverage (doubled
-  // for asphalt), w: share of a texel covered by water too thin to shape the
-  // ground. All are shares of a texel's true area, not of the padded footprint.
+  // x: bed under water or wet edge, y: stony bank, z: road coverage, w: share
+  // of a texel covered by water too thin to shape the ground. All are shares
+  // of a texel's true area, not of the padded footprint.
   material: vec4f,
   blend: f32, // b
   growth: f32, // share of the forest that the features leave
+  paving: f32, // packed colour of the road covering most, src/roads/profile.ts
 }
 
 fn shape_vec(at: u32) -> vec3f {
@@ -86,11 +87,15 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
   var island = -1e9;
   var beach = 0.0;
   var material = vec4f(0.0);
+  var paving = 0.0;
   // Trees thin out around 13 m from water, as src/plants places them, and keep
   // a verge of 4 m along roads; a texel loses the share of it so cleared.
   var cleared = 0.0;
   let soft = max(spacing, 15.0);
   let verge = max(spacing, 2.0);
+  // The roads' own blend: x their weight, y its weighted height, z the largest
+  // b, w the same for a footprint that ends just beyond the road.
+  var roads = vec4f(0.0);
   let segments = u32(shape[0]);
   for (var i = 0u; i < segments; i++) {
     let at = shape_SEGMENTS + i * shape_STRIDE;
@@ -103,10 +108,13 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
     let d = near.x;
     let reach = select(13.0, 4.0, road);
     cleared = max(cleared, shape_cover(d - half, -2.0 * half - reach, reach, select(soft, verge, road)));
-    if (half < spacing) {
-      // Thinner than two samples: only the colour of the covered share.
-      let covered = saturate(1.0 - d / spacing) * saturate(2.0 * half / spacing);
-      if (road) { material.z = max(material.z, covered); } else { material.w = max(material.w, covered); }
+    let thin = saturate(1.0 - d / spacing) * saturate(2.0 * half / spacing);
+    // Roads level the ground to coarser tiles than water carves it, or their
+    // cuttings would jump between levels of detail.
+    if (half * select(1.0, 4.0, road) < spacing) {
+      // Only the colour of the covered share.
+      if (!road) { material.w = max(material.w, thin); }
+      else if (thin > material.z) { material.z = thin; paving = shape[at + 10u]; }
       continue;
     }
     if (d >= outer) { continue; }
@@ -116,7 +124,17 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
     var bi: f32;
     if (road) {
       bi = shape_ramp(inner, outer, d);
-      material.z = max(material.z, shape_ramp(half, half + 0.3 + 0.5 * spacing, d) * select(1.0, 2.0, half >= 3.0));
+      // A segment that ends short of the point gives way to the one beside it,
+      // or a road on a slope would be saw-toothed.
+      let e = shape_vec(at + 4u) - shape_vec(at);
+      let length2 = max(dot(e, e), 1e-6);
+      let past = dot(p - shape_vec(at), e) / length2 - near.y;
+      let w = bi / (1.01 - bi) / (1.0 + 16.0 * past * past * length2);
+      roads = vec4f(roads.x + w, roads.y + w * surface, max(roads.z, bi), max(roads.w, shape_ramp(inner, inner + 2.0, d)));
+      // No colour round the end of a road; joints bend too little to leave a gap.
+      let covered = select(saturate((half - d) / spacing + 0.5), thin, half < spacing);
+      if (covered > material.z && past * past * length2 < 2.0) { material.z = covered; paving = shape[at + 10u]; }
+      continue;
     } else {
       let depth = shape[at + 10u];
       let crest = inner + min(0.3 * (shape[at + 9u] - half), 6.0);
@@ -179,6 +197,13 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
   var h = raw;
   if (weight > 0.0) { h += (level / weight - h) * b; }
   h = min(h, bed);
+  // Roads lie over all else, so that one fords water rather than following
+  // its bed; over water their sides stay short, or they would dam it.
+  if (roads.x > 0.0) {
+    let k = select(roads.z, roads.w, bed < 1e8);
+    h += (roads.y / roads.x - h) * k;
+    b = max(b, k);
+  }
   if (island > h) {
     h = island;
     material.x = 0.0;
@@ -188,5 +213,5 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
   }
   // Water hides whatever bank overlaps it.
   material.y *= 1.0 - material.x;
-  return Shaped(h, material, b, 1.0 - cleared);
+  return Shaped(h, material, b, 1.0 - cleared, paving);
 }

@@ -6,7 +6,6 @@ import type { Tab } from "../studio/types.ts";
 export const TOOLS = [
   { id: "select", name: "Select", key: "Escape", title: "Select (Esc)" },
   { id: "river", name: "River", key: "KeyR", title: "River (R)" },
-  { id: "road", name: "Road", key: "KeyT", title: "Road (T)" },
   { id: "lake", name: "Lake", key: "KeyL", title: "Lake (L)" },
   { id: "island", name: "Island", key: "KeyI", title: "Island (I)" },
 ] as const;

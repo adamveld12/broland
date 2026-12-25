@@ -353,7 +353,8 @@ export class CellBuilder {
     // Nothing grows in water or on roads; trees and shrubs thin out towards the water.
     const { water, road } = this.features.edges(dir);
     const reed = bank === 1 && REEDS.has(id);
-    if (water < (reed ? -REED_WADE : 0) || road < 0) return;
+    // Blades of grass lean over the edge of a road.
+    if (water < (reed ? -REED_WADE : 0) || road < (spec.id === LAYER_GRASS ? 0.3 : 0)) return;
     if (spec.id !== LAYER_GRASS) {
       const crown = tree ? TREE_CROWN : SHRUB_CROWN;
       if (road < crown + VERGE || unit(mix(h0, 9)) >= smoothstep(crown + SHORE_GAP, crown + SHORE_GAP + SHORE_RAMP, water)) return;

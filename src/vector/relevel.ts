@@ -6,7 +6,7 @@
 import { PLANET } from "../contracts.ts";
 import type { PaintRegion, PaintStore } from "../paint/store.ts";
 import type { ChangedRegion } from "./index.ts";
-import { buildArea, MAX_CUT, type AreaRecord, type CurveRecord, type Network, type NodeRecord } from "./network.ts";
+import { buildArea, MAX_CUT, MAX_ROAD_SIDE, type AreaRecord, type CurveRecord, type Network, type NodeRecord } from "./network.ts";
 import { basinFootprint, basinOf, BASINS, type Basin } from "./procedural.ts";
 import type { FeatureId } from "./types.ts";
 
@@ -19,19 +19,21 @@ export interface Group {
 
 /**
  * Solves a group into the empty `network`, a few features at a time, and
- * returns whether paint reaches any of them, as `painted` tells for a bounding
- * sphere. `built` keeps curves sampled from the painted ground until it changes
- * under them.
+ * returns whether paint reaches any of them, as `painted` tells. `built` keeps
+ * curves sampled from the painted ground until it changes under them.
+ *
+ * Roads are solved after the waters have their final beds, banks and buried
+ * stretches, which they ford and lie against.
  */
 export function* relevel(
   network: Network, { natural, edited }: Group,
-  painted: (bounds: Float64Array) => boolean, built: Map<FeatureId, CurveRecord>,
+  painted: (record: CurveRecord | AreaRecord) => boolean, built: Map<FeatureId, CurveRecord>,
 ): Generator<void, boolean> {
   const reached = new Set<FeatureId>();
   let tested = 0;
   for (const records of [natural.curves, natural.areas, edited.curves, edited.areas]) {
     for (const record of records) {
-      if (painted(record.bounds)) reached.add("curve" in record ? record.curve.id : record.area.id);
+      if (painted(record)) reached.add("curve" in record ? record.curve.id : record.area.id);
       if (++tested % 64 === 0) yield;
     }
   }
@@ -67,7 +69,8 @@ export function* relevel(
       network.put({ ...c, curve: { ...c.curve, footprintWidth }, chunks, bounds, natural: NaN, excess: 0, flow: 0, buried: undefined });
     }
   }
-  for (const c of edited.curves) network.put(yield* build(c, c.curve.footprintWidth));
+  const roads = edited.curves.filter((c) => c.curve.kind === "road");
+  for (const c of edited.curves) if (c.curve.kind === "river") network.put(yield* build(c, c.curve.footprintWidth));
 
   for (const a of natural.areas) {
     const shore = !a.area.island && reached.has(a.area.id) ? network.areaLevel(a.area, a.shore) : a.shore;
@@ -91,7 +94,7 @@ export function* relevel(
     network.slope(id);
     yield;
   }
-  for (const c of edited.curves) if (reached.has(c.curve.id)) network.bury(c.curve.id);
+  for (const c of edited.curves) if (c.curve.kind === "river" && reached.has(c.curve.id)) network.bury(c.curve.id);
 
   for (const a of natural.areas) {
     const now = network.areas.get(a.area.id)!;
@@ -111,8 +114,14 @@ export function* relevel(
       if (reached.has(area.id) && now.shore - now.z > MAX_CUT) network.areas.set(area.id, { ...now, buried: true });
     }
   }
+  for (const c of roads) network.put(yield* build(c, c.curve.footprintWidth));
+  yield* network.solving(roads.map((c) => c.curve.id));
   return reached.size > 0;
 }
+
+/** How far past its footprint a feature reads the ground, metres: a road looks out for the end of its sides. */
+const beyond = (record: CurveRecord | AreaRecord): number =>
+  "curve" in record && record.curve.kind === "road" ? MAX_ROAD_SIDE : 0;
 
 /** Milliseconds a frame spent bringing features to the painted ground. */
 const BUDGET = 1;
@@ -159,9 +168,10 @@ export class Releveller {
     paint.onChange(({ regions }) => this.repaint(regions));
   }
 
-  private readonly painted = (bounds: Float64Array): boolean => {
-    const l = Math.hypot(bounds[0], bounds[1], bounds[2]);
-    return this.paint.touches([bounds[0] / l, bounds[1] / l, bounds[2] / l], bounds[3] / PLANET.radius);
+  private readonly painted = (record: CurveRecord | AreaRecord): boolean => {
+    const b = record.bounds;
+    const l = Math.hypot(b[0], b[1], b[2]);
+    return this.paint.touches([b[0] / l, b[1] / l, b[2] / l], (b[3] + beyond(record)) / PLANET.radius);
   };
 
   private keys(): Set<number> {
@@ -238,8 +248,7 @@ export class Releveller {
     const group = this.group(key);
     if (!group) return;
     const { natural, edited } = group;
-    const painted = (record: CurveRecord | AreaRecord): boolean => this.painted(record.bounds);
-    if (this.shaped.has(key) || [natural.curves, natural.areas, edited.curves, edited.areas].some((records) => records.some(painted))) {
+    if (this.shaped.has(key) || [natural.curves, natural.areas, edited.curves, edited.areas].some((records) => records.some(this.painted))) {
       this.queue.add(key);
     }
   }
@@ -263,7 +272,7 @@ export class Releveller {
     const test = (key: number, record: CurveRecord | AreaRecord): void => {
       const b = record.bounds;
       for (const { centre: c, radius } of regions) {
-        if (Math.hypot(b[0] - c[0] * R, b[1] - c[1] * R, b[2] - c[2] * R) >= b[3] + radius) continue;
+        if (Math.hypot(b[0] - c[0] * R, b[1] - c[1] * R, b[2] - c[2] * R) >= b[3] + beyond(record) + radius) continue;
         if ("curve" in record) this.built.delete(record.curve.id);
         hit.add(key);
         return;
@@ -356,7 +365,8 @@ export class Releveller {
       const old = network.curves.get(id);
       // Thinned out or removed since.
       if (!old) continue;
-      const shown = same(old.z, record.z) && same(old.buried, record.buried) && old.curve.footprintWidth === record.curve.footprintWidth;
+      const shown = same(old.z, record.z) && same(old.banks, record.banks) && same(old.buried, record.buried) &&
+        old.curve.footprintWidth === record.curve.footprintWidth;
       if (shown && old.flow === record.flow && same(old.ground, record.ground)) continue;
       network.curves.set(id, record);
       if (!shown) moved(id, (old.bounds[3] > record.bounds[3] ? old : record).bounds, record.curve.width);

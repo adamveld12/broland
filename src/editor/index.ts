@@ -2,12 +2,16 @@
  * Editing vector features directly in the 3D view, after section 6 and figure 13
  * of Bruneton and Neyret 2008, "Real-time rendering and editing of vector-based
  * terrains". The features rebuild what an edit changed; this module only picks,
- * edits and draws the control points. It is the canvas tool of the Features tab.
+ * edits and draws the control points. It is the canvas tool of the Features and
+ * Roads tabs, each with its own kinds of feature.
  */
 import { PLANET, type HeightField, type Vec3, type ViewState } from "../contracts.ts";
 import { normalize, quatConjugate, rotate, scale, type MQuat, type MVec3 } from "../nav/math.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { CpuHeightField } from "../planet/index.ts";
+import { joinRoads } from "../roads/join.ts";
+import { PRESETS, totalWidth, type RoadProfile } from "../roads/profile.ts";
+import { ROAD_TOOLS, RoadsTab, type RoadControls, type RoadState, type RoadTool } from "../roads/tab.ts";
 import type { CanvasTool, EditHistory, ToolPointer } from "../studio/types.ts";
 import type {
   CurveKind, FeatureId, ResolvedArea, ResolvedCurve, VectorFeatures, VectorRegion,
@@ -38,6 +42,8 @@ const PIECE_MIN_PX = 60;
 /** Lines and points sit this far above their surface. */
 const LIFT = 0.5;
 const PREVIEW_STEPS = 24;
+/** The bank a road of this width gets unless one is chosen. */
+const bankFor = (width: number): number => Math.max(6, width / 4);
 
 // 0xAABBGGRR.
 const LINE_COLORS = { river: 0xffffc850, road: 0xff3c96ff, lake: 0xffffb496, island: 0xff8cd7eb };
@@ -118,9 +124,12 @@ export interface EditorOptions {
   history: EditHistory;
 }
 
-export class Editor implements CanvasTool, FeatureControls {
+export class Editor implements CanvasTool, FeatureControls, RoadControls {
   readonly tab = new FeaturesTab(this);
+  readonly roadsTab = new RoadsTab(this);
   private active = false;
+  /** Picks and draws roads, and nothing else. */
+  private roads = false;
   private readonly features: VectorFeatures;
   private readonly field: HeightField;
   /** Terrain without features: dragging against it avoids a carve moving its own control point. */
@@ -131,16 +140,18 @@ export class Editor implements CanvasTool, FeatureControls {
   private readonly history: EditHistory;
   private readonly edits: FeatureEdits;
 
-  private tool: Tool = "select";
+  private tool: Tool | RoadTool = "select";
   private readonly defaults = {
     river: { width: 30, bank: 20 },
-    road: { width: 8, bank: 6 },
+    // A new road is as wide as its profile, which also gives its bank until one is chosen.
+    road: { width: 0, bank: null as number | null },
     lake: { width: 0, bank: 30 },
     island: { width: 0, bank: 30 },
   };
+  private roadProfile: RoadProfile = PRESETS["Two-lane"];
   private islandHeight = 2;
   /** What the tab last showed. */
-  private shown: { tool: Tool; selected: Ref | null; version: number } | null = null;
+  private shown: { tool: Tool | RoadTool; selected: Ref | null; version: number } | null = null;
   private selected: Ref | null = null;
   private hovered: Ref | null = null;
   private drag: Drag | null = null;
@@ -179,7 +190,27 @@ export class Editor implements CanvasTool, FeatureControls {
     this.edits = new FeatureEdits(options.features, () => this.validate());
   }
 
+  /** This editor as the tool of the Roads tab, or of the Features tab. */
+  toolFor(roads: boolean): CanvasTool {
+    return {
+      start: () => {
+        this.roads = roads;
+        this.start();
+      },
+      stop: () => this.stop(),
+      down: (p) => this.down(p),
+      move: (p) => this.move(p),
+      up: (p) => this.up(p),
+      cancel: () => this.cancel(),
+      reset: () => this.reset(),
+      leave: () => this.leave(),
+      key: (event) => this.key(event),
+      update: (view) => this.update(view),
+    };
+  }
+
   start(): void {
+    this.shown = null;
     this.active = true;
   }
 
@@ -187,6 +218,7 @@ export class Editor implements CanvasTool, FeatureControls {
     this.endDrag();
     this.setTool("select");
     this.selected = this.hovered = null;
+    this.shown = null;
     this.pointer = null;
     this.points.length = this.lines.length = 0;
     this.overlay.clear();
@@ -220,7 +252,7 @@ export class Editor implements CanvasTool, FeatureControls {
   }
 
   key(e: KeyboardEvent): boolean {
-    const tool = TOOLS.find((t) => t.key === e.code);
+    const tool = (this.roads ? ROAD_TOOLS : TOOLS).find((t) => t.key === e.code);
     if (e.code === "Escape") {
       if (this.draft.length > 0 || this.tool !== "select") this.setTool("select");
       else this.selected = null;
@@ -269,7 +301,7 @@ export class Editor implements CanvasTool, FeatureControls {
     this.overlay.draw(encoder, output, depth, frameGroup, width, height, width / Math.max(1, this.width));
   }
 
-  setTool(tool: Tool): void {
+  setTool(tool: Tool | RoadTool): void {
     this.tool = tool;
     this.draft = [];
     if (tool !== "select") this.selected = this.hovered = null;
@@ -372,8 +404,8 @@ export class Editor implements CanvasTool, FeatureControls {
       const { id, outline, bankWidth, island, height } = item.area;
       return { kind: "area", id, points, before: { outline, bankWidth, ...(island && { height: height ?? 2 }) } };
     }
-    const { id, controls, width, footprintWidth, from, to } = item.curve;
-    return { kind: "curve", id, points, before: { controls, width, footprintWidth }, from, to };
+    const { id, controls, width, footprintWidth, profile, from, to } = item.curve;
+    return { kind: "curve", id, points, before: { controls, width, footprintWidth, profile }, from, to };
   }
 
   private startDrag(ref: Ref, index: number, x: number, y: number): void {
@@ -471,13 +503,22 @@ export class Editor implements CanvasTool, FeatureControls {
       const after = this.member(item).before;
       ops.push({ type: member.kind, id: member.id, before: member.before, after } as Op);
     }
-    this.record(...ops);
+    const moved = drag.members.filter((m) => m.kind === "curve").map((m) => m.id);
+    this.record(...ops, ...this.join(moved));
+  }
+
+  /** Joins these roads to whatever they now meet; the steps belong to the edit that moved them. */
+  private join(ids: readonly FeatureId[]): Op[] {
+    this.gather();
+    const ops: Op[] = joinRoads(this.features, this.curves.filter((c) => ids.includes(c.curve.id)).map((c) => c.curve));
+    if (ops.length > 0) this.validate();
+    return ops;
   }
 
   // Creating, inserting and deleting.
 
   private place(x: number, y: number): void {
-    const tool = this.tool as Exclude<Tool, "select">;
+    const tool = this.tool as Exclude<Tool | RoadTool, "select">;
     const last = this.draft.at(-1);
     if (tool === "river" || tool === "road") {
       const node = this.nodeAt(x, y, tool);
@@ -517,8 +558,10 @@ export class Editor implements CanvasTool, FeatureControls {
     const curve = tool === "river" || tool === "road";
     if (draft.length < (curve ? 2 : 3)) return;
     const points = through(draft.map((p) => p.dir), !curve);
-    const { width, bank } = this.defaults[tool];
-    let selected: Ref;
+    const profile = tool === "road" ? this.roadProfile : undefined;
+    const width = profile ? totalWidth(profile) : this.defaults[tool].width;
+    const bank = this.defaults[tool].bank ?? bankFor(width);
+    let selected: Ref | null;
 
     if (curve) {
       const first = draft[0]!, last = draft.at(-1)!;
@@ -538,10 +581,13 @@ export class Editor implements CanvasTool, FeatureControls {
         controls: points.slice(1, -1),
         width,
         footprintWidth: width + 2 * bank,
+        ...(profile && { profile }),
       };
       const id = this.features.addCurve(data);
-      this.record({ type: "addCurve", curve: { id, ...data }, start: first.dir, end: last.dir });
-      selected = { kind: "curve", id, point: null };
+      const joins = joinRoads(this.features, [{ id, ...data }]);
+      this.record({ type: "addCurve", curve: { id, ...data }, start: first.dir, end: last.dir }, ...joins);
+      // A road that was split at a junction is left unselected.
+      selected = joins.some((s) => s.type === "removeCurve" && s.curve.id === id) ? null : { kind: "curve", id, point: null };
     } else {
       const island = tool === "island";
       const data = { outline: points, island, bankWidth: bank, ...(island && { height: this.islandHeight }) };
@@ -611,6 +657,7 @@ export class Editor implements CanvasTool, FeatureControls {
         controls: points.slice(1, -1),
         width: curve.width,
         footprintWidth: curve.footprintWidth,
+        ...(curve.profile && { profile: curve.profile }),
       };
       const removal = this.removeFeature(item);
       const id = this.features.addCurve(data);
@@ -663,16 +710,59 @@ export class Editor implements CanvasTool, FeatureControls {
     this.record({ type: member.kind, id: member.id, before: member.before, after } as Op);
   }
 
+  setProfile(profile: RoadProfile): void {
+    this.shown = null;
+    this.gather();
+    const item = this.selected && this.find(this.selected);
+    if (!item || "area" in item) {
+      this.roadProfile = profile;
+      return;
+    }
+    const member = this.member(item);
+    const width = totalWidth(profile);
+    const sides = (item.curve.footprintWidth - item.curve.width) / 2;
+    // A bank that was never chosen keeps fitting the width.
+    const bank = Math.abs(sides - bankFor(item.curve.width)) < 0.01 ? bankFor(width) : sides;
+    const after = { ...(member.before as CurveShape), profile, width, footprintWidth: width + 2 * bank };
+    this.features.updateCurve(member.id, after);
+    this.record({ type: "curve", id: member.id, before: member.before as CurveShape, after });
+  }
+
+  takeRoadState(): RoadState | null {
+    if (!this.changedSinceShown()) return null;
+    const tool: RoadTool = this.tool === "road" ? "road" : "select";
+    const state: RoadState = {
+      tool, type: "New road", profile: this.roadProfile,
+      bankWidth: tool === "road" ? this.defaults.road.bank ?? bankFor(totalWidth(this.roadProfile)) : null,
+      canDelete: false, canDeletePoint: false,
+    };
+    const item = this.selected && this.find(this.selected);
+    if (!item || "area" in item) return state;
+    state.type = "Selected road";
+    state.profile = item.curve.profile!;
+    state.bankWidth = (item.curve.footprintWidth - item.curve.width) / 2;
+    state.canDelete = true;
+    state.canDeletePoint = this.selected!.point !== null;
+    return state;
+  }
+
+  private changedSinceShown(): boolean {
+    const { tool, selected } = this;
+    const { version } = this.features;
+    const shown = this.shown;
+    if (shown && shown.tool === tool && shown.selected === selected && shown.version === version) return false;
+    this.shown = { tool, selected, version };
+    return true;
+  }
+
   private record(...ops: Op[]): void {
     this.history.record(this.edits.step(ops));
   }
 
   takeState(): FeatureState | null {
-    const { tool, selected } = this;
-    const { version } = this.features;
-    const shown = this.shown;
-    if (shown && shown.tool === tool && shown.selected === selected && shown.version === version) return null;
-    this.shown = { tool, selected, version };
+    if (!this.changedSinceShown()) return null;
+    const { selected } = this;
+    const tool = this.tool as Tool;
 
     const state: FeatureState = {
       tool, type: "Nothing selected", width: null, bankWidth: null, height: null, flow: null,
@@ -681,7 +771,7 @@ export class Editor implements CanvasTool, FeatureControls {
     if (tool !== "select") {
       const d = this.defaults[tool];
       state.type = `New ${tool}`;
-      if (tool === "river" || tool === "road") state.width = d.width;
+      if (tool === "river") state.width = d.width;
       // An island's shore follows from its height.
       if (tool === "island") state.height = this.islandHeight;
       else state.bankWidth = d.bank;
@@ -696,10 +786,10 @@ export class Editor implements CanvasTool, FeatureControls {
       if (item.area.island) state.height = item.area.height ?? 2;
       else state.bankWidth = item.area.bankWidth;
     } else {
-      state.type = item.curve.kind === "river" ? "River" : "Road";
+      state.type = "River";
       state.width = item.curve.width;
       state.bankWidth = (item.curve.footprintWidth - item.curve.width) / 2;
-      if (item.curve.kind === "river") state.flow = item.flow;
+      state.flow = item.flow;
     }
     return state;
   }
@@ -807,8 +897,10 @@ export class Editor implements CanvasTool, FeatureControls {
       const size = active ? Infinity : this.screenSize(item);
       if (size >= LINE_MIN_PX) shown.push([item, kind, id, color, size]);
     };
-    for (const item of this.curves) show(item, "curve", item.curve.id, LINE_COLORS[item.curve.kind]);
-    for (const item of this.areas) show(item, "area", item.area.id, LINE_COLORS[item.area.island ? "island" : "lake"]);
+    for (const item of this.curves) {
+      if ((item.curve.kind === "road") === this.roads) show(item, "curve", item.curve.id, LINE_COLORS[item.curve.kind]);
+    }
+    if (!this.roads) for (const item of this.areas) show(item, "area", item.area.id, LINE_COLORS[item.area.island ? "island" : "lake"]);
     // Lines first, so that points lie on top of them.
     for (const [item, kind, id, color] of shown) this.buildLine(item, kind, id, color, kind === "area");
     for (const [item, kind, id, , size] of shown) if (size >= NODES_MIN_PX) this.buildPoints(item, kind, id, size);
@@ -893,7 +985,7 @@ export class Editor implements CanvasTool, FeatureControls {
   }
 
   private buildDraft(): void {
-    const tool = this.tool as Exclude<Tool, "select">;
+    const tool = this.tool as Exclude<Tool | RoadTool, "select">;
     const closed = tool === "lake" || tool === "island";
     const dirs = this.draft.map((p) => p.dir);
     const cursor = this.pointer && this.ground(this.field, this.pointer.x, this.pointer.y);

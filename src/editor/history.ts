@@ -3,7 +3,7 @@ import type { Vec3 } from "../contracts.ts";
 import type { Edit } from "../studio/types.ts";
 import type { FeatureId, VectorArea, VectorCurve, VectorFeatures } from "../vector/types.ts";
 
-export type CurveShape = Pick<VectorCurve, "controls" | "width" | "footprintWidth">;
+export type CurveShape = Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">;
 export type AreaShape = Pick<VectorArea, "outline" | "bankWidth" | "height">;
 
 export type Op =

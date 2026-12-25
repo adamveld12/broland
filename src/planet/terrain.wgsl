@@ -50,6 +50,7 @@ struct Point {
   mountain: f32,
   material: vec4f,   // see Shaped
   growth: f32,       // see Shaped
+  paving: f32,       // see Shaped
   mark: vec4f,       // see Form
   air: vec4f,        // the vertex's Air, kept for shading
   blend: vec2f,      // b of the vertex and of the parent's
@@ -232,7 +233,7 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   h = mix(form.height, h, paint.calm);
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
   h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
-  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0,
+  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0, 0.0,
     form.mark * (1.0 - paint.calm.x),
     vec4f(air.wet.x, air.warmth.x, air.patches.x, air.breakup), vec2f(0.0), vec2f(0.0));
 }
@@ -251,6 +252,7 @@ fn heights(@builtin(global_invocation_id) id: vec3u) {
     point.height = own.height;
     point.material = own.material;
     point.growth = own.growth;
+    point.paving = own.paving;
     point.blend = vec2f(own.blend, parent.blend);
   }
   // What smoothing() gives where no feature blends; without features it is not run.
@@ -510,8 +512,13 @@ fn features_surface(ground: vec4f, at: Point) -> vec4f {
   let far = smoothstep(4.0, 24.0, tile.spacing);
   let bed = mix(vec4f(sand * 0.45, 0.5), vec4f(0.025, 0.055, 0.06, 0.25), far);
   color = mix(color, bed, m.x);
-  let road = select(vec4f(vec3f(0.2, 0.17, 0.13) * grain, 0.9), vec4f(vec3f(0.05) * grain, 0.75), m.z > 1.0);
-  color = mix(color, road, saturate(m.z));
+  // The average of the near mesh of src/roads, whose colour is packed as the
+  // bytes of its square roots.
+  let packed = u32(at.paving);
+  let root = vec3f(vec3u(packed, packed >> 8u, packed >> 16u) & vec3u(255u)) / 255.0;
+  // Tiles this fine lie where src/roads draws its mesh, whose edges the tint,
+  // as wide as the curve, would not follow.
+  color = mix(color, vec4f(root * root * grain, 0.8), select(0.0, m.z, tile.spacing > 2.0));
   return mix(color, vec4f(0.025, 0.055, 0.06, 0.25), m.w);
 }
 

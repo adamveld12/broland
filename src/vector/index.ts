@@ -426,8 +426,8 @@ export class Vectors implements VectorFeatures {
     areas.sort((a, b) => a.area.id - b.area.id);
     // Without what packing does not read, which is most of a record.
     return {
-      curves: curves.map(({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth, buried }) =>
-        ({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth, buried })),
+      curves: curves.map(({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks }) =>
+        ({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks })),
       areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried }) =>
         ({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried })),
     };
@@ -453,7 +453,7 @@ export class Vectors implements VectorFeatures {
     return id;
   }
 
-  updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth">>): void {
+  updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">>): void {
     const old = this.network.curves.get(id);
     if (old) this.apply([{ ...old.curve, ...change }], [region(old.bounds, old.curve.width)]);
   }
@@ -553,6 +553,8 @@ export class Vectors implements VectorFeatures {
       this.network.drop(id);
       bucket.curves.delete(id);
       const dirty = ends.flatMap((node) => this.network.curvesAt(node).map((c) => c.curve.id));
+      // Roads that forded a river no longer have to.
+      if (curve.curve.kind === "river") dirty.push(...this.curveIdsNear(curve.bounds));
       this.publish(this.network.solve(dirty), [region(curve.bounds, curve.curve.width)]);
       return;
     }

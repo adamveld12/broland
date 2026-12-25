@@ -1,0 +1,209 @@
+/** Road meshes on the finest terrain: ribbons along paths, junction surfaces and gores. */
+import { PLANET, type Vec3 } from "../contracts.ts";
+import { halfOf, type Cross } from "./profile.ts";
+import { addScaled, cross, dot, normalize, sub, type MVec3 } from "../nav/math.ts";
+import { columnCount, columns, frameAt, rightOf, type NodePlan, type Path } from "./plan.ts";
+
+/** Floats per vertex: position 3, coords 2, section 4, extra 4. */
+export const VERTEX = 13;
+/** Metres the surface stands above the ground. */
+const LIFT = 0.02;
+/** Ribs per piece of a ribbon. */
+export const CHUNK_RIBS = 64;
+const KIND_JUNCTION = 1;
+const KIND_GORE = 2;
+
+export interface Heights {
+  /** Height of the finest tiles where features level the ground fully: cheap. */
+  level(dir: Vec3): number;
+  /** The same anywhere. */
+  exact(dir: Vec3): number;
+}
+
+export interface MeshData {
+  /** Vertex positions are offsets from this point, metres. */
+  readonly origin: MVec3;
+  radius: number;
+  readonly vertices: Float32Array<ArrayBuffer>;
+  readonly indices: Uint32Array<ArrayBuffer>;
+}
+
+class Writer {
+  private readonly vertices: Float32Array<ArrayBuffer>;
+  private readonly indices: number[] = [];
+  private count = 0;
+  private radius = 0;
+  private readonly origin: MVec3;
+
+  constructor(vertices: number, near: Vec3, height: (dir: Vec3) => number) {
+    this.vertices = new Float32Array(vertices * VERTEX);
+    const u = normalize(near);
+    const r = PLANET.radius + height(u);
+    this.origin = [u[0] * r, u[1] * r, u[2] * r];
+  }
+
+  /** `p` lies on the sea-level sphere. */
+  vertex(p: Vec3, height: (dir: Vec3) => number, ...rest: number[]): void {
+    const dir = normalize(p);
+    const r = PLANET.radius + height(dir) + LIFT;
+    const o = this.count++ * VERTEX;
+    const x = dir[0] * r - this.origin[0], y = dir[1] * r - this.origin[1], z = dir[2] * r - this.origin[2];
+    this.vertices.set([x, y, z, ...rest], o);
+    this.radius = Math.max(this.radius, Math.hypot(x, y, z));
+  }
+
+  /** Two triangles for every cell of the last `rows * cols` vertices. */
+  grid(rows: number, cols: number): void {
+    const first = this.count - rows * cols;
+    for (let i = 0; i + 1 < rows; i++) {
+      for (let c = 0; c + 1 < cols; c++) {
+        const a = first + i * cols + c, b = a + 1, d = a + cols, e = d + 1;
+        this.indices.push(a, d, b, b, d, e);
+      }
+    }
+  }
+
+  data(): MeshData {
+    return { origin: this.origin, radius: this.radius, vertices: this.vertices, indices: new Uint32Array(this.indices) };
+  }
+}
+
+/** Distances along the path of the ribbon's cross-lines, between what its nodes cut off. */
+export function ribsOf(path: Path, plans: readonly [NodePlan, NodePlan], arms: readonly [number, number]): number[] {
+  const a = plans[0].ends[arms[0]], b = plans[1].ends[arms[1]];
+  const from = a.trim - a.extend, to = path.length - b.trim + b.extend;
+  if (to - from < 0.05) return [];
+  const ribs = [from];
+  if (a.extend > 0) ribs.push(0);
+  for (const f of path.frames) if (f.s > ribs[ribs.length - 1] + 0.3 && f.s < to - 0.3) ribs.push(f.s);
+  if (b.extend > 0) ribs.push(path.length);
+  ribs.push(to);
+  return ribs;
+}
+
+/** A mesh under way: it yields after each small step, so that building can stop for the frame. */
+export type Build = Generator<undefined, MeshData>;
+
+/** `profile` is the row in the shader's table. */
+export function* ribbonMesh(
+  path: Path, plans: readonly [NodePlan, NodePlan], arms: readonly [number, number],
+  ribs: readonly number[], profile: number, heights: Heights,
+): Build {
+  const ends = [plans[0].ends[arms[0]], plans[1].ends[arms[1]]] as const;
+  const base = path.cross;
+  const count = columnCount(halfOf(base));
+  // More ribs where the ground bends between them, as at the banks of water the road goes through.
+  const lines = [ribs[0]];
+  const offset = [-halfOf(base), 0, halfOf(base)];
+  const ground = (s: number): number[] => {
+    const frame = frameAt(path, s), right = rightOf(frame);
+    return offset.map((x) => heights.level(normalize(addScaled(frame.p, right, x))));
+  };
+  const refine = (a: number, ha: number[], b: number, hb: number[]): void => {
+    const mid = (a + b) / 2;
+    const h = ground(mid);
+    if (b - a > 0.8 && h.some((v, i) => Math.abs(v - (ha[i] + hb[i]) / 2) > 0.03)) {
+      refine(a, ha, mid, h);
+      refine(mid, h, b, hb);
+    } else lines.push(b);
+  };
+  let last = ground(ribs[0]);
+  for (let i = 1; i < ribs.length; i++) {
+    const next = ground(ribs[i]);
+    refine(ribs[i - 1], last, ribs[i], next);
+    last = next;
+    yield;
+  }
+  const writer = new Writer(lines.length * count, frameAt(path, lines[lines.length >> 1]).p, heights.level);
+  const offsets: number[] = [];
+  const section: Cross = { ...base };
+  const stop = [
+    ends[0].stop ? ends[0].trim + 0.5 : -1e6,
+    ends[1].stop ? path.length - ends[1].trim - 0.9 : -1e6,
+  ];
+  for (const s of lines) {
+    Object.assign(section, base);
+    let open = 0;
+    for (let e = 0; e < 2; e++) {
+      const { taper, open: merge } = ends[e];
+      const from = e === 0 ? s : path.length - s;
+      if (merge && from >= merge.from && from < merge.length) open = merge.side > 0 ? 1 : 2;
+      if (!taper || from >= taper.length) continue;
+      const x = Math.max(0, from / taper.length);
+      const keep = x * x * (3 - 2 * x);
+      for (const key of ["right", "left", "median", "shoulder", "lane"] as const) section[key] = taper.to[key] + (section[key] - taper.to[key]) * keep;
+    }
+    const frame = frameAt(path, s);
+    const right = rightOf(frame);
+    for (const x of columns(halfOf(section), count, offsets)) {
+      writer.vertex(addScaled(frame.p, right, x), heights.level,
+        x + (section.right - section.left) / 2, s,
+        section.right, section.left, section.median, section.shoulder,
+        section.lane, profile * 16 + 4 * open, stop[0], stop[1]);
+    }
+    yield;
+  }
+  writer.grid(lines.length, count);
+  return writer.data();
+}
+
+/** The junction surface and the gore of a node; either may be absent. */
+export function* nodeMesh(plan: NodePlan, profile: number, lane: number, heights: Heights): Build {
+  const { outline, gore, centre } = plan;
+  const n = outline.length;
+  let reach = 0;
+  for (const o of outline) reach = Math.max(reach, Math.hypot(...sub(o.p, centre)));
+  const rings = Math.max(1, Math.ceil(reach / 3));
+  const writer = new Writer(n * 2 * (rings + 1) + gore.length * 2, centre, heights.level);
+  // The ground runs evenly from the node to the outline, so only the outline
+  // is looked up; beyond the arms' pavement that costs more.
+  const middle = n > 0 ? heights.level(normalize(centre)) : 0;
+  const rim: number[] = [];
+  for (const o of outline) {
+    rim.push((o.mouth ? heights.level : heights.exact)(normalize(o.p)));
+    yield;
+  }
+  const up = normalize(centre);
+  const east = normalize(cross([0, 0, 1], up)), north = cross(up, east);
+  /** Metres to the nearest roadside, from which shoulders and edge lines are measured, and its shoulder. */
+  const roadside = (p: MVec3): [number, number] => {
+    let nearest = 1000, shoulder = 0;
+    for (let k = 0; k < n; k++) {
+      if (!outline[k].edge) continue;
+      const next = outline[(k + 1) % n];
+      const a = outline[k].p, side = sub(next.p, a), from = sub(p, a);
+      const t = Math.max(0, Math.min(1, dot(from, side) / (dot(side, side) || 1)));
+      const d = Math.hypot(...addScaled(from, side, -t));
+      if (d >= nearest) continue;
+      nearest = d;
+      shoulder = outline[k].shoulder + t * (next.shoulder - outline[k].shoulder);
+    }
+    return [nearest, shoulder];
+  };
+  for (let k = 0; k < n; k++) {
+    const a = outline[k], b = outline[(k + 1) % n];
+    for (let r = 0; r <= rings; r++) {
+      const f = r / rings;
+      for (const [end, height] of [[a, rim[k]], [b, rim[(k + 1) % n]]] as const) {
+        const p = addScaled(end.p, sub(centre, end.p), f);
+        const [inside, shoulder] = roadside(p);
+        writer.vertex(p, () => height + (middle - height) * f,
+          dot(sub(p, centre), east), dot(sub(p, centre), north),
+          inside, 0, 0, shoulder,
+          lane, profile * 16 + KIND_JUNCTION, 0, 0);
+      }
+    }
+    writer.grid(rings + 1, 2);
+    yield;
+  }
+  let s = 0;
+  for (let i = 0; i < gore.length; i++) {
+    const [a, b] = gore[i];
+    if (i > 0) s += Math.hypot(...sub(a, gore[i - 1][0]));
+    const width = Math.hypot(...sub(b, a));
+    writer.vertex(a, heights.level, 0, s, width, 0, 0, 0, lane, profile * 16 + KIND_GORE, 0, 0);
+    writer.vertex(b, heights.level, width, s, width, 0, 0, 0, lane, profile * 16 + KIND_GORE, 0, 0);
+  }
+  if (gore.length > 1) writer.grid(gore.length, 2);
+  return writer.data();
+}

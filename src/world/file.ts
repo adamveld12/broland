@@ -6,7 +6,7 @@ import type { Json, SectionData } from "../studio/types.ts";
 import type { CameraState } from "../nav/index.ts";
 
 const MAGIC = 0x544e4c50; // "PLNT"
-const VERSION = 1;
+const VERSION = 2;
 const FORMAT = "planet-world";
 const HEADER = 12;
 

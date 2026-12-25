@@ -5,12 +5,13 @@
  * src/planet/features.wgsl.
  */
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { tintOf } from "../roads/profile.ts";
 import { CHUNK, type AreaRecord, type CurveRecord } from "./network.ts";
 import type { VectorArea, VectorCurve } from "./types.ts";
 
 /** The parts of a resolved curve or area that packing needs; records qualify. */
-export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried"> {
-  readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind">;
+export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried" | "banks"> {
+  readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind" | "profile">;
 }
 export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1" | "e2" | "buried"> {
   readonly area: Pick<VectorArea, "id" | "island" | "bankWidth" | "height">;
@@ -21,7 +22,7 @@ export const MAX_SEGMENTS = 2048;
 /**
  * Layout, all numbers: segment count, area count, 2 unused; MAX_AREAS areas of
  * (e1, z, e2, bank, first, count, island height or 0 for a lake, set); then segments of (a, za, b, zb,
- * half width, half footprint, depth, road + 2 * set), followed by area edges.
+ * half width, half footprint, depth or a road's colour, road + 2 * set), followed by area edges.
  */
 export const STRIDE = 12;
 /** How far beyond the water's edge plants still feel it, metres. */
@@ -43,6 +44,8 @@ export const ISLAND_HEIGHT = 2;
 const ISLAND_RUN = 10;
 /** Fall per metre of an island's side below the water. */
 export const ISLAND_FALL = 0.3;
+/** Radius of the paved corners where roads meet, metres, as in src/roads. */
+const CORNER = 6;
 
 /**
  * Writes the features within `radius` of `centre` (metres on the sea-level
@@ -72,7 +75,9 @@ export function pack(
       // Coarse levels skip points; the choice depends on the spacing alone, so neighbours agree.
       const stride = 2 ** Math.max(0, Math.floor(Math.log2((1.5 * spacing) / c.step)));
       // Plants are thinned near the water, which may be past a narrow footprint.
-      const reach = Math.max(footprintWidth / 2, width / 2 + PLANT_REACH) + (DIAGONAL + 1) * spacing;
+      const banks = c.banks;
+      const widest = banks ? banks.reduce((most, v) => Math.max(most, v), 0) : footprintWidth / 2;
+      const reach = Math.max(widest, width / 2 + PLANT_REACH) + (DIAGONAL + 1) * spacing;
       const slack = radius + PLANT_REACH + 2.5 * spacing + stride * c.step;
       const b = c.bounds;
       if (Math.hypot(b[0] - ox, b[1] - oy, b[2] - oz) > b[3] + slack) continue;
@@ -90,8 +95,10 @@ export function pack(
           if (Math.hypot(mx, my, mz) > radius + reach + (stride * c.step) / 2 || segments === MAX_SEGMENTS) continue;
           const at = write(m, i, j, c.z[i], c.z[j]);
           out[at + 8] = width / 2;
-          out[at + 9] = footprintWidth / 2;
-          out[at + 10] = c.depth;
+          let side = footprintWidth / 2;
+          if (banks) for (let k = i; k <= j; k++) side = Math.max(side, banks[k]);
+          out[at + 9] = side;
+          out[at + 10] = kind === "road" ? tintOf(c.curve.profile!) : c.depth;
           out[at + 11] = (kind === "road" ? 1 : 0) + 2 * set;
         }
       }
@@ -173,16 +180,30 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
     level += w * ze;
     b = Math.max(b, bi);
   };
+  // The roads' own blend: their weight, its weighted height, the largest b,
+  // and the same for a footprint that ends just beyond the road.
+  let roadWeight = 0, roadLevel = 0, roadB = 0, roadNear = 0;
   for (let i = 0; i < data[0]; i++) {
     const at = SEGMENTS_AT + i * STRIDE;
     const half = data[at + 8];
-    if (half < spacing) continue;
+    const road = data[at + 11] % 2 === 1;
+    if (half * (road ? 4 : 1) < spacing) continue;
     const d = segmentDistance(data, at, x, y, z);
     const inner = half + pad, outer = data[at + 9] + pad;
     if (d >= outer) continue;
     const surface = data[at + 3] + (data[at + 7] - data[at + 3]) * along;
-    if (data[at + 11] % 2 === 1) {
-      blend(1 - smoothstep(inner, outer, d), surface);
+    if (road) {
+      // A segment that ends short of the point gives way to the one beside it,
+      // or a road on a slope would be saw-toothed.
+      const ex = data[at + 4] - data[at], ey = data[at + 5] - data[at + 1], ez = data[at + 6] - data[at + 2];
+      const length2 = Math.max(ex * ex + ey * ey + ez * ez, 1e-6);
+      const t = ((x - data[at]) * ex + (y - data[at + 1]) * ey + (z - data[at + 2]) * ez) / length2;
+      const bi = 1 - smoothstep(inner, outer, d);
+      const w = bi / (1.01 - bi) / (1 + 16 * (t - along) ** 2 * length2);
+      roadWeight += w;
+      roadLevel += w * surface;
+      roadB = Math.max(roadB, bi);
+      roadNear = Math.max(roadNear, 1 - smoothstep(inner, inner + 2, d));
       continue;
     }
     let ze: number;
@@ -223,6 +244,13 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
   }
   if (weight > 0) h += (level / weight - h) * b;
   h = Math.min(h, bed);
+  // Roads lie over all else, so that one fords water rather than following
+  // its bed; over water their sides stay short, or they would dam it.
+  if (roadWeight > 0) {
+    const k = bed < Infinity ? roadNear : roadB;
+    h += (roadLevel / roadWeight - h) * k;
+    b = Math.max(b, k);
+  }
   blended = island > h ? 1 : b;
   return Math.max(h, island);
 }
@@ -278,12 +306,16 @@ export function waterLevel(data: Float64Array, x: number, y: number, z: number):
 /** Signed distances in metres, negative inside: to the nearest water and the nearest roadway. */
 export function nearestEdges(data: Float64Array, x: number, y: number, z: number): { water: number; road: number } {
   let water = Infinity, road = Infinity, island = Infinity;
+  let closest = 0, corner = false;
   for (let i = 0; i < data[0]; i++) {
     const at = SEGMENTS_AT + i * STRIDE;
     if (data[at + 11] >= 2) continue;
     const edge = segmentDistance(data, at, x, y, z) - data[at + 8];
-    if (data[at + 11] === 1) road = Math.min(road, edge);
-    else water = Math.min(water, edge);
+    if (data[at + 11] === 1) {
+      // Near two roadways that run different ways: the paving of a junction's corner.
+      corner ||= edge < CORNER && road < CORNER && Math.hypot(CORNER - edge, CORNER - road) > CORNER && alignment(data, at, closest) < 0.9;
+      if (edge < road) { road = edge; closest = at; }
+    } else water = Math.min(water, edge);
   }
   for (let i = 0; i < data[1]; i++) {
     const at = 4 + i * STRIDE;
@@ -292,7 +324,19 @@ export function nearestEdges(data: Float64Array, x: number, y: number, z: number
     else water = Math.min(water, sd);
   }
   // An island is a hole in the water around it.
-  return { water: Math.max(water, -island), road };
+  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road };
+}
+
+/** |cosine| of the angle between two segments. */
+function alignment(data: Float64Array, a: number, b: number): number {
+  let dot = 0, aa = 0, bb = 0;
+  for (let c = 0; c < 3; c++) {
+    const u = data[a + 4 + c] - data[a + c], v = data[b + 4 + c] - data[b + c];
+    dot += u * v;
+    aa += u * u;
+    bb += v * v;
+  }
+  return Math.abs(dot) / Math.sqrt(aa * bb || 1);
 }
 
 /** Sea-level point of a direction, metres. */

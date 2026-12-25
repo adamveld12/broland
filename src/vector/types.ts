@@ -1,4 +1,5 @@
 import type { Vec3 } from "../contracts.ts";
+import type { RoadProfile } from "../roads/profile.ts";
 
 /**
  * Vector features that shape the terrain, after Bruneton and Neyret 2008,
@@ -29,6 +30,8 @@ export interface VectorCurve {
   readonly width: number;
   /** Full width including banks or roadsides. */
   readonly footprintWidth: number;
+  /** What a road is across; every road has one. */
+  readonly profile?: RoadProfile;
 }
 
 /** A lake, or an island where `island` is set. The outline is a closed spline: 3 points per piece. */
@@ -88,7 +91,7 @@ export interface VectorFeatures {
   addNode(position: Vec3): FeatureId;
   moveNode(id: FeatureId, position: Vec3): void;
   addCurve(curve: Omit<VectorCurve, "id">): FeatureId;
-  updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth">>): void;
+  updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">>): void;
   addArea(area: Omit<VectorArea, "id">): FeatureId;
   updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth" | "height">>): void;
   /** Removes a curve or area, and any node that no curve uses afterwards. */

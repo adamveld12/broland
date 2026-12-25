@@ -4,6 +4,7 @@
  * come back the same whatever has loaded around them.
  */
 import type { Vec3 } from "../contracts.ts";
+import { PAINT_COLOUR, PATTERNS, SURFACES, type RoadProfile } from "../roads/profile.ts";
 import type { Json, Section, SectionData } from "../studio/types.ts";
 import type { Edits, Vectors } from "./index.ts";
 import { buildArea, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
@@ -28,11 +29,26 @@ const finite = (...values: unknown[]): void => {
   if (!values.every(Number.isFinite)) throw new Error("bad number");
 };
 
+/** Throws on a profile that drawing could not take. */
+const known = (p: RoadProfile): void => {
+  const lines = [p.centre, p.lane, p.edge];
+  finite(p.forward, p.backward, p.laneWidth, p.shoulder, p.median, ...lines.map((l) => l.width));
+  const lanes = [p.forward, p.backward].every((n) => Number.isInteger(n) && n >= 0) && p.forward + p.backward >= 1;
+  const sizes = p.laneWidth > 0 && p.shoulder >= 0 && p.median >= 0 && lines.every((l) => l.width > 0);
+  const names = [p.surface, p.shoulderSurface].every((s) => SURFACES.includes(s))
+    && lines.every((l) => PATTERNS.includes(l.pattern) && Object.hasOwn(PAINT_COLOUR, l.colour))
+    && (p.drive === "right" || p.drive === "left");
+  if (!lanes || !sizes || !names) throw new Error("unknown road profile");
+};
+
 function save(edits: Edits): SectionData {
-  const z = new Float64Array(edits.curves.reduce((sum, c) => sum + c.z.length, 0));
+  // Heights of the profiles, then as many half footprints of road sides.
+  const count = edits.curves.reduce((sum, c) => sum + c.z.length, 0);
+  const z = new Float64Array(2 * count);
   let at = 0;
   for (const c of edits.curves) {
     z.set(c.z, at);
+    if (c.banks) z.set(c.banks, count + at);
     at += c.z.length;
   }
   const json: Saved = {
@@ -59,14 +75,21 @@ function read(vectors: Vectors, data: SectionData): Edits {
     return node;
   });
   let at = 0;
+  const count = z.length / 2;
   const curves = saved.curves.map(({ flow, natural, excess, controls, ...curve }): CurveRecord => {
     finite(curve.id, curve.width, curve.footprintWidth, flow, excess);
+    if (curve.kind === "road") known(curve.profile!);
     if (!network.nodes.has(curve.from) || !network.nodes.has(curve.to)) throw new Error("curve without its nodes");
     const record = network.build({ ...curve, controls: points(controls) });
-    const profile = z.subarray(at, (at += record.z.length));
-    if (profile.length !== record.z.length) throw new Error("profile does not fit its curve");
-    record.z.set(profile);
-    return { ...record, flow, natural: natural ?? NaN, excess };
+    const from = at;
+    at += record.z.length;
+    if (at > count) throw new Error("profile does not fit its curve");
+    record.z.set(z.subarray(from, at));
+    const loaded = { ...record, flow, natural: natural ?? NaN, excess };
+    if (curve.kind !== "road") return loaded;
+    network.put(loaded);
+    network.widen(curve.id, z.slice(count + from, count + at));
+    return network.curves.get(curve.id)!;
   });
   const areas = saved.areas.map(({ z: level, shore, loweredBy, outline, ...area }): AreaRecord => {
     finite(area.id, area.bankWidth, level, shore);

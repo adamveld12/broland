@@ -5,6 +5,7 @@
  * is conserved at junctions and split by cross-section (Yu et al. 2009, 4.1).
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { SURFACE } from "../roads/profile.ts";
 import { ISLAND_FALL } from "./shape.ts";
 import type { FeatureId, ResolvedArea, ResolvedCurve, VectorArea, VectorCurve, VectorNode } from "./types.ts";
 
@@ -34,6 +35,20 @@ const MIN_ISLAND_BANK = 8;
 const MAX_ISLAND_BANK = 6000;
 /** Mean water speed that gives a source its flow, m/s. */
 const SOURCE_SPEED = 0.6;
+/** Steepest a paved road and a loose one climb, where the land allows. */
+const PAVED_GRADE = 0.1;
+const LOOSE_GRADE = 0.15;
+/** Deepest cut or highest fill that holds a road to its gradient; on a steeper hill it climbs harder. */
+const MAX_EARTHWORK = 20;
+/** A road's profile starts from the land averaged over this distance to each side. */
+const ROAD_SMOOTHING = 30;
+/** A road fords water this far above its surface, metres. */
+const FORD = 0.2;
+/** Metres of a road's side slope per metre of cut or fill (its steepest is then about 1 in 2), and how far it may reach. */
+const ROAD_RUN = 2.5;
+const MIN_ROAD_SIDE = 6;
+export const MAX_ROAD_SIDE = 60;
+const BANK_STRIDE = 4;
 
 export interface NodeRecord extends VectorNode {
   /** Water or road level shared by the curves here; NaN until solved. */
@@ -49,6 +64,8 @@ export interface CurveRecord extends ResolvedCurve {
   readonly ground: Float64Array;
   /** Longest segment, metres. */
   readonly step: number;
+  /** A road's half footprint at each point, out to where its cut or fill meets the ground. */
+  readonly banks?: Float64Array;
   /** Bounding sphere (x, y, z, r) of the footprint, per CHUNK segments and overall. */
   readonly chunks: Float64Array;
   readonly bounds: Float64Array;
@@ -145,6 +162,24 @@ export function insideArea(a: AreaRecord, x: number, y: number, z: number): bool
   return inside;
 }
 
+const gradeOf = (curve: VectorCurve): number => (SURFACE[curve.profile!.surface].loose ? LOOSE_GRADE : PAVED_GRADE);
+
+/** Distance between segment `i` of the points `a` and segment `j` of `b`, both flat xyz in metres. */
+function segmentGap(a: Float64Array, i: number, b: Float64Array, j: number): number {
+  const p = 3 * i, q = 3 * j;
+  const ux = a[p + 3] - a[p], uy = a[p + 4] - a[p + 1], uz = a[p + 5] - a[p + 2];
+  const vx = b[q + 3] - b[q], vy = b[q + 4] - b[q + 1], vz = b[q + 5] - b[q + 2];
+  const wx = a[p] - b[q], wy = a[p + 1] - b[q + 1], wz = a[p + 2] - b[q + 2];
+  const uu = ux * ux + uy * uy + uz * uz, uv = ux * vx + uy * vy + uz * vz, vv = vx * vx + vy * vy + vz * vz;
+  const uw = ux * wx + uy * wy + uz * wz, vw = vx * wx + vy * wy + vz * wz;
+  const clamp = (x: number): number => Math.max(0, Math.min(1, x));
+  // Closest points of the two lines, then held within the segments in turn.
+  let s = clamp((uv * vw - vv * uw) / (uu * vv - uv * uv || 1));
+  const t = clamp((uv * s + vw) / (vv || 1));
+  s = clamp((uv * t - uw) / (uu || 1));
+  return Math.hypot(wx + s * ux - t * vx, wy + s * uy - t * vy, wz + s * uz - t * vz);
+}
+
 export function buildArea(area: VectorArea, z: number): AreaRecord {
   const points: Vec3[] = [];
   const o = area.outline;
@@ -165,7 +200,16 @@ export function buildArea(area: VectorArea, z: number): AreaRecord {
   return { area, points, z, shore: z, m, bounds, e1, e2 };
 }
 
+/** The waters by a stretch of road. */
+interface Around {
+  readonly rivers: { readonly river: CurveRecord; readonly segments: readonly number[] }[];
+  readonly lakes: readonly AreaRecord[];
+}
+
 export class Network {
+  /** By the points of a road, for the length of one `solve`. */
+  private readonly near = new Map<readonly Vec3[], Around[]>();
+  private readonly free = new Map<readonly Vec3[], Float64Array>();
   readonly nodes = new Map<FeatureId, NodeRecord>();
   readonly curves = new Map<FeatureId, CurveRecord>();
   readonly areas = new Map<FeatureId, AreaRecord>();
@@ -333,6 +377,172 @@ export class Network {
     this.curves.set(id, { ...c, buried: any ? buried : undefined });
   }
 
+  /**
+   * What lies by each stretch of CHUNK points of a road: river segments, by
+   * river, and lakes. A long road would else be tried against all of them.
+   */
+  private around(c: CurveRecord): Around[] {
+    let found = this.near.get(c.points);
+    if (found) return found;
+    // What is buried under the land is no water to a road.
+    const waters = [...this.curves.values()].filter((r) => r.curve.kind === "river");
+    const lakes = [...this.areas.values()].filter((a) => !a.area.island && !a.buried);
+    found = [];
+    const n = c.points.length;
+    for (let first = 0; first < n; first += CHUNK) {
+      const s = new Float64Array(4);
+      // Out to where the widest side of this stretch could end.
+      sphere(c.m, first, Math.min(n - 1, first + CHUNK), 2 * MAX_ROAD_SIDE, s, 0);
+      const rivers: Around["rivers"] = [];
+      for (const r of waters) {
+        const b = r.bounds;
+        if (Math.hypot(b[0] - s[0], b[1] - s[1], b[2] - s[2]) > b[3] + s[3]) continue;
+        const reach = s[3] + r.curve.footprintWidth / 2 + r.step / 2;
+        const segments: number[] = [];
+        for (let j = 0; j + 1 < r.points.length; j++) {
+          if (r.buried?.[j] || r.buried?.[j + 1]) continue;
+          const m = r.m, p = 3 * j;
+          if (Math.hypot((m[p] + m[p + 3]) / 2 - s[0], (m[p + 1] + m[p + 4]) / 2 - s[1], (m[p + 2] + m[p + 5]) / 2 - s[2]) < reach) segments.push(j);
+        }
+        if (segments.length > 0) rivers.push({ river: r, segments });
+      }
+      found.push({ rivers, lakes: lakes.filter(({ bounds: b }) => Math.hypot(b[0] - s[0], b[1] - s[1], b[2] - s[2]) <= b[3] + s[3]) });
+    }
+    this.near.set(c.points, found);
+    return found;
+  }
+
+  /** The level a road holds at each of its points in water, a little above it; NaN on land. */
+  private fords(c: CurveRecord): Float64Array {
+    const n = c.points.length;
+    const around = this.around(c);
+    const level = new Float64Array(n).fill(NaN);
+    const raise = (i: number, z: number): void => { if (!(level[i] >= z)) level[i] = z; };
+    for (let i = 0; i < n; i++) {
+      const { rivers, lakes } = around[Math.floor(i / CHUNK)];
+      const p = c.points[i];
+      for (const a of lakes) if (insideArea(a, p[0] * R, p[1] * R, p[2] * R)) raise(i, a.z);
+      if (i + 1 === n) break;
+      for (const { river: r, segments } of rivers) {
+        const reach = r.curve.width / 2 + 1;
+        for (const j of segments) {
+          if (segmentGap(c.m, i, r.m, j) >= reach) continue;
+          const z = Math.max(r.z[j], r.z[j + 1]);
+          raise(i, z);
+          raise(i + 1, z);
+        }
+      }
+    }
+    // Level across each water, from a point before it to a point after.
+    for (let i = 0; i < n; i++) {
+      if (Number.isNaN(level[i])) continue;
+      let last = i, top = level[i];
+      while (last + 1 < n && !Number.isNaN(level[last + 1])) top = Math.max(top, level[++last]);
+      const from = Math.max(0, i - 1), to = Math.min(n - 1, last + 1);
+      level.fill(top + FORD, from, to + 1);
+      i = to;
+    }
+    return level;
+  }
+
+  /** The terrain at a point as the rivers around have carved it, which is what a road there meets. */
+  private land(p: Vec3, { rivers }: Around): number {
+    let h = this.ground(p);
+    const at = Float64Array.of(p[0] * R, p[1] * R, p[2] * R, p[0] * R, p[1] * R, p[2] * R);
+    for (const { river: r, segments } of rivers) {
+      let near = Infinity, z = 0;
+      for (const j of segments) {
+        const d = segmentGap(at, 0, r.m, j);
+        if (d < near) { near = d; z = r.z[j]; }
+      }
+      const half = r.curve.width / 2;
+      const t = Math.max(0, Math.min(1, (near - half) / (r.curve.footprintWidth / 2 - half || 1)));
+      if (z < h) h += (z - h) * (1 - t * t * (3 - 2 * t));
+    }
+    return h;
+  }
+
+  /**
+   * A road's profile: the land, cut and filled alike until no steeper than
+   * the road may be, then brought to the levels it must keep. `start` and `end`
+   * are NaN where the road may end as it comes.
+   */
+  private grade(c: CurveRecord, start: number, end: number): Float64Array {
+    const { u } = c;
+    const n = u.length;
+    const around = this.around(c);
+    const raw = c.points.map((p, i) => this.land(p, around[Math.floor(i / CHUNK)]));
+    // Lightly smoothed, over a window that shrinks towards the ends.
+    const ground = raw.map((_, i) => {
+      const half = Math.min(ROAD_SMOOTHING, u[i], u[n - 1] - u[i]) + 1e-3;
+      let sum = raw[i], count = 1;
+      for (let j = i - 1; j >= 0 && u[i] - u[j] <= half; j--, count++) sum += raw[j];
+      for (let j = i + 1; j < n && u[j] - u[i] <= half; j++, count++) sum += raw[j];
+      return sum / count;
+    });
+    const fixed = this.fords(c);
+    if (!Number.isNaN(start) && Number.isNaN(fixed[0])) fixed[0] = start;
+    if (!Number.isNaN(end) && Number.isNaN(fixed[n - 1])) fixed[n - 1] = end;
+    let grade = gradeOf(c.curve);
+    /** Forward and back: the tightest of the levels as seen along the road at this gradient. */
+    const envelope = (from: ArrayLike<number>, sign: 1 | -1): Float64Array => {
+      const out = Float64Array.from({ length: n }, (_, i) => (Number.isNaN(from[i]) ? sign * Infinity : from[i]));
+      const better = sign > 0 ? Math.min : Math.max;
+      for (let i = 1; i < n; i++) out[i] = better(out[i], out[i - 1] + sign * grade * (u[i] - u[i - 1]));
+      for (let i = n - 2; i >= 0; i--) out[i] = better(out[i], out[i + 1] + sign * grade * (u[i + 1] - u[i]));
+      return out;
+    };
+    for (let tries = 0; ; tries++) {
+      const cut = envelope(ground, 1), filled = envelope(ground, -1);
+      const most = envelope(fixed, 1), least = envelope(fixed, -1);
+      const z = Float64Array.from({ length: n }, (_, i) => {
+        if (!Number.isNaN(fixed[i])) return fixed[i];
+        const even = (cut[i] + filled[i]) / 2;
+        return least[i] > most[i] ? (least[i] + most[i]) / 2 : Math.max(least[i], Math.min(most[i], even));
+      });
+      if (tries === 12 || z.every((v, i) => Math.abs(v - ground[i]) <= MAX_EARTHWORK)) return z;
+      grade *= 1.3;
+    }
+  }
+
+  /** Widens a road's footprint so that the sides of its cuts and fills slope gently to the ground. */
+  bank(id: FeatureId): void {
+    const c = this.curves.get(id)!;
+    const half = c.curve.width / 2;
+    const n = c.points.length;
+    const found = new Float64Array(n);
+    const around = this.around(c);
+    // Sides change slowly enough to be measured at every few points.
+    for (let i = 0; i < n; i = i === n - 1 ? n : Math.min(n - 1, i + BANK_STRIDE)) {
+      const a = c.points[Math.max(0, i - 1)], b = c.points[Math.min(n - 1, i + 1)], p = c.points[i];
+      const t = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+      const off = (side: number): number => Math.abs(this.land(unit(
+        p[0] + (side / R) * (p[1] * t[2] - p[2] * t[1]),
+        p[1] + (side / R) * (p[2] * t[0] - p[0] * t[2]),
+        p[2] + (side / R) * (p[0] * t[1] - p[1] * t[0]),
+      ), around[Math.floor(i / CHUNK)]) - c.z[i]);
+      let run = Math.max(MIN_ROAD_SIDE, ROAD_RUN * Math.max(off(0), off(half + MIN_ROAD_SIDE), off(-half - MIN_ROAD_SIDE)));
+      // On a side slope the ground where the bank would end may lie further off still.
+      const end = half + Math.min(MAX_ROAD_SIDE, run);
+      run = Math.max(run, ROAD_RUN * Math.max(off(end), off(-end)));
+      found[i] = half + Math.min(MAX_ROAD_SIDE, run);
+    }
+    // Between those points, the wider of the two sides.
+    const banks = found.map((v, i) => v || Math.max(found[i - (i % BANK_STRIDE)], found[Math.min(n - 1, i - (i % BANK_STRIDE) + BANK_STRIDE)]));
+    this.widen(id, banks.map((v, i) => Math.max(v, banks[Math.max(0, i - 1)], banks[Math.min(n - 1, i + 1)])));
+  }
+
+  /** Gives a road these half footprints, and its bounding spheres room for them. */
+  widen(id: FeatureId, banks: Float64Array): void {
+    const c = this.curves.get(id)!;
+    const n = banks.length;
+    const widest = banks.reduce((most, v) => Math.max(most, v), 0);
+    const chunks = c.chunks.slice(), bounds = c.bounds.slice();
+    for (let k = 0; 4 * k < chunks.length; k++) sphere(c.m, k * CHUNK, Math.min(n - 1, (k + 1) * CHUNK), widest, chunks, 4 * k);
+    sphere(c.m, 0, n - 1, widest, bounds, 0);
+    this.curves.set(id, { ...c, banks, chunks, bounds });
+  }
+
   private lakeLevel(p: Vec3): number | null {
     for (const a of this.areas.values()) {
       if (!a.area.island && insideArea(a, p[0] * R, p[1] * R, p[2] * R)) return a.z;
@@ -380,16 +590,30 @@ export class Network {
     return most;
   }
 
+  /** The level of a node that roads share, near enough to any ford to reach it; NaN where one road ends. */
   private roadLevel(node: NodeRecord): number {
-    const lake = this.lakeLevel(node.position);
-    if (lake !== null) return lake;
-    let sum = 0, roads = 0;
-    for (const c of this.curvesAt(node.id)) {
-      if (c.curve.kind !== "road") continue;
-      sum += c.ground[c.curve.to === node.id ? c.ground.length - 1 : 0];
-      roads++;
+    const roads = this.curvesAt(node.id).filter((c) => c.curve.kind === "road");
+    if (roads.length < 2) return NaN;
+    let sum = 0, low = -Infinity, high = Infinity;
+    for (const c of roads) {
+      const last = c.ground.length - 1, at = c.curve.to === node.id ? last : 0;
+      // Where the road would come by itself, so that a junction on a hill is no step in its profile.
+      let alone = this.free.get(c.points);
+      if (!alone) this.free.set(c.points, (alone = this.grade(c, NaN, NaN)));
+      sum += alone[at];
+      const fords = this.fords(c);
+      const grade = gradeOf(c.curve);
+      fords.forEach((level, i) => {
+        if (Number.isNaN(level)) return;
+        const rise = grade * Math.abs(c.u[i] - c.u[at]);
+        low = Math.max(low, level - rise);
+        high = Math.min(high, level + rise);
+      });
     }
-    return sum / Math.max(1, roads);
+    // A ford too far below, down a wall no road climbs at its gradient, may not
+    // drag the junction into a pit: its road takes the hill steeper instead.
+    const free = sum / roads.length;
+    return Math.max(free - MAX_EARTHWORK, Math.min(free + MAX_EARTHWORK, Math.max(low, Math.min(high, free))));
   }
 
   /**
@@ -428,6 +652,8 @@ export class Network {
       queueLake(a.area.id);
     };
     this.relevelled.clear();
+    this.near.clear();
+    this.free.clear();
 
     // What is downstream of a change may hold levels that no longer hold, and
     // lakes may have been lowered to them: forget both.
@@ -517,12 +743,9 @@ export class Network {
         if (Number.isNaN(level[0])) z[0] = start;
         if (Number.isNaN(level[n - 1])) z[n - 1] = Math.min(z[n - 1], end);
       } else {
-        start = this.roadLevel(from);
-        end = this.roadLevel(to);
-        for (let i = 0; i < n; i++) {
-          const t = u[i] / length;
-          z[i] = ground[i] + (1 - t) * (start - ground[0]) + t * (end - ground[n - 1]);
-        }
+        z.set(this.grade(old, this.roadLevel(from), this.roadLevel(to)));
+        start = z[0];
+        end = z[n - 1];
       }
 
       let flow = 0;
@@ -537,9 +760,19 @@ export class Network {
         flow = sources ? SOURCE_SPEED * (2 / 3) * section(old) : (inflow * section(old)) / outflow;
       }
 
-      const record: CurveRecord = { ...old, z, flow, natural, excess };
-      this.curves.set(id, record);
+      this.curves.set(id, { ...old, z, flow, natural, excess });
+      if (!river) this.bank(id);
+      const record = this.curves.get(id)!;
       changed.set(id, record);
+      // Roads that cross this river ford it at its new level.
+      if (river) {
+        this.near.clear();
+        this.free.clear();
+        for (const c of this.curves.values()) {
+          const a = c.bounds, b = record.bounds;
+          if (c.curve.kind === "road" && Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < a[3] + b[3]) queue.add(c.curve.id);
+        }
+      }
 
       const differs = (a: number, b: number): boolean => !(Math.abs(a - b) < 0.01);
       for (const [node, nodeZ, nodeNatural] of [[from, start, startNatural], [to, end, endNatural]] as const) {
