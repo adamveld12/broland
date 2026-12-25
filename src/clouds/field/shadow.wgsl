@@ -1,6 +1,7 @@
 // The shadow map is an atlas. The top MAP x MAP texels hold sunlight transmittance
 // around the camera, indexed by where the ray toward the sun leaves the cloud base:
-// r from 1300 m, g from 2500 m, b from 4500 m. The rows below hold the cloud
+// r through all cloud under 2500 m and above, g from 2500 m, b from 4500 m; r is
+// looked up as of 1300 m. The rows below hold the cloud
 // fraction of the whole planet on a longitude/latitude grid.
 
 struct cloud_Shadow {

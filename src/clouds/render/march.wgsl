@@ -101,7 +101,9 @@ fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, en
   loop {
     if (t >= end || (*state).steps >= MAX_STEPS || (*state).transmittance < 0.01) { break; }
     (*state).steps++;
-    let ds = min(max(60.0, t * 0.028), cap);
+    // A ray that finds cloud all the way takes longer steps at the end, so that
+    // it leaves the cirrus before the steps run out, which would cut a ring.
+    let ds = min(max(60.0, t * 0.028), cap) * (1.0 + 0.1 * max(f32((*state).steps) - 64.0, 0.0));
     if (t >= fineEnd) {
       let reach = min(ds * 6.0, end - t);
       let m = t + 0.5 * reach;

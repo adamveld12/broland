@@ -3,12 +3,10 @@ import bakeSource from "./bake.wgsl" with { type: "text" };
 import densitySource from "./density.wgsl" with { type: "text" };
 import generateSource from "./generate.wgsl" with { type: "text" };
 import shadowSource from "./shadow.wgsl" with { type: "text" };
+import noiseSource from "../../weather/noise.wgsl" with { type: "text" };
+import type { Climate } from "../../weather/systems.ts";
+import { Weather, WEATHER, WEATHER_LEVELS } from "../../weather/index.ts";
 
-type Climate = (dir: Vec3, height: number) => { temperature: number; moisture: number };
-
-const WEATHER = 512;
-const WEATHER_LEVELS = 8;
-const MOIST = 64;
 const SHAPE = 128;
 const DETAIL = 32;
 /** Metres after which each noise sample repeats: shape, mesoscale shape, detail. */
@@ -62,9 +60,13 @@ function writeRows(out: Float32Array, at: number, rows: readonly [Vec3, Vec3, Ve
   }
 }
 
+/** Radians by which the winds have turned the pattern about the spin axis. */
+const windAngle = (drift: number): number => ((WIND * drift) / PLANET.radius) % (2 * Math.PI);
+
 /** Fills cloud_Params for a viewer at `camQ`; `spin` maps its offsets to wind coordinates. */
-function writeParams(out: Float32Array, camQ: Vec3, spin: readonly [Vec3, Vec3, Vec3], time: number): void {
+function writeParams(out: Float32Array, camQ: Vec3, spin: readonly [Vec3, Vec3, Vec3], time: number, stable: number): void {
   out.set(camQ, 0);
+  out[55] = Math.max(0, stable);
   writeRows(out, 4, spin);
   TILTS.forEach((rows, i) => {
     const period = TILES[i];
@@ -83,6 +85,8 @@ interface ShadowMap {
   readonly v: Vec3;
   readonly sun: Vec3;
   readonly time: number;
+  /** Repaints of the weather map it was made from. */
+  readonly painting: number;
 }
 
 export class Clouds implements CloudField {
@@ -91,7 +95,10 @@ export class Clouds implements CloudField {
   readonly bindGroup: GPUBindGroup;
   readonly shadow: CloudField["shadow"];
   readonly gpuBytes: number;
+  readonly weather: Weather;
 
+  private paintings = 0;
+  private readonly planetShadow: { pipeline: GPUComputePipeline; group: GPUBindGroup };
   private readonly params = new Float32Array(PARAMS_FLOATS);
   private readonly paramsBuffer: GPUBuffer;
   private readonly bakeParams = new Float32Array(PARAMS_FLOATS);
@@ -109,8 +116,6 @@ export class Clouds implements CloudField {
   /** `time - weatherTime` of the last frame: it changes when the clock is set. */
   private clockOffset = 0;
   private setting = false;
-  /** Remakes the weather map from the climate as it is now. */
-  private readonly paintWeather: () => void;
   /** When the climate last changed, 0 once the weather shows it. */
   private changed = 0;
 
@@ -145,11 +150,10 @@ export class Clouds implements CloudField {
       size: [WEATHER, WEATHER, 6],
       format: "rgba8unorm",
       mipLevelCount: WEATHER_LEVELS,
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
     });
     this.generate(shape, detail);
-    this.paintWeather = this.weatherPainter(weather, climateAt);
-    this.paintWeather();
+    this.weather = new Weather(device, climateAt, weather);
 
     const visibility = GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layout = device.createBindGroupLayout({
@@ -215,25 +219,22 @@ export class Clouds implements CloudField {
     };
 
     const planet = device.createComputePipeline({ layout: "auto", compute: { module: bakeModule, entryPoint: "planet" } });
-    const encoder = device.createCommandEncoder();
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(planet);
-    pass.setBindGroup(0, device.createBindGroup({
-      layout: planet.getBindGroupLayout(0),
-      entries: [
-        { binding: 1, resource: this.atlas.createView() },
-        { binding: 2, resource: cube },
-        { binding: 3, resource: sampler },
-      ],
-    }));
-    pass.dispatchWorkgroups(MAP / 8, PLANET_ROWS / 8);
-    pass.end();
-    device.queue.submit([encoder.finish()]);
+    this.planetShadow = {
+      pipeline: planet,
+      group: device.createBindGroup({
+        layout: planet.getBindGroupLayout(0),
+        entries: [
+          { binding: 1, resource: this.atlas.createView() },
+          { binding: 2, resource: cube },
+          { binding: 3, resource: sampler },
+        ],
+      }),
+    };
 
     const volumeBytes = (size: number) => (8 * size ** 3 - 1) / 7;
     const weatherBytes = Array.from({ length: WEATHER_LEVELS }, (_, i) => 24 * (WEATHER >> i) ** 2).reduce((a, b) => a + b);
-    this.gpuBytes = volumeBytes(SHAPE) + volumeBytes(DETAIL) + weatherBytes + 4 * MAP * (2 * MAP + PLANET_ROWS)
-      + 2 * PARAMS_FLOATS * 4 + 64 + SHADOW_FLOATS * 4;
+    this.gpuBytes = volumeBytes(SHAPE) + volumeBytes(DETAIL) + weatherBytes + this.weather.gpuBytes
+      + 4 * MAP * (2 * MAP + PLANET_ROWS) + 2 * PARAMS_FLOATS * 4 + 64 + SHADOW_FLOATS * 4;
   }
 
   /** The climate was repainted; the weather follows once the changes pause. */
@@ -242,20 +243,29 @@ export class Clouds implements CloudField {
   }
 
   update(view: ViewState, encoder: GPUCommandEncoder): void {
+    const weather = this.weather;
     if (this.changed > 0 && performance.now() - this.changed > SETTLE_MS) {
       this.changed = 0;
-      this.paintWeather();
-      this.front = this.pending = null;
+      weather.sampleClimate();
     }
+    if (weather.update(view.weatherTime, windAngle, encoder)) {
+      this.paintings++;
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(this.planetShadow.pipeline);
+      pass.setBindGroup(0, this.planetShadow.group);
+      pass.dispatchWorkgroups(MAP / 8, PLANET_ROWS / 8);
+      pass.end();
+    }
+    const time = weather.time;
     // The wind turns the whole pattern about the spin axis.
-    const angle = ((WIND * view.weatherTime) / PLANET.radius) % (2 * Math.PI);
+    const angle = windAngle(weather.drift);
     const c = Math.cos(angle), s = Math.sin(angle);
     const spin = [[c, s, 0], [-s, c, 0], [0, 0, 1]] as const;
     const wind = (p: Vec3): Vec3 => [dot(spin[0], p), dot(spin[1], p), p[2]];
     const camQ = wind(view.surfacePos);
     const sun = wind(normalize(view.sunOffset));
 
-    writeParams(this.params, camQ, spin, view.weatherTime);
+    writeParams(this.params, camQ, spin, time, weather.settings.stability);
     const radius = Math.hypot(camQ[0], camQ[1], camQ[2]);
     const t = Math.min(1, Math.max(0, (radius - PLANET.radius - ORBIT_FROM) / (ORBIT_FULL - ORBIT_FROM)));
     this.params[3] = t * t * (3 - 2 * t);
@@ -270,7 +280,7 @@ export class Clouds implements CloudField {
       if (set && !this.setting) this.front = this.pending = null;
       this.setting = set;
       this.clockOffset = offset;
-      this.updateShadow(camQ, sun, view.weatherTime, encoder);
+      this.updateShadow(camQ, sun, time, encoder);
     }
 
     const d = this.shadowData;
@@ -302,13 +312,14 @@ export class Clouds implements CloudField {
       const stale = !front
         || Math.hypot(centre[0] - front.centre[0], centre[1] - front.centre[1], centre[2] - front.centre[2]) > 1e-9
         || dot(sun, front.sun) < Math.cos(0.003)
-        || Math.abs(time - front.time) > 20;
+        || Math.abs(time - front.time) > 20
+        || front.painting !== this.paintings;
       if (!stale) return;
       const u = normalize(cross(Math.abs(centre[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], centre));
-      this.pending = { centre, u, v: cross(centre, u), sun, time };
+      this.pending = { centre, u, v: cross(centre, u), sun, time, painting: this.paintings };
       this.slice = 0;
       const origin: Vec3 = [centre[0] * BASE_RADIUS, centre[1] * BASE_RADIUS, centre[2] * BASE_RADIUS];
-      writeParams(this.bakeParams, origin, IDENTITY as unknown as [Vec3, Vec3, Vec3], time);
+      writeParams(this.bakeParams, origin, IDENTITY as unknown as [Vec3, Vec3, Vec3], time, this.weather.settings.stability);
       this.device.queue.writeBuffer(this.bakeParamsBuffer, 0, this.bakeParams);
       const b = this.bake;
       b.set(u, 0);
@@ -343,7 +354,7 @@ export class Clouds implements CloudField {
 
   private generate(shape: GPUTexture, detail: GPUTexture): void {
     const device = this.device;
-    const module = device.createShaderModule({ code: generateSource });
+    const module = device.createShaderModule({ code: noiseSource + generateSource });
     const pipeline = (entryPoint: string) => device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
     const fill = pipeline("fill"), shrink = pipeline("shrink");
     const temporary: GPUBuffer[] = [];
@@ -385,54 +396,7 @@ export class Clouds implements CloudField {
         finer = texels;
       }
     });
-
     device.queue.submit([encoder.finish()]);
     for (const made of temporary) made.destroy();
   }
-
-  private weatherPainter(weather: GPUTexture, climateAt: Climate): () => void {
-    const device = this.device;
-    const module = device.createShaderModule({ code: generateSource });
-    const pipeline = (entryPoint: string) => device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
-    const paint = pipeline("weather"), reduce = pipeline("weather_mip");
-    const moisture = new Float32Array(6 * MOIST * MOIST);
-    const moistureBuffer = device.createBuffer({ size: moisture.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    const level = (mip: number) => weather.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 });
-    const group = (of: GPUComputePipeline, entries: [number, GPUBindingResource][]) => device.createBindGroup({
-      layout: of.getBindGroupLayout(0),
-      entries: entries.map(([binding, resource]) => ({ binding, resource })),
-    });
-    const painting = group(paint, [[3, { buffer: moistureBuffer }], [4, level(0)]]);
-    const reducing = Array.from({ length: WEATHER_LEVELS - 1 }, (_, i) => group(reduce, [[4, level(i + 1)], [5, level(i)]]));
-    return () => {
-      let at = 0;
-      for (let face = 0; face < 6; face++) {
-        for (let y = 0; y < MOIST; y++) {
-          for (let x = 0; x < MOIST; x++) {
-            moisture[at++] = climateAt(cubeDirection(face, ((x + 0.5) / MOIST) * 2 - 1, ((y + 0.5) / MOIST) * 2 - 1), 0).moisture;
-          }
-        }
-      }
-      device.queue.writeBuffer(moistureBuffer, 0, moisture);
-      const encoder = device.createCommandEncoder();
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(paint);
-      pass.setBindGroup(0, painting);
-      pass.dispatchWorkgroups(WEATHER / 8, WEATHER / 8, 6);
-      pass.setPipeline(reduce);
-      reducing.forEach((bindings, i) => {
-        const groups = Math.ceil((WEATHER >> (i + 1)) / 8);
-        pass.setBindGroup(0, bindings);
-        pass.dispatchWorkgroups(groups, groups, 6);
-      });
-      pass.end();
-      device.queue.submit([encoder.finish()]);
-    };
-  }
-}
-
-/** Direction of a cube-map texel in WebGPU's face order, as generate.wgsl's face_dir. */
-function cubeDirection(face: number, u: number, v: number): Vec3 {
-  const faces: Vec3[] = [[1, -v, -u], [-1, -v, u], [u, 1, v], [u, -1, -v], [u, -v, 1], [-u, -v, -1]];
-  return normalize(faces[face]);
 }

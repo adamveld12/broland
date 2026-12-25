@@ -9,6 +9,7 @@ struct cloud_Params {
   matB: mat3x3f,
   matD: mat3x3f,
   anchorA: vec3f,       // camera's tile coordinates, reduced in 64-bit
+  stable: f32,          // 0 normal, 1 fully stable air
   anchorB: vec3f,
   anchorD: vec3f,
 }
@@ -34,9 +35,16 @@ const cloud_SHAPE_VAR = array<f32, 8>(${SHAPE_VAR});
 const cloud_DETAIL_VAR = array<f32, 6>(${DETAIL_VAR});
 const cloud_WEIGHT = vec3f(0.68, 0.32, 0.22);
 
-fn cloud_top(kind: f32) -> f32 {
-  let heap = mix(2100.0, 3300.0, smoothstep(0.1, 0.5, kind));
-  return mix(heap, 8200.0, smoothstep(0.6, 0.95, kind));
+// The weather map's alpha holds the height of the local cloud base, at level 0 only.
+fn cloud_base(stored: f32) -> f32 {
+  return 1200.0 + 1600.0 * stored;
+}
+
+// Heaps and sheets rise with the base they stand on. Stable air presses them
+// into a low layer, thick enough for a few march steps to fall inside.
+fn cloud_top(kind: f32, base: f32) -> f32 {
+  let heap = mix(2100.0, 3300.0, smoothstep(0.1, 0.5, kind)) + (base - cloud_FLOOR);
+  return mix(mix(heap, 8200.0, smoothstep(0.6, 0.95, kind)), base + 600.0, cloud_params.stable);
 }
 
 // E[max(x + noise, 0)] for Gaussian noise of deviation s.
@@ -132,7 +140,7 @@ fn cloud_orbit(q: vec3f, altitude: f32, footprint: f32) -> f32 {
 }
 
 fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
-  if (altitude <= cloud_FLOOR || altitude >= cloud_CEILING) { return 0.0; }
+  if (altitude <= cloud_base(0.0) || altitude >= cloud_CEILING) { return 0.0; }
   let q = cloud_params.camQ + cloud_params.spin * offset;
   let orbit = cloud_params.orbit;
   if (orbit >= 1.0) { return cloud_orbit(q, altitude, footprint); }
@@ -140,8 +148,10 @@ fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
   var extinction = 0.0;
 
   let kind = weather.g;
-  let y = (altitude - cloud_FLOOR) / (cloud_top(kind) - cloud_FLOOR);
-  if (y < 1.0 && weather.r > 0.004) {
+  // Near samples read level 0; farther ones, where alpha is something else, the usual base.
+  let base = select(cloud_FLOOR, cloud_base(weather.a), footprint <= cloud_WEATHER_TEXEL);
+  let y = (altitude - base) / (cloud_top(kind, base) - base);
+  if (y > 0.0 && y < 1.0 && weather.r > 0.004) {
     // Flat bases; tops round off because fewer places reach higher.
     let shape = smoothstep(0.0, 0.07, y) * (1.0 - smoothstep(mix(0.6, 0.2, smoothstep(0.1, 0.45, kind)), 1.0, y));
     let coverage = weather.r * shape;
@@ -166,7 +176,7 @@ fn cloud_bound(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
   // The footprint reaches as far up and down as it does sideways.
   let lowest = altitude - 0.5 * footprint;
   let highest = altitude + 0.5 * footprint;
-  if (highest <= cloud_FLOOR || lowest >= cloud_CEILING) { return 0.0; }
+  if (highest <= cloud_base(0.0) || lowest >= cloud_CEILING) { return 0.0; }
   let q = cloud_params.camQ + cloud_params.spin * offset;
   // Level 1 upwards hold the maximum coverage in alpha.
   // From orbit the weather lookup is displaced by up to about 60 km.
@@ -175,7 +185,8 @@ fn cloud_bound(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
   let lod = max(log2(reach / cloud_WEATHER_TEXEL), 0.0) + 1.0;
   let weather = textureSampleLevel(cloud_weather, cloud_sampler, q, lod);
   var bound = 0.0;
-  let top = select(cloud_top(min(weather.g + 0.2, 1.0)), cloud_CEILING, orbit > 0.0);
+  // Under the highest base a heap can stand on.
+  let top = select(cloud_top(min(weather.g + 0.2, 1.0), cloud_base(1.0)), cloud_CEILING, orbit > 0.0);
   if (weather.a > 0.004 && lowest < top) { bound = 0.028; }
   if (highest > cloud_CIRRUS && weather.b > 0.002) { bound += 0.002; }
   return bound;

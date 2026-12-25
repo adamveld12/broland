@@ -47,7 +47,8 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
 
   let top = segment(start, b, 3200.0, 7500.0, 6);
   let middle = segment(start, b, 1200.0, 3200.0, 8);
-  let low = segment(start, b, 0.0, 1200.0, 10);
+  // Clouds reach down to the lowest base, under the floor the map counts from.
+  let low = segment(start, b, cloud_base(0.0) - cloud_FLOOR, 1200.0, 10);
   let t = exp(-min(vec3f(low + middle + top, middle + top, top), vec3f(30.0)));
   textureStore(out, texel, vec4f(t, 1.0));
 }

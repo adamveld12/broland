@@ -21,7 +21,7 @@ struct Pass {
   reset: f32,
   prevY: vec3f,
   // Simulation seconds since the previous frame.
-  simDt: f32,
+  simDt: f32,           // seconds the clouds changed by: simulated, carried by wind, or repainted
   prevZ: vec3f,
   // Counts the visits of a pixel, for the jitter.
   visit: f32,

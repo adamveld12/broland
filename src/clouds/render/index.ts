@@ -48,11 +48,12 @@ export class CloudRenderer implements CloudLayer {
   private readonly prevBasis = new Float64Array(9);
   private prevTime = 0;
   private prevOffset = 0;
+  private prevDrift = 0;
 
   constructor(
     private readonly device: GPUDevice,
     frameLayout: GPUBindGroupLayout,
-    private readonly field: CloudField,
+    private readonly field: CloudField & { readonly weather: { readonly drift: number; readonly repainting: boolean } },
     private readonly lighting: { wgsl: string; layout: GPUBindGroupLayout; bindGroup: GPUBindGroup },
   ) {
     this.uniforms = device.createBuffer({ label: "cloud pass", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -163,6 +164,8 @@ export class CloudRenderer implements CloudLayer {
     const delta = view.surfacePos.map((v, i) => v - this.prevPos[i]);
     const moved = Math.hypot(delta[0], delta[1], delta[2]);
     const simDt = Math.abs(view.weatherTime - this.prevTime);
+    // How far the winds carried the clouds, which the weather's own speed also sets.
+    const drift = this.field.weather.drift;
     // How far the clock was set, which moves the sun and not the clouds.
     const set = Math.abs(view.time - view.weatherTime - this.prevOffset);
     const turnedCos = basis[6] * prev[6] + basis[7] * prev[7] + basis[8] * prev[8];
@@ -184,7 +187,8 @@ export class CloudRenderer implements CloudLayer {
     data[8] = prev[3] * sy;
     data[9] = prev[4] * sy;
     data[10] = prev[5] * sy;
-    data[11] = simDt;
+    // A repaint after a change must not be averaged with the sky before it.
+    data[11] = Math.max(simDt, Math.abs(drift - this.prevDrift), this.field.weather.repainting ? 4 : 0);
     data[12] = prev[6];
     data[13] = prev[7];
     data[14] = prev[8];
@@ -198,6 +202,7 @@ export class CloudRenderer implements CloudLayer {
     prev.set(basis);
     for (let i = 0; i < 3; i++) this.prevPos[i] = view.surfacePos[i];
     this.prevTime = view.weatherTime;
+    this.prevDrift = drift;
     this.prevOffset = view.time - view.weatherTime;
   }
 

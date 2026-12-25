@@ -78,12 +78,12 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const brush = new BrushTool({
     device, format, canvas, ui, paint, heightField, history: studio.history, frameLayout: uniforms.layout,
   });
-  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint)], navigator });
+  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint), cloudField.weather.section], navigator });
   studio.add(editor.tab, editor.toolFor(false));
   studio.add(editor.roadsTab, editor.toolFor(true));
   studio.add(new TerrainTab(brush), brush);
   studio.add(new BiomesTab(brush), brush);
-  studio.add(new SkyTab(navigator));
+  studio.add(new SkyTab(navigator, cloudField.weather, studio.history));
   studio.add(new WorldTab(world, (load) => studio.replace(load)));
   const pacer = new FramePacer(device.queue);
   studio.add(new SettingsTab(pacer));

@@ -1,0 +1,360 @@
+/**
+ * The weather: its controls, its clock, and the cube map of cloud cover, type and
+ * cirrus that shows it. The painted patterns are baked once; the map is repainted
+ * from them a band per frame, moved by the winds and the cloud systems. Weather
+ * time is a function of the simulated time, so the clock, the seed and the
+ * controls are all there is to save.
+ */
+import { PLANET, type Vec3 } from "../contracts.ts";
+import noiseSource from "./noise.wgsl" with { type: "text" };
+import type { Json, Section } from "../studio/types.ts";
+import mapSource from "./map.wgsl" with { type: "text" };
+import patternSource from "./pattern.wgsl" with { type: "text" };
+import { SYSTEM_WORDS, SYSTEMS, Systems, type Climate } from "./systems.ts";
+
+export interface WeatherSettings {
+  readonly seed: number;
+  /** -1 very dry, 0 normal, 1 very humid. */
+  readonly humidity: number;
+  /** Degrees above normal. */
+  readonly temperature: number;
+  /** -1 unstable, 1 stable. */
+  readonly stability: number;
+  /** Factor on the winds. */
+  readonly wind: number;
+  /** Factor on simulated time. */
+  readonly speed: number;
+  readonly paused: boolean;
+}
+
+const DEFAULTS: WeatherSettings = { seed: 0, humidity: 0, temperature: 0, stability: 0, wind: 1, speed: 1, paused: false };
+
+export const WEATHER = 512;
+export const WEATHER_LEVELS = 8;
+const FIELDS = 256;
+/** Texels of one face of the ground's moisture. */
+const MOIST = 64;
+/** Settings of which a change needs no repaint: they only set how the clock runs on. */
+const CLOCK: readonly (keyof WeatherSettings)[] = ["speed", "paused"];
+/** The most bands painted in a frame of passing time, which bounds the GPU's share. */
+const MOST_BANDS = 3;
+const BAND = 128;
+const BANDS_PER_FACE = WEATHER / BAND;
+const BANDS = 6 * BANDS_PER_FACE;
+/** Seconds of wind after which the map is worth repainting: it covers a tenth of a texel. */
+const STALE = 100;
+/** A jump of the winds' clock past this is painted in one go. */
+const JUMP = 6 * 3600;
+/** How long a background pattern lives before the next has replaced it. */
+const CYCLE = 4 * PLANET.dayLength;
+const GOLDEN_ANGLE = 2.39996;
+/** Takes off the cover the moving systems add, so that the average stays the painted map's. */
+const BIAS = 0.008;
+const SWEEP_FLOATS = 16;
+
+export class Weather {
+  readonly section: Section;
+  readonly gpuBytes: number;
+  private settingsNow = DEFAULTS;
+  /** Weather time is `offset + rate * simulated time`. */
+  private offset = 0;
+  /** The winds have carried the small clouds as far as `windShift + wind * time` seconds of normal wind. */
+  private windShift = 0;
+  private simulated = 0;
+  private painted = NaN;
+  private last = 0;
+  /** Sweeps still to make after a change; the first ones only go half way, so nothing jumps. */
+  private queued = 0;
+  private next = 0;
+  private sweeping = false;
+  /** The sweep under way follows a change of controls or climate. */
+  private renewing = false;
+  private share = 1;
+  private changed: () => void = () => {};
+
+  private readonly systems: Systems;
+  private readonly moisture = new Uint8Array(6 * MOIST * MOIST);
+  private readonly sweep = new Float32Array(SWEEP_FLOATS);
+  private readonly systemData = new Uint32Array(SYSTEMS * SYSTEM_WORDS);
+  private readonly sweepBuffer: GPUBuffer;
+  private readonly systemBuffer: GPUBuffer;
+  private readonly moistureMap: GPUTexture;
+  private readonly scratch: GPUTexture;
+  private readonly paint: GPUComputePipeline;
+  private readonly reduce: GPUComputePipeline;
+  private readonly painting: GPUBindGroup[];
+  private readonly reducing: GPUBindGroup[][];
+  private readonly dynamic = [0];
+
+  constructor(private readonly device: GPUDevice, private readonly climateAt: Climate, private readonly map: GPUTexture) {
+    this.systems = new Systems(climateAt);
+    const buffer = (size: number, usage: number) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
+    this.sweepBuffer = buffer(SWEEP_FLOATS * 4, GPUBufferUsage.UNIFORM);
+    this.systemBuffer = buffer(this.systemData.byteLength, GPUBufferUsage.UNIFORM);
+    this.moistureMap = device.createTexture({
+      size: [MOIST, MOIST, 6],
+      format: "r8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    const bands = buffer(BANDS * 256, GPUBufferUsage.UNIFORM);
+    for (let band = 0; band < BANDS; band++) {
+      device.queue.writeBuffer(bands, band * 256, new Uint32Array([(band % BANDS_PER_FACE) * BAND, Math.floor(band / BANDS_PER_FACE)]));
+    }
+    this.scratch = device.createTexture({
+      size: [WEATHER, BAND],
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+
+    const patterns = this.bake();
+    const code = noiseSource + patternSource + mapSource
+      .replaceAll("${SYSTEMS}", String(SYSTEMS))
+      .replace("${BIAS}", BIAS.toFixed(3))
+      .replace("${HALF}", `${WEATHER / 2}u`);
+    const module = device.createShaderModule({ label: "weather map", code });
+    const visibility = GPUShaderStage.COMPUTE;
+    const uniform = (binding: number, hasDynamicOffset = false): GPUBindGroupLayoutEntry => ({ binding, visibility, buffer: { hasDynamicOffset } });
+    const cube = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility, texture: { viewDimension: "cube" } });
+    const layout = device.createBindGroupLayout({
+      entries: [
+        uniform(1),
+        uniform(2, true),
+        cube(3),
+        uniform(4),
+        cube(5),
+        cube(6),
+        { binding: 7, visibility, sampler: {} },
+        { binding: 8, visibility, texture: {} },
+        { binding: 9, visibility, storageTexture: { format: "rgba8unorm", viewDimension: "2d-array" } },
+      ],
+    });
+    this.paint = device.createComputePipeline({
+      layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }),
+      compute: { module, entryPoint: "paint" },
+    });
+    this.reduce = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint: "weather_mip" } });
+    const face = (layer: number, level: number) => map.createView({
+      dimension: "2d-array", baseArrayLayer: layer, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1,
+    });
+    const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    const resources = (entries: readonly GPUBindingResource[], from: number) =>
+      entries.map((resource, i) => ({ binding: from + i, resource }));
+    const shared = resources([
+      { buffer: this.sweepBuffer },
+      { buffer: bands, size: 8 },
+      this.moistureMap.createView({ dimension: "cube" }),
+      { buffer: this.systemBuffer },
+      patterns[0].createView({ dimension: "cube" }),
+      patterns[1].createView({ dimension: "cube" }),
+      sampler,
+      this.scratch.createView(),
+    ], 1);
+    this.painting = Array.from({ length: 6 }, (_, i) => device.createBindGroup({ layout, entries: [...shared, { binding: 9, resource: face(i, 0) }] }));
+    this.reducing = Array.from({ length: 6 }, (_, i) =>
+      Array.from({ length: WEATHER_LEVELS - 1 }, (_, level) => device.createBindGroup({
+        layout: this.reduce.getBindGroupLayout(0),
+        entries: resources([face(i, level + 1), face(i, level)], 9),
+      })),
+    );
+    this.sampleClimate();
+
+    this.gpuBytes = 24 * (WEATHER ** 2 + FIELDS ** 2) + 4 * WEATHER * BAND
+      + SWEEP_FLOATS * 4 + this.systemData.byteLength + this.moisture.byteLength + BANDS * 256;
+
+    this.section = {
+      key: "weather",
+      save: () => ({ json: { ...this.settingsNow, offset: this.offset, windShift: this.windShift } as Json }),
+      load: (data) => this.load(data?.json ?? null),
+      onChange: (listener) => (this.changed = listener),
+    };
+  }
+
+  get settings(): WeatherSettings {
+    return this.settingsNow;
+  }
+
+  /** Seconds of weather so far. */
+  get time(): number {
+    return this.offset + this.rate * this.simulated;
+  }
+
+  /** Seconds of normal wind that have carried the small clouds. */
+  get drift(): number {
+    return this.windShift + this.settingsNow.wind * this.time;
+  }
+
+  /** The map is being renewed for a change, so what was on screen is out of date. */
+  get repainting(): boolean {
+    return this.queued > 0 || (this.sweeping && this.renewing);
+  }
+
+  private get rate(): number {
+    return this.settingsNow.paused ? 0 : this.settingsNow.speed;
+  }
+
+  /** Changes controls; the weather's clock and the winds' reach carry on from where they are. */
+  set(change: Partial<WeatherSettings>): void {
+    const time = this.time;
+    const drift = this.drift;
+    const before = this.settingsNow;
+    this.apply({ ...before, ...change });
+    this.offset = time - this.rate * this.simulated;
+    this.windShift = drift - this.settingsNow.wind * time;
+    const keys = Object.keys(DEFAULTS) as (keyof WeatherSettings)[];
+    if (keys.some((key) => !CLOCK.includes(key) && this.settingsNow[key] !== before[key])) this.queued = 3;
+    this.changed();
+  }
+
+  /** Reads the ground's moisture again; the map follows. */
+  sampleClimate(): void {
+    let at = 0;
+    for (let face = 0; face < 6; face++) {
+      for (let y = 0; y < MOIST; y++) {
+        for (let x = 0; x < MOIST; x++) {
+          const dir = cubeDirection(face, ((x + 0.5) / MOIST) * 2 - 1, ((y + 0.5) / MOIST) * 2 - 1);
+          this.moisture[at++] = Math.round(this.climateAt(dir, 0).moisture * 255);
+        }
+      }
+    }
+    this.device.queue.writeTexture({ texture: this.moistureMap }, this.moisture, { bytesPerRow: MOIST, rowsPerImage: MOIST }, [MOIST, MOIST, 6]);
+    this.systems.reset();
+    this.queued = 3;
+  }
+
+  /**
+   * Repaints a share of the map as the simulated time and the controls ask;
+   * `spin` gives the angle from wind to surface coordinates for a drift. True
+   * once the whole map has been renewed.
+   */
+  update(simulated: number, spin: (drift: number) => number, encoder: GPUCommandEncoder): boolean {
+    this.simulated = simulated;
+    // Weather moves and ages by how far the winds have blown, so that a change of
+    // their strength carries on from where everything is.
+    const drift = this.drift;
+    const step = Math.abs(drift - this.last);
+    this.last = drift;
+    const jumped = !(Math.abs(drift - this.painted) <= JUMP);
+    if (jumped || (!this.sweeping && (this.queued > 0 || Math.abs(drift - this.painted) >= STALE))) {
+      this.renewing = this.queued > 0;
+      this.begin(drift, spin(drift), jumped ? 1 : this.queued > 1 ? 0.5 : 1);
+      if (this.queued > 0) this.queued = jumped ? 0 : this.queued - 1;
+    }
+    if (!this.sweeping) return false;
+    // Faster weather is repainted sooner, so that each correction stays small.
+    let count = jumped ? BANDS : this.renewing ? 4 : Math.min(MOST_BANDS, Math.max(1, Math.ceil(step / 30)));
+    for (; count > 0 && this.next < BANDS; count--) this.band(this.next++, encoder);
+    if (this.next < BANDS) return false;
+    this.sweeping = false;
+    return true;
+  }
+
+  private begin(drift: number, angle: number, share: number): void {
+    this.painted = drift;
+    this.share = share;
+    this.next = 0;
+    this.sweeping = true;
+    const { seed, humidity, temperature, stability } = this.settingsNow;
+    const s = this.sweep;
+    s[0] = Math.cos(angle);
+    s[1] = Math.sin(angle);
+    // Two patterns half a cycle apart; the first is whole and at rest at time zero.
+    for (let phase = 0; phase < 2; phase++) {
+      const turns = drift / CYCLE + 0.5 * (1 - phase);
+      const cycle = Math.floor(turns);
+      const age = turns - cycle;
+      s[2 + phase] = 1 - Math.abs(2 * age - 1);
+      s[4 + phase] = (age - 0.5) * CYCLE;
+      s[6 + phase] = ((cycle + 0.5 * phase + 0.7 * seed) * GOLDEN_ANGLE) % (2 * Math.PI);
+    }
+    s[8] = 1 / PLANET.radius;
+    s[9] = share;
+    s[10] = seed === 0 ? Math.max(0, 1 - Math.abs(drift) / PLANET.dayLength) : 0;
+    // Moist air fills the sky sooner than dry air empties it.
+    s[11] = Math.exp(-(humidity > 0 ? 1.2 : 0.7) * humidity);
+    s[12] = stability;
+    s[13] = temperature;
+    s[14] = 1 + Math.min(0, humidity);
+    s[15] = humidity;
+    this.device.queue.writeBuffer(this.sweepBuffer, 0, s);
+    this.systems.write(this.systemData, seed, drift, temperature);
+    this.device.queue.writeBuffer(this.systemBuffer, 0, this.systemData);
+  }
+
+  private band(band: number, encoder: GPUCommandEncoder): void {
+    const face = Math.floor(band / BANDS_PER_FACE);
+    const row = (band % BANDS_PER_FACE) * BAND;
+    if (this.share < 1) {
+      encoder.copyTextureToTexture({ texture: this.map, origin: [0, row, face] }, { texture: this.scratch }, [WEATHER, BAND]);
+    }
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.paint);
+    this.dynamic[0] = band * 256;
+    pass.setBindGroup(0, this.painting[face], this.dynamic);
+    pass.dispatchWorkgroups(WEATHER / 8, BAND / 8);
+    if (band % BANDS_PER_FACE === BANDS_PER_FACE - 1) {
+      pass.setPipeline(this.reduce);
+      for (let level = 1; level < WEATHER_LEVELS; level++) {
+        const groups = Math.ceil((WEATHER >> level) / 8);
+        pass.setBindGroup(0, this.reducing[face][level - 1]);
+        pass.dispatchWorkgroups(groups, groups);
+      }
+    }
+    pass.end();
+  }
+
+  /** The patterns that never change. */
+  private bake(): [GPUTexture, GPUTexture] {
+    const device = this.device;
+    const module = device.createShaderModule({ label: "weather patterns", code: noiseSource + patternSource });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    const textures = ([["pattern_a", WEATHER], ["pattern_b", FIELDS]] as const).map(([entryPoint, size]) => {
+      const texture = device.createTexture({
+        size: [size, size, 6],
+        format: "rgba8unorm",
+        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+      });
+      const pipeline = device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: texture.createView({ dimension: "2d-array" }) }],
+      }));
+      pass.dispatchWorkgroups(size / 8, size / 8, 6);
+      return texture;
+    }) as [GPUTexture, GPUTexture];
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    return textures;
+  }
+
+  /** Takes the settings' own fields only, from whatever carries them. */
+  private apply(settings: WeatherSettings): void {
+    this.settingsNow = Object.fromEntries(Object.keys(DEFAULTS).map((key) => [key, settings[key as keyof WeatherSettings]])) as unknown as WeatherSettings;
+  }
+
+  private load(json: Json): void {
+    const saved = json as unknown as (WeatherSettings & { offset: number; windShift: number }) | null;
+    if (saved) {
+      const good = Object.entries({ ...DEFAULTS, offset: 0, windShift: 0 }).every(([key, normal]) => {
+        const value = saved[key as keyof typeof saved];
+        return typeof value === typeof normal && (typeof value !== "number" || Number.isFinite(value));
+      });
+      if (!good) throw new Error("bad weather");
+    }
+    this.apply(saved ?? DEFAULTS);
+    this.offset = saved?.offset ?? 0;
+    this.windShift = saved?.windShift ?? 0;
+    this.painted = NaN;
+    // The ground loaded before this may have another climate.
+    this.sampleClimate();
+  }
+}
+
+/** Direction of a cube-map texel in WebGPU's face order, as pattern.wgsl's face_dir. */
+function cubeDirection(face: number, u: number, v: number): Vec3 {
+  const faces: Vec3[] = [[1, -v, -u], [-1, -v, u], [u, 1, v], [u, -1, -v], [u, -v, 1], [-u, -v, -1]];
+  const [x, y, z] = faces[face];
+  const k = 1 / Math.hypot(x, y, z);
+  return [x * k, y * k, z * k];
+}
