@@ -98,6 +98,9 @@ export class Rivers {
   private flowAreas: readonly ResolvedArea[] = [];
   private flowAt: { shaping: readonly Feature[]; position: Vec3 } | null = null;
   private waveTime = 0;
+  /** Seconds by which sprites fade: real time, but a long frame counts as a short one. */
+  private fadeTime = 0;
+  private lastUpdate = 0;
   private gpuMeshBytes = 0;
 
   constructor(
@@ -223,7 +226,13 @@ export class Rivers {
     const high = (view.altitudeGround ?? altitude) > SPRITE_CEILING;
     if (!high) this.gatherFlow(camera);
     if (high || this.flow.empty) this.particles.clear();
-    else this.particles.update(view, width, height, this.flow, dt, performance.now() / 1000);
+    else {
+      const now = performance.now() / 1000;
+      // A fading sprite must not jump to its end over a hitch.
+      this.fadeTime += Math.min(now - this.lastUpdate, 0.05);
+      this.lastUpdate = now;
+      this.particles.update(view, width, height, this.flow, dt, this.fadeTime);
+    }
 
     const particles = this.particles;
     const floats = new Float32Array(this.paramData);

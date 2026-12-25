@@ -17,6 +17,24 @@ function corner(x: number, y: number, z: number, seed: number, dx: number, dy: n
   );
 }
 
+/** One noise lattice: wavelength in metres, hash seed and lattice shift. */
+export interface Octave {
+  readonly wavelength: number;
+  readonly seed: number;
+  readonly shift: readonly [number, number, number];
+}
+
+export function makeOctave(wavelength: number, seed: number): Octave {
+  const shift = (i: number): number => hash(i, 17, 31, seed) / 4294967296;
+  return { wavelength, seed, shift: [shift(0), shift(1), shift(2)] };
+}
+
+/** An octave's noise at a point in metres; `salt` picks an unrelated field on the same lattice. */
+export function sample(o: Octave, x: number, y: number, z: number, salt = 0): number {
+  const k = 1 / o.wavelength;
+  return noise(x * k + o.shift[0], y * k + o.shift[1], z * k + o.shift[2], o.seed ^ Math.imul(salt, 0x9e3779b1));
+}
+
 /** Gradient noise on the integer lattice, roughly in [-1, 1]. */
 export function noise(px: number, py: number, pz: number, seed: number): number {
   const x = Math.floor(px), y = Math.floor(py), z = Math.floor(pz);

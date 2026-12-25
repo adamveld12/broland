@@ -254,13 +254,19 @@ export class Flow {
     return out;
   }
 
-  /** Depth of the lake at a point on the sea-level sphere; 0 outside lakes. */
-  lakeDepthAt(x: number, y: number, z: number): number {
-    let depth = 0;
+  /** The lake at a point on the sea-level sphere, by its true outline; depth 0 outside lakes. The result is reused. */
+  lakeAt(x: number, y: number, z: number): WaterSample {
+    const out = this.found;
+    out.depth = 0;
+    out.z = 0;
     for (const lake of this.lakes) {
-      if (insidePolygon(lake, x, y, z)) depth = Math.max(depth, lakeDepth(lake.edge.distance(x, y, z, 40)));
+      if (!insidePolygon(lake, x, y, z)) continue;
+      const depth = lakeDepth(lake.edge.distance(x, y, z, 40));
+      if (depth <= out.depth) continue;
+      out.depth = depth;
+      out.z = lake.z;
     }
-    return depth;
+    return out;
   }
 
   /** Whether any water lies within `reach` of a point on the sea-level sphere. */

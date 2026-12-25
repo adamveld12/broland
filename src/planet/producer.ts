@@ -3,10 +3,14 @@ import {
   type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
 import { SHAPE_WORDS } from "../vector/shape.ts";
+import { CLIMATE_COUNT } from "./biomes.ts";
+import biomeShader from "./biomes.wgsl" with { type: "text" };
+import landformShader from "./landforms.wgsl" with { type: "text" };
 import featureShader from "./features.wgsl" with { type: "text" };
+import { densityTables } from "../forest/density.ts";
 import densityShader from "../forest/density.wgsl" with { type: "text" };
 import shader from "./terrain.wgsl" with { type: "text" };
-import { CLIMATE_COUNT, OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
+import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
 
 /** produce() calls that may be recorded before the queue is submitted. */
 const UNIFORM_SLOTS = 512;
@@ -64,7 +68,7 @@ export class PlanetProducer implements TileProducer {
     });
     this.grid = device.createBuffer({
       label: "planet tile grid",
-      size: GRID * GRID * 80,
+      size: GRID * GRID * 112,
       usage: GPUBufferUsage.STORAGE,
     });
     const storageAlignment = device.limits.minStorageBufferOffsetAlignment;
@@ -90,7 +94,7 @@ export class PlanetProducer implements TileProducer {
         { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
       ],
     });
-    const module = device.createShaderModule({ label: "planet terrain", code: `${densityShader}\n${featureShader}\n${shader}` });
+    const module = device.createShaderModule({ label: "planet terrain", code: [biomeShader, densityTables(), densityShader, featureShader, landformShader, shader].join("\n") });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });
@@ -105,7 +109,8 @@ export class PlanetProducer implements TileProducer {
 
     // The grid reaches four quads beyond the tile; 1.5 covers the diagonal.
     let words = this.features.clip(this.centre, this.spacings[0] * (TILE_QUADS / 2 + 4) * 1.5, this.spacings, this.shape);
-    if (words === 0) {
+    const bare = words === 0;
+    if (bare) {
       this.shape.fill(0, 0, 4);
       words = 4;
     }
@@ -117,8 +122,10 @@ export class PlanetProducer implements TileProducer {
     pass.setBindGroup(0, this.bindGroup(out), this.offsets);
     pass.setPipeline(this.heights);
     pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
-    pass.setPipeline(this.smoothing);
-    pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
+    if (!bare) {
+      pass.setPipeline(this.smoothing);
+      pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
+    }
     pass.setPipeline(this.shade);
     pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
     pass.end();

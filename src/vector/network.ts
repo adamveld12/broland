@@ -21,12 +21,16 @@ const SIDE_REACH = 50;
 /** Metres of bank per metre of cut, which keeps the sides gentler than rock shows on. */
 const BANK_RUN = 3;
 const MAX_BANK = 120;
+/** A river comes down to a lake it would enter too high by this much more slope than its own. */
+const APPROACH_SLOPE = 0.02;
 /** Mean water speed that gives a source its flow, m/s. */
 const SOURCE_SPEED = 0.6;
 
 export interface NodeRecord extends VectorNode {
   /** Water or road level shared by the curves here; NaN until solved. */
   z: number;
+  /** The level a river would have here if no lake downstream made it cut in. */
+  natural: number;
 }
 
 export interface CurveRecord extends ResolvedCurve {
@@ -41,9 +45,15 @@ export interface CurveRecord extends ResolvedCurve {
   readonly bounds: Float64Array;
   /** Level a river reaches at its end if nothing downstream constrains it. */
   natural: number;
+  /** How far below that level its start lies, to come down to a lake further on. */
+  excess: number;
 }
 
 export interface AreaRecord extends ResolvedArea {
+  /** The level the shore gives a lake; `z` is lower where a river flows in below it. */
+  readonly shore: number;
+  /** The river that lowered `z`. */
+  readonly loweredBy?: FeatureId;
   readonly m: Float64Array;
   readonly bounds: Float64Array;
   /** Tangent axes for the point-in-outline test. */
@@ -103,6 +113,13 @@ export function channelDepth(curve: Pick<VectorCurve, "kind" | "width">): number
   return curve.kind === "river" ? Math.min(6, 0.2 + 0.25 * Math.sqrt(curve.width)) : 0;
 }
 
+/** The points of a curve from the first to the last that lie in a lake. */
+interface Crossing {
+  readonly lake: FeatureId;
+  readonly first: number;
+  readonly last: number;
+}
+
 /** Whether a point (metres) lies within the outline. */
 export function insideArea(a: AreaRecord, x: number, y: number, z: number): boolean {
   const { m, e1, e2 } = a;
@@ -129,7 +146,7 @@ export function buildArea(area: VectorArea, z: number): AreaRecord {
   const c = unit(bounds[0], bounds[1], bounds[2]);
   const e1 = Math.abs(c[2]) < 0.9 ? unit(-c[1], c[0], 0) : unit(0, -c[2], c[1]);
   const e2: Vec3 = [c[1] * e1[2] - c[2] * e1[1], c[2] * e1[0] - c[0] * e1[2], c[0] * e1[1] - c[1] * e1[0]];
-  return { area, points, z, m, bounds, e1, e2 };
+  return { area, points, z, shore: z, m, bounds, e1, e2 };
 }
 
 export class Network {
@@ -137,6 +154,8 @@ export class Network {
   readonly curves = new Map<FeatureId, CurveRecord>();
   readonly areas = new Map<FeatureId, AreaRecord>();
   private readonly joined = new Map<FeatureId, Set<FeatureId>>();
+  /** Lakes whose surface the last `solve` moved. */
+  readonly relevelled = new Set<FeatureId>();
 
   /** `ground` is the terrain without features. */
   constructor(private readonly ground: (dir: Vec3) => number) {}
@@ -224,7 +243,7 @@ export class Network {
     for (let c = 0; c < count; c++) sphere(m, c * CHUNK, Math.min(n - 1, (c + 1) * CHUNK), reach, chunks, 4 * c);
     const bounds = new Float64Array(4);
     sphere(m, 0, n - 1, reach, bounds, 0);
-    return { curve, points, u, z: new Float64Array(n), depth: channelDepth(curve), flow: 0, m, ground, step, chunks, bounds, natural: NaN };
+    return { curve, points, u, z: new Float64Array(n), depth: channelDepth(curve), flow: 0, m, ground, step, chunks, bounds, natural: NaN, excess: 0 };
   }
 
   /**
@@ -265,61 +284,172 @@ export class Network {
     return null;
   }
 
-  private nodeLevel(node: NodeRecord): number {
+  /** The lakes a curve passes through, in the order it meets them. */
+  private crossings(c: CurveRecord): Crossing[] {
+    const found: Crossing[] = [];
+    const n = c.points.length;
+    for (const a of this.areas.values()) {
+      const s = a.bounds, b = c.bounds;
+      if (a.area.island || Math.hypot(s[0] - b[0], s[1] - b[1], s[2] - b[2]) > s[3] + b[3]) continue;
+      let first = -1, last = -1;
+      for (let i = 0; i < n; i++) {
+        if (!insideArea(a, c.m[3 * i], c.m[3 * i + 1], c.m[3 * i + 2])) continue;
+        if (first < 0) first = i;
+        last = i;
+      }
+      if (first < 0) continue;
+      // A point beyond the shore each way, so that the whole segment over it is level.
+      found.push({ lake: a.area.id, first: first > 1 ? first - 1 : first, last: last < n - 2 ? last + 1 : last });
+    }
+    return found.sort((p, q) => p.first - q.first);
+  }
+
+  private natural(node: NodeRecord): number {
     const lake = this.lakeLevel(node.position);
     if (lake !== null) return lake;
-    let low = Infinity, sum = 0, roads = 0;
+    let low = Infinity;
     for (const c of this.curvesAt(node.id)) {
+      if (c.curve.kind !== "river") continue;
       const end = c.curve.to === node.id;
-      const ground = c.ground[end ? c.ground.length - 1 : 0];
-      if (c.curve.kind === "road") { sum += ground; roads++; }
-      else low = Math.min(low, end && !Number.isNaN(c.natural) ? c.natural : ground);
+      low = Math.min(low, end && !Number.isNaN(c.natural) ? c.natural : c.ground[end ? c.ground.length - 1 : 0]);
     }
-    return low === Infinity ? sum / Math.max(1, roads) : Math.max(0, low);
+    return Math.max(0, low);
+  }
+
+  /** How far below its natural level the rivers leaving a node need it to be. */
+  private excess(node: NodeRecord): number {
+    if (this.lakeLevel(node.position) !== null) return 0;
+    let most = 0;
+    for (const c of this.curvesAt(node.id)) if (c.curve.from === node.id && c.curve.kind === "river") most = Math.max(most, c.excess);
+    return most;
+  }
+
+  private roadLevel(node: NodeRecord): number {
+    const lake = this.lakeLevel(node.position);
+    if (lake !== null) return lake;
+    let sum = 0, roads = 0;
+    for (const c of this.curvesAt(node.id)) {
+      if (c.curve.kind !== "road") continue;
+      sum += c.ground[c.curve.to === node.id ? c.ground.length - 1 : 0];
+      roads++;
+    }
+    return sum / Math.max(1, roads);
   }
 
   /**
    * Recomputes profiles and flows of the given curves and of whatever their
-   * change reaches. Returns every curve that was replaced.
+   * change reaches. Returns every curve that was replaced; `relevelled` lists
+   * the lakes whose surface moved.
+   *
+   * A river is level across a lake, from shore to shore. The lake comes down to
+   * a river that would arrive below it, so that it never climbs, and to the
+   * land where one leaves it, so that it needs no dam; a river that would
+   * arrive above cuts down to the lake's level before the shore.
    */
   solve(dirty: Iterable<FeatureId>): CurveRecord[] {
     const queue = new Set(dirty);
     const changed = new Map<FeatureId, CurveRecord>();
+    const known = new Map<FeatureId, Crossing[]>();
+    const crossed = (c: CurveRecord): Crossing[] => {
+      let found = known.get(c.curve.id);
+      if (!found) known.set(c.curve.id, (found = this.crossings(c)));
+      return found;
+    };
+    const queueLake = (lake: FeatureId): void => {
+      for (const c of this.curves.values()) if (c.curve.kind === "river" && crossed(c).some((x) => x.lake === lake)) queue.add(c.curve.id);
+    };
+    const setLake = (a: AreaRecord, z: number, loweredBy?: FeatureId): void => {
+      this.areas.set(a.area.id, { ...a, z, loweredBy });
+      this.relevelled.add(a.area.id);
+      queueLake(a.area.id);
+    };
+    this.relevelled.clear();
+
+    // What is downstream of a change may hold levels that no longer hold, and
+    // lakes may have been lowered to them: forget both.
+    for (const id of queue) {
+      const c = this.curves.get(id);
+      if (!c || c.curve.kind !== "river") continue;
+      c.natural = NaN;
+      for (const next of this.curvesAt(c.curve.to)) if (next.curve.from === c.curve.to) queue.add(next.curve.id);
+    }
+    for (const a of this.areas.values()) {
+      if (a.z < a.shore && a.loweredBy !== undefined && (queue.has(a.loweredBy) || !this.curves.has(a.loweredBy))) setLake(a, a.shore);
+    }
+
     // A loop in a hand-drawn network would otherwise lower itself for ever.
-    let budget = 8 * (this.curves.size + 1);
+    let budget = 30 * (this.curves.size + 1);
     for (const id of queue) {
       queue.delete(id);
       const old = this.curves.get(id);
       if (!old || budget-- <= 0) continue;
       const river = old.curve.kind === "river";
       const from = this.nodes.get(old.curve.from)!, to = this.nodes.get(old.curve.to)!;
-      const n = old.ground.length;
+      const { u, ground } = old;
+      const n = ground.length;
       const z = new Float64Array(n);
+      const length = u[n - 1] || 1;
+      let start: number, end: number, natural = NaN, excess = 0, startNatural = NaN, endNatural = NaN;
 
-      const start = this.nodeLevel(from);
-      let natural = start;
       if (river) {
+        // The level of the lake each point lies in, NaN outside them.
+        const level = new Float64Array(n).fill(NaN);
+        startNatural = natural = this.natural(from);
+        let next = 0;
+        const lakes = crossed(old);
         for (let i = 0; i < n; i++) {
-          natural = Math.max(0, Math.min(natural, old.ground[i]));
+          while (next < lakes.length && lakes[next].first <= i) {
+            const x = lakes[next++];
+            let a = this.areas.get(x.lake)!;
+            // Nor can the lake stand above the land where this river leaves it.
+            const holds = Math.max(0, x.last < n - 1 ? Math.min(natural, ground[x.last]) : natural);
+            if (holds < a.z - 0.005) {
+              setLake(a, holds, id);
+              a = this.areas.get(x.lake)!;
+            }
+            level.fill(a.z, x.first, x.last + 1);
+          }
+          natural = Number.isNaN(level[i]) ? Math.max(0, Math.min(natural, ground[i])) : Math.min(natural, level[i]);
           z[i] = natural;
         }
-      }
-      old.natural = river ? natural : NaN;
-      const end = this.nodeLevel(to);
-      const length = old.u[n - 1] || 1;
-      if (river) {
-        // Falls or rises to the junction level without ever climbing downstream.
-        const drop = Math.max(0, natural - end);
+        old.natural = natural;
+        endNatural = this.natural(to);
+
+        // Cut down to each lake ahead, and to what is needed further downstream.
+        let need = this.excess(to), ahead = NaN, last = -1;
+        for (let i = n - 1; i >= 0; i--) {
+          if (!Number.isNaN(level[i])) {
+            if (last < 0) last = i;
+            ahead = level[i];
+            need = 0;
+            continue;
+          }
+          if (!Number.isNaN(ahead)) need = Math.max(0, z[i] - ahead);
+          else if (i < n - 1) need = Math.max(0, need - APPROACH_SLOPE * (u[i + 1] - u[i]));
+          ahead = NaN;
+          z[i] -= need;
+        }
+        excess = Number.isNaN(level[0]) ? need : 0;
+        old.excess = excess;
+
+        start = startNatural - this.excess(from);
+        end = endNatural - this.excess(to);
+        // Falls to the junction level below the last lake without ever climbing downstream.
+        const below = Math.max(0, last);
+        const drop = Math.max(0, z[n - 1] - end);
         for (let i = 0; i < n; i++) {
-          const t = old.u[i] / length;
+          if (!Number.isNaN(level[i])) continue;
+          const t = i < below ? 0 : (u[i] - u[below]) / (length - u[below] || 1);
           z[i] = Math.min(start, Math.max(end, z[i] - drop * t * t * (3 - 2 * t)));
         }
-        z[0] = start;
-        z[n - 1] = Math.min(start, end);
+        if (Number.isNaN(level[0])) z[0] = start;
+        if (Number.isNaN(level[n - 1])) z[n - 1] = Math.min(z[n - 1], end);
       } else {
+        start = this.roadLevel(from);
+        end = this.roadLevel(to);
         for (let i = 0; i < n; i++) {
-          const t = old.u[i] / length;
-          z[i] = old.ground[i] + (1 - t) * (start - old.ground[0]) + t * (end - old.ground[n - 1]);
+          const t = u[i] / length;
+          z[i] = ground[i] + (1 - t) * (start - ground[0]) + t * (end - ground[n - 1]);
         }
       }
 
@@ -335,17 +465,18 @@ export class Network {
         flow = sources ? SOURCE_SPEED * (2 / 3) * section(old) : (inflow * section(old)) / outflow;
       }
 
-      const record: CurveRecord = { ...old, z, flow, natural: old.natural };
+      const record: CurveRecord = { ...old, z, flow, natural, excess };
       this.curves.set(id, record);
       changed.set(id, record);
 
-      const moved = (node: NodeRecord, level: number): boolean => !(Math.abs(node.z - level) < 0.01);
-      for (const [node, level] of [[from, start], [to, end]] as const) {
-        if (!moved(node, level)) continue;
-        node.z = level;
+      const differs = (a: number, b: number): boolean => !(Math.abs(a - b) < 0.01);
+      for (const [node, nodeZ, nodeNatural] of [[from, start, startNatural], [to, end, endNatural]] as const) {
+        if (!differs(node.z, nodeZ) && !(river && differs(node.natural, nodeNatural))) continue;
+        node.z = nodeZ;
+        node.natural = nodeNatural;
         for (const other of this.joined.get(node.id) ?? []) if (other !== id) queue.add(other);
       }
-      if (river && !(Math.abs(old.flow - flow) < 0.01)) {
+      if (river && differs(old.flow, flow)) {
         for (const c of this.curvesAt(to.id)) if (c.curve.from === to.id) queue.add(c.curve.id);
       }
     }

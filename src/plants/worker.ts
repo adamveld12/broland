@@ -3,11 +3,12 @@
  * that generation and its garbage never delay a frame.
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
-import { climateAt, CpuHeightField } from "../planet/index.ts";
+import { CpuHeightField } from "../planet/index.ts";
 import { FeatureSnapshot, type FeatureData } from "../vector/snapshot.ts";
 import type { VectorRegion } from "../vector/types.ts";
-import { CellBuilder, cellsPerFace, faceDirection, INSTANCE_STRIDE, LAYERS, type Cell, type LayerSpec } from "./place.ts";
-import { LAYER_GRASS, LAYER_SHRUB, LAYER_TREE } from "./meshes.ts";
+import {
+  CellBuilder, cellsPerFace, faceDirection, INSTANCE_STRIDE, LAYER_GRASS, LAYER_SHRUB, LAYER_TREE, LAYERS, type Cell, type LayerSpec,
+} from "./place.ts";
 
 export type ToWorker =
   | { type: "init"; seed: number }
@@ -342,7 +343,7 @@ function work(): void {
 }
 
 onmessage = ({ data }: MessageEvent<ToWorker>): void => {
-  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features), climateAt, features);
+  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features), features);
   else if (data.type === "features") refeature(data.data, data.changed);
   else if (data.type === "view") moveTo(data.pos, data.altitude, data.speed);
   else if (data.type === "exclude") exclude(data.dir, data.trees, data.shrubs);

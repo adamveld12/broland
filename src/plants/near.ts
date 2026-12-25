@@ -1,0 +1,266 @@
+/**
+ * The plants near the camera, drawn from their meshes. A compute pass sorts the
+ * instances of the nearby cells into one list, and one indirect draw, per
+ * species and level of detail.
+ */
+import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type Vec3 } from "../contracts.ts";
+import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
+import commonShader from "./common.wgsl" with { type: "text" };
+import cullShader from "./cull.wgsl" with { type: "text" };
+import { CELL_WORDS, type Layer } from "./layer.ts";
+import { MAX_SPECIES, type Library, type Loaded } from "./library.ts";
+import meshShader from "./meshes.wgsl" with { type: "text" };
+import { LAYER_GRASS, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
+import { VERTEX_STRIDE } from "./shared.ts";
+import treeShader from "./tree.wgsl" with { type: "text" };
+
+/** Trees nearer than this cast leafy shadows from their meshes; farther ones cast from their views. */
+export const CAST_REACH = 60;
+/** Levels per species: near detail, middle detail, shadow. */
+const LEVELS = 3;
+const BINS = MAX_SPECIES * LEVELS;
+/** Entries in the lists of all draws together. */
+const LIST_CAPACITY = 1 << 19;
+
+export interface Scene {
+  readonly frameLayout: GPUBindGroupLayout;
+  readonly groupLayout: GPUBindGroupLayout;
+  readonly casterLayout: GPUBindGroupLayout;
+  readonly lighting: { wgsl: string; layout: GPUBindGroupLayout };
+}
+
+export class Near {
+  drawn = 0;
+  readonly list: GPUBuffer;
+  readonly bases: GPUBuffer;
+
+  /** Every bin's number, bound as a vertex buffer to tell a draw its own. */
+  private readonly bins: GPUBuffer;
+  private readonly args: GPUBuffer;
+  private readonly counts: GPUBuffer;
+  private readonly camera: GPUBuffer;
+  private readonly cameraData = new Float32Array(12);
+  private readonly jobs: GPUBuffer[];
+  private readonly jobData: Uint32Array<ArrayBuffer>[];
+  private readonly jobCount: number[] = [];
+  private readonly jobSize: number[] = [];
+  /** Per species, a bit per level that some cell may need. */
+  private readonly present = new Uint8Array(MAX_SPECIES);
+  private readonly countPipelines: GPUComputePipeline[];
+  private readonly fillPipelines: GPUComputePipeline[];
+  private readonly layoutPipeline: GPUComputePipeline;
+  private readonly shared: GPUBindGroup;
+  private readonly cullGroups: GPUBindGroup[];
+  private readonly meshPipelines: GPURenderPipeline[];
+  private readonly castPipeline: GPURenderPipeline;
+
+  constructor(private readonly device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
+    const buffer = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
+    this.list = buffer("plant lists", LIST_CAPACITY * 4, GPUBufferUsage.STORAGE);
+    this.bases = buffer("plant list starts", BINS * 4, GPUBufferUsage.STORAGE);
+    this.args = buffer("plant draws", BINS * 20, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+    this.counts = buffer("plant counts", BINS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    this.camera = buffer("plant culling", 48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.bins = buffer("plant draw bins", BINS * 4, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
+    device.queue.writeBuffer(this.bins, 0, Uint32Array.from({ length: BINS }, (_, i) => i));
+    const args = new Uint32Array(BINS * 5);
+    library.loaded!.species.forEach((model, id) => {
+      for (let level = 0; level < LEVELS; level++) {
+        const mesh = model.meshes[level === 0 ? 0 : 1];
+        args.set([mesh.indexCount, 0, mesh.firstIndex, mesh.baseVertex, 0], (id * LEVELS + level) * 5);
+      }
+    });
+    device.queue.writeBuffer(this.args, 0, args);
+    this.jobData = layers.map((layer) => new Uint32Array(layer.spec.slots * 2));
+    this.jobs = this.jobData.map((data) => buffer("plant cull jobs", data.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST));
+
+    const compute = GPUShaderStage.COMPUTE;
+    const entry = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: compute, buffer: { type } });
+    const sharedLayout = device.createBindGroupLayout({
+      entries: [entry(0, "uniform"), entry(1, "storage"), entry(2, "storage"), entry(3, "storage"), entry(4, "storage")],
+    });
+    const cullLayout = device.createBindGroupLayout({
+      entries: [entry(0, "read-only-storage"), entry(1, "uniform"), entry(2, "read-only-storage"), entry(3, "read-only-storage")],
+    });
+    this.shared = device.createBindGroup({
+      layout: sharedLayout,
+      entries: [this.camera, this.counts, this.list, this.bases, this.args].map((b, binding) => ({ binding, resource: { buffer: b } })),
+    });
+    this.cullGroups = layers.map((layer, i) => device.createBindGroup({
+      layout: cullLayout,
+      entries: [layer.cellBuffer, library.table, layer.instances, this.jobs[i]].map((b, binding) => ({ binding, resource: { buffer: b } })),
+    }));
+
+    const constants = layers.map(({ spec }) => ({ CAPACITY: spec.capacity, THIN_NEAR: spec.thinNear, THIN_MIN: spec.thinMin }));
+    const cull = device.createShaderModule({ label: "plant culling", code: `${commonShader}\n${cullShader}` });
+    const cullPipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [sharedLayout, cullLayout] });
+    const computePipeline = (entryPoint: string, overrides: Record<string, number>): GPUComputePipeline =>
+      device.createComputePipeline({ label: "plant culling", layout: cullPipelineLayout, compute: { module: cull, entryPoint, constants: overrides } });
+    const sorter = (FILL: number): GPUComputePipeline[] =>
+      constants.map((c, layer) => computePipeline("sort", { ...c, TREES: layer === LAYER_TREE ? 1 : 0, FILL }));
+    this.countPipelines = sorter(0);
+    this.fillPipelines = sorter(1);
+    this.layoutPipeline = computePipeline("layout_lists", {});
+
+    const code = `${scene.lighting.wgsl}\n${commonShader}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${meshShader}`;
+    const module = device.createShaderModule({ label: "plant meshes", code });
+    const vertexBuffers: GPUVertexBufferLayout[] = [{
+      arrayStride: VERTEX_STRIDE,
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: "float16x4" },
+        { shaderLocation: 1, offset: 8, format: "float16x2" },
+        { shaderLocation: 2, offset: 12, format: "snorm8x4" },
+        { shaderLocation: 3, offset: 16, format: "unorm8x4" },
+      ],
+    }, {
+      // No stride: every instance of a draw reads the number it is bound at.
+      arrayStride: 0,
+      stepMode: "instance",
+      attributes: [{ shaderLocation: 4, offset: 0, format: "uint32" }],
+    }];
+    const depthStencil: GPUDepthStencilState = { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" };
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [scene.frameLayout, scene.groupLayout, scene.lighting.layout] });
+    this.meshPipelines = constants.map((c, layer) => device.createRenderPipeline({
+      label: "plant meshes",
+      layout,
+      vertex: { module, entryPoint: "vs", constants: { ...c, TREES: layer === LAYER_TREE ? 1 : 0 }, buffers: vertexBuffers },
+      fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil,
+    }));
+    this.castPipeline = device.createRenderPipeline({
+      label: "leafy shadows",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [scene.casterLayout, scene.groupLayout] }),
+      vertex: { module, entryPoint: "cast_vs", constants: constants[LAYER_TREE], buffers: vertexBuffers },
+      fragment: { module, entryPoint: "cast_fs", targets: [] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil,
+    });
+  }
+
+  get gpuBytes(): number {
+    let bytes = this.list.size + this.bases.size + this.args.size + this.counts.size + this.bins.size;
+    for (const jobs of this.jobs) bytes += jobs.size;
+    return bytes;
+  }
+
+  /**
+   * Sorts the instances of the cells in reach. The layers' cells must already be
+   * placed relative to the camera.
+   */
+  update(encoder: GPUCommandEncoder, right: Vec3, up: Vec3, forward: Vec3, tanX: number, tanY: number): void {
+    this.collect();
+    const { cameraData, device } = this;
+    cameraData.set(right, 0);
+    cameraData[3] = tanX;
+    cameraData.set(up, 4);
+    cameraData[7] = tanY;
+    cameraData.set(forward, 8);
+    cameraData[11] = CAST_REACH;
+    device.queue.writeBuffer(this.camera, 0, cameraData);
+
+    encoder.clearBuffer(this.counts);
+    const pass = encoder.beginComputePass({ label: "plant culling" });
+    pass.setBindGroup(0, this.shared);
+    const sort = (pipelines: GPUComputePipeline[]): void => {
+      for (let i = 0; i < this.layers.length; i++) {
+        if (this.jobCount[i] === 0) continue;
+        pass.setPipeline(pipelines[i]);
+        pass.setBindGroup(1, this.cullGroups[i]);
+        pass.dispatchWorkgroups(Math.ceil(this.jobSize[i] / 64), this.jobCount[i]);
+      }
+    };
+    sort(this.countPipelines);
+    pass.setPipeline(this.layoutPipeline);
+    pass.setBindGroup(1, this.cullGroups[0]);
+    pass.dispatchWorkgroups(1);
+    sort(this.fillPipelines);
+    pass.end();
+  }
+
+  /** Lists the cells with meshes in reach, and notes which species and levels they may need. */
+  private collect(): void {
+    const { present, library } = this;
+    const { near, middle } = library;
+    present.fill(0);
+    this.drawn = 0;
+    for (let i = 0; i < this.layers.length; i++) {
+      const layer = this.layers[i];
+      const { spec, cellData } = layer;
+      const trees = i === LAYER_TREE;
+      const data = this.jobData[i];
+      let jobs = 0, size = 0;
+      // Trees behind the camera still cast shadows into view.
+      const count = trees ? layer.highWater : layer.visibleCount;
+      for (let n = 0; n < count; n++) {
+        const slot = trees ? n : layer.visible[n];
+        const cell = layer.slots[slot];
+        if (!cell) continue;
+        const at = slot * CELL_WORDS;
+        const x = cellData[at], y = cellData[at + 1], z = cellData[at + 2];
+        // Not Math.hypot, which is many times slower and runs here for every cell.
+        const distance = Math.sqrt(x * x + y * y + z * z);
+        const from = Math.max(distance - cell.radius, 0), to = distance + cell.radius;
+        let used = false;
+        for (const id of cell.species) {
+          let bits = 0;
+          if (from < 1.1 * near[id]) bits |= 1;
+          if (to > 0.9 * near[id] && from < 1.1 * middle[id]) bits |= 2;
+          if (trees && from < CAST_REACH) bits |= 4;
+          present[id] |= bits;
+          used ||= bits !== 0;
+        }
+        if (!used) continue;
+        // Thinned grass shows a prefix by rank; the nearest point of the cell bounds it.
+        const keep = i === LAYER_GRASS ? Math.min(1, Math.max(spec.thinMin, spec.thinNear / from) * 1.25) : 1;
+        const shown = cell.ranks[Math.ceil(keep * RANK_BUCKETS)];
+        if (shown === 0) continue;
+        data[jobs * 2] = slot;
+        data[jobs * 2 + 1] = shown;
+        jobs++;
+        size = Math.max(size, shown);
+        this.drawn += shown;
+      }
+      this.jobCount[i] = jobs;
+      this.jobSize[i] = size;
+      if (jobs > 0) this.device.queue.writeBuffer(this.jobs[i], 0, data, 0, jobs * 2);
+    }
+  }
+
+  draw(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
+    this.bind(pass);
+    const { species } = this.library.loaded!;
+    for (let layer = 0; layer < this.layers.length; layer++) {
+      pass.setPipeline(this.meshPipelines[layer]);
+      pass.setBindGroup(1, groups[layer]);
+      for (let id = 0; id < species.length; id++) {
+        if (species[id].layer !== layer) continue;
+        for (let level = 0; level < 2; level++) {
+          if (this.present[id] & (1 << level)) this.drawBin(pass, id * LEVELS + level);
+        }
+      }
+    }
+  }
+
+  /** Shadows of the near trees; the other cascades take all trees from their views. */
+  drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade, groups: readonly GPUBindGroup[]): void {
+    this.bind(pass);
+    pass.setPipeline(this.castPipeline);
+    pass.setBindGroup(0, cascade.bindGroup);
+    pass.setBindGroup(1, groups[LAYER_TREE]);
+    for (let id = 0; id < this.library.loaded!.species.length; id++) {
+      if (this.present[id] & 4) this.drawBin(pass, id * LEVELS + 2);
+    }
+  }
+
+  private bind(pass: GPURenderPassEncoder): void {
+    const { vertices, indices } = this.library.loaded as Loaded;
+    pass.setVertexBuffer(0, vertices);
+    pass.setIndexBuffer(indices, "uint16");
+  }
+
+  private drawBin(pass: GPURenderPassEncoder, bin: number): void {
+    pass.setVertexBuffer(1, this.bins, bin * 4);
+    pass.drawIndexedIndirect(this.args, bin * 20);
+  }
+}

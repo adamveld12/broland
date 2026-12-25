@@ -164,17 +164,22 @@ fn still_waves(at: vec2f, ddx: vec2f, ddy: vec2f, keep: vec2f) -> vec2f {
   return (near + far) * (0.707 * keep.y) + back * ripples * keep.x;
 }
 
-// The sea takes over where the river reaches its level. A ray that rises to the
-// water sees it from below, past a bank too low or too coarse to hide it.
-fn coverage_of(in: Varyings) -> f32 {
-  if (dot(in.offset, frame.camUp * frame.camRadius + in.offset) > 0.0) { return 0.0; }
+// The sea takes over where the river reaches its level. Water above the eye is
+// seen from below, past a bank too low or too coarse to hide it, unless it
+// slopes down towards the eye. `ddx` and `ddy` are the derivatives of the offset.
+fn coverage_of(in: Varyings, ddx: vec3f, ddy: vec3f) -> f32 {
+  let up = frame.camUp * frame.camRadius + in.offset;
+  if (dot(in.offset, up) > 0.0) {
+    let facet = cross(ddx, ddy);
+    if (dot(facet, in.offset) * dot(facet, up) >= 0.0) { return 0.0; }
+  }
   return smoothstep(0.02, 0.5, in.height) * smoothstep(0.0, 0.12, in.water.x)
     * in.water.y * smoothstep(0.2, 0.5, in.water.y);
 }
 
 @fragment
 fn depth_fs(in: Varyings) {
-  if (coverage_of(in) <= 0.002) { discard; }
+  if (coverage_of(in, dpdx(in.offset), dpdy(in.offset)) <= 0.002) { discard; }
 }
 
 @fragment
@@ -182,7 +187,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let ddx = dpdx(in.offset);
   let ddy = dpdy(in.offset);
   let depth = max(in.water.x, 0.0);
-  let coverage = coverage_of(in);
+  let coverage = coverage_of(in, ddx, ddy);
   if (coverage <= 0.002) { discard; }
 
   let base = frame.camUp * frame.camRadius;

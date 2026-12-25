@@ -18,6 +18,9 @@ fn shadow_cascade(map: texture_depth_2d_array, samp: sampler_comparison, cascade
     + textureSampleCompareLevel(map, samp, uv + texel * vec2f(-0.25, 0.75), cascade, depth));
 }
 
+// Sunlight that still reaches the shade, through and between the leaves.
+const shadow_THROUGH = 0.2;
+
 // Share of sunlight that passes the trees at camera + offset (metres).
 fn shadow_trees(map: texture_depth_2d_array, samp: sampler_comparison, params: shadow_Params, offset: vec3f) -> f32 {
   let strength = params.bias.w * (1.0 - smoothstep(2200.0, 3000.0, length(offset)));
@@ -33,5 +36,5 @@ fn shadow_trees(map: texture_depth_2d_array, samp: sampler_comparison, params: s
       rest -= share;
     }
   }
-  return 1.0 - strength * (1.0 - lit - rest);
+  return 1.0 - strength * (1.0 - shadow_THROUGH) * (1.0 - lit - rest);
 }

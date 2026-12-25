@@ -311,7 +311,7 @@ export class Vectors implements VectorFeatures {
   }
 
   addNode(position: Vec3): FeatureId {
-    const node: NodeRecord = { id: this.nextId++, position, z: NaN };
+    const node: NodeRecord = { id: this.nextId++, position, z: NaN, natural: NaN };
     this.network.nodes.set(node.id, node);
     return node.id;
   }
@@ -319,7 +319,7 @@ export class Vectors implements VectorFeatures {
   moveNode(id: FeatureId, position: Vec3): void {
     const old = this.network.nodes.get(id);
     if (!old) return;
-    this.network.nodes.set(id, { id, position, z: NaN });
+    this.network.nodes.set(id, { id, position, z: NaN, natural: NaN });
     const curves = this.network.curvesAt(id);
     this.apply(curves.map((c) => c.curve), curves.map((c) => region(c.bounds, c.curve.width)));
   }
@@ -352,6 +352,10 @@ export class Vectors implements VectorFeatures {
       if (key === undefined) key = this.keyAt(c.bounds);
       this.file(c.curve.id, key);
       regions.push(region(c.bounds, c.curve.width));
+    }
+    for (const id of this.network.relevelled) {
+      const a = this.network.areas.get(id)!;
+      regions.push(region(a.bounds, 2 * a.bounds[3]));
     }
     this.changed(regions);
   }

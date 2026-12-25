@@ -5,9 +5,6 @@
 
 const forest_MAX_DENSITY = ${MAX_DENSITY};
 
-// Matching the leaf colours of the drawn trees.
-const forest_CONIFER = vec3f(0.032, 0.062, 0.02);
-const forest_BROADLEAF = vec3f(0.058, 0.105, 0.02);
 const forest_FLOOR = vec3f(0.022, 0.034, 0.014);
 
 struct forest_Parts {
@@ -26,12 +23,14 @@ fn forest_slope(n: vec3f, up: vec3f, l: vec3f) -> f32 {
   return clamp(1.0 + 1.1 * (dot(n, l) - dot(up, l)), 0.45, 1.7);
 }
 
-// `trees` per square metre, `conifer` their share, `ground` the bare albedo,
+// `trees` per square metre, `tint` their crowns' albedo, `ground` the bare albedo,
 // `cover` the stand's share of the densest forest, `shade` a variation of the
 // leaf colour, `v` towards the eye.
-fn forest_parts(trees: f32, conifer: f32, ground: vec3f, cover: f32, shade: f32, n: vec3f, v: vec3f,
+fn forest_parts(trees: f32, tint: vec3f, ground: vec3f, cover: f32, shade: f32, n: vec3f, v: vec3f,
     l: vec3f, light: sky_Light) -> forest_Parts {
   let up = light.up;
+  // Dark crowns are taken for conifers, which are taller and narrower.
+  let conifer = 1.0 - smoothstep(0.045, 0.09, tint.g);
   // Crown height over width, and crown area seen from above.
   let aspect = mix(0.9, 1.9, conifer);
   let area = mix(40.0, 26.0, conifer);
@@ -41,7 +40,7 @@ fn forest_parts(trees: f32, conifer: f32, ground: vec3f, cover: f32, shade: f32,
   // Optical depth of the crowns, in the squashed space.
   let lambda = trees * dot(squashedN, up) / max(dot(n, up), 0.3);
   // Evenly spaced trees, with their undergrowth, hide more than scattered ones.
-  let depth = 1.8 * lambda * area;
+  let depth = (0.8 + min(trees / forest_MAX_DENSITY, 1.0)) * lambda * area;
   let cv = max(dot(squashedV, squashedN), 0.12);
   let cl = max(dot(squashedL, squashedN), 0.08);
   let tauV = depth / cv;
@@ -69,7 +68,9 @@ fn forest_parts(trees: f32, conifer: f32, ground: vec3f, cover: f32, shade: f32,
   let back = max(-phase, 0.0);
   let silver = 0.2 * back * back * back * back;
   let daylight = smoothstep(-0.05, 0.25, light.muS);
-  let leaf = mix(forest_BROADLEAF, forest_CONIFER, conifer) * shade;
+  // Brighter than the mean tint, to match the drawn trees' sunlit leaves; broad
+  // crowns catch more of the sun than pointed ones.
+  let leaf = mix(1.85, 1.35, conifer) * tint * shade;
   let sky = mix(0.8, 0.5, saturate(depth));
   let crown = leaf / 3.14159265
     * (light.sun * (forest_slope(n, up, l) * daylight * (0.16 + 0.95 * sunlit * hotspot + silver))

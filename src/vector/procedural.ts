@@ -5,7 +5,8 @@
  */
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
 import { hash, noise } from "../planet/noise.ts";
-import { climateAt, CpuHeightField } from "../planet/terrain.ts";
+import { BIOMES, biomeAt, climateAt, HOME, HOME_NEAR, type Biome } from "../planet/biomes.ts";
+import { CpuHeightField } from "../planet/terrain.ts";
 import { buildArea, insideArea, Network, unit, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
 
 /** Basins per cube face side: about 50 km each. */
@@ -16,14 +17,40 @@ const GRID = 128;
 const SOURCE_AREA = 3e6;
 /** Only streams with higher ground than this upstream are rivers: they start in hills. */
 const HILL_HEIGHT = 80;
-const LAKE_MIN_DEPTH = 3;
 const LAKE_MAX_DEPTH = 25;
-/** A hollow whose rim stands this far above its bottom keeps its water: rivers end there. */
-const SINK_DEPTH = 30;
-/** Dry land needs this many times more ground draining to start a river. */
-const DRY_SOURCES = 6;
 /** How far outside its shore a lake's cut is measured, metres. */
 const SHORE_REACH = 150;
+/** How water behaves in a place: what it takes to start a river, keep a lake or swallow a river. */
+interface Rules {
+  /** Land that must drain through a point to start a river, in multiples of SOURCE_AREA. */
+  readonly source: number;
+  /** Share of the hollows that hold a lake, and the depth and samples one needs for that. */
+  readonly lakes: number;
+  readonly depth: number;
+  readonly cells: number;
+  /** Rivers end in a hollow deeper than this; shallower rims are cut through. */
+  readonly sink: number;
+}
+
+/**
+ * Lakes crowd the land that ice has left rough and the wet lowlands, long ones
+ * lie in mountain valleys, and dry land has next to none. Deserts have the dry
+ * washes of src/planet's landforms and hardly any streams.
+ */
+const BIOME_RULES: Record<Biome, Rules> = {
+  rainforest: { source: 0.6, lakes: 0.3, depth: 10, cells: 8, sink: 110 },
+  savanna: { source: 2.5, lakes: 0.02, depth: 8, cells: 10, sink: 70 },
+  desert: { source: 80, lakes: 0.01, depth: 10, cells: 8, sink: 50 },
+  shrubland: { source: 3, lakes: 0.05, depth: 8, cells: 8, sink: 38 },
+  steppe: { source: 4, lakes: 0.02, depth: 8, cells: 8, sink: 60 },
+  temperateForest: { source: 1, lakes: 0.35, depth: 5, cells: 5, sink: 70 },
+  wetland: { source: 0.8, lakes: 0.95, depth: 0.5, cells: 3, sink: 40 },
+  borealForest: { source: 1, lakes: 0.85, depth: 1.5, cells: 3, sink: 48 },
+  tundra: { source: 1.3, lakes: 0.5, depth: 2, cells: 3, sink: 48 },
+  alpine: { source: 0.35, lakes: 0.35, depth: 6, cells: 5, sink: 70 },
+};
+/** A sink also needs this many samples of hollow, or it is noise between them. */
+const SINK_CELLS = 30;
 /** Feature ids per basin. */
 const IDS = 8192;
 
@@ -127,16 +154,45 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
 
   const count = GRID * GRID;
   const position: Vec3[] = new Array(count);
-  const height = new Float64Array(count);
-  let low = 0, sea = 0;
   for (let c = 0; c < count; c++) {
     position[c] = at((c % GRID) + 0.6 * (random(c, 1) - 0.5), Math.floor(c / GRID) + 0.6 * (random(c, 2) - 0.5));
-    height[c] = field.heightAt(position[c]);
-    if (height[c] < height[low]) low = c;
+  }
+  // Basins that reach near the start keep the rules and the ground they were
+  // first routed by, so that the rivers there stay as they are.
+  const home = position.some((p) => Math.hypot(p[0] - HOME[0], p[1] - HOME[1], p[2] - HOME[2]) * PLANET.radius < HOME_NEAR);
+  const height = new Float64Array(count);
+  let sea = 0;
+  for (let c = 0; c < count; c++) {
+    height[c] = home ? field.baseHeightAt(position[c]) : field.heightAt(position[c]);
     if (height[c] < 0) sea++;
   }
   const empty: Basin = { key, nodes: [], curves: [], areas: [] };
   if (sea === count) return empty;
+
+  let low = 0;
+  for (let c = 1; c < count; c++) if (height[c] < height[low]) low = c;
+
+  const rules: Rules[] = new Array(count);
+  const weights = new Float32Array(BIOMES.length);
+  for (let c = 0; c < count; c++) {
+    if (home) {
+      const t = Math.max(0, Math.min(1, (climateAt(position[c], height[c]).moisture - 0.35) / 0.35));
+      const wet = t * t * (3 - 2 * t);
+      rules[c] = { source: 1 + 5 * (1 - wet), lakes: 0.6 * wet ** 2, depth: 3, cells: 4, sink: 30 };
+      continue;
+    }
+    biomeAt(position[c], height[c], 0, weights);
+    const mixed = { source: 0, lakes: 0, depth: 0, cells: 0, sink: 0 };
+    BIOMES.forEach((biome, b) => {
+      const r = BIOME_RULES[biome];
+      mixed.source += weights[b] * r.source;
+      mixed.lakes += weights[b] * r.lakes;
+      mixed.depth += weights[b] * r.depth;
+      mixed.cells += weights[b] * r.cells;
+      mixed.sink += weights[b] * r.sink;
+    });
+    rules[c] = mixed;
+  }
 
   // Priority flood from the sea, or from the lowest point of a landlocked basin.
   const fill = new Float64Array(count);
@@ -212,7 +268,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     const seen = new Uint8Array(count);
     const before = sinks.size;
     for (let start = 0; start < count; start++) {
-      if (seen[start] || fill[start] - height[start] <= SINK_DEPTH) continue;
+      if (seen[start] || fill[start] - height[start] <= rules[start].sink) continue;
       let bottom = start;
       const cells = [start];
       seen[start] = 1;
@@ -222,7 +278,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
           if (!seen[n] && fill[n] - height[n] > 0.01) { seen[n] = 1; cells.push(n); }
         });
       }
-      if (height[bottom] >= 0) sinks.add(bottom);
+      if (height[bottom] >= 0 && (home || cells.length >= SINK_CELLS)) sinks.add(bottom);
     }
     if (sinks.size === before) break;
     if (pass === 3) drain();
@@ -238,21 +294,16 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     top[d] = Math.max(top[d], top[c]);
   }
 
-  // 0 in dry land to 1 in wet.
-  const wetness = new Float32Array(count);
-  for (let c = 0; c < count; c++) {
-    const t = Math.max(0, Math.min(1, (climateAt(position[c], height[c]).moisture - 0.35) / 0.35));
-    wetness[c] = t * t * (3 - 2 * t);
-  }
   const river = new Uint8Array(count);
+  const hills = home ? HILL_HEIGHT : HILL_HEIGHT / 2;
   for (let k = count - 1; k >= 0; k--) {
     const c = order[k], d = down[c];
-    if (drained[c] >= SOURCE_AREA * (1 + (DRY_SOURCES - 1) * (1 - wetness[c])) && top[c] >= HILL_HEIGHT && height[c] >= 0) river[c] = 1;
+    if (drained[c] >= SOURCE_AREA * rules[c].source && top[c] >= hills && height[c] >= 0) river[c] = 1;
     // Once begun, a river runs on into drier land.
     if (river[c] && d >= 0 && height[d] >= 0) river[d] = 1;
   }
 
-  // Lakes are where rivers end, and in some hollows of wet land.
+  // Lakes are where rivers end, and in some hollows, by the climate.
   const lake = new Int32Array(count).fill(-1);
   const lakeLevels: number[] = [];
   const lakeCells: number[][] = [];
@@ -271,7 +322,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     const level = Math.min(spill, height[bottom] + LAKE_MAX_DEPTH);
     const wet = new Set<number>([bottom]);
     for (const c of wet) neighbours(c, (n) => { if (height[n] < level && member(n)) wet.add(n); });
-    if (wet.size < 4) {
+    if (wet.size < (sinks.has(bottom) ? 4 : rules[bottom].cells)) {
       // Rivers that end here still need water to end in.
       if (!sinks.has(bottom)) return;
       neighbours(bottom, (n) => { if (height[n] >= 0) wet.add(n); });
@@ -280,16 +331,17 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     lakeLevels.push(level);
     lakeCells.push([...wet]);
   };
-  const deep = (c: number): boolean => fill[c] - height[c] > LAKE_MIN_DEPTH && height[c] >= 0;
+  const deep = (c: number): boolean => fill[c] - height[c] > rules[c].depth && height[c] >= 0;
   for (const c of sinks) {
-    if (river[c] || random(c, 9) < 0.5 * wetness[c]) addLake(c, height[c] + 2 + 6 * wetness[c], (n) => height[n] >= 0);
+    const wet = Math.min(1, Math.sqrt(rules[c].lakes / 0.6));
+    if (river[c] || random(c, 9) < 0.5 * wet) addLake(c, height[c] + 2 + 6 * wet, (n) => height[n] >= 0);
   }
   for (let c = 0; c < count; c++) {
     if (hollow[c] || !deep(c)) continue;
     const cells = flood(c, deep);
     const bottom = cells.reduce((a, b) => (height[b] < height[a] ? b : a));
     const spill = fill[bottom];
-    if (random(bottom, 9) < 0.6 * wetness[bottom] ** 2) addLake(bottom, spill, (n) => deep(n));
+    if (random(bottom, 9) < rules[bottom].lakes) addLake(bottom, spill, (n) => deep(n));
   }
 
   const upstream = new Uint8Array(count);
@@ -318,7 +370,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
   const node = (cell: number): number => {
     let n = nodes.get(cell);
     if (!n) {
-      n = { id: id(), position: reach(cell), z: NaN };
+      n = { id: id(), position: reach(cell), z: NaN, natural: NaN };
       nodes.set(cell, n);
       network.nodes.set(n.id, n);
     }
@@ -449,28 +501,11 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
   }
 
   network.solve(network.curves.keys());
-  // No lake stands above a river that flows into it; lowering one can lower the next.
-  for (let pass = 0; pass < 4; pass++) {
-    let lowered = false;
-    for (let k = 0; k < areas.length; k++) {
-      const a = areas[k];
-      if (a.area.island) continue;
-      let level = a.z;
-      for (const c of network.curves.values()) {
-        const end = c.points[c.points.length - 1];
-        if (c.natural < level - 0.01 && insideArea(a, end[0] * PLANET.radius, end[1] * PLANET.radius, end[2] * PLANET.radius)) level = c.natural;
-      }
-      if (level === a.z) continue;
-      areas[k] = { ...a, z: level };
-      network.areas.set(a.area.id, areas[k]);
-      lowered = true;
-    }
-    if (!lowered) break;
-    network.solve(network.curves.keys());
-  }
   for (const curve of network.curves.keys()) network.slope(curve);
-  for (let k = 0; k < areas.length; k++) {
-    if (areas[k].area.island) areas[k] = { ...areas[k], z: network.areaLevel(areas[k].area) };
-  }
-  return { key, nodes: [...nodes.values()], curves: [...network.curves.values()], areas };
+  // The solver has levelled the lakes that rivers cross.
+  const levelled = areas.map(({ area: { id, island } }) => {
+    const a = network.areas.get(id)!;
+    return island ? { ...a, z: network.areaLevel(a.area) } : a;
+  });
+  return { key, nodes: [...nodes.values()], curves: [...network.curves.values()], areas: levelled };
 }

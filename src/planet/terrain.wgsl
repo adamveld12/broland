@@ -48,9 +48,11 @@ struct Point {
   patches: vec3f,    // ground cover at 2 to 16 m: soil, stone, brightness
   mountain: f32,
   material: vec4f,   // see Shaped
+  growth: f32,       // see Shaped
+  mark: vec4f,       // see Form
+  air: vec4f,        // the vertex's Air, kept for shading
   blend: vec2f,      // b of the vertex and of the parent's
   smoothed: vec2f,   // height and parent height after the filter
-  growth: f32,       // see Shaped
 }
 
 @group(0) @binding(0) var<uniform> tile: Tile;
@@ -75,7 +77,10 @@ fn corner(p: vec3i, seed: u32, d: vec3f) -> f32 {
 }
 
 fn noise(i: i32, local: vec3f) -> f32 {
-  let seed = tile.octaves[i].seed;
+  return noise_seeded(i, local, tile.octaves[i].seed);
+}
+
+fn noise_seeded(i: i32, local: vec3f, seed: u32) -> f32 {
   let p = tile.octaves[i].frac + local / tile.octaves[i].wavelength;
   let base = floor(p);
   let c = tile.octaves[i].cell + vec3i(base);
@@ -105,6 +110,7 @@ fn octaveWeights(wavelength: f32) -> vec2f {
 }
 
 fn terrain(delta: vec3f) -> Point {
+  let dir = tile.center / tile.centerLength + delta;
   let local = delta * RADIUS;
   var warp = vec3f(0.0);
   for (var layer = 0; layer < 2; layer++) {
@@ -151,7 +157,18 @@ fn terrain(delta: vec3f) -> Point {
     }
   }
 
+  let away = away_from_home(dir);
+  let h0 = base + mountain * ridges;
+  // Deep under the sea there are no biomes, and none of their cost.
+  var air = Air(vec2f(0.0), vec2f(0.0), vec2f(0.0), 0.0);
+  if (max(h0.x, h0.y) > -200.0) { air = climate_air(delta * RADIUS); }
+  let weather = weather(min(abs(dir.z), 1.0), h0, air.wet, air.warmth, air.patches);
+  let weights = biome_weights(weather, h0, 0.0, away);
+  let ground = desert_ground(p, max(weights[biome_DESERT].x, weights[biome_DESERT].y), mountain);
   let rough = 0.006 + 0.05 * hills + 0.09 * mountain;
+  // Biomes smooth or keep the ground only up to a couple of kilometres: the
+  // larger shape of the land, which rivers follow, is the same under all.
+  let softening = mix(vec2f(1.0), land_rough(weights, ground.y), land_calm(mountain) * smoothstep(vec2f(-200.0), vec2f(-100.0), h0));
   var detail = vec2f(0.0);
   var micro = vec2f(0.0);
   var tint = 0.0;
@@ -161,7 +178,12 @@ fn terrain(delta: vec3f) -> Point {
     let w = octaveWeights(wavelength);
     if (w.x <= 0.0) { break; }
     let n = noise(i, p);
-    let value = w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * n);
+    // Broken rock in the high mountains: low creases where the noise changes
+    // sign, in place of rounded bumps.
+    var shaped = vec2f(n);
+    if (wavelength <= 128.0) { shaped = mix(shaped, vec2f(0.12 - 0.8 * abs(n)), weights[biome_ALPINE]); }
+    var value = w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * shaped);
+    if (wavelength <= 2048.0) { value *= softening; }
     if (wavelength > 16.0) { detail += value; } else { micro += value; }
     if (wavelength == 512.0 || wavelength == 32.0) { tint += w.x * n; }
     if (wavelength == 16.0) { patches.x += 0.6 * w.x * n; }
@@ -170,12 +192,15 @@ fn terrain(delta: vec3f) -> Point {
     if (wavelength == 2.0) { patches.y += w.x * n; patches.x += 0.4 * w.x * n; patches.z += w.x * n; }
   }
 
-  var h = base + mountain * ridges + rough * detail + max(rough, 0.08) * micro;
+  var h = h0 + rough * detail + max(rough, 0.08) * micro;
   let keep = smoothstep(0.004, 0.05, d) * (1.0 - smoothstep(0.35, 0.5, hillNoise));
   h = select(h, h + (25.0 + (h - 25.0) * 0.03 - h) * keep, h < vec2f(25.0));
+  let form = landforms(p, dir, h, weights, ground, mountain, away);
+  h = form.height;
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
   h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
-  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE, tint, patches, mountain, vec4f(0.0), vec2f(0.0), vec2f(0.0), 1.0);
+  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE, tint, patches, mountain, vec4f(0.0), 1.0, form.mark,
+    vec4f(air.wet.x, air.warmth.x, air.patches.x, air.breakup), vec2f(0.0), vec2f(0.0));
 }
 
 @compute @workgroup_size(8, 8)
@@ -194,6 +219,8 @@ fn heights(@builtin(global_invocation_id) id: vec3u) {
     point.growth = own.growth;
     point.blend = vec2f(own.blend, parent.blend);
   }
+  // What smoothing() gives where no feature blends; without features it is not run.
+  point.smoothed = vec2f(point.height, point.parentHeight);
   grid[id.y * GRID + id.x] = point;
 }
 
@@ -225,58 +252,58 @@ fn parentAt(g: vec2u) -> f32 {
 }
 
 struct Climate {
-  temperature: f32,
-  moisture: f32,
+  weather: Weather,
   breakup: f32, // noise down to 256 m, for ragged snow and rock lines
-  spread: f32,  // standard deviation of the moisture the tile leaves out
 }
 
-fn climate(dir: vec3f, delta: vec3f, height: f32) -> Climate {
-  let local = delta * RADIUS;
-  var gain = array<f32, 7>(0.7, 0.45, 0.36, 0.3, 0.22, 0.15, 0.1);
-  var n = array<f32, 7>();
-  var wet = 0.0;
-  var missing = 0.0;
+// The climate noise at a vertex, at both levels of detail; see weather().
+struct Air {
+  wet: vec2f,
+  warmth: vec2f,
+  patches: vec2f,
+  breakup: f32,
+}
+
+const CLIMATE_GAIN = array<f32, 7>(0.7, 0.45, 0.36, 0.3, 0.22, 0.15, 0.1);
+
+fn climate_air(local: vec3f) -> Air {
+  var n = array<vec2f, 7>();
+  var wet = vec2f(0.0);
   for (var i = CLIMATE; i < CLIMATE_END; i++) {
-    let w = octaveWeights(tile.octaves[i].wavelength).x;
+    let w = octaveWeights(tile.octaves[i].wavelength);
+    if (w.x <= 0.0) { continue; }
     let k = i - CLIMATE;
-    missing += gain[k] * gain[k] * (1.0 - w * w);
-    if (w <= 0.0) { continue; }
     n[k] = w * noise(i, local);
-    wet += gain[k] * n[k];
+    wet += CLIMATE_GAIN[k] * n[k];
   }
-  let sinLat = min(abs(dir.z), 1.0);
-  let lat = asin(sinLat);
-  let dry = (lat - 0.45) / 0.18;
-  let rain = lat / 0.2;
+  return Air(wet, 5.0 * n[1] + 3.0 * (n[3] + n[5]), n[2] + n[4],
+    n[2].x + 0.8 * n[3].x + 0.6 * n[4].x + 0.5 * n[5].x + 0.4 * n[6].x);
+}
+
+// The climate of a texel, from the noise its vertex kept.
+fn climate(dir: vec3f, height: f32, air: vec4f) -> Climate {
   return Climate(
-    29.0 - 46.0 * sinLat * sinLat - 0.0065 * max(height, 0.0) + 5.0 * n[1] + 3.0 * (n[3] + n[5]),
-    saturate(0.5 + wet + 0.2 * (1.0 - smoothstep(20.0, 450.0, height)) - 0.25 * smoothstep(500.0, 2800.0, height)
-      - 0.22 * exp(-dry * dry) + 0.25 * exp(-rain * rain)),
-    n[2] + 0.8 * n[3] + 0.6 * n[4] + 0.5 * n[5] + 0.4 * n[6],
-    0.3 * sqrt(missing),
+    weather(min(abs(dir.z), 1.0), vec2f(height), vec2f(air.x), vec2f(air.y), vec2f(air.z)),
+    air.w,
   );
 }
 
-fn surface(k: Climate, at: Point, slope: f32) -> vec4f {
+// The ground cover of the temperate forest, and of the start point.
+fn temperate_ground(m: f32, temperature: f32, k: Climate, at: Point) -> vec3f {
   let height = at.height;
   let tint = at.tint;
   let desert = vec3f(0.42, 0.29, 0.15);
   let dryGrass = vec3f(0.23, 0.19, 0.07);
   let grass = vec3f(0.08, 0.145, 0.032);
   let tundra = vec3f(0.15, 0.13, 0.09);
-  let rock = mix(vec3f(0.10, 0.09, 0.082), vec3f(0.24, 0.19, 0.145), saturate(0.5 + tint + 0.6 * k.breakup));
   let soil = vec3f(0.17, 0.105, 0.055);
   let stone = vec3f(0.23, 0.215, 0.19);
-  let snow = vec3f(0.74, 0.76, 0.80);
-  let beach = vec3f(0.46, 0.37, 0.22);
 
-  let m = k.moisture + 0.05 * tint;
   var color = mix(desert, vec3f(0.25, 0.13, 0.07), smoothstep(-0.15, 0.3, k.breakup + 0.5 * tint));
   color = mix(color, vec3f(0.22, 0.17, 0.12), smoothstep(500.0, 1800.0, height + 500.0 * k.breakup));
   color = mix(color, dryGrass, smoothstep(0.24, 0.38, m));
   color = mix(color, grass, smoothstep(0.38, 0.52, m));
-  color = mix(color, tundra, 1.0 - smoothstep(-2.0, 7.0, k.temperature));
+  color = mix(color, tundra, 1.0 - smoothstep(-2.0, 7.0, temperature));
   color *= 1.0 + 0.22 * clamp(tint + 0.5 * k.breakup, -1.0, 1.0);
 
   // Ground seen from close by: bare soil where cover is thin, then stones.
@@ -285,22 +312,156 @@ fn surface(k: Climate, at: Point, slope: f32) -> vec4f {
   color = mix(color, vec3f(0.21, 0.19, 0.05), 0.75 * green * smoothstep(-0.05, 0.25, at.patches.y - 0.5 * at.patches.z));
   let bare = smoothstep(0.05, 0.28, at.patches.x + 0.5 * (0.5 - m));
   color = mix(color, mix(soil, desert * 0.65, 1.0 - smoothstep(0.24, 0.42, m)), 0.8 * bare);
-  color = mix(color, stone, smoothstep(0.42, 0.56, at.patches.y + 0.15 * at.mountain));
-  color *= 1.0 + 0.8 * clamp(at.patches.z, -0.7, 0.8);
+  return mix(color, stone, smoothstep(0.42, 0.56, at.patches.y + 0.15 * at.mountain));
+}
 
-  color = mix(color, beach, (1.0 - smoothstep(2.0, 6.0, height + 2.0 * tint)) * smoothstep(-2.0, 6.0, k.temperature));
+// The bare ground of one biome.
+fn biome_ground(biome: i32, m: f32, temperature: f32, k: Climate, at: Point) -> vec3f {
+  let mark = at.mark;
+  // Patches of a few hundred and of a few metres.
+  let wide = clamp(2.0 * (at.tint + 0.5 * k.breakup), -1.0, 1.0);
+  let fine = at.patches.x;
+  let stony = smoothstep(0.3, 0.5, at.patches.y);
+  switch biome {
+    case 0 { // rainforest: deep green over red earth and litter
+      var c = mix(vec3f(0.035, 0.085, 0.018), vec3f(0.07, 0.125, 0.022), saturate(0.5 + wide));
+      c = mix(c, vec3f(0.11, 0.055, 0.022), smoothstep(0.08, 0.3, fine));
+      return mix(c, vec3f(0.2, 0.075, 0.035), smoothstep(0.3, 0.5, at.patches.y));
+    }
+    case 1 { // savanna: golden grass over red soil, granite domes
+      var c = mix(vec3f(0.29, 0.21, 0.07), vec3f(0.17, 0.16, 0.05), saturate(0.5 + wide));
+      c = mix(c, vec3f(0.27, 0.1, 0.04), smoothstep(0.02, 0.25, fine - 0.2 * wide));
+      let granite = mix(vec3f(0.17, 0.125, 0.1), vec3f(0.3, 0.23, 0.17), saturate(0.5 + 3.0 * at.patches.y));
+      return mix(c, granite, mark.y);
+    }
+    case 2 { // desert: sands, varnished gravel, layered rock and salt
+      let region = saturate(0.5 + 1.5 * k.breakup + at.tint);
+      let gravel = mix(mix(vec3f(0.11, 0.065, 0.045), vec3f(0.23, 0.15, 0.085), region),
+        vec3f(0.06, 0.047, 0.04), stony);
+      let sand = mix(mix(vec3f(0.42, 0.16, 0.048), vec3f(0.45, 0.29, 0.11), saturate(0.5 + 2.0 * k.breakup)),
+        vec3f(0.52, 0.41, 0.23), saturate(1.5 * k.breakup - 0.2));
+      // Level strata: red sandstone, ochre shale and pale caps.
+      let layer = at.height / 9.0 + 0.6 * at.tint;
+      var strata = array<vec3f, 5>(vec3f(0.3, 0.095, 0.045), vec3f(0.42, 0.21, 0.08), vec3f(0.19, 0.06, 0.04),
+        vec3f(0.48, 0.33, 0.19), vec3f(0.27, 0.13, 0.075));
+      let at0 = (i32(floor(layer)) % 5 + 5) % 5;
+      let rock = mix(strata[at0], strata[(at0 + 1) % 5], smoothstep(0.75, 1.0, fract(layer)));
+      var c = mix(gravel, rock, mark.y);
+      c = mix(c, sand, saturate(mark.x));
+      let salt = mix(vec3f(0.55, 0.52, 0.45), vec3f(0.38, 0.3, 0.2), smoothstep(-0.1, 0.25, fine + 0.3 * wide));
+      return mix(c, salt, mark.z);
+    }
+    case 3 { // shrubland: dry olive scrub over pale stony soil
+      var c = mix(vec3f(0.13, 0.13, 0.05), vec3f(0.24, 0.19, 0.08), saturate(0.5 + wide));
+      c = mix(c, vec3f(0.34, 0.22, 0.12), smoothstep(0.0, 0.22, fine));
+      return mix(c, vec3f(0.3, 0.27, 0.22), stony);
+    }
+    case 4 { // steppe: straw and grey-green grass
+      var c = mix(vec3f(0.31, 0.25, 0.1), vec3f(0.15, 0.16, 0.085), smoothstep(-0.6, 0.6, wide + at.patches.y));
+      return mix(c, vec3f(0.14, 0.095, 0.055), smoothstep(0.12, 0.35, fine));
+    }
+    case 6 { // wetland: sedge, moss and black peat
+      var c = mix(vec3f(0.14, 0.13, 0.04), vec3f(0.065, 0.12, 0.022), saturate(0.5 + 3.0 * fine));
+      c = mix(c, vec3f(0.17, 0.075, 0.03), smoothstep(0.15, 0.35, at.patches.y));
+      return mix(c, vec3f(0.035, 0.026, 0.017), max(smoothstep(0.1, 0.35, -at.patches.y), 1.0 - smoothstep(0.1, 0.9, at.height)));
+    }
+    case 7 { // boreal forest: moss, needle litter, dark peat and smoothed bedrock
+      var c = mix(vec3f(0.05, 0.075, 0.028), vec3f(0.095, 0.105, 0.045), saturate(0.5 + 2.0 * fine));
+      c = mix(c, vec3f(0.078, 0.055, 0.033), smoothstep(0.05, 0.3, at.patches.y));
+      c = mix(c, vec3f(0.036, 0.029, 0.02), smoothstep(0.1, 0.35, -at.patches.y - fine));
+      let granite = mix(vec3f(0.17, 0.16, 0.15), vec3f(0.27, 0.235, 0.21), saturate(0.5 + wide));
+      return mix(c, granite, mark.y * smoothstep(-0.15, 0.2, -fine - 0.5 * at.patches.y));
+    }
+    case 8 { // tundra: brown and ochre tussocks, grey-green sedge, wet polygon troughs
+      var c = mix(vec3f(0.17, 0.128, 0.072), vec3f(0.24, 0.182, 0.08), saturate(0.5 + wide));
+      c = mix(c, vec3f(0.15, 0.162, 0.11), 0.7 * smoothstep(-0.1, 0.35, fine));
+      // Troughs hold water and darker growth.
+      c = mix(c, vec3f(0.06, 0.055, 0.034), mark.z);
+      let snow = smoothstep(0.3, 0.55, at.tint - 0.6 * k.breakup + 0.3 * fine - (temperature + 10.0) * 0.08);
+      return mix(c, vec3f(0.74, 0.76, 0.8), snow);
+    }
+    case 9 { // alpine: gravel and thin soil, broken rock, turf where it is mild
+      // Regions, not the 32 m noise in the tint, which reads as spots on a slope.
+      let region = clamp(k.breakup, -1.0, 1.0);
+      var c = mix(vec3f(0.12, 0.113, 0.102), vec3f(0.07, 0.054, 0.037), smoothstep(-0.1, 0.15, fine + 0.2 * region));
+      c = mix(c, vec3f(0.045, 0.066, 0.02), smoothstep(-0.1, 0.15, 0.3 * region - fine) * smoothstep(-4.0, 4.0, temperature));
+      c = mix(c, vec3f(0.038, 0.037, 0.038), smoothstep(0.02, 0.14, at.patches.y));
+      return mix(c, vec3f(0.19, 0.18, 0.165), smoothstep(0.14, 0.28, -at.patches.y));
+    }
+    default {
+      return temperate_ground(m, temperature, k, at);
+    }
+  }
+}
+
+// `shares` are the biome weights; `aspect` is how far the ground leans
+// towards the nearer pole, away from the sun.
+fn surface(k: Climate, at: Point, slope: f32, aspect: f32, shares: array<vec2f, 10>) -> vec4f {
+  let height = at.height;
+  let tint = at.tint;
+  let temperature = k.weather.temperature.x;
+  let rock = mix(vec3f(0.10, 0.09, 0.082), vec3f(0.24, 0.19, 0.145), saturate(0.5 + tint + 0.6 * k.breakup));
+  let soil = vec3f(0.17, 0.105, 0.055);
+  let stone = vec3f(0.23, 0.215, 0.19);
+  let snow = vec3f(0.74, 0.76, 0.80);
+  let beach = vec3f(0.46, 0.37, 0.22);
+
+  let m = k.weather.moisture.x + 0.05 * tint;
+  var color = vec3f(0.0);
+  for (var i = 0; i < 10; i++) {
+    if (shares[i].x > 0.001) {
+      color += shares[i].x * biome_ground(i, m, temperature, k, at);
+    }
+  }
+  let grain = at.patches.z * (1.0 - 0.8 * shares[biome_DESERT].x * saturate(at.mark.x + at.mark.z));
+  color *= 1.0 + 0.8 * clamp(grain, -0.7, 0.8);
+
+  let wetland = shares[biome_WETLAND].x;
+  color = mix(color, beach, (1.0 - smoothstep(2.0, 6.0, height + 2.0 * tint)) * smoothstep(-2.0, 6.0, temperature)
+    * (1.0 - wetland));
 
   // Crests show rock even where the tile is too coarse to resolve their slopes.
   let craggy = smoothstep(0.25, 0.7, at.crest + 0.25 * k.breakup + 0.1 * tint);
-  color = mix(color, rock, max(smoothstep(0.07, 0.2, slope + 0.03 * k.breakup), 0.9 * craggy));
+  // Green mountains stay green on all but their walls.
+  let alpine = shares[biome_ALPINE].x;
+  let steep = smoothstep(0.07, 0.2, slope + 0.03 * k.breakup - 0.12 * shares[biome_RAINFOREST].x);
+  // Desert rock keeps its strata, and slip faces stay sand.
+  let layered = saturate(at.mark.x + at.mark.y) * shares[biome_DESERT].x;
+  color = mix(color, rock, max(steep, 0.9 * craggy * (1.0 - shares[biome_RAINFOREST].x)) * (1.0 - layered) * (1.0 - alpine));
+  // High mountains: green valley floors, grey scree fanning out below the
+  // walls, and dark rock on the faces, ridges and headwalls. `slope` is one
+  // less the cosine: 0.05 is 18 degrees, 0.15 is 32.
+  let floor_ = select(at.mark.x, 0.0, shares[biome_DESERT].x > 0.0) * (1.0 - smoothstep(0.03, 0.08, slope));
+  color = mix(color, vec3f(0.06, 0.11, 0.025) * (1.0 + 0.6 * clamp(at.patches.x, -0.5, 0.5)), floor_);
+  let face = max(smoothstep(0.11, 0.19, slope + 0.03 * k.breakup), at.mark.y * (1.0 - shares[biome_DESERT].x)) * alpine;
+  let scree = alpine * smoothstep(0.035, 0.07, slope + 0.02 * at.patches.y) * (1.0 - face) * (1.0 - floor_);
+  color = mix(color, vec3f(0.14, 0.132, 0.118) * (1.0 + 1.4 * clamp(at.patches.y - at.patches.x, -0.6, 0.6)), 0.35 * scree);
+  // Faces show their beds: warped layers by height, each fading out before the
+  // tile is too coarse to draw it.
+  // Uneven in thickness, and clearer in some places than in others.
+  let bed = height / 70.0 + 1.3 * k.breakup + 0.3 * sin(height / 31.0);
+  let beds = sin(6.283 * bed) * octaveWeights(96.0).x + 0.7 * sin(17.0 * bed + 1.3) * octaveWeights(40.0).x;
+  let cliff = mix(vec3f(0.028, 0.026, 0.026), vec3f(0.085, 0.07, 0.058),
+    saturate(0.5 + 0.16 * beds * saturate(0.7 - k.breakup) + 0.5 * k.breakup));
+  color = mix(color, cliff * (1.0 + 0.4 * clamp(at.patches.x, -0.6, 0.6)), face);
 
   // Steep faces shed snow; crests are windier and colder than the valleys.
-  let cold = k.temperature + 4.0 * k.breakup + 2.0 * tint - 3.0 * at.crest;
-  let snowy = (1.0 - smoothstep(-12.0, -5.0, cold)) * (1.0 - smoothstep(0.08, 0.3, slope + 0.05 * k.breakup));
+  // Tundra thaws in summer where other ground that cold would keep its snow.
+  // In high mountains snow lies by height and by the side a slope faces.
+  let cold = temperature + 4.0 * k.breakup + 2.0 * tint - 3.0 * at.crest + 7.0 * shares[biome_TUNDRA].x
+    - 9.0 * aspect * alpine;
+  // A wide, ragged line in high mountains, or it follows the texels along a ridge.
+  let snowy = (1.0 - smoothstep(mix(-12.0, -11.0, alpine), mix(-5.0, -2.0, alpine), cold + 3.0 * alpine * at.patches.x))
+    * (1.0 - smoothstep(0.08, mix(0.3, 0.19, alpine), slope + 0.05 * k.breakup))
+    * (1.0 - 0.85 * face) * (1.0 - floor_);
   color = mix(color, snow, snowy);
   var roughness = mix(0.92, 0.55, snowy);
+  // Ponds in hollows: still, dark water.
+  color = mix(color, vec3f(0.018, 0.035, 0.035), at.mark.w);
+  roughness = mix(roughness, 0.08, at.mark.w);
   if (height < 0.0) {
     color = mix(beach * 0.7, vec3f(0.09, 0.085, 0.07), smoothstep(5.0, 200.0, -height));
+    color = mix(color, vec3f(0.05, 0.036, 0.018), wetland);
     roughness = 0.9;
   }
   return vec4f(color, roughness);
@@ -357,20 +518,36 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let dv = deltaV * (RADIUS + 0.5 * (n + s)) + dir * (n - s);
   let normal = normalize(cross(du, dv));
 
-  let k = climate(dir, delta, here.height);
-  let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir)), here);
+  let k = climate(dir, here.height, here.air);
+  let steepness = clamp(dot(normal, dir), 0.1, 1.0);
+  let rise = sqrt(max(1.0 - steepness * steepness, 0.0)) / steepness;
+  let shares = biome_weights(k.weather, vec2f(here.height), rise, away_from_home(dir));
+  let aspect = dot(normal, land_north(dir)) * select(-1.0, 1.0, dir.z >= 0.0);
+  let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir), aspect, shares), here);
 
   textureStore(heightOut, id.xy, tile.slot, vec4f(here.height, parent, 0.0, 0.0));
   textureStore(albedoOut, id.xy, tile.slot, albedo);
-  textureStore(normalOut, id.xy, tile.slot, vec4f(normal, 0.0));
 
-  let cosSlope = clamp(dot(normal, dir), 0.1, 1.0);
-  var cover = forest_cover(dir, here.height, sqrt(max(1.0 - cosSlope * cosSlope, 0.0)) / cosSlope,
-    k.temperature, k.moisture, 2.0 * k.spread,
+  var cover = forest_cover(dir, shares, here.height, rise, k.weather.temperature.x,
     octaveWeights(forest_STAND).x, octaveWeights(forest_GROVE).x);
   // Coarse tiles flatten mountains; the crest measure still knows where rock is.
   let craggy = smoothstep(0.25, 0.7, here.crest);
-  cover.x *= 1.0 - 0.9 * craggy * (1.0 - octaveWeights(2000.0).x);
-  cover.x *= here.growth;
-  textureStore(coverOut, id.xy, tile.slot, vec4f(cover, 0.0, 0.0));
+  cover.a *= 1.0 - 0.9 * craggy * (1.0 - octaveWeights(2000.0).x);
+  let m = here.material;
+  cover.a *= here.growth * (1.0 - saturate(max(max(m.x, m.y), max(m.z, m.w))));
+  cover.a *= 1.0 - here.mark.w;
+  // As src/plants: hardly anything grows on loose dune sand.
+  cover.a *= 1.0 - 0.97 * shares[biome_DESERT].x * smoothstep(0.3, 0.75, here.mark.x);
+  // For the detail close up: above or below one half sand or gravel, and
+  // cracked ground or litter and moss.
+  let desert = shares[biome_DESERT].x;
+  let dry = saturate(1.0 - max(max(m.x, m.z), here.mark.w)) * select(0.0, 1.0, here.height > 0.0);
+  let sand = desert * saturate(here.mark.x - here.mark.z) * dry;
+  let cracked = desert * here.mark.z + shares[biome_TUNDRA].x * 0.2 * here.mark.z;
+  let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(cover.a * 2.0) + 0.6 * shares[biome_BOREAL].x
+    + shares[biome_WETLAND].x;
+  let loose = sand - shares[biome_ALPINE].x * dry;
+  // The crown tint, four times over for precision: red with the normal, green with the cover.
+  textureStore(normalOut, id.xy, tile.slot, vec4f(normal, 4.0 * cover.r));
+  textureStore(coverOut, id.xy, tile.slot, vec4f(cover.a, 4.0 * cover.g, 0.5 + 0.5 * loose, 0.5 + 0.5 * (cracked - organic) * dry));
 }

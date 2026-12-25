@@ -100,8 +100,8 @@ export interface TileTextures {
   /** rgba8snorm: xyz = normal in surface axes. */
   readonly normal: GPUTexture;
   /**
-   * rgba8unorm: r = trees as a share of MAX_TREE_DENSITY (src/forest), g =
-   * share of conifers. Coarse tiles hold the average. b and a are unused.
+   * rgba8unorm: rgb = linear crown colour times 4, a = the stand's share of the
+   * densest forest (MAX_TREE_DENSITY, src/forest). Coarse tiles hold the average.
    */
   readonly cover: GPUTexture;
 }

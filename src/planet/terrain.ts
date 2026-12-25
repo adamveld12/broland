@@ -1,12 +1,7 @@
 import { PLANET, type HeightField, type Vec3 } from "../contracts.ts";
-import { hash, noise } from "./noise.ts";
-
-/** One noise lattice: wavelength in metres, hash seed and lattice shift. */
-export interface Octave {
-  readonly wavelength: number;
-  readonly seed: number;
-  readonly shift: Vec3;
-}
+import { BIOMES, biomeAt, climateAt, climateOctaves, smoothstep } from "./biomes.ts";
+import { Landforms } from "./landforms.ts";
+import { hash, makeOctave, sample, type Octave } from "./noise.ts";
 
 // Slot order is mirrored by the index constants in terrain.wgsl.
 const WARP = 0; // two layers of three components
@@ -18,19 +13,10 @@ const RIDGE_COUNT = 7;
 const DETAIL = 23;
 const DETAIL_COUNT = 15;
 const CLIMATE = 38;
-export const CLIMATE_COUNT = 7;
-export const OCTAVE_COUNT = CLIMATE + CLIMATE_COUNT;
-const CLIMATE_GAIN = [0.7, 0.45, 0.36, 0.3, 0.22, 0.15, 0.1];
+export const OCTAVE_COUNT = CLIMATE + climateOctaves.length;
 
 export const WARP_AMPLITUDE = [60_000, 8_000] as const;
 const RIDGE_AMPLITUDE = 3_200;
-// Climate ignores the planet seed so that climateAt needs none.
-const CLIMATE_SEED = 7777;
-
-function makeOctave(wavelength: number, seed: number): Octave {
-  const shift = (i: number): number => hash(i, 17, 31, seed) / 4294967296;
-  return { wavelength, seed, shift: [shift(0), shift(1), shift(2)] };
-}
 
 function makeOctaves(seed: number): Octave[] {
   const exponents = [
@@ -41,21 +27,10 @@ function makeOctaves(seed: number): Octave[] {
     15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1,
   ];
   const octaves = exponents.map((e, i) => makeOctave(2 ** e, hash(i, seed, 0, 0x5eed)));
-  for (let i = 0; i < CLIMATE_COUNT; i++) octaves.push(makeOctave(2 ** (20 - 2 * i), CLIMATE_SEED + i));
-  return octaves;
+  return octaves.concat(climateOctaves);
 }
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
-function smoothstep(a: number, b: number, x: number): number {
-  const t = clamp01((x - a) / (b - a));
-  return t * t * (3 - 2 * t);
-}
-
-function sample(o: Octave, x: number, y: number, z: number): number {
-  const k = 1 / o.wavelength;
-  return noise(x * k + o.shift[0], y * k + o.shift[1], z * k + o.shift[2], o.seed);
-}
-
 /** Writes the domain warp, in metres, at a point on the sea-level sphere. */
 export function warpAt(octaves: Octave[], x: number, y: number, z: number, out: Float64Array): void {
   out.fill(0);
@@ -110,22 +85,52 @@ export interface GroundFeatures {
 export class CpuHeightField implements HeightField {
   private readonly terrain: Terrain;
   private readonly warp = new Float64Array(3);
+  private readonly landforms: Landforms;
+  private readonly weights = new Float32Array(BIOMES.length);
 
   constructor(seed: number, private readonly features?: GroundFeatures) {
     this.terrain = terrainFor(seed);
+    this.landforms = new Landforms(this.terrain.octaves);
   }
 
   waterAt(dir: Vec3): number {
     return this.features?.waterAt(dir) ?? -Infinity;
   }
 
+  /** What pondAt would give at the point of the last heightAt, without its cost. */
+  pond = 0;
+  /** Loose dune sand and dry wash bed there, 0 to 1. */
+  sand = 0;
+  wash = 0;
+
   heightAt(dir: Vec3): number {
     const h = this.bareHeight(dir);
+    this.pond = Math.min(this.landforms.pond, 1);
+    this.sand = this.landforms.sand;
+    this.wash = this.landforms.wash;
     return this.features ? this.features.shape(dir, h, this.bareHeight) : h;
   }
 
+  /**
+   * How far inside a painted thaw pond or lake of the tundra and boreal forest
+   * a point is: 0 outside, rising to 1 in open water.
+   */
+  pondAt(dir: Vec3): number {
+    // Cold biomes end where mountains turn alpine, so warm lowlands have none.
+    if (climateAt(dir, 0).temperature >= 18.1) return 0;
+    this.bareHeight(dir);
+    return Math.min(this.landforms.pond, 1);
+  }
+
+  /** The terrain without vector features or the biomes' landforms. */
+  baseHeightAt(dir: Vec3): number {
+    return this.sampleHeight(dir, false);
+  }
+
   /** The terrain without vector features. */
-  private readonly bareHeight = (dir: Vec3): number => {
+  private readonly bareHeight = (dir: Vec3): number => this.sampleHeight(dir, true);
+
+  private sampleHeight(dir: Vec3, landforms: boolean): number {
     const { octaves, sea } = this.terrain;
     let x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
     warpAt(octaves, x, y, z, this.warp);
@@ -158,11 +163,20 @@ export class CpuHeightField implements HeightField {
       }
     }
 
+    // Deep under the sea there are no biomes, and none of their cost.
+    const h0 = base + mountain * ridges;
+    const weights = landforms && h0 > -200 ? biomeAt(dir, h0, 0, this.weights) : this.weights.fill(0);
     const rough = 0.006 + 0.05 * hills + 0.09 * mountain;
+    // Biomes smooth or keep the ground only up to a couple of kilometres: the
+    // larger shape of the land, which rivers follow, is the same under all.
+    const smoothing = landforms ? 1 + (this.landforms.begin(x, y, z, dir, weights, mountain) - 1) * smoothstep(-200, -100, h0) : 1;
     let detail = 0, micro = 0;
     for (let i = 0; i < DETAIL_COUNT; i++) {
       const o = octaves[DETAIL + i];
-      const value = o.wavelength * (o.wavelength < 64 ? 0.6 : 1) * sample(o, x, y, z);
+      let n = sample(o, x, y, z);
+      // Broken rock in the high mountains; `weights` ends with alpine.
+      if (o.wavelength <= 128) n += (0.12 - 0.8 * Math.abs(n) - n) * weights[BIOMES.length - 1];
+      const value = o.wavelength * (o.wavelength < 64 ? 0.6 : 1) * n * (o.wavelength <= 2048 ? smoothing : 1);
       if (o.wavelength > 16) detail += value;
       else micro += value;
     }
@@ -174,32 +188,8 @@ export class CpuHeightField implements HeightField {
       const keep = smoothstep(0.004, 0.05, d) * (1 - smoothstep(0.35, 0.5, hillNoise));
       h += (25 + (h - 25) * 0.03 - h) * keep;
     }
+    if (landforms) h = this.landforms.shape(h, weights);
     if (h > 6000) h = 6000 + 3000 * Math.tanh((h - 6000) / 3000);
     return Math.min(Math.max(h, PLANET.minHeight), PLANET.maxHeight);
-  };
-}
-
-/**
- * Temperature in degrees Celsius and moisture in [0, 1]. +z is the spin axis.
- */
-export function climateAt(dir: Vec3, height: number): { temperature: number; moisture: number } {
-  const x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
-  climate ??= makeOctaves(0);
-  let wet = 0;
-  for (let i = 0; i < CLIMATE_COUNT; i++) {
-    climateNoise[i] = sample(climate[CLIMATE + i], x, y, z);
-    wet += CLIMATE_GAIN[i] * climateNoise[i];
   }
-  const sinLat = Math.abs(dir[2]);
-  const lat = Math.asin(Math.min(sinLat, 1));
-  const temperature = 29 - 46 * sinLat * sinLat - 0.0065 * Math.max(height, 0) + 5 * climateNoise[1] + 3 * (climateNoise[3] + climateNoise[5]);
-  // Lowlands collect water; high ground is drier.
-  const moisture = clamp01(
-    0.5 + wet +
-      0.2 * (1 - smoothstep(20, 450, height)) - 0.25 * smoothstep(500, 2800, height) -
-      0.22 * Math.exp(-(((lat - 0.45) / 0.18) ** 2)) + 0.25 * Math.exp(-((lat / 0.2) ** 2)),
-  );
-  return { temperature, moisture };
 }
-let climate: Octave[] | undefined;
-const climateNoise = new Float64Array(CLIMATE_COUNT);

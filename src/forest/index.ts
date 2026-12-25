@@ -2,7 +2,7 @@ import { MAX_TREE_DENSITY } from "./density.ts";
 import forestSource from "./forest.wgsl" with { type: "text" };
 import lightSource from "./light.wgsl" with { type: "text" };
 
-export { MAX_TREE_DENSITY, treeCover, type TreeCover } from "./density.ts";
+export { MAX_TREE_DENSITY } from "./density.ts";
 
 /**
  * forest_parts(), the far forest's light, and the constants it needs. Requires

@@ -199,8 +199,45 @@ struct Ground {
   normal: vec3f,
 }
 
+// Wind ripples on sand, strata on rock walls, cracked mud and salt, litter and
+// moss. `sand` and `crust` come from the tile: see the end of its shade pass.
+fn ground_material(g: Ground, sand: f32, crust: f32, slope: f32, height: f32, offset: vec3f, footprint: f32) -> Ground {
+  var color = g.albedo;
+  var normal = g.normal;
+  // Ripples 25 cm apart across the north-south wind. Whole metres of the
+  // camera position are whole ripples.
+  let ripple = sand * (1.0 - smoothstep(0.04, 0.1, footprint)) * (1.0 - smoothstep(0.05, 0.15, slope));
+  if (ripple > 0.0) {
+    let wander = detail_noise(offset, 1).x;
+    let phase = 6.2831853 * fract(4.0 * (detail.fraction.z + offset.z) + 0.9 * wander);
+    let along = vec3f(0.0, 0.0, 1.0) - normal * normal.z;
+    normal = normalize(normal - along * (0.25 * ripple * cos(phase)));
+    color *= 1.0 + 0.1 * ripple * sin(phase);
+  }
+  // Layers a few decimetres to metres thick in warm rock.
+  let wall = smoothstep(0.1, 0.3, slope) * smoothstep(0.09, 0.15, color.r - color.b) * (1.0 - smoothstep(0.3, 1.0, footprint));
+  if (wall > 0.0) {
+    let band = sin(height * 4.3) * sin(height * 1.7 + 1.0) + 0.5 * sin(height * 9.1) * (1.0 - smoothstep(0.1, 0.3, footprint));
+    color *= 1.0 + 0.3 * wall * band;
+  }
+  let cracked = max(crust, 0.0) * (1.0 - smoothstep(0.05, 0.15, footprint));
+  if (cracked > 0.0) {
+    let plates = abs(detail_noise(offset, 1).x + 0.3 * detail_noise(offset, 4).x);
+    color *= 1.0 - 0.55 * cracked * (1.0 - smoothstep(0.02, 0.12, plates));
+  }
+  let bare = 1.0 - smoothstep(0.2, 0.35, dot(color, vec3f(0.3, 0.6, 0.1))); // none on snow
+  let litter = max(-crust, 0.0) * bare * (1.0 - smoothstep(0.03, 0.12, footprint));
+  if (litter > 0.0) {
+    let patches = detail_noise(offset, 1).x + 0.5 * detail_noise(offset, 4).x;
+    color = mix(color, color * vec3f(1.35, 1.0, 0.7), litter * smoothstep(0.15, 0.5, patches));
+    color = mix(color, color * vec3f(0.8, 1.18, 0.75), litter * smoothstep(0.15, 0.5, -patches));
+    color *= 1.0 + 0.4 * litter * detail_noise(offset, 20).x;
+  }
+  return Ground(color, normal);
+}
+
 // Sub-texel variation near the camera: features of about 1 m, 25 cm and 5 cm.
-fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, offset: vec3f, footprint: f32) -> Ground {
+fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, offset: vec3f, footprint: f32) -> Ground {
   let near = 1.0 - smoothstep(30.0, 60.0, length(offset));
   // An octave vanishes before its cells shrink to two pixels.
   let weight = near * (vec3f(1.0) - smoothstep(vec3f(0.2), vec3f(0.5), footprint * vec3f(PER_METRE)));
@@ -209,14 +246,16 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, offset: vec3f, footpr
   let luma = dot(albedo, vec3f(0.3, 0.6, 0.1));
   let snow = smoothstep(0.35, 0.6, luma);
   let grey = 1.0 - smoothstep(0.03, 0.1, albedo.r - albedo.b);
-  let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow);
-  let grass = smoothstep(-0.05, 0.0, albedo.g - albedo.r) * (1.0 - snow) * (1.0 - rock);
-  let soil = max(1.0 - snow - rock - grass, 0.0);
+  // Broken stone lies as pebbles, not in the long creases of a rock face.
+  let loose = gravel * (1.0 - snow);
+  let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow) * (1.0 - gravel);
+  let grass = smoothstep(-0.05, 0.0, albedo.g - albedo.r) * (1.0 - snow) * (1.0 - rock) * (1.0 - gravel);
+  let soil = max(1.0 - snow - rock - grass - loose, 0.0);
   // Per octave: albedo contrast, then bump height in metres.
   let contrast = grass * vec3f(0.25, 0.3, 0.45) + soil * vec3f(0.18, 0.22, 0.25)
-    + rock * vec3f(0.3, 0.25, 0.18) + snow * vec3f(0.03, 0.02, 0.02);
+    + rock * vec3f(0.3, 0.25, 0.18) + snow * vec3f(0.03, 0.02, 0.02) + loose * vec3f(0.35, 0.35, 0.22);
   let bump = grass * vec3f(0.04, 0.025, 0.012) + soil * vec3f(0.05, 0.022, 0.006)
-    + rock * vec3f(0.14, 0.04, 0.008) + snow * vec3f(0.05, 0.004, 0.0);
+    + rock * vec3f(0.14, 0.04, 0.008) + snow * vec3f(0.05, 0.004, 0.0) + loose * vec3f(0.03, 0.02, 0.007);
 
   var shade = 0.0;
   var gradient = vec3f(0.0);
@@ -254,26 +293,39 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32) -> vec3f {
     textureSampleLevel(albedoTex, linearClamp, parentUv, in.ids.y, 0.0),
     morph,
   );
-  var normal = normalize(mix(
-    textureSampleLevel(normalTex, linearClamp, uv, in.ids.x, 0.0).xyz,
-    textureSampleLevel(normalTex, linearClamp, parentUv, in.ids.y, 0.0).xyz,
+  let surfaceTexel = mix(
+    textureSampleLevel(normalTex, linearClamp, uv, in.ids.x, 0.0),
+    textureSampleLevel(normalTex, linearClamp, parentUv, in.ids.y, 0.0),
     morph,
-  ));
+  );
+  var normal = normalize(surfaceTexel.xyz);
   let slope = 1.0 - dot(normal, normalize(in.vertical));
-  let ground = ground_detail(albedo.rgb, normal, slope, in.offset, footprint);
+  let cover = mix(
+    textureSampleLevel(coverTex, linearClamp, uv, in.ids.x, 0.0),
+    textureSampleLevel(coverTex, linearClamp, parentUv, in.ids.y, 0.0),
+    morph,
+  );
+  var ground = Ground(albedo.rgb, normal);
+  // Ponds stay smooth.
+  if (albedo.a > 0.2) {
+    // z: sand above one half, gravel below it.
+    let loose = 2.0 * cover.z - 1.0;
+    ground = ground_detail(albedo.rgb, normal, slope, max(-loose, 0.0), in.offset, footprint);
+    if (length(in.offset) < 80.0) {
+      ground = ground_material(ground, max(loose, 0.0), 2.0 * cover.w - 1.0, slope, in.heightMorph.x, in.offset, footprint);
+    }
+  }
   // Sand stays dark and a little glossy just above the water. The band fades
   // where it is thinner than a pixel.
   let h = in.heightMorph.x;
   let wet = (1.0 - smoothstep(0.08, 0.35, h)) * min(1.0, 0.35 / max(heightWidth, 1e-6));
   let roughness = mix(albedo.a, 0.4, select(0.0, wet, h > 0.0));
-  let cover = mix(
-    textureSampleLevel(coverTex, linearClamp, uv, in.ids.x, 0.0).rg,
-    textureSampleLevel(coverTex, linearClamp, parentUv, in.ids.y, 0.0).rg,
-    morph,
-  );
   let open = sky_standOpenness(cover.x * forest_MAX_DENSITY, 10.0);
   let color = shade_occluded(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset, open, 0.0);
-  return forest_shade(color, cover, ground.albedo, ground.normal, in.offset, footprint, detail.treeRange);
+  // The tile has no room for the tint's blue, which dark conifers have more of.
+  let tint = 0.25 * vec2f(surfaceTexel.w, cover.y);
+  let blue = tint.y * mix(0.2, 0.6, 1.0 - smoothstep(0.045, 0.09, tint.y));
+  return forest_shade(color, vec4f(tint, blue, cover.x), ground.albedo, ground.normal, in.offset, footprint, detail.treeRange);
 }
 
 @fragment

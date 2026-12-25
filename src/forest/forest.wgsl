@@ -33,13 +33,13 @@ fn forest_noise(offset: vec3f, size: i32) -> f32 {
   return 2.0 * mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) - 1.0;
 }
 
-// `near` is the plain ground's radiance, `cover` the tile's trees (share of the
-// densest) and conifer share, `albedo` the bare ground's, `footprint` the metres
-// one pixel spans, `range` how far trees are drawn one by one.
-fn forest_shade(near: vec3f, cover: vec2f, albedo: vec3f, normal: vec3f, offset: vec3f,
+// `near` is the plain ground's radiance, `cover` the tile's crown tint and tree
+// cover, `albedo` the bare ground's, `footprint` the metres one pixel spans,
+// `range` how far trees are drawn one by one.
+fn forest_shade(near: vec3f, cover: vec4f, albedo: vec3f, normal: vec3f, offset: vec3f,
     footprint: f32, range: f32) -> vec3f {
   let distance = length(offset);
-  let wooded = saturate(8.0 * cover.x);
+  let wooded = saturate(8.0 * cover.a);
   // The ground between the trees turns into its average, then the crowns appear
   // on it as the trees themselves thin out.
   let toAverage = smoothstep(0.0, 0.8, distance / range) * wooded;
@@ -58,11 +58,10 @@ fn forest_shade(near: vec3f, cover: vec2f, albedo: vec3f, normal: vec3f, offset:
       }
     }
   }
-  let conifer = saturate(cover.y + 2.5 * clumps.y * min(cover.y, 1.0 - cover.y));
-  let trees = cover.x * forest_MAX_DENSITY * max(1.0 + dot(clumps, vec3f(0.8, 0.6, 0.3)), 0.0);
+  let trees = cover.a * forest_MAX_DENSITY * max(1.0 + dot(clumps, vec3f(0.8, 0.6, 0.3)), 0.0);
   // Looked up above the canopy, whose own shade the formulas already hold.
   let light = sky_lightAt(offset + frame.sunDir * 25.0);
-  let parts = forest_parts(trees, conifer, albedo, cover.x, max(1.0 + dot(clumps, vec3f(0.7, 0.55, 0.35)), 0.2),
+  let parts = forest_parts(trees, cover.rgb, albedo, cover.a, max(1.0 + dot(clumps, vec3f(0.7, 0.55, 0.35)), 0.2),
     normalize(normal), -offset / distance, frame.sunDir, light);
   return mix(mix(near, parts.ground, toAverage), parts.crown, (1.0 - parts.seen) * canopy);
 }

@@ -20,7 +20,7 @@ export class Layer {
     this.instances = device.createBuffer({
       label: "plant instances",
       size: spec.slots * spec.capacity * INSTANCE_STRIDE,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
+      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.cellData = new Float32Array(spec.slots * CELL_WORDS);
     this.cellBuffer = device.createBuffer({ label: "plant cells", size: this.cellData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });

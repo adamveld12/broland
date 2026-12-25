@@ -83,7 +83,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const waveStep = timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1);
     ocean.update(view, waveStep, encoder);
     rivers.update(view, targets.width, targets.height, waveStep, encoder);
-    plants.update(view, targets.width / targets.height);
+    plants.update(view, targets.width / targets.height, encoder);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, plants);
     cloudField.update(view, encoder);
