@@ -6,7 +6,7 @@ import { Navigator, normalize } from "./nav/index.ts";
 import { Ocean } from "./ocean/index.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
-import { AdaptiveResolution, createDevice, GpuTimer, Hud, showFatal, TimeControl } from "./shell/index.ts";
+import { AdaptiveResolution, createDevice, GpuTimer, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
 import { Editor } from "./editor/index.ts";
@@ -45,10 +45,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   vectors.onChange((regions) => terrain.invalidate(regions));
   const rivers = new Rivers(device, vectors, uniforms.layout, lighting);
   const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors);
-  // Keep the first view clear of trees and shrubs.
-  plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
+  // Keep the first view of a place clear of trees and shrubs.
+  const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
+  clearView();
   const hud = new Hud(ui);
   const timeControl = new TimeControl(ui);
+  new PlacesMenu(ui, (place) => {
+    navigator.goTo(place);
+    clearView();
+  });
   const editor = new Editor({ device, format, canvas, ui, features: vectors, heightField, navigator, frameLayout: uniforms.layout });
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);

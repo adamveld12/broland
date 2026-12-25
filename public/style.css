@@ -117,6 +117,24 @@ button[aria-pressed="true"] {
   border-color: #fff;
 }
 
+.places {
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: calc(100% - 240px);
+  padding: 6px;
+}
+
+.places-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
 .time-control, .hint {
   left: 50%;
   translate: -50% 0;

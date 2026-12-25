@@ -171,14 +171,42 @@ export class Navigator {
     return this.state;
   }
 
+  /** Stands the player on the ground at a place in degrees, or at the start. */
+  goTo(place: { readonly lat: number; readonly lon: number } | null): void {
+    const dir = normalize(this.start);
+    if (place) {
+      const lat = (place.lat * Math.PI) / 180, lon = (place.lon * Math.PI) / 180;
+      set(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat), dir);
+    }
+    this.frame = "surface";
+    this.walking = true;
+    this.grounded = true;
+    this.swim = false;
+    this.depth = 0;
+    this.followed = null;
+    set(0, 0, 0, this.vel);
+    this.stand(dir);
+    this.publish();
+  }
+
   dispose(): void {
     this.input.dispose();
   }
 
   private spawn(suitable: SpawnFilter): void {
-    const sun = normalize(convertPosition([0, 0, 0], "system", "surface", 0));
-    const dir = findSpawn(this.field, sun, suitable);
+    const dir = findSpawn(this.field, this.sunDirection(), suitable);
     scale(dir, groundRadius(this.field, dir), this.start);
+    this.stand(dir);
+  }
+
+  /** Unit direction from the planet to the sun, surface frame. */
+  private sunDirection(): MVec3 {
+    return normalize(convertPosition([0, 0, 0], "system", "surface", this.time));
+  }
+
+  /** Puts the camera at eye height above the ground in direction `dir`. */
+  private stand(dir: Vec3): void {
+    const sun = this.sunDirection();
     scale(dir, groundRadius(this.field, dir) + EYE_HEIGHT, this.pos);
 
     // Face the horizon, 60 degrees off the sun so the ground is side-lit.
