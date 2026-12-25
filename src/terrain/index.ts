@@ -19,6 +19,12 @@ const GRID = TILE_QUADS + 3;
 const INDEX_COUNT = (GRID - 1) * (GRID - 1) * 6;
 /** Words per instance; matches `Tile` in terrain.wgsl. */
 const INSTANCE = 40;
+/** A split adds at most four instances; the slack covers the splits already under way. */
+const MAX_INSTANCES = SLOTS + 64;
+/** Frames a late tile takes to grow out of its parent: 0.25 s at 60 fps. */
+const FADE_FRAMES = 15;
+/** Marks a child drawn from its parent's data while its own is missing. */
+const STAND_IN = 2;
 const MAX_REQUESTS = SLOTS * 4;
 
 const FRAME_WGSL = `struct Frame {
@@ -55,7 +61,16 @@ export class Terrain {
   private lightingBindGroup: GPUBindGroup | undefined;
   private readonly indices: GPUBuffer;
   private readonly instances: GPUBuffer;
-  private readonly instanceData = new ArrayBuffer(SLOTS * INSTANCE * 4);
+  private readonly instanceData = new ArrayBuffer(MAX_INSTANCES * INSTANCE * 4);
+  /** Integer metres of the camera position, then the remainder, for ground-fixed detail. */
+  private readonly detailData = new ArrayBuffer(32);
+  private readonly detailCell = new Int32Array(this.detailData, 0, 4);
+  private readonly detailFraction = new Float32Array(this.detailData, 16, 4);
+  private readonly detail: GPUBuffer;
+  /** Frame each slot was first in view; fades count from it. */
+  private readonly born = new Float64Array(SLOTS);
+  /** Fades are off until the first view has loaded. */
+  private loaded = false;
   private readonly floats = new Float32Array(this.instanceData);
   private readonly uints = new Uint32Array(this.instanceData);
 
@@ -110,6 +125,7 @@ export class Terrain {
         { binding: 2, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 4, visibility: F, sampler: {} },
+        { binding: 5, visibility: F, buffer: { type: "uniform" } },
       ],
     });
     const groups = [frameLayout, layout];
@@ -127,6 +143,10 @@ export class Terrain {
       size: this.instanceData.byteLength,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
+    this.detail = device.createBuffer({
+      size: this.detailData.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
     this.bindGroup = device.createBindGroup({
       layout,
       entries: [
@@ -135,6 +155,7 @@ export class Terrain {
         { binding: 2, resource: view(this.textures.albedo) },
         { binding: 3, resource: view(this.textures.normal) },
         { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
+        { binding: 5, resource: { buffer: this.detail } },
       ],
     });
 
@@ -155,7 +176,7 @@ export class Terrain {
       this.heights[2 * slot] = min;
       this.heights[2 * slot + 1] = max;
     });
-    this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4) + this.instances.size + this.indices.size;
+    this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4) + this.instances.size + this.indices.size + this.detail.size;
   }
 
   setLightingBindGroup(bindGroup: GPUBindGroup): void {
@@ -164,16 +185,21 @@ export class Terrain {
 
   /**
    * Selects the tiles to draw and records generation of missing ones. The
-   * encoder must be submitted before the next update. `aspect` only widens or
-   * narrows frustum culling, so it must not be below the real width / height.
+   * encoder must be submitted before the next update. `aspect` is width / height.
    */
-  update(view: ViewState, _viewportHeight: number, encoder: GPUCommandEncoder, aspect = 2.4): void {
+  update(view: ViewState, encoder: GPUCommandEncoder, aspect: number): void {
     this.bounds.collect();
     this.frame++;
     this.drawn = 0;
     this.requestCount = 0;
     this.produced = 0;
     this.camera.set(view, aspect);
+    for (let c = 0; c < 3; c++) {
+      const metres = Math.floor(view.surfacePos[c]);
+      this.detailCell[c] = metres;
+      this.detailFraction[c] = view.surfacePos[c] - metres;
+    }
+    this.device.queue.writeBuffer(this.detail, 0, this.detailData);
 
     if (this.cache.get(tileKey(0, 0, 0, 0)) < 0) {
       for (let face = 0; face < ROOTS; face++) this.produce(encoder, face, 0, 0, 0, -1);
@@ -184,8 +210,10 @@ export class Terrain {
     }
     // Demand above capacity would leave the finest tiles, the ones underfoot, missing.
     const demand = this.cache.used + this.requestCount;
-    if (demand > SLOTS - 24) this.camera.split = Math.max(MIN_SPLIT, this.camera.split * 0.98);
-    else if (demand < SLOTS - 112) this.camera.split = Math.min(MAX_SPLIT, this.camera.split * 1.005);
+    // Every morph ring moves with the factor, so faster steps than these show as pulsing bands.
+    if (demand > SLOTS - 24) this.camera.split = Math.max(MIN_SPLIT, this.camera.split * 0.996);
+    else if (demand < SLOTS - 112) this.camera.split = Math.min(MAX_SPLIT, this.camera.split * 1.001);
+    if (this.requestCount === 0) this.loaded = true;
     const pending = this.generate(encoder);
     this.bounds.record(encoder, this.producedSlots, this.producedKeys, this.produced);
 
@@ -212,37 +240,56 @@ export class Terrain {
     const chord2 = this.camera.nearestChord2(dirs);
     if (!this.camera.visible(dirs, chord2, this.heights[2 * slot], this.heights[2 * slot + 1])) return;
     this.cache.touch(slot, this.frame);
+    if (this.born[slot] === -1) this.born[slot] = this.loaded ? this.frame : -Infinity;
+    const fade = Math.max(0, 1 - (this.frame - this.born[slot]) / FADE_FRAMES);
 
-    if (level < MAX_LEVEL) {
+    if (level < MAX_LEVEL && this.drawn < SLOTS) {
       const distance = this.camera.distance(chord2);
-      if (distance < this.camera.splitDistance(level) && this.childrenReady(face, level, x, y, slot, distance)) {
-        for (let child = 0; child < 4; child++) {
-          const cx = 2 * x + (child & 1), cy = 2 * y + (child >> 1);
-          const childSlot = this.cache.get(tileKey(face, level + 1, cx, cy));
-          if (childSlot >= 0) this.visit(face, level + 1, cx, cy, childSlot, slot);
+      if (distance < this.camera.splitDistance(level)) {
+        const standIns = this.requestChildren(face, level, x, y, slot, distance);
+        // A fading tile is not yet the mesh its children start from.
+        if (standIns >= 0 && fade === 0) {
+          for (let child = 0; child < 4; child++) {
+            const cx = 2 * x + (child & 1), cy = 2 * y + (child >> 1);
+            const childSlot = this.cache.get(tileKey(face, level + 1, cx, cy));
+            if (childSlot >= 0) {
+              this.visit(face, level + 1, cx, cy, childSlot, slot);
+            } else if (standIns & (1 << child)) {
+              this.corners.set(face, level + 1, cx, cy);
+              this.emit(level + 1, cx, cy, slot, slot, STAND_IN);
+            }
+          }
+          return;
         }
-        return;
       }
     }
     // Recursing into the children left this level's corner scratch intact.
-    this.emit(level, x, y, slot, parentSlot);
+    this.emit(level, x, y, slot, parentSlot, fade);
   }
 
   /**
-   * True when every child that could be seen is resident; requests the others.
-   * Children out of view are not generated: they would nearly double the cache demand.
+   * Requests the missing children that could be seen; the others are not
+   * generated, as they would nearly double the cache demand. Returns a mask of
+   * the requested ones, or -1 when no child is resident and splitting is moot.
    */
-  private childrenReady(face: number, level: number, x: number, y: number, slot: number, distance: number): boolean {
+  private requestChildren(face: number, level: number, x: number, y: number, slot: number, distance: number): number {
     const pad = heightPad(level + 1);
     const lo = this.heights[2 * slot] - pad, hi = this.heights[2 * slot + 1] + pad;
-    let ready = true;
+    let missing = 0;
+    let resident = false;
     for (let child = 0; child < 4; child++) {
       const cx = 2 * x + (child & 1), cy = 2 * y + (child >> 1);
-      if (this.cache.get(tileKey(face, level + 1, cx, cy)) >= 0) continue;
+      const childSlot = this.cache.get(tileKey(face, level + 1, cx, cy));
+      if (childSlot >= 0) {
+        // Keep arrivals until the parent can split.
+        this.cache.touch(childSlot, this.frame);
+        resident = true;
+        continue;
+      }
       this.corners.set(face, level + 1, cx, cy);
       const dirs = this.corners.dirs[level + 1];
       if (!this.camera.visible(dirs, this.camera.nearestChord2(dirs), lo, hi)) continue;
-      ready = false;
+      missing |= 1 << child;
       if (this.requestCount === MAX_REQUESTS) continue;
       const r = this.requestCount++;
       this.requestFace[r] = face;
@@ -252,18 +299,10 @@ export class Terrain {
       this.requestParent[r] = slot;
       this.requestDistance[r] = distance;
     }
-    // Keep the siblings that did arrive until the rest catch up.
-    if (!ready) {
-      for (let child = 0; child < 4; child++) {
-        const childSlot = this.cache.get(tileKey(face, level + 1, 2 * x + (child & 1), 2 * y + (child >> 1)));
-        if (childSlot >= 0) this.cache.touch(childSlot, this.frame);
-      }
-    }
-    return ready;
+    return resident ? missing : -1;
   }
 
-  private emit(level: number, x: number, y: number, slot: number, parentSlot: number): void {
-    // Cannot exceed SLOTS: each drawn tile holds its own slot, touched this frame.
+  private emit(level: number, x: number, y: number, slot: number, parentSlot: number, fade: number): void {
     const o = this.drawn++ * INSTANCE;
     const f = this.floats;
     const dirs = this.corners.dirs[level];
@@ -279,6 +318,7 @@ export class Terrain {
       f[o + 17 + 4 * c] = dy;
       f[o + 18 + 4 * c] = dz;
     }
+    f[o + 19] = fade;
     f[o + 32] = this.camera.morphStart(level);
     f[o + 33] = this.camera.morphEnd(level);
     f[o + 34] = Math.min(tileSize(level) * 0.05, 5_000);
@@ -312,6 +352,7 @@ export class Terrain {
     const key = tileKey(face, level, x, y);
     const slot = this.cache.insert(key, this.frame, level === 0);
     if (slot < 0) return false;
+    this.born[slot] = -1;
     const h = this.heights;
     if (parentSlot < 0) {
       h[2 * slot] = PLANET.minHeight;

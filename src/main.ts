@@ -2,6 +2,7 @@ import { PLANET, type EngineStats } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator } from "./nav/index.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
+import { Plants } from "./plants/index.ts";
 import { AdaptiveResolution, createDevice, GpuTimer, Hud, showFatal, TimeControl } from "./shell/index.ts";
 import { Sky } from "./sky/index.ts";
 import { Terrain } from "./terrain/index.ts";
@@ -17,7 +18,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
 
   const uniforms = new FrameUniforms(device);
   const targets = new SceneTargets(device);
-  const navigator = new Navigator(canvas, new CpuHeightField(PLANET.seed), (dir, height) => {
+  const heightField = new CpuHeightField(PLANET.seed);
+  const navigator = new Navigator(canvas, heightField, (dir, height) => {
     const { temperature, moisture } = climateAt(dir, height);
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
@@ -25,6 +27,11 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed), uniforms.layout, sky.lightingWgsl, {
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
+  });
+  const plants = new Plants(device, PLANET.seed, heightField, climateAt, uniforms.layout, {
+    wgsl: sky.lightingWgsl,
+    layout: sky.lightingLayout,
+    bindGroup: sky.lightingBindGroup,
   });
   const hud = new Hud(ui);
   const timeControl = new TimeControl(ui);
@@ -54,7 +61,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
 
     const encoder = device.createCommandEncoder();
     timer.begin(encoder);
-    terrain.update(view, targets.height, encoder);
+    terrain.update(view, encoder, targets.width / targets.height);
+    plants.update(view, targets.width / targets.height);
     sky.prepare(encoder, uniforms.bindGroup, view);
 
     const pass = encoder.beginRenderPass({
@@ -63,6 +71,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     });
     pass.setBindGroup(0, uniforms.bindGroup);
     terrain.draw(pass);
+    plants.draw(pass);
     pass.end();
 
     sky.composite(
@@ -83,7 +92,13 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     timer.collect();
 
     cpuMs += (performance.now() - began - cpuMs) * 0.1;
-    const stats: EngineStats = { cpuMs, gpuMs: timer.ms, renderScale, ...terrain.stats };
+    const stats: EngineStats = {
+      ...terrain.stats,
+      cpuMs,
+      gpuMs: timer.ms,
+      renderScale,
+      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes,
+    };
     hud.update(view, stats, timeControl.timeScale);
     requestAnimationFrame(frame);
   };

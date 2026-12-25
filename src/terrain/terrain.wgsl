@@ -3,6 +3,7 @@
 struct Tile {
   // xyz: corner at sea level relative to the camera, w: norm of the cube point. Order 00 10 01 11.
   corner: array<vec4f, 4>,
+  // normal[0].w: minimum morph while fading in; 2 marks a stand-in that reads its parent's tile.
   normal: array<vec4f, 4>,
   // morph start, morph end, skirt depth, camera ground height
   params: vec4f,
@@ -15,6 +16,13 @@ struct Tile {
 @group(1) @binding(2) var albedoTex: texture_2d_array<f32>;
 @group(1) @binding(3) var normalTex: texture_2d_array<f32>;
 @group(1) @binding(4) var linearClamp: sampler;
+
+struct Detail {
+  // Camera position in surface axes: whole metres and the rest.
+  cell: vec3i,
+  fraction: vec3f,
+}
+@group(1) @binding(5) var<uniform> detail: Detail;
 
 const R = ${RADIUS};
 const QUADS = ${QUADS};
@@ -66,14 +74,27 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
 
   // The same distance the CPU uses to split, so morph is 1 wherever the parent takes over.
   let dist = length(base + m * ((t.params.w + sag) / k));
-  let morph = clamp((dist - t.params.x) / (t.params.y - t.params.x), 0.0, 1.0);
+  let fade = t.normal[0].w;
+  var morph = max(clamp((dist - t.params.x) / (t.params.y - t.params.x), 0.0, 1.0), min(fade, 1.0));
 
   // The parent mesh: its vertices are the even ones, its quads split along (1,0)-(0,1).
   let odd = g & vec2i(1);
   let step = vec2i(odd.x, -odd.y);
   let slot = t.ids.x;
-  let own = load_height(g, slot);
-  let parent = 0.5 * (max(load_height(g - step, slot).g, 0.0) + max(load_height(g + step, slot).g, 0.0));
+  var own: vec2f;
+  var parent: f32;
+  if (fade > 1.5) {
+    // A stand-in: this child's vertices on the parent's mesh.
+    let v = vec2i(t.ids.zw * QUADS) + g;
+    let a = load_height((v - step) / 2, slot).r;
+    let b = load_height((v + step) / 2, slot).r;
+    own = vec2f(0.5 * (a + b));
+    parent = 0.5 * (max(a, 0.0) + max(b, 0.0));
+    morph = 1.0;
+  } else {
+    own = load_height(g, slot);
+    parent = 0.5 * (max(load_height(g - step, slot).g, 0.0) + max(load_height(g + step, slot).g, 0.0));
+  }
   // The parent's chord lies this far under the sphere between its vertices.
   let edge = t.corner[1].xyz - t.corner[0].xyz;
   let chordSag = f32(odd.x + odd.y) * dot(edge, edge) * 4.0 / (f32(QUADS * QUADS) * 8.0 * R);
@@ -90,8 +111,104 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   return out;
 }
 
+// Lattice cells per metre of the three detail octaves.
+const PER_METRE = vec3i(1, 4, 20);
+
+fn hash(cell: vec3i) -> f32 {
+  var n = bitcast<vec3u>(cell) * vec3u(0x8da6b343u, 0xd8163841u, 0xcb1ab31fu);
+  var h = (n.x ^ n.y ^ n.z) * 0x2c1b3c6du;
+  h ^= h >> 15u;
+  h *= 0x297a2d39u;
+  return f32(h >> 8u) / 16777216.0;
+}
+
+// Value noise in [-1, 1] (x) and its gradient (yzw) on a lattice of `perMetre` cells fixed to the ground.
+fn detail_noise(offset: vec3f, perMetre: i32) -> vec4f {
+  // Tilt the lattice off the axes. The rotation is thirds of integers, so whole cells stay exact.
+  let v = detail.cell * perMetre;
+  let whole = vec3i(dot(vec3i(2, 1, 2), v), dot(vec3i(-2, 2, 1), v), dot(vec3i(-1, -2, 2), v));
+  let third = whole / 3;
+  let rotation = mat3x3f(2.0, -2.0, -1.0, 1.0, 2.0, -2.0, 2.0, 1.0, 2.0) * (1.0 / 3.0);
+  let q = vec3f(whole - 3 * third) / 3.0 + rotation * ((offset + detail.fraction) * f32(perMetre));
+  let low = floor(q);
+  let c = third + vec3i(low);
+  let t = q - low;
+  let u = t * t * (3.0 - 2.0 * t);
+  let du = 6.0 * t * (1.0 - t);
+  let a = hash(c);
+  let b = hash(c + vec3i(1, 0, 0));
+  let d = hash(c + vec3i(0, 1, 0));
+  let e = hash(c + vec3i(1, 1, 0));
+  let f = hash(c + vec3i(0, 0, 1));
+  let g = hash(c + vec3i(1, 0, 1));
+  let h = hash(c + vec3i(0, 1, 1));
+  let i = hash(c + vec3i(1, 1, 1));
+  let k1 = b - a;
+  let k2 = d - a;
+  let k3 = f - a;
+  let k4 = a - b - d + e;
+  let k5 = a - d - f + h;
+  let k6 = a - b - f + g;
+  let k7 = b + d + f + i - a - e - g - h;
+  let value = a + k1 * u.x + k2 * u.y + k3 * u.z + k4 * u.x * u.y + k5 * u.y * u.z + k6 * u.z * u.x + k7 * u.x * u.y * u.z;
+  let gradient = du * vec3f(
+    k1 + k4 * u.y + k6 * u.z + k7 * u.y * u.z,
+    k2 + k5 * u.z + k4 * u.x + k7 * u.z * u.x,
+    k3 + k6 * u.x + k5 * u.y + k7 * u.x * u.y,
+  );
+  return vec4f(2.0 * value - 1.0, 2.0 * f32(perMetre) * (gradient * rotation));
+}
+
+struct Ground {
+  albedo: vec3f,
+  normal: vec3f,
+}
+
+// Sub-texel variation near the camera: features of about 1 m, 25 cm and 5 cm.
+fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, offset: vec3f, footprint: f32) -> Ground {
+  let near = 1.0 - smoothstep(30.0, 60.0, length(offset));
+  // An octave vanishes before its cells shrink to two pixels.
+  let weight = near * (vec3f(1.0) - smoothstep(vec3f(0.2), vec3f(0.5), footprint * vec3f(PER_METRE)));
+  if (weight.x <= 0.0) { return Ground(albedo, normal); }
+
+  let luma = dot(albedo, vec3f(0.3, 0.6, 0.1));
+  let snow = smoothstep(0.35, 0.6, luma);
+  let grey = 1.0 - smoothstep(0.03, 0.1, albedo.r - albedo.b);
+  let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow);
+  let grass = smoothstep(-0.05, 0.0, albedo.g - albedo.r) * (1.0 - snow) * (1.0 - rock);
+  let soil = max(1.0 - snow - rock - grass, 0.0);
+  // Per octave: albedo contrast, then bump height in metres.
+  let contrast = grass * vec3f(0.25, 0.3, 0.45) + soil * vec3f(0.18, 0.22, 0.25)
+    + rock * vec3f(0.3, 0.25, 0.18) + snow * vec3f(0.03, 0.02, 0.02);
+  let bump = grass * vec3f(0.04, 0.025, 0.012) + soil * vec3f(0.05, 0.022, 0.006)
+    + rock * vec3f(0.14, 0.04, 0.008) + snow * vec3f(0.05, 0.004, 0.0);
+
+  var shade = 0.0;
+  var gradient = vec3f(0.0);
+  var coarse = 0.0;
+  for (var octave = 0; octave < 3; octave++) {
+    if (weight[octave] <= 0.0) { break; }
+    var n = detail_noise(offset, PER_METRE[octave]);
+    // Value noise alone reads as blur; steepen it into clumps and pebbles.
+    let x2 = n.x * n.x;
+    n = vec4f(n.x * (1.875 - 1.25 * x2 + 0.375 * x2 * x2), n.yzw * 1.875 * (1.0 - x2) * (1.0 - x2));
+    // Rock creases where the noise crosses zero.
+    let crease = vec4f(1.0 - 2.0 * abs(n.x), -2.0 * sign(n.x) * n.yzw);
+    n = mix(n, crease, rock);
+    if (octave == 0) { coarse = n.x * weight.x; }
+    shade += n.x * contrast[octave] * weight[octave];
+    gradient += n.yzw * bump[octave] * weight[octave];
+  }
+  // Metre-wide patches drift between lusher and drier grass.
+  var color = albedo * max(1.0 + shade, 0.3);
+  color *= 1.0 + grass * coarse * vec3f(0.2, 0.0, -0.15);
+  gradient -= normal * dot(gradient, normal);
+  return Ground(color, normalize(normal - gradient));
+}
+
 @fragment
 fn fs(in: Varyings) -> @location(0) vec4f {
+  let footprint = length(fwidth(in.offset));
   let uv = (in.grid + 2.5) / TEXELS;
   let parentUv = (vec2f(in.ids.zw) * f32(QUADS / 2u) + in.grid * 0.5 + 2.5) / TEXELS;
   let morph = in.heightMorph.y;
@@ -109,6 +226,11 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     let depth = -in.heightMorph.x;
     albedo = vec4f(mix(vec3f(0.06, 0.22, 0.22), vec3f(0.004, 0.018, 0.05), 1.0 - exp(-depth / 60.0)), 0.08);
     normal = normalize(in.vertical);
+  } else {
+    let slope = 1.0 - dot(normal, normalize(in.vertical));
+    let ground = ground_detail(albedo.rgb, normal, slope, in.offset, footprint);
+    albedo = vec4f(ground.albedo, albedo.a);
+    normal = ground.normal;
   }
   return vec4f(shade_surface(albedo.rgb, albedo.a, normal, in.offset), 1.0);
 }
