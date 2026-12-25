@@ -1,14 +1,14 @@
-import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type HeightField, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
 import { buildMeshes, VERTEX_STRIDE, type Mesh } from "./meshes.ts";
-import {
-  CellBuilder, cellsPerFace, faceDirection, INSTANCE_STRIDE, LAYERS, RANK_BUCKETS,
-  type Cell, type ClimateAt, type LayerSpec,
-} from "./place.ts";
+import { INSTANCE_STRIDE, LAYERS, RANK_BUCKETS, type Cell, type LayerSpec } from "./place.ts";
 import shader from "./plants.wgsl" with { type: "text" };
+import type { FromWorker, ToWorker } from "./worker.ts";
 
-const BUDGET_MS = 1.5;
-const MAX_ALTITUDE = 5_000;
+const UPLOADS_PER_FRAME = 6;
+/** Camera movement, metres, before the worker is told. */
+const REPORT_STEP = 3;
+const TAKEN: ToWorker = { type: "taken" };
 /** Words per cell in the storage buffer; matches `Cell` in plants.wgsl. */
 const CELL_WORDS = 8;
 /** Height above the root that impostors turn about, per layer. */
@@ -17,36 +17,20 @@ const CAMERA_RIGHT: Vec3 = [1, 0, 0];
 const CAMERA_UP: Vec3 = [0, 1, 0];
 const CAMERA_FORWARD: Vec3 = [0, 0, -1];
 
-interface Wanted {
-  readonly key: number;
-  readonly face: number;
-  readonly i: number;
-  readonly j: number;
-  /** Distance along the ground to the cell centre when the list was made. */
-  readonly distance: number;
-}
-
 class Layer {
   readonly instances: GPUBuffer;
   readonly cellBuffer: GPUBuffer;
   readonly cellData: Float32Array<ArrayBuffer>;
   readonly group: GPUBindGroup;
+  /** Per level of detail: the dithering pipeline, then the solid one. */
   readonly pipelines: GPURenderPipeline[] = [];
-  readonly cells = new Map<number, Cell>();
   readonly slots: (Cell | null)[];
-  readonly free: number[];
   /** Slots that pass the frustum this frame, with their distance range. */
   readonly visible: Int32Array;
   readonly near: Float64Array;
   readonly far: Float64Array;
   visibleCount = 0;
   highWater = 0;
-  wanted: Wanted[] = [];
-  cursor = 0;
-  pending = 0;
-  active = false;
-  /** Camera position the wanted list was made at. */
-  at: Vec3 = [0, 0, 0];
 
   constructor(device: GPUDevice, readonly spec: LayerSpec, layout: GPUBindGroupLayout) {
     this.instances = device.createBuffer({
@@ -58,81 +42,10 @@ class Layer {
     this.cellBuffer = device.createBuffer({ label: "plant cells", size: this.cellData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.group = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.cellBuffer } }] });
     this.slots = new Array<Cell | null>(spec.slots).fill(null);
-    this.free = Array.from({ length: spec.slots }, (_, i) => spec.slots - 1 - i);
     this.visible = new Int32Array(spec.slots);
     this.near = new Float64Array(spec.slots);
     this.far = new Float64Array(spec.slots);
   }
-
-  evict(cell: Cell): void {
-    this.cells.delete(cell.key);
-    if (cell.slot < 0) return;
-    this.slots[cell.slot] = null;
-    this.free.push(cell.slot);
-  }
-}
-
-/** Ground distance from the point below `pos` to the point below the cell. */
-function groundDistance(pos: Vec3, x: number, y: number, z: number): number {
-  // Not Math.hypot: V8 runs it many times slower, and this runs for every listed cell.
-  const a = PLANET.radius / Math.sqrt(pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2]);
-  const b = PLANET.radius / Math.sqrt(x * x + y * y + z * z);
-  const dx = pos[0] * a - x * b, dy = pos[1] * a - y * b, dz = pos[2] * a - z * b;
-  return Math.sqrt(dx * dx + dy * dy + dz * dz);
-}
-
-/** Lists every cell of a layer within its range of `pos`, nearest first. */
-function wantedCells(spec: LayerSpec, pos: Vec3): Wanted[] {
-  const n = cellsPerFace(spec);
-  const [px, py, pz] = pos;
-  const ax = Math.abs(px), ay = Math.abs(py), az = Math.abs(pz);
-  const faceOf = (x: number, y: number, z: number): number => {
-    const bx = Math.abs(x), by = Math.abs(y), bz = Math.abs(z);
-    if (bx >= by && bx >= bz) return x > 0 ? 0 : 1;
-    if (by >= bz) return y > 0 ? 2 : 3;
-    return z > 0 ? 4 : 5;
-  };
-  // (s, t) of a direction on a face, the inverse of faceDirection.
-  const coords = (face: number, x: number, y: number, z: number): [number, number] => {
-    const major = face < 2 ? Math.abs(x) : face < 4 ? Math.abs(y) : Math.abs(z);
-    // FACE_U and FACE_V are unit axes, so these pick one component each.
-    const u = [y, z, z, x, x, y][face] / major;
-    const v = [z, y, x, z, y, x][face] / major;
-    return [(Math.atan(u) * 4) / Math.PI, (Math.atan(v) * 4) / Math.PI];
-  };
-
-  const home = faceOf(ax === Math.max(ax, ay, az) ? px : 0, ay === Math.max(ax, ay, az) ? py : 0, az === Math.max(ax, ay, az) ? pz : 0);
-  const [s, t] = coords(home, px, py, pz);
-  const ci = Math.floor(((s + 1) / 2) * n), cj = Math.floor(((t + 1) / 2) * n);
-  const limit = spec.range + spec.size * 0.75;
-  // Cells shrink to about 0.7 of the nominal size towards cube corners.
-  const reach = Math.ceil(limit / (spec.size * 0.7));
-  const dir = new Float64Array(3);
-  const seen = new Set<number>();
-  const list: Wanted[] = [];
-  for (let dj = -reach; dj <= reach; dj++) {
-    for (let di = -reach; di <= reach; di++) {
-      let face = home, i = ci + di, j = cj + dj;
-      // Past an edge, find the neighbouring face's cell; several offsets can reach the same one.
-      const beyond = i < 0 || i >= n || j < 0 || j >= n;
-      if (beyond) {
-        faceDirection(home, (2 * (i + 0.5)) / n - 1, (2 * (j + 0.5)) / n - 1, dir);
-        face = faceOf(dir[0], dir[1], dir[2]);
-        const [cs, ct] = coords(face, dir[0], dir[1], dir[2]);
-        i = Math.min(n - 1, Math.max(0, Math.floor(((cs + 1) / 2) * n)));
-        j = Math.min(n - 1, Math.max(0, Math.floor(((ct + 1) / 2) * n)));
-      }
-      const key = face * n * n + j * n + i;
-      if (beyond) {
-        if (seen.has(key)) continue;
-        seen.add(key);
-      }
-      faceDirection(face, (2 * (i + 0.5)) / n - 1, (2 * (j + 0.5)) / n - 1, dir);
-      const distance = groundDistance(pos, dir[0], dir[1], dir[2]);
-      if (distance < limit) list.push({ key, face, i, j, distance });
-    }
-  }
-  return list.sort((a, b) => a.distance - b.distance);
 }
 
 export class Plants {
@@ -140,9 +53,14 @@ export class Plants {
   private readonly vertices: GPUBuffer;
   private readonly indices: GPUBuffer;
   private readonly meshes: Mesh[][][];
-  private readonly builder: CellBuilder;
-  /** The layer the builder is working for. */
-  private building: Layer | null = null;
+  private readonly worker = new Worker("plants-worker.js", { type: "module" });
+  /** Messages from the worker not yet applied. */
+  private readonly inbox: FromWorker[] = [];
+  private inboxAt = 0;
+  private pending = 0;
+  /** What the worker last heard about the camera. */
+  private sentPos: Vec3 = [0, 0, 0];
+  private sentState = -1;
   private drawnCount = 0;
   private readonly right: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
@@ -151,12 +69,18 @@ export class Plants {
   constructor(
     private readonly device: GPUDevice,
     seed: number,
-    heightField: HeightField,
-    climateAt: ClimateAt,
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: { wgsl: string; layout: GPUBindGroupLayout; bindGroup: GPUBindGroup },
   ) {
-    this.builder = new CellBuilder(seed, heightField, climateAt);
+    this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => void this.inbox.push(data);
+    this.worker.onerror = (event) => {
+      // A worker that cannot load or has crashed stays down; the rest of the app carries on.
+      event.preventDefault();
+      this.worker.terminate();
+      this.pending = 0;
+      console.error(`Plants are off: plants-worker.js failed. ${event.message ?? "It could not be loaded."}`);
+    };
+    this.send({ type: "init", seed });
     const { vertices, indices, meshes } = buildMeshes(device);
     this.vertices = vertices;
     this.indices = indices;
@@ -169,7 +93,8 @@ export class Plants {
     const module = device.createShaderModule({ label: "plants", code: `${lighting.wgsl}\n${shader}` });
     this.layers = LAYERS.map((spec) => {
       const layer = new Layer(device, spec, cellLayout);
-      for (let lod = 0; lod < 3; lod++) {
+      for (let variant = 0; variant < 6; variant++) {
+        const lod = variant >> 1;
         layer.pipelines.push(device.createRenderPipeline({
           label: `plants ${spec.id} ${lod}`,
           layout,
@@ -207,7 +132,7 @@ export class Plants {
               },
             ],
           },
-          fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
+          fragment: { module, entryPoint: variant & 1 ? "fs_solid" : "fs", targets: [{ format: HDR_FORMAT }] },
           primitive: { topology: "triangle-list", cullMode: "none" },
           depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
         }));
@@ -217,103 +142,69 @@ export class Plants {
   }
 
   get stats(): { drawn: number; pending: number; gpuBytes: number } {
-    let pending = 0, gpuBytes = this.vertices.size + this.indices.size;
-    for (const layer of this.layers) {
-      if (layer.active) pending += layer.pending;
-      gpuBytes += layer.instances.size + layer.cellBuffer.size;
-    }
-    return { drawn: this.drawnCount, pending, gpuBytes };
+    let gpuBytes = this.vertices.size + this.indices.size;
+    for (const layer of this.layers) gpuBytes += layer.instances.size + layer.cellBuffer.size;
+    return { drawn: this.drawnCount, pending: this.pending + this.inbox.length - this.inboxAt, gpuBytes };
+  }
+
+  /** Keeps trees and shrubs out of a circle (metres) around a unit surface direction. */
+  exclude(dir: Vec3, trees = 6, shrubs = 2): void {
+    this.send({ type: "exclude", dir: [dir[0], dir[1], dir[2]], trees, shrubs });
   }
 
   /** `aspect` is the viewport's width over height, for culling. */
   update(view: ViewState, aspect: number = globalThis.innerWidth / globalThis.innerHeight || 16 / 9): void {
-    this.generate(view);
+    this.report(view);
+    this.receive();
     this.cull(view, aspect);
   }
 
-  private generate(view: ViewState): void {
-    const deadline = performance.now() + BUDGET_MS;
-    const altitude = view.altitudeGround;
+  private send(message: ToWorker): void {
+    this.worker.postMessage(message);
+  }
+
+  private report(view: ViewState): void {
     const pos = view.surfacePos;
-    for (const layer of this.layers) {
-      const { spec } = layer;
-      layer.active = altitude !== null && altitude < Math.min(MAX_ALTITUDE, spec.range) && view.speed < spec.maxSpeed;
-      if (!layer.active) continue;
-      const moved = Math.hypot(pos[0] - layer.at[0], pos[1] - layer.at[1], pos[2] - layer.at[2]);
-      // The list reaches 0.75 cells past the range, so it stays complete until then.
-      if (moved < spec.size / 2 && layer.wanted.length > 0) continue;
-      layer.at = [pos[0], pos[1], pos[2]];
-      layer.wanted = wantedCells(spec, pos);
-      layer.cursor = 0;
-      for (const cell of layer.cells.values()) {
-        if (groundDistance(pos, cell.ox, cell.oy, cell.oz) > spec.range + spec.size * 2) layer.evict(cell);
-      }
-      layer.pending = 0;
-      for (const wanted of layer.wanted) if (!layer.cells.has(wanted.key)) layer.pending++;
+    const altitude = view.altitudeGround;
+    // Which layers may generate; a change is news even without movement.
+    let state = 0;
+    for (let i = 0; i < LAYERS.length; i++) {
+      const spec = LAYERS[i];
+      if (altitude !== null && altitude < spec.range && view.speed < spec.maxSpeed) state |= 1 << i;
     }
-
-    while (performance.now() < deadline) {
-      if (!this.building && !this.startNearest()) return;
-      const cell = this.builder.step();
-      if (cell) {
-        this.store(this.building!, cell, pos);
-        this.building = null;
-      }
-    }
+    const last = this.sentPos;
+    const dx = pos[0] - last[0], dy = pos[1] - last[1], dz = pos[2] - last[2];
+    if (state === this.sentState && dx * dx + dy * dy + dz * dz < REPORT_STEP ** 2) return;
+    this.sentState = state;
+    this.sentPos = [pos[0], pos[1], pos[2]];
+    this.send({ type: "view", pos: this.sentPos, altitude, speed: view.speed });
   }
 
-  private startNearest(): boolean {
-    let best: Layer | null = null;
-    let distance = Infinity;
-    for (const layer of this.layers) {
-      if (!layer.active) continue;
-      while (layer.cursor < layer.wanted.length && layer.cells.has(layer.wanted[layer.cursor].key)) layer.cursor++;
-      const next = layer.wanted[layer.cursor];
-      if (next && next.distance < distance) {
-        best = layer;
-        distance = next.distance;
+  /** Applies the worker's messages in order, uploading a few cells per frame. */
+  private receive(): void {
+    let uploads = 0;
+    while (this.inboxAt < this.inbox.length && uploads < UPLOADS_PER_FRAME) {
+      const message = this.inbox[this.inboxAt++];
+      if (message.type === "evict") {
+        this.layers[message.layer].slots[message.slot] = null;
+        continue;
       }
+      this.pending = message.pending;
+      if (message.type === "pending") continue;
+      const layer = this.layers[message.layer];
+      const { cell, data } = message;
+      layer.slots[cell.slot] = cell;
+      layer.highWater = Math.max(layer.highWater, cell.slot + 1);
+      this.device.queue.writeBuffer(layer.instances, cell.slot * layer.spec.capacity * INSTANCE_STRIDE, data);
+      const up = Math.sqrt(cell.ox * cell.ox + cell.oy * cell.oy + cell.oz * cell.oz);
+      const at = cell.slot * CELL_WORDS + 4;
+      layer.cellData[at] = cell.ox / up;
+      layer.cellData[at + 1] = cell.oy / up;
+      layer.cellData[at + 2] = cell.oz / up;
+      this.send(TAKEN);
+      uploads++;
     }
-    if (!best) return false;
-    const { key, face, i, j } = best.wanted[best.cursor];
-    this.builder.start(best.spec, key, face, i, j);
-    this.building = best;
-    return true;
-  }
-
-  private store(layer: Layer, cell: Cell, pos: Vec3): void {
-    // The wanted list may have been remade while this cell was being built.
-    if (layer.cells.has(cell.key)) return;
-    const { count, data } = this.builder;
-    if (count > 0) {
-      if (layer.free.length === 0) {
-        let farthest: Cell | null = null;
-        let distance = groundDistance(pos, cell.ox, cell.oy, cell.oz);
-        for (const other of layer.slots) {
-          const d = groundDistance(pos, other!.ox, other!.oy, other!.oz);
-          if (d > distance) {
-            farthest = other;
-            distance = d;
-          }
-        }
-        if (!farthest) {
-          // Everything resident is nearer: the rest of the list cannot fit.
-          layer.cursor = layer.wanted.length;
-          layer.pending = 0;
-          return;
-        }
-        layer.evict(farthest);
-      }
-      const slot = layer.free.pop()!;
-      cell.slot = slot;
-      layer.slots[slot] = cell;
-      layer.highWater = Math.max(layer.highWater, slot + 1);
-      this.device.queue.writeBuffer(layer.instances, slot * layer.spec.capacity * INSTANCE_STRIDE, data, 0, count * INSTANCE_STRIDE);
-      const up = Math.hypot(cell.ox, cell.oy, cell.oz);
-      layer.cellData.set([cell.ox / up, cell.oy / up, cell.oz / up], slot * CELL_WORDS + 4);
-    }
-    layer.cells.set(cell.key, cell);
-    layer.pending = Math.max(0, layer.pending - 1);
+    if (this.inboxAt === this.inbox.length) this.inbox.length = this.inboxAt = 0;
   }
 
   private cull(view: ViewState, aspect: number): void {
@@ -365,9 +256,17 @@ export class Plants {
       for (let lod = 0; lod < 3; lod++) {
         const from = lod === 0 ? 0 : spec.lodAt[lod - 1] - spec.lodWidth[lod - 1];
         const to = lod === 2 ? spec.range : spec.lodAt[lod] + spec.lodWidth[lod];
-        pass.setPipeline(layer.pipelines[lod]);
+        // Where this level is complete: between its fade in and its fade out.
+        const wholeFrom = lod === 0 ? 0 : spec.lodAt[lod - 1] + spec.lodWidth[lod - 1];
+        const wholeTo = lod === 2 ? spec.range * 0.8 : spec.lodAt[lod] - spec.lodWidth[lod];
+        let bound = -1;
         for (let v = 0; v < layer.visibleCount; v++) {
           if (layer.near[v] > to || layer.far[v] < from) continue;
+          // Solid unless one of the two dithered bands crosses the cell.
+          const fadesIn = layer.near[v] < wholeFrom && layer.far[v] > from;
+          const fadesOut = layer.far[v] > wholeTo && layer.near[v] < to;
+          const variant = lod * 2 + (fadesIn || fadesOut ? 0 : 1);
+          if (variant !== bound) pass.setPipeline(layer.pipelines[bound = variant]);
           const cell = layer.slots[layer.visible[v]]!;
           // The nearest distance this level can show in the cell bounds how many survive thinning.
           const nearest = Math.max(layer.near[v], from);

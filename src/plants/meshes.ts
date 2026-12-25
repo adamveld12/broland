@@ -54,27 +54,44 @@ class Builder {
     }
   }
 
-  /** Icosahedron (or octahedron) squashed to the given radii. */
-  blob(center: Vec3, rx: number, ry: number, fine: boolean, color: Vec3, sway: number): void {
-    const g = 1.618;
-    const points: Vec3[] = fine
-      ? [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]]
-      : [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
-    const faces = fine
-      ? [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1]
-      : [2, 4, 0, 2, 0, 5, 2, 5, 1, 2, 1, 4, 3, 0, 4, 3, 5, 0, 3, 1, 5, 3, 4, 1];
-    const ids = points.map((p) => {
-      const l = Math.hypot(p[0], p[1], p[2]);
-      const x = p[0] / l, y = p[1] / l, z = p[2] / l;
-      const light = 0.8 + 0.3 * y;
+  /**
+   * Lumpy ball of 20 triangles, or 80 when `fine`. Normals lean away from
+   * `heart`, the middle of the whole crown, so that clusters shade as one.
+   */
+  blob(center: Vec3, rx: number, ry: number, fine: boolean, color: Vec3, sway: number, heart: Vec3 = center): void {
+    const { points, faces } = icosphere(fine);
+    const ids = points.map((p, i) => {
+      // Fixed pseudo-random bumps.
+      const bump = 0.7 + 0.6 * Math.abs((Math.sin(i * 12.9898 + center[0] * 7 + center[1] * 3) * 43758.5453) % 1);
+      const at: Vec3 = [center[0] + p[0] * rx * bump, center[1] + p[1] * ry * bump, center[2] + p[2] * rx * bump];
+      const light = 0.95 + 0.15 * p[1] + 0.5 * (bump - 1);
       return this.vertex(
-        [center[0] + x * rx, center[1] + y * ry, center[2] + z * rx],
-        [x, y + 0.3, z],
+        at,
+        [p[0] + (at[0] - heart[0]) / rx, p[1] + (at[1] - heart[1]) / ry, p[2] + (at[2] - heart[2]) / rx],
         [color[0] * light, color[1] * light, color[2] * light],
         sway,
       );
     });
     for (const f of faces) this.indices.push(ids[f]);
+  }
+
+  /** A ragged skirt of conifer boughs: every other rim point reaches out and droops. */
+  tier(points: number, y: number, radius: number, height: number, turn: number, color: Vec3, sway: number): void {
+    const apex = this.vertex([0, y + height, 0], [0, 1, 0], [color[0] * 0.85, color[1] * 0.85, color[2] * 0.85], sway);
+    const rim: number[] = [];
+    for (let i = 0; i < points; i++) {
+      const a = (i / points) * 2 * Math.PI + turn, c = Math.cos(a), s = Math.sin(a);
+      const tip = i % 2 === 0;
+      const r = tip ? radius : radius * 0.62;
+      const light = tip ? 1.25 : 0.8;
+      rim.push(this.vertex(
+        [c * r, tip ? y - radius * 0.14 : y + radius * 0.1, s * r],
+        [c, 0.6, s],
+        [color[0] * light, color[1] * light, color[2] * light],
+        sway,
+      ));
+    }
+    for (let i = 0; i < points; i++) this.indices.push(rim[i], apex, rim[(i + 1) % points]);
   }
 
   /** Curved blade of three triangles, or a single one. */
@@ -135,6 +152,37 @@ class Builder {
   }
 }
 
+/** Unit icosahedron, optionally with every face split in four. */
+function icosphere(fine: boolean): { points: Vec3[]; faces: number[] } {
+  const unit = (x: number, y: number, z: number): Vec3 => {
+    const l = Math.hypot(x, y, z);
+    return [x / l, y / l, z / l];
+  };
+  const g = 1.618;
+  const points = [[-1, g, 0], [1, g, 0], [-1, -g, 0], [1, -g, 0], [0, -1, g], [0, 1, g], [0, -1, -g], [0, 1, -g], [g, 0, -1], [g, 0, 1], [-g, 0, -1], [-g, 0, 1]]
+    .map(([x, y, z]) => unit(x, y, z));
+  let faces = [0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8, 3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1];
+  if (!fine) return { points, faces };
+  const middles = new Map<number, number>();
+  const middle = (a: number, b: number): number => {
+    const key = Math.min(a, b) * 64 + Math.max(a, b);
+    let index = middles.get(key);
+    if (index === undefined) {
+      const p = points[a], q = points[b];
+      index = points.push(unit(p[0] + q[0], p[1] + q[1], p[2] + q[2])) - 1;
+      middles.set(key, index);
+    }
+    return index;
+  };
+  const split: number[] = [];
+  for (let i = 0; i < faces.length; i += 3) {
+    const a = faces[i], b = faces[i + 1], c = faces[i + 2];
+    const ab = middle(a, b), bc = middle(b, c), ca = middle(c, a);
+    split.push(a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca);
+  }
+  return { points, faces: split };
+}
+
 /** meshes[layer][species][lod]: lod 0 full, 1 simple, 2 impostor. */
 export function buildMeshes(device: GPUDevice): { vertices: GPUBuffer; indices: GPUBuffer; meshes: Mesh[][][] } {
   const b = new Builder();
@@ -153,38 +201,43 @@ export function buildMeshes(device: GPUDevice): { vertices: GPUBuffer; indices: 
   grass.push(b.finish());
 
   const shrub: Mesh[] = [];
-  b.blob([0, 0.55, 0], 0.75, 0.75, true, shrubLeaf, 0.3);
-  b.blob([0.55, 0.35, 0.25], 0.5, 0.5, true, shrubLeaf, 0.3);
-  b.blob([-0.35, 0.3, -0.45], 0.5, 0.55, true, shrubLeaf, 0.3);
+  const bush: Vec3 = [0, 0.3, 0];
+  b.blob([0, 0.6, 0], 0.7, 0.7, true, shrubLeaf, 0.3, bush);
+  b.blob([0.55, 0.38, 0.25], 0.52, 0.5, true, shrubLeaf, 0.3, bush);
+  b.blob([-0.38, 0.34, -0.45], 0.52, 0.55, true, shrubLeaf, 0.3, bush);
   shrub.push(b.finish());
   b.blob([0, 0.45, 0], 1.05, 0.85, false, shrubLeaf, 0.3);
   shrub.push(b.finish());
-  b.card([[0, 1.25], [-0.85, 0.8], [-0.9, -0.1], [0.9, -0.1], [0.85, 0.8]], shrubLeaf, 0);
+  b.card([[0, 0.5], [0.9, -0.1], [0.95, 0.6], [0.6, 0.95], [0.25, 1.2], [-0.2, 1.05], [-0.65, 1.05], [-0.95, 0.55], [-0.9, -0.1], [0.9, -0.1]], shrubLeaf, 0);
   shrub.push(b.finish());
 
   const pine: Mesh[] = [];
-  b.frustum(6, -0.8, 0.28, 3, 0.18, bark, 0);
-  b.frustum(9, 1.8, 2.9, 6.5, 0, conifer, 0.3);
-  b.frustum(8, 4.4, 2.3, 9.2, 0, conifer, 0.6);
-  b.frustum(7, 7.2, 1.6, 12, 0, conifer, 1);
+  b.frustum(6, -0.8, 0.28, 4, 0.16, bark, 0);
+  for (let i = 0; i < 8; i++) {
+    b.tier(16, 2 + i * 1.18, 3 - i * 0.31, 2.4 - i * 0.08, i * 2.4, conifer, 0.2 + i * 0.1);
+  }
   pine.push(b.finish());
   b.frustum(3, -0.8, 0.3, 2.5, 0.2, bark, 0);
-  b.frustum(6, 1.8, 2.7, 12, 0, conifer, 0.6);
+  b.tier(12, 2.1, 3, 4.6, 0, conifer, 0.3);
+  b.tier(10, 5, 2.3, 4, 1.3, conifer, 0.6);
+  b.tier(8, 7.9, 1.6, 4.1, 2.6, conifer, 0.9);
   pine.push(b.finish());
-  b.card([[0, 12], [-2.5, 2], [0, -0.3], [2.5, 2]], conifer, 0);
+  b.card([[0, 5], [2.9, 1.7], [1.2, 2.3], [2.3, 4.8], [1, 5.2], [1.7, 7.8], [0.7, 8.2], [0, 12], [-0.7, 8.2], [-1.7, 7.8], [-1, 5.2], [-2.3, 4.8], [-1.2, 2.3], [-2.9, 1.7], [-0.3, 1.8], [-0.25, -0.3], [0.25, -0.3], [0.3, 1.8], [2.9, 1.7]], conifer, 0);
   pine.push(b.finish());
 
   const broadleaf: Mesh[] = [];
-  b.frustum(6, -0.8, 0.36, 4.6, 0.18, bark, 0);
-  b.blob([0, 6.6, 0], 3, 2.8, true, leaf, 0.6);
-  b.blob([1.8, 5.2, 0.7], 2, 1.7, true, leaf, 0.5);
-  b.blob([-1.5, 5.4, -1.1], 2.1, 1.8, true, leaf, 0.5);
-  b.blob([-0.3, 8.6, 0.4], 1.9, 1.7, true, leaf, 0.8);
+  const heart: Vec3 = [0, 6.2, 0];
+  b.frustum(6, -0.8, 0.36, 5.5, 0.16, bark, 0);
+  b.blob([0.2, 7.7, -0.1], 2.5, 2.2, true, leaf, 0.7, heart);
+  b.blob([2, 5.6, 0.8], 2.1, 1.8, true, leaf, 0.5, heart);
+  b.blob([-1.9, 5.9, 0.5], 2, 1.7, true, leaf, 0.5, heart);
+  b.blob([-0.1, 5.3, -1.9], 2.2, 1.7, true, leaf, 0.5, heart);
   broadleaf.push(b.finish());
   b.frustum(3, -0.8, 0.4, 4.6, 0.25, bark, 0);
-  b.blob([0, 6.5, 0], 3.7, 3.8, false, leaf, 0.6);
+  b.blob([0, 6.4, 0], 3.5, 3.4, true, leaf, 0.6);
   broadleaf.push(b.finish());
-  b.card([[0, 10.2], [-3.1, 8.4], [-3.4, 5], [-0.4, 2.8], [-0.25, -0.3], [0.25, -0.3], [0.4, 2.8], [3.4, 5], [3.1, 8.4]], leaf, 0);
+  b.card([[0, 6.4], [0.3, 3], [2.4, 3.5], [3.6, 5], [3.2, 6.3], [3.5, 7.8], [2, 8.6], [1.4, 9.9], [-0.2, 9.5], [-1.7, 9.8], [-2.3, 8.5], [-3.5, 7.6], [-3.1, 6.2], [-3.6, 4.8], [-2.2, 3.4], [-0.3, 3], [0.3, 3]], leaf, 0);
+  b.card([[-0.25, -0.3], [0.25, -0.3], [0.25, 3.2], [-0.25, 3.2]], bark, 0);
   broadleaf.push(b.finish());
 
   const meshes: Mesh[][][] = [];

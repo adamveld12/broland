@@ -36,9 +36,9 @@ export interface LayerSpec {
 
 export const LAYERS: readonly LayerSpec[] = [
   // The 1.5 m grid keeps bilinear heights within 5 cm of the field.
-  { id: LAYER_GRASS, size: 24, side: 22, capacity: 512, slots: 224, grid: 16, species: 1, range: 150, maxSpeed: 40, lodAt: [20, 55], lodWidth: [4, 8], thinNear: 25, thinMin: 0.18 },
-  { id: LAYER_SHRUB, size: 64, side: 13, capacity: 192, slots: 320, grid: 0, species: 1, range: 500, maxSpeed: 80, lodAt: [35, 120], lodWidth: [6, 15], thinNear: 100, thinMin: 0.2 },
-  { id: LAYER_TREE, size: 200, side: 18, capacity: 384, slots: 1024, grid: 0, species: 2, range: 3000, maxSpeed: 600, lodAt: [70, 260], lodWidth: [10, 30], thinNear: 500, thinMin: 0.14 },
+  { id: LAYER_GRASS, size: 24, side: 22, capacity: 512, slots: 224, grid: 16, species: 1, range: 150, maxSpeed: 40, lodAt: [20, 55], lodWidth: [1.5, 3], thinNear: 25, thinMin: 0.18 },
+  { id: LAYER_SHRUB, size: 64, side: 13, capacity: 192, slots: 320, grid: 0, species: 1, range: 500, maxSpeed: 80, lodAt: [35, 120], lodWidth: [1.5, 4], thinNear: 100, thinMin: 0.2 },
+  { id: LAYER_TREE, size: 200, side: 18, capacity: 384, slots: 1024, grid: 0, species: 2, range: 3000, maxSpeed: 600, lodAt: [70, 260], lodWidth: [2, 5], thinNear: 500, thinMin: 0.14 },
 ];
 
 /** Classification samples per cell side: climate, slope and cell bounds. */
@@ -141,11 +141,20 @@ export class CellBuilder {
   private oz = 0;
   private originHeight = 0;
 
+  private excluded: Vec3 = [0, 0, 0];
+  private excludedRadius: readonly number[] = [];
+
   constructor(
     private readonly seed: number,
     private readonly heightField: HeightField,
     private readonly climateAt: ClimateAt,
   ) {}
+
+  /** No plants of a layer within its radius (metres) of the unit direction. */
+  exclude(dir: Vec3, radiusByLayer: readonly number[]): void {
+    this.excluded = dir;
+    this.excludedRadius = radiusByLayer;
+  }
 
   start(spec: LayerSpec, key: number, face: number, i: number, j: number): void {
     this.spec = spec;
@@ -248,6 +257,12 @@ export class CellBuilder {
     if (accept >= density) return;
 
     const dir = this.direction(fx, fy);
+    const radiusOut = this.excludedRadius[spec.id];
+    if (radiusOut) {
+      const e = this.excluded;
+      const dx = dir[0] - e[0], dy = dir[1] - e[1], dz = dir[2] - e[2];
+      if ((dx * dx + dy * dy + dz * dz) * PLANET.radius ** 2 < radiusOut ** 2) return;
+    }
     const height = spec.grid ? this.lerp(this.heights, spec.grid, fx, fy) : this.heightField.heightAt(dir);
     // None in water or on beaches.
     density *= smoothstep(2.5, 5, height);

@@ -1,6 +1,6 @@
 import { PLANET, type EngineStats } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
-import { Navigator } from "./nav/index.ts";
+import { Navigator, normalize } from "./nav/index.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
 import { AdaptiveResolution, createDevice, GpuTimer, Hud, showFatal, TimeControl } from "./shell/index.ts";
@@ -18,8 +18,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
 
   const uniforms = new FrameUniforms(device);
   const targets = new SceneTargets(device);
-  const heightField = new CpuHeightField(PLANET.seed);
-  const navigator = new Navigator(canvas, heightField, (dir, height) => {
+  const navigator = new Navigator(canvas, new CpuHeightField(PLANET.seed), (dir, height) => {
     const { temperature, moisture } = climateAt(dir, height);
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
@@ -28,11 +27,13 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });
-  const plants = new Plants(device, PLANET.seed, heightField, climateAt, uniforms.layout, {
+  const plants = new Plants(device, PLANET.seed, uniforms.layout, {
     wgsl: sky.lightingWgsl,
     layout: sky.lightingLayout,
     bindGroup: sky.lightingBindGroup,
   });
+  // Keep the first view clear of trees and shrubs.
+  plants.exclude(normalize(navigator.view.surfacePos), 6, 2);
   const hud = new Hud(ui);
   const timeControl = new TimeControl(ui);
   const resolution = new AdaptiveResolution();

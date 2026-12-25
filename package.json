@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
-    "build": "rm -rf dist && bun build src/main.ts --outdir dist --minify && cp public/* dist/",
+    "build": "rm -rf dist && bun build src/main.ts --outdir dist --minify && bun build src/plants/worker.ts --outfile dist/plants-worker.js --minify && cp public/* dist/",
     "serve": "bunx serve dist"
   },
   "devDependencies": {

@@ -91,6 +91,10 @@ fn vs(
     world = base + a * local.x + up * local.y + b * local.z;
     n = normalize(a * normal.x + up * normal.y + b * normal.z);
   }
+  // Foliage passes light: bend normals skyward, and further towards a sun behind them,
+  // so that undersides and shaded sides never turn black.
+  let behind = max(-dot(n, frame.sunDir), 0.0);
+  n = normalize(n + up * 0.5 + frame.sunDir * (0.1 + 0.7 * behind));
   let wind = color.a * (1.0 - smoothstep(40.0, 90.0, distance));
   let phase = frame.time * 1.7 + yaw + dot(place.xyz, vec3f(0.23, 0.19, 0.21));
   world += east * (wind * size * min(local.y, 1.0) * 0.09 * (sin(phase) + 0.4 * sin(phase * 2.7)));
@@ -107,9 +111,19 @@ fn vs(
   return out;
 }
 
+fn light(in: Varyings) -> vec4f {
+  return vec4f(shade_surface(in.color, 0.92, normalize(in.normal), in.offset), 1.0);
+}
+
 @fragment
 fn fs(in: Varyings) -> @location(0) vec4f {
   let dither = fract(52.9829189 * fract(dot(floor(in.position.xy), vec2f(0.06711056, 0.00583715))));
   if (dither < in.fade.x || dither >= in.fade.y) { discard; }
-  return vec4f(shade_surface(in.color, 0.92, normalize(in.normal), in.offset), 1.0);
+  return light(in);
+}
+
+// For cells that no level change crosses: without a discard the GPU shades only visible pixels.
+@fragment
+fn fs_solid(in: Varyings) -> @location(0) vec4f {
+  return light(in);
 }
