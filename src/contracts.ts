@@ -220,6 +220,22 @@ export interface TreeShadowMap {
   readonly params: GPUBuffer;
 }
 
+/**
+ * Shadows the land casts on itself and the sky it hides (src/relief), read by
+ * Sky's lighting. `wgsl` declares no bindings; Sky declares them in its group 2.
+ *
+ * // x: share of sunlight that passes the terrain, y: share of the sky it leaves
+ * // open, at `p` metres from the planet's centre.
+ * fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f) -> vec2f
+ */
+export interface ReliefMap {
+  /** Declares `struct relief_Params` and `relief_light`. */
+  readonly wgsl: string;
+  readonly map: GPUTextureView;
+  /** Uniform buffer holding one `relief_Params`. */
+  readonly params: GPUBuffer;
+}
+
 /** One square of the tree shadow maps, being drawn. */
 export interface ShadowCascade {
   /** 0 is the nearest and finest. */

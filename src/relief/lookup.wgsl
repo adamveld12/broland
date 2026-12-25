@@ -1,0 +1,34 @@
+// The height windows' results, looked up per pixel. Declares no bindings.
+
+// A square of the plane touching the sphere at `centre`, camera-independent.
+struct relief_Window {
+  centre: vec3f,
+  slot: u32,      // layer of the light map and slice of the texel buffer
+  axisU: vec3f,
+  spacing: f32,   // metres a texel; 0 while empty
+  axisV: vec3f,
+}
+
+struct relief_Params {
+  windows: array<relief_Window, 4>, // finest first
+  strength: f32,                    // 0 from orbit
+}
+
+// x: share of the sun that passes the terrain, y: share of the sky it leaves
+// open, at `p` metres from the planet's centre.
+fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f) -> vec2f {
+  var sum = vec2f(0.0);
+  var rest = params.strength;
+  for (var k = 0; k < 4 && rest > 0.0; k++) {
+    let w = params.windows[k];
+    let z = dot(p, w.centre);
+    if (w.spacing <= 0.0 || z <= 0.0) { continue; }
+    let uv = vec2f(dot(p, w.axisU), dot(p, w.axisV)) * (6360000.0 / (z * w.spacing * ${SIDE}.0));
+    // Fades into the coarser window over the outer eighth.
+    let share = rest * saturate((0.49 - max(abs(uv.x), abs(uv.y))) * 16.0);
+    if (share <= 0.0) { continue; }
+    sum += share * textureSampleLevel(map, samp, uv + 0.5, w.slot, 0.0).xy;
+    rest -= share;
+  }
+  return sum + (1.0 - params.strength + rest);
+}

@@ -19,7 +19,7 @@ import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
 const UNIFORM_SLOTS = 512;
 const HEADER_WORDS = 20;
 const OCTAVE_WORDS = 8;
-const TILE_BYTES = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
+export const TILE_BYTES = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
 const GRID = TILE_TEXELS + 4;
 /** Samples per side of the detail grid: its texels and a ring for the normals. */
 const FINE_GRID = TILE_FINE_TEXELS + 2;
@@ -40,6 +40,10 @@ function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, wid
   pass.setPipeline(pipeline);
   pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
 }
+
+/** The producer's height function for passes of their own: `Tile`, terrain() and what it calls. */
+export const terrainCode = (): string =>
+  [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, featureShader, landformShader, paintShader, shader].join("\n");
 
 /** Vector features that shape tiles. */
 export interface TileFeatures {
@@ -129,7 +133,7 @@ export class PlanetProducer implements TileProducer {
         { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
       ],
     });
-    const module = device.createShaderModule({ label: "planet terrain", code: [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, featureShader, landformShader, paintShader, shader].join("\n") });
+    const module = device.createShaderModule({ label: "planet terrain", code: terrainCode() });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });
@@ -222,31 +226,50 @@ export class PlanetProducer implements TileProducer {
     this.u32[18] = 1;
   }
 
+  /**
+   * `struct Tile` for a square of the plane touching the sphere at the unit
+   * direction `centre`, with unit axes `u` and `v` and quads of `spacing` metres,
+   * unpainted. Valid until the next call.
+   */
+  frameData(centre: Vec3, u: Vec3, v: Vec3, spacing: number): ArrayBuffer {
+    this.writeFrame(centre[0], centre[1], centre[2], u, v, spacing / PLANET.radius, spacing);
+    this.f32[16] = spacing;
+    this.u32[17] = 0;
+    this.u32[18] = 0;
+    return this.data;
+  }
+
   private writeTile(tile: TileId, slot: number): void {
-    const { f32, i32, u32, warp } = this;
-    const { octaves, sea } = this.terrain;
     const axis = FACE_AXIS[tile.face], u = FACE_U[tile.face], v = FACE_V[tile.face];
     const size = 2 / 2 ** tile.level;
     const uc = -1 + (tile.x + 0.5) * size, vc = -1 + (tile.y + 0.5) * size;
     const cx = axis[0] + uc * u[0] + vc * v[0];
     const cy = axis[1] + uc * u[1] + vc * v[1];
     const cz = axis[2] + uc * u[2] + vc * v[2];
+    const spacing = (2 * PLANET.radius) / 2 ** tile.level / TILE_QUADS;
+    this.writeFrame(cx, cy, cz, u, v, size / TILE_QUADS, spacing);
+    const k = PLANET.radius / this.f32[3];
+    this.f32[16] = tile.level === 0 ? spacing : 2 * spacing;
+    this.centre[0] = cx * k; this.centre[1] = cy * k; this.centre[2] = cz * k;
+    this.spacings[0] = spacing; this.spacings[1] = this.f32[16];
+    this.u32[17] = slot;
+  }
+
+  /** The part of `struct Tile` that depends on where it lies: (cx, cy, cz) is the centre, `quad` in the same units. */
+  private writeFrame(cx: number, cy: number, cz: number, u: Vec3, v: Vec3, quad: number, spacing: number): void {
+    const { f32, i32, u32, warp } = this;
+    const { octaves, sea } = this.terrain;
     const length = Math.hypot(cx, cy, cz);
     const k = PLANET.radius / length;
     const px = cx * k, py = cy * k, pz = cz * k;
     warpAt(octaves, px, py, pz, warp);
     // The shader subtracts this as f32, so the lattice centres must use the same value.
     for (let c = 0; c < 3; c++) warp[c] = Math.fround(warp[c]);
-    const spacing = (2 * PLANET.radius) / 2 ** tile.level / TILE_QUADS;
 
     f32[0] = cx; f32[1] = cy; f32[2] = cz; f32[3] = length;
-    f32[4] = u[0]; f32[5] = u[1]; f32[6] = u[2]; f32[7] = size / TILE_QUADS;
+    f32[4] = u[0]; f32[5] = u[1]; f32[6] = u[2]; f32[7] = quad;
     f32[8] = v[0]; f32[9] = v[1]; f32[10] = v[2]; f32[11] = sea;
     f32[12] = warp[0]; f32[13] = warp[1]; f32[14] = warp[2]; f32[15] = spacing;
-    f32[16] = tile.level === 0 ? spacing : 2 * spacing;
-    this.centre[0] = px; this.centre[1] = py; this.centre[2] = pz;
-    this.spacings[0] = spacing; this.spacings[1] = f32[16];
-    u32[17] = slot;
 
     for (let i = 0; i < OCTAVE_COUNT; i++) {
       const o = octaves[i];

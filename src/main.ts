@@ -9,6 +9,7 @@ import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
+import { Relief } from "./relief/index.ts";
 import { AdaptiveResolution, createDevice, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
@@ -53,11 +54,14 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     if (climate) cloudField.climateChanged();
   });
   const shadows = new TreeShadows(device);
-  const sky = new Sky(device, uniforms.layout, format, shadows, cloudField.shadow);
+  const producer = new PlanetProducer(device, PLANET.seed, vectors, paint);
+  const relief = new Relief(device, producer, paint);
+  paint.onChange(({ regions }) => relief.invalidate(regions));
+  const sky = new Sky(device, uniforms.layout, format, shadows, relief, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const ocean = new Ocean(device, heightField);
-  const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed, vectors, paint), uniforms.layout, sky.lightingWgsl, {
+  const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
@@ -96,7 +100,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   await world.start();
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
-  complete = () => terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled;
+  complete = () => terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled;
 
   let last = performance.now();
   let cpuMs = 0;
@@ -133,6 +137,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, plants);
     cloudField.update(view, encoder);
+    relief.update(view, encoder);
     sky.prepare(encoder, uniforms.bindGroup, view);
 
     const pass = encoder.beginRenderPass({
@@ -168,7 +173,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
     if (loading?.(elapsed)) loading = null;

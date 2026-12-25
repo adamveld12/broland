@@ -1,4 +1,4 @@
-import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type TreeShadowMap, type ViewState } from "../contracts.ts";
+import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
@@ -121,9 +121,9 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, trees: TreeShadowMap, shadow?: CloudField["shadow"]) {
+  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, trees: TreeShadowMap, relief: ReliefMap, shadow?: CloudField["shadow"]) {
     this.device = device;
-    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${cloudSkySrc}\n${lightingSrc}`;
+    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const transmittance = this.table("sky transmittance", 256, 64);
@@ -157,6 +157,8 @@ export class Sky {
         { binding: 8, visibility: stages, sampler: { type: "comparison" as const } },
         { ...uniformEntry, binding: 9 },
         lutEntry(10), { ...samplerEntry, binding: 11 },
+        { binding: 13, visibility: stages, texture: { viewDimension: "2d-array" as const } },
+        { ...uniformEntry, binding: 14 },
       ].map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE })),
     });
     this.lightingBindGroup = device.createBindGroup({
@@ -167,7 +169,9 @@ export class Sky {
         { binding: 8, resource: device.createSampler({ compare: "greater-equal", magFilter: "linear", minFilter: "linear" }) },
         { binding: 9, resource: { buffer: trees.params } },
         { binding: 10, resource: this.skyMap.view },
-        { binding: 11, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16 }) }],
+        { binding: 11, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16 }) },
+        { binding: 13, resource: relief.map },
+        { binding: 14, resource: { buffer: relief.params } }],
     });
     this.probe = shadow ? this.createProbe(frameLayout, shadow) : null;
     // The sky's own passes render into the view table, so their group must not hold it.

@@ -10,6 +10,8 @@
 @group(2) @binding(9) var<uniform> sky_trees: shadow_Params;
 @group(2) @binding(10) var sky_skyMap: texture_2d<f32>;
 @group(2) @binding(11) var sky_skyMapSampler: sampler;
+@group(2) @binding(13) var sky_reliefMap: texture_2d_array<f32>;
+@group(2) @binding(14) var<uniform> sky_relief: relief_Params;
 
 const sky_NIGHT = vec3f(0.1, 0.14, 0.23);
 // Stands in for the light that bounces between terrain and foliage.
@@ -174,9 +176,9 @@ struct sky_Light {
   up: vec3f,
   muS: f32,       // cosine of the sun's angle from up
   clearSun: vec3f, // sun irradiance facing the sun, without cloud
-  shadow: f32,    // share of sunlight that passes clouds and trees
+  shadow: f32,    // share of sunlight that passes clouds, trees and terrain
   sun: vec3f,     // sun irradiance facing the sun, after that shadow
-  skyE: vec3f,    // clear sky irradiance on level ground
+  skyE: vec3f,    // clear sky irradiance on level ground, less what terrain hides
   dome: vec3f,    // skylight on level ground, with light from lit clouds
 }
 
@@ -195,10 +197,12 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   let h = max(frame.camAltitude + dot(offset, 2.0 * base + offset) / (radius + frame.camRadius), 0.0) * 0.001;
   let muS = dot(up, sky_u.sunDir);
   let cloud = cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, offset, h * 1000.0);
-  let trees = shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift);
+  let relief = relief_light(sky_reliefMap, sky_sampler, sky_relief, p);
+  // Trees and terrain block the sun outright; clouds scatter some of it through.
+  let solid = shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift) * relief.x;
   let clearSun = sky_SUN_E * sky_sunTransmittance(h, muS);
-  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb;
-  return sky_Light(up, muS, clearSun, cloud * trees, clearSun * (mix(sky_SHADE, 1.0, cloud) * trees), skyE,
+  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb * relief.y;
+  return sky_Light(up, muS, clearSun, cloud * solid, clearSun * (mix(sky_SHADE, 1.0, cloud) * solid), skyE,
     sky_AMBIENT * skyE + sky_cloudLight(clearSun, muS, cloud));
 }
 
