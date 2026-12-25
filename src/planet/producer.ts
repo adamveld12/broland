@@ -1,0 +1,145 @@
+import {
+  FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, TILE_TEXELS,
+  type TileId, type TileProducer, type TileTextures,
+} from "../contracts.ts";
+import shader from "./terrain.wgsl" with { type: "text" };
+import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
+
+/** produce() calls that may be recorded before the queue is submitted. */
+const UNIFORM_SLOTS = 512;
+const HEADER_WORDS = 20;
+const OCTAVE_WORDS = 8;
+const TILE_BYTES = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
+const GRID = TILE_TEXELS + 2;
+const WORKGROUPS = Math.ceil(GRID / 8);
+// The warp octaves are sampled at the unwarped centre.
+const WARP_OCTAVES = 6;
+// The last two octaves are climate noise, also unwarped.
+const CLIMATE_OCTAVES = 2;
+
+export class PlanetProducer implements TileProducer {
+  private readonly device: GPUDevice;
+  private readonly terrain: Terrain;
+  private readonly layout: GPUBindGroupLayout;
+  private readonly heights: GPUComputePipeline;
+  private readonly shade: GPUComputePipeline;
+  private readonly uniforms: GPUBuffer;
+  private readonly grid: GPUBuffer;
+  private readonly stride: number;
+  private readonly bindGroups = new WeakMap<TileTextures, GPUBindGroup>();
+  private readonly data = new ArrayBuffer(TILE_BYTES);
+  private readonly f32 = new Float32Array(this.data);
+  private readonly i32 = new Int32Array(this.data);
+  private readonly u32 = new Uint32Array(this.data);
+  private readonly warp = new Float64Array(3);
+  private readonly offset = [0];
+  private next = 0;
+
+  constructor(device: GPUDevice, seed: number) {
+    this.device = device;
+    this.terrain = terrainFor(seed);
+    const alignment = device.limits.minUniformBufferOffsetAlignment;
+    this.stride = Math.ceil(TILE_BYTES / alignment) * alignment;
+    this.uniforms = device.createBuffer({
+      label: "planet tile uniforms",
+      size: this.stride * UNIFORM_SLOTS,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    });
+    this.grid = device.createBuffer({
+      label: "planet tile grid",
+      size: GRID * GRID * 16,
+      usage: GPUBufferUsage.STORAGE,
+    });
+    const storage = (binding: number, format: GPUTextureFormat): GPUBindGroupLayoutEntry => ({
+      binding,
+      visibility: GPUShaderStage.COMPUTE,
+      storageTexture: { access: "write-only", format, viewDimension: "2d-array" },
+    });
+    this.layout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true } },
+        { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        storage(2, "rg32float"),
+        storage(3, "rgba8unorm"),
+        storage(4, "rgba8snorm"),
+      ],
+    });
+    const module = device.createShaderModule({ label: "planet terrain", code: shader });
+    const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
+    this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
+    this.shade = device.createComputePipeline({ layout, compute: { module, entryPoint: "shade" } });
+  }
+
+  produce(encoder: GPUCommandEncoder, tile: TileId, slot: number, out: TileTextures): void {
+    this.writeTile(tile, slot);
+    this.offset[0] = this.next * this.stride;
+    this.next = (this.next + 1) % UNIFORM_SLOTS;
+    this.device.queue.writeBuffer(this.uniforms, this.offset[0], this.data);
+
+    const pass = encoder.beginComputePass();
+    pass.setBindGroup(0, this.bindGroup(out), this.offset);
+    pass.setPipeline(this.heights);
+    pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
+    pass.setPipeline(this.shade);
+    pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
+    pass.end();
+  }
+
+  private bindGroup(out: TileTextures): GPUBindGroup {
+    let group = this.bindGroups.get(out);
+    if (!group) {
+      group = this.device.createBindGroup({
+        layout: this.layout,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniforms, size: TILE_BYTES } },
+          { binding: 1, resource: { buffer: this.grid } },
+          { binding: 2, resource: out.height.createView({ dimension: "2d-array" }) },
+          { binding: 3, resource: out.albedo.createView({ dimension: "2d-array" }) },
+          { binding: 4, resource: out.normal.createView({ dimension: "2d-array" }) },
+        ],
+      });
+      this.bindGroups.set(out, group);
+    }
+    return group;
+  }
+
+  private writeTile(tile: TileId, slot: number): void {
+    const { f32, i32, u32, warp } = this;
+    const { octaves, sea } = this.terrain;
+    const axis = FACE_AXIS[tile.face], u = FACE_U[tile.face], v = FACE_V[tile.face];
+    const size = 2 / 2 ** tile.level;
+    const uc = -1 + (tile.x + 0.5) * size, vc = -1 + (tile.y + 0.5) * size;
+    const cx = axis[0] + uc * u[0] + vc * v[0];
+    const cy = axis[1] + uc * u[1] + vc * v[1];
+    const cz = axis[2] + uc * u[2] + vc * v[2];
+    const length = Math.hypot(cx, cy, cz);
+    const k = PLANET.radius / length;
+    const px = cx * k, py = cy * k, pz = cz * k;
+    warpAt(octaves, px, py, pz, warp);
+    // The shader subtracts this as f32, so the lattice centres must use the same value.
+    for (let c = 0; c < 3; c++) warp[c] = Math.fround(warp[c]);
+    const spacing = (2 * PLANET.radius) / 2 ** tile.level / TILE_QUADS;
+
+    f32[0] = cx; f32[1] = cy; f32[2] = cz; f32[3] = length;
+    f32[4] = u[0]; f32[5] = u[1]; f32[6] = u[2]; f32[7] = size / TILE_QUADS;
+    f32[8] = v[0]; f32[9] = v[1]; f32[10] = v[2]; f32[11] = sea;
+    f32[12] = warp[0]; f32[13] = warp[1]; f32[14] = warp[2]; f32[15] = spacing;
+    f32[16] = tile.level === 0 ? spacing : 2 * spacing;
+    u32[17] = slot;
+
+    for (let i = 0; i < OCTAVE_COUNT; i++) {
+      const o = octaves[i];
+      const warped = i >= WARP_OCTAVES && i < OCTAVE_COUNT - CLIMATE_OCTAVES;
+      const inv = 1 / o.wavelength;
+      const x = (warped ? px + warp[0] : px) * inv + o.shift[0];
+      const y = (warped ? py + warp[1] : py) * inv + o.shift[1];
+      const z = (warped ? pz + warp[2] : pz) * inv + o.shift[2];
+      const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+      const at = HEADER_WORDS + i * OCTAVE_WORDS;
+      i32[at] = ix; i32[at + 1] = iy; i32[at + 2] = iz;
+      u32[at + 3] = o.seed;
+      f32[at + 4] = x - ix; f32[at + 5] = y - iy; f32[at + 6] = z - iz;
+      f32[at + 7] = o.wavelength;
+    }
+  }
+}
