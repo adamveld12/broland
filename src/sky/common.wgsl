@@ -6,6 +6,7 @@ const sky_PI = 3.14159265359;
 const sky_SUN_E = 10.0;
 // Angular radius of the sun seen from the planet.
 const sky_SUN_ALPHA = 0.00465;
+const sky_VIEW_SIZE = vec2f(192.0, 108.0);
 
 struct sky_Uniforms {
   // Planet to sun. Differs from frame.sunDir away from the planet.
@@ -32,6 +33,11 @@ fn sky_transmittanceUv(h: f32, mu: f32) -> vec2f {
   let dmin = sky_HT - alt;
   let x = clamp((d - dmin) / max(rho + H - dmin, 1e-6), 0.0, 1.0);
   return (vec2f(x, rho / H) * vec2f(255.0, 63.0) + 0.5) / vec2f(256.0, 64.0);
+}
+
+// Angle of the geometric horizon below the horizontal.
+fn sky_dip(h: f32) -> f32 {
+  return atan2(sqrt(h * (2.0 * sky_RG + h)), sky_RG);
 }
 
 // Transmittance towards the sun, including the planet's own shadow.

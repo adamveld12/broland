@@ -1,4 +1,6 @@
-import { AU, HDR_FORMAT, PLANET, SUN, type FrameTargets, type Vec3, type ViewState } from "../contracts.ts";
+import { AU, HDR_FORMAT, PLANET, SUN, type FrameTargets, type ViewState } from "../contracts.ts";
+import { surfaceRotation } from "../nav/frames.ts";
+import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import lightingSrc from "./lighting.wgsl" with { type: "text" };
@@ -8,6 +10,7 @@ import postSrc from "./post.wgsl" with { type: "text" };
 
 /** vec3 + f32, vec3 + f32, mat3x3f, f32, padded to 16. */
 const UNIFORM_FLOATS = 24;
+/** Matches sky_VIEW_SIZE. */
 const VIEW_SIZE = [192, 108] as const;
 /** Above this altitude the sky-view table is unused; matches sky_MARCH_FULL. */
 const VIEW_TABLE_CEILING = 70_000;
@@ -63,9 +66,6 @@ export class Sky {
     this.device = device;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
-    // Identity until the first prepare supplies both frames.
-    this.data[8] = this.data[13] = this.data[18] = 1;
-
     const transmittance = this.table("sky transmittance", 256, 64);
     const multi = this.table("sky multiple scattering", 32, 32);
     const irradiance = this.table("sky irradiance", 64, 16);
@@ -78,19 +78,18 @@ export class Sky {
       ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType } });
     const lutEntry = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: stages, texture: {} });
 
-    this.lightingLayout = device.createBindGroupLayout({ label: "sky lighting", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });
-    const shared = [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: this.sampler }];
-    this.lightingBindGroup = device.createBindGroup({
-      layout: this.lightingLayout,
-      entries: [...shared, { binding: 2, resource: transmittance }, { binding: 3, resource: irradiance }],
-    });
-    this.commonGroup = device.createBindGroup({
-      layout: this.lightingLayout,
-      entries: [...shared, { binding: 2, resource: transmittance }, { binding: 3, resource: multi }],
-    });
-
     const [vw, vh] = VIEW_SIZE;
     this.viewTable = device.createTexture({ label: "sky view", size: [vw, vh], format: HDR_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }).createView();
+
+    const shared = [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: this.sampler }, { binding: 2, resource: transmittance }];
+    this.lightingLayout = device.createBindGroupLayout({ label: "sky lighting", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3), lutEntry(4)] });
+    this.lightingBindGroup = device.createBindGroup({
+      layout: this.lightingLayout,
+      entries: [...shared, { binding: 3, resource: irradiance }, { binding: 4, resource: this.viewTable }],
+    });
+    // The sky's own passes render into the view table, so their group must not hold it.
+    const commonLayout = device.createBindGroupLayout({ label: "sky common", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });
+    this.commonGroup = device.createBindGroup({ layout: commonLayout, entries: [...shared, { binding: 3, resource: multi }] });
 
     this.aerialLayout = device.createBindGroupLayout({ entries: [textureEntry(1), textureEntry(2, "depth")] });
     this.compositeLayout = device.createBindGroupLayout({
@@ -102,7 +101,7 @@ export class Sky {
     const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, targets: number): GPURenderPipeline =>
       device.createRenderPipeline({
         label: entryPoint,
-        layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.lightingLayout, group2] }),
+        layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, commonLayout, group2] }),
         vertex: { module: atmosphere, entryPoint: "sky_fullscreen" },
         fragment: { module: atmosphere, entryPoint, targets: Array.from({ length: targets }, () => ({ format: HDR_FORMAT })) },
       });
@@ -290,7 +289,9 @@ ${postSrc}` });
     data[5] = o[1] / sunDistance;
     data[6] = o[2] / sunDistance;
     data[7] = sunDistance;
-    writeRotation(data, view);
+    // Surface axes to the star field's, as a mat3x3f with padded columns.
+    surfaceRotation(view.time, rotation);
+    for (let i = 0; i < 3; i++) data.set(rotate(rotation, AXES[i], column), 8 + i * 4);
     data[20] = this.adapt(view, data[0], data[1], data[2], alpha);
     this.device.queue.writeBuffer(this.uniforms, 0, data);
   }
@@ -302,10 +303,10 @@ ${postSrc}` });
     const altitude = radius - PLANET.radius;
     const muSun = (p[0] * sx + p[1] * sy + p[2] * sz) / radius;
     const day = smoothstep(-0.18, 0.2, muSun);
-    const ground = mix(Math.log(10), Math.log(0.5), day);
+    const ground = mix(Math.log(10), Math.log(1.1), day);
     // From space the lit planet and sun dominate; lift only on the close night side.
     const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / PLANET.radius));
-    const space = mix(Math.log(0.55), Math.log(4), nightSide);
+    const space = mix(Math.log(0.9), Math.log(4), nightSide);
     let target = mix(ground, space, smoothstep(20_000, 300_000, altitude));
 
     const [x, y, z, w] = view.orientation;
@@ -332,49 +333,6 @@ function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
-const basisA = new Float64Array(9);
-const basisB = new Float64Array(9);
-
-/**
- * Orthonormal basis from two directions. False when they are too close to
- * parallel to fix an orientation.
- */
-function basis(out: Float64Array, a: Vec3, bx: number, by: number, bz: number): boolean {
-  const al = Math.hypot(a[0], a[1], a[2]);
-  const x0 = a[0] / al, x1 = a[1] / al, x2 = a[2] / al;
-  const bl = Math.hypot(bx, by, bz);
-  let y0 = (x1 * bz - x2 * by) / bl, y1 = (x2 * bx - x0 * bz) / bl, y2 = (x0 * by - x1 * bx) / bl;
-  const yl = Math.hypot(y0, y1, y2);
-  if (!(yl > 1e-7)) return false;
-  y0 /= yl;
-  y1 /= yl;
-  y2 /= yl;
-  out[0] = x0;
-  out[1] = x1;
-  out[2] = x2;
-  out[3] = y0;
-  out[4] = y1;
-  out[5] = y2;
-  out[6] = x1 * y2 - x2 * y1;
-  out[7] = x2 * y0 - x0 * y2;
-  out[8] = x0 * y1 - x1 * y0;
-  return true;
-}
-
-/**
- * Surface-to-inertial rotation for the star field, recovered from the camera
- * position and sun direction known in both. Writes a mat3x3f at float 8; keeps
- * the previous one when the two are parallel.
- */
-function writeRotation(data: Float32Array, view: ViewState): void {
-  const o = view.sunOffset;
-  const s = view.systemPos;
-  if (!basis(basisA, view.surfacePos, o[0], o[1], o[2])) return;
-  if (!basis(basisB, view.planetPos, -s[0], -s[1], -s[2])) return;
-  for (let column = 0; column < 3; column++) {
-    for (let row = 0; row < 3; row++) {
-      data[8 + column * 4 + row] =
-        basisB[row] * basisA[column] + basisB[3 + row] * basisA[3 + column] + basisB[6 + row] * basisA[6 + column];
-    }
-  }
-}
+const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const;
+const rotation: MQuat = [0, 0, 0, 1];
+const column: MVec3 = [0, 0, 0];

@@ -22,7 +22,6 @@ struct Frame {
 @group(2) @binding(3) var sky_apLight: texture_2d<f32>;
 @group(2) @binding(4) var sky_apTrans: texture_2d<f32>;
 
-const sky_VIEW_SIZE = vec2f(192.0, 108.0);
 // Altitudes (km) between which the sky-view table gives way to per-pixel marching.
 const sky_LUT_END = 40.0;
 const sky_MARCH_FULL = 70.0;
@@ -48,11 +47,6 @@ fn sky_horizontalSun() -> vec3f {
     x = cross(frame.camUp, select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 1.0, 0.0), abs(frame.camUp.x) > 0.9));
   }
   return normalize(x);
-}
-
-// Angle of the geometric horizon below the horizontal.
-fn sky_dip(h: f32) -> f32 {
-  return atan2(sqrt(h * (2.0 * sky_RG + h)), sky_RG);
 }
 
 @fragment
@@ -113,7 +107,16 @@ fn sky_aerial(dir: vec3f, dist: f32) -> sky_Light {
   let top = sqrt(max((sky_RT - ray.perp) * (sky_RT + ray.perp), 0.0));
   let end = min(dist + ray.r * mu, top);
   if (end <= ray.s0) { return result; }
-  return sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, 12, select(1, 2, mu < 0.0));
+  var light = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, 12, select(1, 2, mu < 0.0));
+  // From high up the full haze washes the ground out (orbital photographs are
+  // corrected for it). Thinned where the surface is seen steeply only, so the
+  // limb still meets the sky without a step.
+  let t = end - ray.r * mu;
+  let steep = -(ray.r * mu + t) / max(length(vec2f(ray.perp, end)), 1.0);
+  let thin = 0.7 * smoothstep(8.0, 150.0, h) * smoothstep(0.05, 0.6, steep);
+  light.L *= 1.0 - thin;
+  light.T = pow(light.T, vec3f(1.0 - thin));
+  return light;
 }
 
 struct sky_Aerial {
