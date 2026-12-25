@@ -1,0 +1,339 @@
+/** Camera movement: flying, walking, collision and reference-frame switching. */
+import { LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type ViewState } from "../contracts";
+import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
+import { convertOrientation, convertPosition, convertVelocity, planetPosition, surfaceRotation } from "./frames";
+import { Input } from "./input";
+import {
+  add, addScaled, copy, cross, dot, length, normalize, quatConjugate, quatFromAxisAngle,
+  quatFromBasis, quatFromUnitVectors, quatMul, quatNormalize, rotate, scale, set, sub,
+  type MQuat, type MVec3,
+} from "./math";
+import { findSpawn } from "./spawn";
+
+export * from "./math";
+export * from "./frames";
+
+const MAX_DT = 0.1;
+const FOV_Y = Math.PI / 3;
+const MOUSE_SENSITIVITY = 0.002;
+const PITCH_LIMIT = 1.55;
+const ROLL_RATE = 1.5;
+const MAX_SPEED = 100 * LIGHT_SPEED;
+const MIN_SPEED = 2;
+const ACCEL_TIME = 0.2;
+const EYE_HEIGHT = 1.8;
+const WALK_SPEED = 5;
+const SPRINT_SPEED = 10;
+const WALK_ACCEL_TIME = 0.1;
+const GRAVITY = 9.81;
+const JUMP_SPEED = 4.5;
+const WALK_TOGGLE_HEIGHT = 50;
+/** Below the first altitude the view levels fully; above the second not at all. */
+const LEVEL_FULL = 2_000;
+const LEVEL_NONE = 50_000;
+/** Frame boundaries, entry and exit apart so that hovering cannot flicker. */
+const SURFACE_ENTER = 90_000;
+const SURFACE_EXIT = 110_000;
+const SOI_ENTER = PLANET.sphereOfInfluence * 0.98;
+const SOI_EXIT = PLANET.sphereOfInfluence * 1.02;
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+export class Navigator {
+  private readonly input: Input;
+  private readonly field: HeightField;
+  private time = 0;
+  private frame: FrameId = "surface";
+  // Camera state in the active frame.
+  private readonly pos: MVec3 = [0, 0, 0];
+  private readonly vel: MVec3 = [0, 0, 0];
+  private readonly orient: MQuat = [0, 0, 0, 1];
+  private walking = true;
+  private grounded = true;
+
+  private readonly prevPos: MVec3 = [0, 0, 0];
+  private readonly up: MVec3 = [0, 0, 0];
+  private readonly right: MVec3 = [0, 0, 0];
+  private readonly camUp: MVec3 = [0, 0, 0];
+  private readonly forward: MVec3 = [0, 0, 0];
+  private readonly target: MVec3 = [0, 0, 0];
+  private readonly a: MVec3 = [0, 0, 0];
+  private readonly b: MVec3 = [0, 0, 0];
+  private readonly c: MVec3 = [0, 0, 0];
+  private readonly q: MQuat = [0, 0, 0, 1];
+
+  private readonly surfacePos: MVec3 = [0, 0, 0];
+  private readonly planetPos: MVec3 = [0, 0, 0];
+  private readonly systemPos: MVec3 = [0, 0, 0];
+  private readonly viewOrientation: MQuat = [0, 0, 0, 1];
+  private readonly sunOffset: MVec3 = [0, 0, 0];
+  private readonly state: Mutable<ViewState>;
+
+  constructor(canvas: HTMLCanvasElement, heightField: HeightField) {
+    this.field = heightField;
+    this.input = new Input(canvas);
+    this.spawn();
+    this.state = {
+      time: 0,
+      frame: this.frame,
+      surfacePos: this.surfacePos,
+      planetPos: this.planetPos,
+      systemPos: this.systemPos,
+      orientation: this.viewOrientation,
+      fovY: FOV_Y,
+      sunOffset: this.sunOffset,
+      speed: 0,
+      altitudeSea: null,
+      altitudeGround: null,
+      walking: this.walking,
+    };
+    this.publish();
+  }
+
+  /** The same object, and the same arrays in it, are rewritten by every `update`. */
+  get view(): ViewState {
+    return this.state;
+  }
+
+  update(dtReal: number, timeScale: number): ViewState {
+    const dt = Math.min(Math.max(dtReal, 0), MAX_DT);
+    const t0 = this.time;
+    const t1 = t0 + dt * timeScale;
+
+    if (this.input.takeToggle()) this.toggleWalk();
+    if (this.walking) {
+      this.look(1, dt);
+      this.walk(dt);
+      this.time = t1;
+    } else {
+      this.fly(dt, t0, t1);
+      this.time = t1;
+      this.switchFrames();
+    }
+    this.input.consume();
+    this.publish();
+    return this.state;
+  }
+
+  dispose(): void {
+    this.input.dispose();
+  }
+
+  private spawn(): void {
+    const sun = normalize(convertPosition([0, 0, 0], "system", "surface", 0));
+    const dir = findSpawn(this.field, sun);
+    scale(dir, groundRadius(this.field, dir) + EYE_HEIGHT, this.pos);
+
+    // Face the horizon, 60 degrees off the sun so the ground is side-lit.
+    const toSun = normalize(addScaled(sun, dir, -dot(sun, dir)));
+    if (length(toSun) === 0) normalize(cross(dir, [0, 0, 1]), toSun);
+    const forward = rotate(quatFromAxisAngle(dir, Math.PI / 3), toSun);
+    const right = cross(forward, dir);
+    quatFromBasis(right, dir, scale(forward, -1), this.orient);
+  }
+
+  /** Planet centre to camera, in the active frame's axes. */
+  private fromPlanet(out: MVec3): MVec3 {
+    if (this.frame !== "system") return copy(this.pos, out);
+    return sub(this.pos, planetPosition(this.time, out), out);
+  }
+
+  private altitudeGround(): number {
+    const rel = convertPosition(this.pos, this.frame, "surface", this.time, this.c);
+    return length(rel) - groundRadius(this.field, rel);
+  }
+
+  private turn(axis: MVec3, angle: number): void {
+    if (angle === 0) return;
+    quatMul(quatFromAxisAngle(axis, angle, this.q), this.orient, this.orient);
+    quatNormalize(this.orient, this.orient);
+  }
+
+  private basis(): void {
+    rotate(this.orient, [1, 0, 0], this.right);
+    rotate(this.orient, [0, 1, 0], this.camUp);
+    rotate(this.orient, [0, 0, -1], this.forward);
+  }
+
+  /** Mouse look and roll. `level` in [0, 1] is how strongly the planet's vertical rules. */
+  private look(level: number, dt: number): void {
+    const { up, input } = this;
+    normalize(this.fromPlanet(up), up);
+    this.basis();
+
+    const yawAxis = normalize(addScaled(scale(this.camUp, 1 - level, this.a), up, level, this.a), this.a);
+    this.turn(yawAxis, -input.mouseX * MOUSE_SENSITIVITY);
+
+    this.basis();
+    let pitch = -input.mouseY * MOUSE_SENSITIVITY;
+    if (level > 0.5) {
+      const current = Math.asin(Math.max(-1, Math.min(1, dot(this.forward, up))));
+      pitch = Math.max(Math.min(-PITCH_LIMIT - current, 0), Math.min(Math.max(PITCH_LIMIT - current, 0), pitch));
+    }
+    this.turn(this.right, pitch);
+
+    this.basis();
+    if (!this.walking) this.turn(this.forward, input.axis("KeyE", "KeyQ") * ROLL_RATE * dt);
+
+    if (level > 0) {
+      this.basis();
+      // Roll only, so levelling never moves what the player is looking at.
+      const x = dot(up, this.right);
+      const y = dot(up, this.camUp);
+      const weight = Math.hypot(x, y);
+      const rate = this.walking ? 10 : 2 * level;
+      this.turn(this.forward, Math.atan2(x, y) * weight * (1 - Math.exp(-rate * dt)));
+    }
+    this.basis();
+  }
+
+  private fly(dt: number, t0: number, t1: number): void {
+    const { input, pos, vel, up, target, prevPos } = this;
+    const ground = this.altitudeGround();
+    const toSun = length(convertPosition(pos, this.frame, "system", t0, this.a)) - SUN.radius;
+    const distance = Math.max(0, Math.min(ground, toSun));
+    const x = Math.max(0, Math.min(1, (LEVEL_NONE - ground) / (LEVEL_NONE - LEVEL_FULL)));
+    const level = x * x * (3 - 2 * x);
+    this.look(level, dt);
+
+    const vertical = normalize(addScaled(scale(this.camUp, 1 - level, this.a), up, level, this.a), this.a);
+    scale(this.forward, input.axis("KeyW", "KeyS"), target);
+    addScaled(target, this.right, input.axis("KeyD", "KeyA"), target);
+    addScaled(target, vertical, input.axis("Space", "KeyC"), target);
+
+    const limit = Math.min(MAX_SPEED, Math.max(MIN_SPEED, distance));
+    const throttle = Math.min(1, input.multiplier * (input.boost ? 1 : 0.25));
+    const speed = Math.max(MIN_SPEED * Math.min(1, input.multiplier), Math.min(MAX_SPEED, distance * throttle));
+    scale(normalize(target, target), speed, target);
+
+    addScaled(vel, sub(target, vel, this.b), 1 - Math.exp(-dt / ACCEL_TIME), vel);
+    const now = length(vel);
+    if (now > limit) scale(vel, limit / now, vel);
+
+    copy(pos, prevPos);
+    addScaled(pos, vel, dt, pos);
+    this.collide(t0, t1);
+  }
+
+  private collide(t0: number, t1: number): void {
+    const { frame, pos, prevPos, a, b, c } = this;
+
+    // Both ends relative to the planet at their own times, so its motion is swept too.
+    const from = frame === "surface" ? prevPos : convertPosition(convertPosition(prevPos, frame, "planet", t0, a), "planet", "surface", t1, a);
+    const to = convertPosition(pos, frame, "surface", t1, b);
+    if (sweepPlanet(this.field, from, to, c)) {
+      convertPosition(c, "surface", frame, t1, pos);
+      normalize(c, c);
+      if (frame !== "surface") rotate(surfaceRotation(t1, this.q), c, c);
+      this.stopAgainst(c);
+    }
+
+    convertPosition(prevPos, frame, "system", t0, a);
+    convertPosition(pos, frame, "system", t1, b);
+    if (sweepSun(a, b, c)) {
+      convertPosition(c, "system", frame, t1, pos);
+      const normal = normalize(c, c);
+      if (frame === "surface") rotate(quatConjugate(surfaceRotation(t1, this.q), this.q), normal, normal);
+      this.stopAgainst(normal);
+    }
+  }
+
+  /** Removes the velocity into a surface with outward `normal`, in the active frame's axes. */
+  private stopAgainst(normal: MVec3): void {
+    const into = dot(this.vel, normal);
+    if (into < 0) addScaled(this.vel, normal, -into, this.vel);
+  }
+
+  private toggleWalk(): void {
+    if (this.walking) {
+      this.walking = false;
+      return;
+    }
+    if (this.frame !== "surface" || this.altitudeGround() >= WALK_TOGGLE_HEIGHT) return;
+    this.walking = true;
+    this.grounded = false;
+  }
+
+  private walk(dt: number): void {
+    const { input, pos, vel, up, target } = this;
+    let vertical = dot(vel, up);
+    const horizontal = addScaled(vel, up, -vertical, this.a);
+
+    const flat = normalize(addScaled(this.forward, up, -dot(this.forward, up), this.b), this.b);
+    const side = cross(flat, up, this.c);
+    scale(flat, input.axis("KeyW", "KeyS"), target);
+    addScaled(target, side, input.axis("KeyD", "KeyA"), target);
+    scale(normalize(target, target), input.boost ? SPRINT_SPEED : WALK_SPEED, target);
+    addScaled(horizontal, sub(target, horizontal, this.b), 1 - Math.exp(-dt / WALK_ACCEL_TIME), horizontal);
+
+    if (this.grounded && input.down("Space")) {
+      vertical = JUMP_SPEED;
+      this.grounded = false;
+    }
+    if (this.grounded) vertical = 0;
+    else vertical -= GRAVITY * dt;
+
+    const radius = length(pos) + vertical * dt;
+    addScaled(pos, horizontal, dt, pos);
+    const dir = normalize(pos, this.b);
+    const floor = groundRadius(this.field, dir) + EYE_HEIGHT;
+    // Follow the ground downhill unless it drops away faster than a steep slope.
+    const reach = this.grounded ? length(horizontal) * dt * 1.5 + 0.2 : 0;
+    let r = radius;
+    this.grounded = vertical <= 0 && radius - reach <= floor;
+    if (this.grounded) {
+      r = floor;
+      vertical = 0;
+    } else if (r < floor - EYE_HEIGHT + CLEARANCE) {
+      r = floor - EYE_HEIGHT + CLEARANCE;
+    }
+    scale(dir, r, pos);
+
+    // Carry the view and velocity around the planet's curve.
+    quatFromUnitVectors(up, dir, this.q);
+    quatNormalize(quatMul(this.q, this.orient, this.orient), this.orient);
+    addScaled(rotate(this.q, horizontal, horizontal), dir, vertical, vel);
+    copy(dir, up);
+  }
+
+  private switchFrames(): void {
+    // Twice, so a long step can cross from the system frame straight to the surface.
+    for (let i = 0; i < 2; i++) {
+      const radius = length(this.fromPlanet(this.a));
+      const altitude = radius - PLANET.radius;
+      let next = this.frame;
+      if (this.frame === "surface") {
+        if (altitude > SURFACE_EXIT) next = "planet";
+      } else if (this.frame === "planet") {
+        if (altitude < SURFACE_ENTER) next = "surface";
+        else if (radius > SOI_EXIT) next = "system";
+      } else if (radius < SOI_ENTER) next = "planet";
+      if (next === this.frame) return;
+
+      const { frame, pos, vel, orient, time } = this;
+      convertVelocity(vel, pos, frame, next, time, vel);
+      convertPosition(pos, frame, next, time, pos);
+      convertOrientation(orient, frame, next, time, orient);
+      this.frame = next;
+    }
+  }
+
+  private publish(): void {
+    const { state, frame, pos, time } = this;
+    convertPosition(pos, frame, "surface", time, this.surfacePos);
+    convertPosition(pos, frame, "planet", time, this.planetPos);
+    add(this.planetPos, planetPosition(time, this.systemPos), this.systemPos);
+    convertOrientation(this.orient, frame, "surface", time, this.viewOrientation);
+    quatConjugate(surfaceRotation(time, this.q), this.q);
+    rotate(this.q, set(-this.systemPos[0], -this.systemPos[1], -this.systemPos[2], this.sunOffset), this.sunOffset);
+
+    const radius = length(this.surfacePos);
+    const inside = radius < PLANET.sphereOfInfluence;
+    state.time = time;
+    state.frame = frame;
+    state.speed = length(this.vel);
+    state.altitudeSea = inside ? radius - PLANET.radius : null;
+    state.altitudeGround = inside ? radius - groundRadius(this.field, this.surfacePos) : null;
+    state.walking = this.walking;
+  }
+}

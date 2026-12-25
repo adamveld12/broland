@@ -1,0 +1,71 @@
+/** Keyboard, pointer-lock mouse and wheel state. */
+export class Input {
+  private readonly keys = new Set<string>();
+  private readonly listeners = new AbortController();
+  /** Mouse travel in pixels since the last `consume`. */
+  mouseX = 0;
+  mouseY = 0;
+  /** Wheel-controlled speed multiplier. */
+  multiplier = 1;
+  private toggles = 0;
+
+  constructor(canvas: HTMLCanvasElement) {
+    const { signal } = this.listeners;
+    const locked = () => document.pointerLockElement === canvas;
+    canvas.addEventListener("click", () => {
+      if (!locked()) void canvas.requestPointerLock();
+    }, { signal });
+    document.addEventListener("mousemove", (e) => {
+      if (!locked()) return;
+      this.mouseX += e.movementX;
+      this.mouseY += e.movementY;
+    }, { signal });
+    canvas.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      this.multiplier = Math.min(4, Math.max(0.001, this.multiplier * Math.exp(-e.deltaY * 0.002)));
+    }, { signal, passive: false });
+    window.addEventListener("keydown", (e) => {
+      const target = e.target as { tagName?: string } | null;
+      if (e.metaKey || e.ctrlKey || target?.tagName === "INPUT" || target?.tagName === "SELECT") return;
+      if (e.code === "Space") e.preventDefault();
+      if (e.code === "KeyF" && !e.repeat) this.toggles++;
+      this.keys.add(e.code);
+    }, { signal });
+    window.addEventListener("keyup", (e) => {
+      // macOS drops keyup events for keys released while Command is held.
+      if (e.code.startsWith("Meta")) this.keys.clear();
+      else this.keys.delete(e.code);
+    }, { signal });
+    window.addEventListener("blur", () => this.keys.clear(), { signal });
+  }
+
+  down(code: string): boolean {
+    return this.keys.has(code);
+  }
+
+  /** +1, -1 or 0 from a pair of opposing keys. */
+  axis(positive: string, negative: string): number {
+    return Number(this.keys.has(positive)) - Number(this.keys.has(negative));
+  }
+
+  get boost(): boolean {
+    return this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+  }
+
+  /** True once per odd number of F presses. */
+  takeToggle(): boolean {
+    const odd = this.toggles % 2 === 1;
+    this.toggles = 0;
+    return odd;
+  }
+
+  consume(): void {
+    this.mouseX = 0;
+    this.mouseY = 0;
+  }
+
+  dispose(): void {
+    this.listeners.abort();
+    this.keys.clear();
+  }
+}
