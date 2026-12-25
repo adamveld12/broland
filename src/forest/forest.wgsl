@@ -62,7 +62,7 @@ fn forest_shade(near: vec3f, cover: vec2f, albedo: vec3f, normal: vec3f, offset:
   let trees = cover.x * forest_MAX_DENSITY * max(1.0 + dot(clumps, vec3f(0.8, 0.6, 0.3)), 0.0);
   // Looked up above the canopy, whose own shade the formulas already hold.
   let light = sky_lightAt(offset + frame.sunDir * 25.0);
-  let parts = forest_parts(trees, conifer, albedo, max(1.0 + dot(clumps, vec3f(0.7, 0.55, 0.35)), 0.2),
+  let parts = forest_parts(trees, conifer, albedo, cover.x, max(1.0 + dot(clumps, vec3f(0.7, 0.55, 0.35)), 0.2),
     normalize(normal), -offset / distance, frame.sunDir, light);
   return mix(mix(near, parts.ground, toAverage), parts.crown, (1.0 - parts.seen) * canopy);
 }

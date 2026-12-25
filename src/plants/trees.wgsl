@@ -83,7 +83,7 @@ fn quad_vs(
   let v = -plant.base / distance;
   // Toward the far forest's averages with distance.
   let far = smoothstep(0.0, 0.8, distance / range);
-  let parts = forest_parts(tree.density, 1.0 - f32(tree.species), vec3f(0.0), 1.0, cell.normal.xyz, v, frame.sunDir, light);
+  let parts = forest_parts(tree.density, 1.0 - f32(tree.species), vec3f(0.0), 0.0, 1.0, cell.normal.xyz, v, frame.sunDir, light);
   let average = tinted(parts.crown, tree.tint) * far;
   out.color = vec4f(light.sun * tree_phase(v, frame.sunDir) * (1.0 - far), fade);
   out.extra = vec4f((light.dome + sky_NIGHT) * (1.0 - far), tree.tint);

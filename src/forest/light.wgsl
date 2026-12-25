@@ -27,8 +27,9 @@ fn forest_slope(n: vec3f, up: vec3f, l: vec3f) -> f32 {
 }
 
 // `trees` per square metre, `conifer` their share, `ground` the bare albedo,
-// `shade` a variation of the leaf colour, `v` towards the eye.
-fn forest_parts(trees: f32, conifer: f32, ground: vec3f, shade: f32, n: vec3f, v: vec3f,
+// `cover` the stand's share of the densest forest, `shade` a variation of the
+// leaf colour, `v` towards the eye.
+fn forest_parts(trees: f32, conifer: f32, ground: vec3f, cover: f32, shade: f32, n: vec3f, v: vec3f,
     l: vec3f, light: sky_Light) -> forest_Parts {
   let up = light.up;
   // Crown height over width, and crown area seen from above.
@@ -51,7 +52,8 @@ fn forest_parts(trees: f32, conifer: f32, ground: vec3f, shade: f32, n: vec3f, v
   let lit = exp(-(tauV + tauL - overlap * min(tauV, tauL)));
 
   // Ground: darker under trees, and it sees less sky among them.
-  let albedo = mix(ground, forest_FLOOR, 0.8 * saturate(trees / forest_MAX_DENSITY));
+  // The forest floor follows the stand, not `trees`: a gap between crowns is not a meadow.
+  let albedo = mix(ground, forest_FLOOR, 0.8 * cover);
   let sunGround = light.sun * max(dot(n, l), 0.0);
   let skyGround = light.dome * (0.65 + 0.35 * dot(n, up)) + sky_NIGHT;
   let open = max(exp(-lambda * area), 0.25);
