@@ -133,16 +133,20 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
   let slack = (high - low) * mix(0.1, 1.0, still) + still * vec4f(vec3f(1.0), 0.5);
   history = clamp(history, low - slack, high + slack);
 
+  // `count` is how many samples the history is worth, so that once things stop
+  // changing, what was gathered meanwhile gives way as fast as it was taken.
   var color = history;
   if (fresh) {
-    count = min(count + 1.0, 64.0);
     // At rest every sample of the jitter sequence weighs the same.
-    let alpha = max(1.0 / count, max(0.7 * moving, 0.8 * sweep));
+    let alpha = max(1.0 / min(count + 1.0, 64.0), max(0.7 * moving, 0.8 * sweep));
     color = mix(history, current, alpha);
+    count = 1.0 / alpha;
     if (distance > 0.0 && oldDistance > 0.0) { distance = mix(oldDistance, distance, max(alpha, 0.1)); }
     else if (color.a < 0.999) { distance = max(distance, oldDistance); }
   } else {
-    color = mix(history, current, max(0.25 * moving * moving, 0.15 * sweep));
+    let blend = max(0.25 * moving * moving, 0.15 * sweep);
+    color = mix(history, current, blend);
+    count = min(count, 1.0 / max(4.0 * blend, 1.0 / 64.0));
     if (oldDistance > 0.0 && moving < 0.9) { distance = oldDistance; }
   }
   if (color.a > 0.999) { distance = 0.0; }
