@@ -1,0 +1,15 @@
+{
+  "name": "planet-engine",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "rm -rf dist && bun build src/main.ts --outdir dist --minify && cp public/* dist/",
+    "serve": "bunx serve dist"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@webgpu/types": "^0.1.74",
+    "typescript": "^7.1.2"
+  }
+}

@@ -1,0 +1,144 @@
+/**
+ * Shared contracts. Units are metres, seconds and radians.
+ *
+ * CPU positions are 64-bit. Nothing larger than a camera-relative offset may be
+ * sent to the GPU as a position: f32 has 0.5 m steps at the planet's radius.
+ *
+ * All rendering uses SURFACE axes (they turn with the planet) with the camera
+ * at the origin.
+ */
+export type Vec3 = readonly [number, number, number];
+/** Unit quaternion, x y z w. */
+export type Quat = readonly [number, number, number, number];
+
+/**
+ * surface: planet-centred, turns with the planet.
+ * planet:  planet-centred, does not turn.
+ * system:  sun-centred, does not turn.
+ */
+export type FrameId = "surface" | "planet" | "system";
+
+export const PLANET = {
+  radius: 6_360_000,
+  /** Terrain stays within these heights relative to sea level. */
+  minHeight: -8_000,
+  maxHeight: 9_000,
+  dayLength: 86_400,
+  yearLength: 365.25 * 86_400,
+  axialTilt: 0.409,
+  atmosphereHeight: 100_000,
+  sphereOfInfluence: 924_000_000,
+  seed: 1,
+} as const;
+
+export const SUN = { radius: 696_000_000 } as const;
+export const AU = 149_597_870_700;
+export const LIGHT_SPEED = 299_792_458;
+
+/** Everything a renderer or the HUD may know about the viewer this frame. */
+export interface ViewState {
+  /** Simulation time in seconds. */
+  readonly time: number;
+  readonly frame: FrameId;
+  /** Camera position in each frame. */
+  readonly surfacePos: Vec3;
+  readonly planetPos: Vec3;
+  readonly systemPos: Vec3;
+  /** Rotates camera space (-z forward, +y up) into surface axes. */
+  readonly orientation: Quat;
+  /** Vertical field of view. */
+  readonly fovY: number;
+  /** Camera to sun centre, in surface axes, metres. */
+  readonly sunOffset: Vec3;
+  /** Speed relative to `frame`, m/s. */
+  readonly speed: number;
+  /** Null outside the sphere of influence. */
+  readonly altitudeSea: number | null;
+  readonly altitudeGround: number | null;
+  readonly walking: boolean;
+}
+
+/** CPU terrain. Must match the GPU height producer; used by collision. */
+export interface HeightField {
+  /** Height above sea level at a unit direction in surface axes. */
+  heightAt(dir: Vec3): number;
+}
+
+/** Quadtree address on a cube face. Children of (x, y) are (2x+i, 2y+j). */
+export interface TileId {
+  readonly face: 0 | 1 | 2 | 3 | 4 | 5;
+  readonly level: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+/**
+ * Cube faces: 0 +x, 1 -x, 2 +y, 3 -y, 4 +z, 5 -z. With u, v in [-1, 1] the
+ * unnormalised direction is axis + u * FACE_U + v * FACE_V. FACE_U x FACE_V
+ * points outward on every face.
+ */
+export const FACE_AXIS: readonly Vec3[] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+export const FACE_U: readonly Vec3[] = [[0, 1, 0], [0, 0, 1], [0, 0, 1], [1, 0, 0], [1, 0, 0], [0, 1, 0]];
+export const FACE_V: readonly Vec3[] = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, 1], [0, 1, 0], [1, 0, 0]];
+
+/** Grid quads per tile side. */
+export const TILE_QUADS = 64;
+/** Texels per side: one sample per vertex plus a 2-texel border. */
+export const TILE_TEXELS = TILE_QUADS + 1 + 4;
+export const MAX_LEVEL = 18;
+
+/** Array textures with one tile per layer; layer index = cache slot. */
+export interface TileTextures {
+  /** rg32float: r = height, g = the parent mesh's height, for blending. */
+  readonly height: GPUTexture;
+  /** rgba8unorm: rgb = linear albedo, a = roughness. */
+  readonly albedo: GPUTexture;
+  /** rgba8snorm: xyz = normal in surface axes. */
+  readonly normal: GPUTexture;
+}
+
+/** Records compute work that fills one cache slot. */
+export interface TileProducer {
+  produce(encoder: GPUCommandEncoder, tile: TileId, slot: number, out: TileTextures): void;
+}
+
+export const HDR_FORMAT: GPUTextureFormat = "rgba16float";
+/** Reversed: 1 at the near plane, 0 at infinity. Compare "greater", clear to 0. */
+export const DEPTH_FORMAT: GPUTextureFormat = "depth32float";
+
+/**
+ * Group 0, binding 0 in every render pipeline. WGSL:
+ *
+ * struct Frame {
+ *   viewProj: mat4x4f,      // camera-relative surface axes to clip
+ *   invViewProj: mat4x4f,
+ *   camUp: vec3f,           // unit vector, planet centre to camera
+ *   camRadius: f32,         // distance to planet centre; precision is 0.5 m
+ *   sunDir: vec3f,          // unit vector, camera to sun
+ *   sunAngularRadius: f32,
+ *   viewport: vec2f,
+ *   time: f32,              // wrapped to one hour
+ *   camAltitude: f32,       // above sea level, computed in 64-bit
+ * }
+ */
+export const FRAME_UNIFORM_SIZE = 176;
+
+export interface FrameTargets {
+  readonly encoder: GPUCommandEncoder;
+  readonly frameBindGroup: GPUBindGroup;
+  readonly hdr: GPUTextureView;
+  readonly depth: GPUTextureView;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface EngineStats {
+  readonly cpuMs: number;
+  /** Null when timestamp queries are unavailable. */
+  readonly gpuMs: number | null;
+  readonly tilesDrawn: number;
+  readonly tilesCached: number;
+  readonly tilesPending: number;
+  readonly gpuBytes: number;
+  readonly renderScale: number;
+}
