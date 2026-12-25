@@ -32,9 +32,3 @@ export function createAtlas(device: GPUDevice, { levels, foliage }: Atlas): Atla
   };
   return { texture, layers, write };
 }
-
-export function uploadAtlas(device: GPUDevice, atlas: Atlas): GPUTexture {
-  const { texture, layers, write } = createAtlas(device, atlas);
-  write(0, layers);
-  return texture;
-}

@@ -2,7 +2,8 @@
 import { TILE_QUADS, TILE_TEXELS, type TileId } from "../contracts.ts";
 import { BIOME, CALM, CHANNELS, DENSITY, HEIGHT, MOISTURE, TEMPERATURE } from "../paint/channels.ts";
 
-import { cubeDirection, sampledLevel, type PaintStore } from "../paint/store.ts";
+import { cubeDirection } from "../cube.ts";
+import { sampledLevel, type PaintStore } from "../paint/store.ts";
 
 /** Vertices per side of the producer's grid. */
 const GRID = TILE_TEXELS + 4;

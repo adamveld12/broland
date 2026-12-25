@@ -5,6 +5,7 @@
  * sections 4 and 6).
  */
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
+import { faceOf, project } from "../cube.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
 import { buildArea, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
@@ -12,13 +13,8 @@ import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
 import { Releveller } from "./relevel.ts";
 import { FINEST, pack, seaPoint, THINNEST } from "./shape.ts";
 import { FeatureCells, type FeatureData } from "./snapshot.ts";
-import type { FeatureId, ResolvedArea, VectorArea, VectorCurve, VectorFeatures, VectorNode, VectorRegion } from "./types.ts";
+import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type ResolvedArea, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
 import type { BasinRequest } from "./worker.ts";
-
-/** A changed region and the widest feature in it, so that coarse tiles can ignore thin ones. */
-export interface ChangedRegion extends VectorRegion {
-  readonly width: number;
-}
 
 const R = PLANET.radius;
 const BASIN_SIZE = (2 * R) / BASINS;
@@ -39,8 +35,6 @@ const MAX_LOAD_ALTITUDE = 100_000;
 const AREA_WIDTHS = 8;
 /** A basin keeps its detail until the camera is this much above the band's altitude. */
 const BAND_HYSTERESIS = 1.3;
-/** The first id of hand-made features, above every procedural one. */
-const FIRST_USER_ID = 2 ** 40;
 
 /** Every change by hand, resolved: what `Vectors.edits` gives and `restore` takes. */
 export interface Edits {
@@ -68,7 +62,7 @@ export class Vectors implements VectorFeatures {
   version = 0;
   /** The ground without features, painted and as generated. */
   private readonly raw: CpuHeightField;
-  private readonly bare: CpuHeightField;
+  private readonly unpainted: CpuHeightField;
   private readonly releveller: Releveller;
   private readonly network: Network;
   private readonly buckets = new Map<number, Bucket>();
@@ -93,7 +87,7 @@ export class Vectors implements VectorFeatures {
 
   constructor(private readonly seed: number, private readonly paint: PaintStore) {
     this.raw = new CpuHeightField(seed, undefined, paint);
-    this.bare = new CpuHeightField(seed);
+    this.unpainted = new CpuHeightField(seed);
     this.network = this.scratch();
     this.releveller = new Releveller(
       {
@@ -249,9 +243,8 @@ export class Vectors implements VectorFeatures {
     for (const listener of this.listeners) listener(regions);
   }
 
-  onChange(listener: (regions: readonly ChangedRegion[]) => void): () => void {
+  onChange(listener: (regions: readonly ChangedRegion[]) => void): void {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
   }
 
   /** Called after each edit by hand, not when features load. */
@@ -259,9 +252,9 @@ export class Vectors implements VectorFeatures {
     this.editListeners.add(listener);
   }
 
-  /** A network over the bare terrain, to rebuild saved features in. */
+  /** A network over the painted terrain without features, to rebuild saved features in. */
   scratch(): Network {
-    return new Network((dir) => this.raw.heightAt(dir), (dir, painted) => (this.paint.at(dir) ? this.bare.heightAt(dir) : painted));
+    return new Network((dir) => this.raw.heightAt(dir), (dir, painted) => (this.paint.at(dir) ? this.unpainted.heightAt(dir) : painted));
   }
 
   /** What was changed by hand. */
@@ -496,17 +489,10 @@ export class Vectors implements VectorFeatures {
 
   /** The bucket of a new feature. */
   private keyAt(sphere: Float64Array): number {
-    let best = 0;
-    for (let face = 1; face < 6; face++) {
-      const a = FACE_AXIS[face], b = FACE_AXIS[best];
-      if (sphere[0] * a[0] + sphere[1] * a[1] + sphere[2] * a[2] > sphere[0] * b[0] + sphere[1] * b[1] + sphere[2] * b[2]) best = face;
-    }
-    const axis = FACE_AXIS[best], fu = FACE_U[best], fv = FACE_V[best];
-    const w = sphere[0] * axis[0] + sphere[1] * axis[1] + sphere[2] * axis[2];
-    const u = (sphere[0] * fu[0] + sphere[1] * fu[1] + sphere[2] * fu[2]) / w;
-    const v = (sphere[0] * fv[0] + sphere[1] * fv[1] + sphere[2] * fv[2]) / w;
+    const face = faceOf(sphere[0], sphere[1], sphere[2]);
+    const { u, v } = project(face, sphere);
     const cell = (t: number): number => Math.max(0, Math.min(BASINS - 1, Math.floor(((t + 1) / 2) * BASINS)));
-    return basinKey(best, cell(u), cell(v));
+    return basinKey(face, cell(u), cell(v));
   }
 
   addArea(area: Omit<VectorArea, "id">): FeatureId {

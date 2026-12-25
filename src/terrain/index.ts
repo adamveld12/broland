@@ -3,18 +3,15 @@ import {
   type OceanSurface, type TileId, type TileProducer, type TileTextures, type Vec3, type ViewState,
 } from "../contracts.ts";
 import { FOREST_WGSL } from "../forest/index.ts";
+import frameShader from "../frame.wgsl" with { type: "text" };
 import { Mirror, splitPosition } from "../upload.ts";
 import { THINNEST } from "../vector/shape.ts";
+import type { ChangedRegion } from "../vector/types.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
-import lambertSource from "./lambert.wgsl" with { type: "text" };
 import { Camera, Corners, MAX_SPLIT, MIN_SPLIT, tileKey, tileSize } from "./quadtree.ts";
-import stillSource from "./still.wgsl" with { type: "text" };
 import terrainSource from "./terrain.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
-
-/** Lambert shade_surface() and shade_water() for running the terrain without a sky. */
-export const LAMBERT_WGSL: string = lambertSource;
 
 const SLOTS = 512;
 const TILES_PER_FRAME = 8;
@@ -38,29 +35,12 @@ const LEVELS_AT = 12;
 const FADE_FRAMES = 15;
 const MAX_REQUESTS = SLOTS * 4;
 
-const FRAME_WGSL = `struct Frame {
-  viewProj: mat4x4f,
-  invViewProj: mat4x4f,
-  camUp: vec3f,
-  camRadius: f32,
-  sunDir: vec3f,
-  sunAngularRadius: f32,
-  viewport: vec2f,
-  time: f32,
-  camAltitude: f32,
-}
-@group(0) @binding(0) var<uniform> frame: Frame;
-`;
-
 export interface TerrainOptions {
   /** Layout of bindings that `lightingWgsl` declares in group 2. */
-  lightingLayout?: GPUBindGroupLayout;
-  lightingBindGroup?: GPUBindGroup;
-  /**
-   * Waves, in group 3. `lightingWgsl` must then define shade_water() and
-   * `lightingLayout` be given.
-   */
-  ocean?: OceanSurface;
+  lightingLayout: GPUBindGroupLayout;
+  lightingBindGroup: GPUBindGroup;
+  /** Waves, in group 3. `lightingWgsl` must define shade_water(). */
+  ocean: OceanSurface;
 }
 
 /** How far a tile's detail may leave its parent's height range. */
@@ -74,8 +54,8 @@ export class Terrain {
 
   private readonly pipeline: GPURenderPipeline;
   private readonly bindGroup: GPUBindGroup;
-  private lightingBindGroup: GPUBindGroup | undefined;
-  private readonly ocean: OceanSurface | undefined;
+  private readonly lightingBindGroup: GPUBindGroup;
+  private readonly ocean: OceanSurface;
   private readonly indices: GPUBuffer;
   /** What a tile's geometry needs, written when it is first drawn. */
   private readonly records: GPUBuffer;
@@ -130,7 +110,7 @@ export class Terrain {
     private readonly producer: TileProducer,
     frameLayout: GPUBindGroupLayout,
     lightingWgsl: string,
-    options: TerrainOptions = {},
+    options: TerrainOptions,
   ) {
     const texture = (format: GPUTextureFormat) => device.createTexture({
       size: [TILE_TEXELS, TILE_TEXELS, SLOTS],
@@ -150,8 +130,7 @@ export class Terrain {
       .replace("${TEXELS}", String(TILE_TEXELS))
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
-    const water = this.ocean ? `${this.ocean.wgsl}\n${wavesSource}` : stillSource;
-    const module = device.createShaderModule({ code: `${FRAME_WGSL}\n${lightingWgsl}\n${water}\n${FOREST_WGSL}\n${code}` });
+    const module = device.createShaderModule({ code: `${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${code}` });
 
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
@@ -166,12 +145,9 @@ export class Terrain {
         { binding: 7, visibility: V, buffer: { type: "read-only-storage" } },
       ],
     });
-    const groups = [frameLayout, layout];
-    if (options.lightingLayout) groups.push(options.lightingLayout);
     this.lightingBindGroup = options.lightingBindGroup;
-    if (this.ocean) groups.push(this.ocean.layout);
     this.pipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: groups }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] }),
       vertex: { module, entryPoint: "vs" },
       fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
       primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
@@ -234,7 +210,7 @@ export class Terrain {
    * Marks the resident tiles that features changed within these regions. Each
    * is regenerated in place when in view, fine to coarse.
    */
-  invalidate(regions: readonly { centre: Vec3; radius: number; width: number; reshapes?: boolean }[]): void {
+  invalidate(regions: readonly ChangedRegion[]): void {
     for (let slot = 0; slot < SLOTS; slot++) {
       if (this.cache.keyOf(slot) < 0) continue;
       const { face, level, x, y } = this.tiles[slot];
@@ -250,7 +226,7 @@ export class Terrain {
       const reach = spacing * (TILE_QUADS / 2 + 4) * 1.5;
       for (const r of regions) {
         // Thinner than the tile can show, even as a tint.
-        if (r.width < spacing / THINNEST) continue;
+        if (r.width !== undefined && r.width < spacing / THINNEST) continue;
         if (Math.hypot(cx - r.centre[0], cy - r.centre[1], cz - r.centre[2]) * PLANET.radius < reach + r.radius) {
           if (this.staleSince[slot] < 0) this.staleSince[slot] = this.frame;
           // Culling must not trust the old height range, or a raised tile is never redone.
@@ -261,10 +237,6 @@ export class Terrain {
         }
       }
     }
-  }
-
-  setLightingBindGroup(bindGroup: GPUBindGroup): void {
-    this.lightingBindGroup = bindGroup;
   }
 
   /**
@@ -279,7 +251,7 @@ export class Terrain {
     this.produced = 0;
     this.stale.length = 0;
     this.camera.set(view, aspect);
-    this.camera.waveHeight = this.ocean?.maxHeight ?? 0;
+    this.camera.waveHeight = this.ocean.maxHeight;
 
     if (this.cache.get(tileKey(0, 0, 0, 0)) < 0) {
       for (let face = 0; face < ROOTS; face++) this.produce(encoder, face, 0, 0, 0, -1);
@@ -311,8 +283,8 @@ export class Terrain {
     if (this.drawn === 0) return;
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(1, this.bindGroup);
-    if (this.lightingBindGroup) pass.setBindGroup(2, this.lightingBindGroup);
-    if (this.ocean) pass.setBindGroup(3, this.ocean.bindGroup);
+    pass.setBindGroup(2, this.lightingBindGroup);
+    pass.setBindGroup(3, this.ocean.bindGroup);
     pass.setIndexBuffer(this.indices, "uint16");
     pass.drawIndexed(INDEX_COUNT, this.drawn);
   }
@@ -346,7 +318,6 @@ export class Terrain {
         }
       }
     }
-    // Recursing into the children left this level's corner scratch intact.
     this.emit(face, level, x, y, slot * 5, parentSlot, fade);
   }
 

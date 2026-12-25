@@ -1,6 +1,5 @@
-// `Frame`, `frame` and shade_surface() are prepended by the Terrain class, which
-// appends still.wgsl or waves.wgsl for water_displace(), water_shade() and
-// WATER_BED_DEPTH.
+// The Terrain class prepends `Frame`, `frame`, shade_surface() and waves.wgsl,
+// which has water_displace(), water_shade() and WATER_BED_DEPTH.
 
 struct Corner {
   // At sea level, surface axes: whole metres and the rest.

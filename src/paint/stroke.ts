@@ -1,19 +1,21 @@
 /** Brushes. A stroke is any number of stamps and one undo step. */
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { cubeDirection } from "../cube.ts";
 import type { PlantForm } from "../flora/index.ts";
 import { BIOMES, smoothstep, type Biome } from "../planet/biomes.ts";
 import type { Edit } from "../studio/types.ts";
-import { BIOME, CALM, CHANNELS, DENSITY, HEIGHT, MOISTURE, NATURAL, TEMPERATURE } from "./channels.ts";
+import type { ChangedRegion } from "../vector/types.ts";
+import { BIOME, CALM, CHANNELS, DENSITY, HEIGHT, NATURAL, TEMPERATURE } from "./channels.ts";
 import { mountainShape } from "./mountain.ts";
 import {
-  COARSEST, cubeDirection, decode, encode, FINEST, makePlane, QUADS, SIDE, texelSize, tileId, tilesNear,
-  tileSpan, type PaintRegion, type PaintStore, type PaintTile, type Plane,
+  COARSEST, decode, encode, FINEST, makePlane, QUADS, SIDE, texelSize, tileId, tilesNear,
+  tileSpan, type PaintStore, type PaintTile, type Plane,
 } from "./store.ts";
 
 /**
  * What a stamp does. `strength` is metres at the centre for raise (negative
- * lowers) and the peak for mountain, degrees for temperature, moisture added
- * for moisture, and 0 to 1 for the others.
+ * lowers) and the peak for mountain, degrees for temperature, and 0 to 1 for
+ * the others.
  */
 export type Brush =
   | { readonly kind: "raise" }
@@ -24,14 +26,12 @@ export type Brush =
   /** Null brings the natural biomes back. */
   | { readonly kind: "biome"; readonly biome: Biome | null }
   | { readonly kind: "temperature" }
-  | { readonly kind: "moisture" }
   /** Towards a density: 0 bare, 1 as dense as the form grows; null brings the natural one back. */
   | { readonly kind: "density"; readonly form: PlantForm; readonly value: number | null };
 
 const FORM_AT: Record<PlantForm, number> = { tree: DENSITY, shrub: DENSITY + 3, grass: DENSITY + 6 };
-/** One stroke's temperature and moisture per level, so that levels summed stay in range. */
+/** One stroke's temperature per level, so that levels summed stay in range. */
 const DEGREES = 40;
-const MOIST = 1;
 export const MIN_RADIUS = 2;
 export const MAX_RADIUS = 200_000;
 /** Samples per side of the grid that smoothing blurs. */
@@ -60,7 +60,7 @@ interface Saved {
 
 export class Stroke {
   private readonly saved = new Map<number, Saved>();
-  private readonly regions: PaintRegion[] = [];
+  private readonly regions: ChangedRegion[] = [];
   private climate = false;
 
   /** `ground` is the painted terrain's height without rivers and roads, for smoothing. */
@@ -71,7 +71,7 @@ export class Stroke {
    * Returns what changed, or null if there is no room for more paint. Erasing
    * then still clears what is there, but adds nothing over coarser paint.
    */
-  stamp(brush: Brush, centre: Vec3, radius: number, strength: number, softness = 0.6): PaintRegion | null {
+  stamp(brush: Brush, centre: Vec3, radius: number, strength: number, softness = 0.6): ChangedRegion | null {
     const erasing = (brush.kind === "biome" && brush.biome === null) || (brush.kind === "density" && brush.value === null);
     this.store.flush();
     const capped = this.store.full;
@@ -97,7 +97,6 @@ export class Stroke {
       case "smooth":
       case "flatten": channels = [HEIGHT, CALM]; break;
       case "temperature": channels = [TEMPERATURE]; break;
-      case "moisture": channels = [MOISTURE]; break;
       case "biome": channels = Array.from({ length: NATURAL - BIOME + 1 }, (_, i) => BIOME + i); break;
       case "density": channels = [0, 1, 2].map((i) => FORM_AT[brush.form] + i); break;
     }
@@ -142,9 +141,6 @@ export class Stroke {
               break;
             case "temperature":
               values[0] = clamp(values[0] + strength * falloff, DEGREES);
-              break;
-            case "moisture":
-              values[0] = clamp(values[0] + strength * falloff, MOIST);
               break;
             case "biome":
             case "density": {
@@ -233,15 +229,14 @@ export class Stroke {
       }
     }
 
-    const region: PaintRegion = {
+    const region: ChangedRegion = {
       centre: [centre[0], centre[1], centre[2]],
       // Coarse averages spread a change over a sample.
       radius: r + texelSize(level),
-      width: Infinity,
-      reshapes: covers ? brush.kind !== "density" : brush.kind === "raise" || brush.kind === "mountain",
+      reshapes: channels.includes(HEIGHT) || brush.kind === "biome",
     };
     this.regions.push(region);
-    this.climate ||= brush.kind === "biome" || brush.kind === "temperature" || brush.kind === "moisture";
+    this.climate ||= channels.includes(TEMPERATURE) || brush.kind === "biome";
     this.store.settle([region], this.climate);
     return refused ? null : region;
   }

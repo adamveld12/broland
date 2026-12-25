@@ -3,7 +3,8 @@
  * that generation and its garbage never delay a frame.
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
-import { PaintStore, type PaintDelta, type PaintRegion } from "../paint/index.ts";
+import { faceOf, project } from "../cube.ts";
+import { PaintStore, type PaintDelta } from "../paint/index.ts";
 import { CpuHeightField } from "../planet/index.ts";
 import { FeatureSnapshot, type FeatureData } from "../vector/snapshot.ts";
 import type { VectorRegion } from "../vector/types.ts";
@@ -17,13 +18,12 @@ export type ToWorker =
   | { type: "exclude"; dir: Vec3; trees: number; shrubs: number }
   /** Rivers, lakes and roads around the camera, and where they changed since the last message. */
   | { type: "features"; data: FeatureData; changed: readonly VectorRegion[] }
-  | { type: "paint"; delta: PaintDelta; changed: readonly PaintRegion[] }
+  | { type: "paint"; delta: PaintDelta; changed: readonly VectorRegion[] }
   | { type: "taken" };
 
 export type FromWorker =
-  | { type: "cell"; layer: number; cell: Cell; data: ArrayBuffer; pending: number }
-  | { type: "evict"; layer: number; slot: number }
-  | { type: "pending"; pending: number };
+  | { type: "cell"; layer: number; cell: Cell; data: ArrayBuffer }
+  | { type: "evict"; layer: number; slot: number };
 
 const MAX_ALTITUDE = 5_000;
 /** Cells the main thread may have waiting before the worker pauses. */
@@ -48,7 +48,6 @@ class Layer {
   private readonly free: number[];
   wanted: Wanted[] = [];
   cursor = 0;
-  pending = 0;
   active = false;
   /** Camera position the wanted list was made at. */
   at: Vec3 = [0, 0, 0];
@@ -101,24 +100,14 @@ function groundDistance(pos: Vec3, x: number, y: number, z: number): number {
 function wantedCells(spec: LayerSpec, pos: Vec3): Wanted[] {
   const n = cellsPerFace(spec);
   const [px, py, pz] = pos;
-  const ax = Math.abs(px), ay = Math.abs(py), az = Math.abs(pz);
-  const faceOf = (x: number, y: number, z: number): number => {
-    const bx = Math.abs(x), by = Math.abs(y), bz = Math.abs(z);
-    if (bx >= by && bx >= bz) return x > 0 ? 0 : 1;
-    if (by >= bz) return y > 0 ? 2 : 3;
-    return z > 0 ? 4 : 5;
-  };
   // (s, t) of a direction on a face, the inverse of faceDirection.
-  const coords = (face: number, x: number, y: number, z: number): [number, number] => {
-    const major = face < 2 ? Math.abs(x) : face < 4 ? Math.abs(y) : Math.abs(z);
-    // FACE_U and FACE_V are unit axes, so these pick one component each.
-    const u = [y, z, z, x, x, y][face] / major;
-    const v = [z, y, x, z, y, x][face] / major;
+  const coords = (face: number, d: ArrayLike<number>): [number, number] => {
+    const { u, v } = project(face, d);
     return [(Math.atan(u) * 4) / Math.PI, (Math.atan(v) * 4) / Math.PI];
   };
 
-  const home = faceOf(ax === Math.max(ax, ay, az) ? px : 0, ay === Math.max(ax, ay, az) ? py : 0, az === Math.max(ax, ay, az) ? pz : 0);
-  const [s, t] = coords(home, px, py, pz);
+  const home = faceOf(px, py, pz);
+  const [s, t] = coords(home, pos);
   const ci = Math.floor(((s + 1) / 2) * n), cj = Math.floor(((t + 1) / 2) * n);
   const limit = spec.range + spec.size * 0.75;
   // Cells shrink to about 0.7 of the nominal size towards cube corners.
@@ -134,7 +123,7 @@ function wantedCells(spec: LayerSpec, pos: Vec3): Wanted[] {
       if (beyond) {
         faceDirection(home, (2 * (i + 0.5)) / n - 1, (2 * (j + 0.5)) / n - 1, dir);
         face = faceOf(dir[0], dir[1], dir[2]);
-        const [cs, ct] = coords(face, dir[0], dir[1], dir[2]);
+        const [cs, ct] = coords(face, dir);
         i = Math.min(n - 1, Math.max(0, Math.floor(((cs + 1) / 2) * n)));
         j = Math.min(n - 1, Math.max(0, Math.floor(((ct + 1) / 2) * n)));
       }
@@ -176,8 +165,6 @@ function schedule(): void {
   channel.port2.postMessage(null);
 }
 
-const pendingCells = (): number => layers.reduce((sum, layer) => sum + (layer.active ? layer.pending + layer.stale.size : 0), 0);
-
 function moveTo(next: Vec3, altitude: number | null, speed: number): void {
   pos = next;
   for (const layer of layers) {
@@ -193,10 +180,7 @@ function moveTo(next: Vec3, altitude: number | null, speed: number): void {
     for (const cell of layer.cells.values()) {
       if (groundDistance(next, cell.ox, cell.oy, cell.oz) > spec.range + spec.size * 2) layer.evict(cell);
     }
-    layer.pending = 0;
-    for (const wanted of layer.wanted) if (!layer.cells.has(wanted.key)) layer.pending++;
   }
-  send({ type: "pending", pending: pendingCells() });
 }
 
 /** Drops the shrubs and trees around the spot so they are rebuilt without it. */
@@ -214,7 +198,6 @@ function exclude(dir: Vec3, trees: number, shrubs: number): void {
     for (const cell of layer.cells.values()) {
       if (groundDistance(at, cell.ox, cell.oy, cell.oz) < radius + layer.spec.size) {
         layer.evict(cell);
-        layer.pending++;
       }
     }
     layer.cursor = 0;
@@ -222,7 +205,7 @@ function exclude(dir: Vec3, trees: number, shrubs: number): void {
 }
 
 /** Marks the cells that changed features or paint reach. */
-function outdate(changed: readonly (VectorRegion | PaintRegion)[]): void {
+function outdate(changed: readonly VectorRegion[]): void {
   const R = PLANET.radius;
   for (const layer of layers) {
     for (const cell of layer.cells.values()) {
@@ -233,7 +216,6 @@ function outdate(changed: readonly (VectorRegion | PaintRegion)[]): void {
   }
   // Whatever is half built may have read the old features.
   if (changed.length > 0) building = null;
-  send({ type: "pending", pending: pendingCells() });
 }
 
 function start(layer: Layer, key: number, rebuild: boolean): void {
@@ -285,7 +267,7 @@ function replace(layer: Layer, cell: Cell): void {
   layer.cells.set(cell.key, cell);
   const copy = data.slice(0, count * INSTANCE_STRIDE);
   untaken++;
-  send({ type: "cell", layer: layer.spec.id, cell, data: copy, pending: pendingCells() }, [copy]);
+  send({ type: "cell", layer: layer.spec.id, cell, data: copy }, [copy]);
 }
 
 function startNearest(): boolean {
@@ -312,15 +294,13 @@ function store(layer: Layer, cell: Cell): void {
   if (count > 0 && !layer.claim(cell, pos!)) {
     // Everything resident is nearer: the rest of the list cannot fit.
     layer.cursor = layer.wanted.length;
-    layer.pending = 0;
     return;
   }
   layer.cells.set(cell.key, cell);
-  layer.pending = Math.max(0, layer.pending - 1);
   if (count === 0) return;
   const copy = data.slice(0, count * INSTANCE_STRIDE);
   untaken++;
-  send({ type: "cell", layer: layer.spec.id, cell, data: copy, pending: pendingCells() }, [copy]);
+  send({ type: "cell", layer: layer.spec.id, cell, data: copy }, [copy]);
 }
 
 function work(): void {
@@ -328,10 +308,7 @@ function work(): void {
   if (!pos) return;
   const deadline = performance.now() + SLICE_MS;
   while (untaken < MAX_UNTAKEN) {
-    if (!building && !startStale() && !startNearest()) {
-      send({ type: "pending", pending: pendingCells() });
-      return;
-    }
+    if (!building && !startStale() && !startNearest()) return;
     const cell = builder.step();
     if (cell) {
       (rebuilding ? replace : store)(building!, cell);

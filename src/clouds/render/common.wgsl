@@ -1,16 +1,3 @@
-struct Frame {
-  viewProj: mat4x4f,
-  invViewProj: mat4x4f,
-  camUp: vec3f,
-  camRadius: f32,
-  sunDir: vec3f,
-  sunAngularRadius: f32,
-  viewport: vec2f,
-  time: f32,
-  camAltitude: f32,
-}
-@group(0) @binding(0) var<uniform> frame: Frame;
-
 struct Pass {
   // Size of the output, half the scene's.
   size: vec2f,

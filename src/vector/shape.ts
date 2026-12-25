@@ -4,7 +4,9 @@
  * section 5.2). `shapeHeight` must stay formula-for-formula in step with
  * src/planet/features.wgsl.
  */
-import { FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { PLANET, TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { cubeDirection, faceOf, project } from "../cube.ts";
+import { smoothstep } from "../planet/biomes.ts";
 import { tintOf } from "../roads/profile.ts";
 import { CHUNK, type AreaRecord, type CurveRecord } from "./network.ts";
 import type { VectorArea, VectorCurve } from "./types.ts";
@@ -44,6 +46,15 @@ export const ISLAND_HEIGHT = 2;
 const ISLAND_RUN = 10;
 /** Fall per metre of an island's side below the water. */
 export const ISLAND_FALL = 0.3;
+
+/** The constants that features.wgsl shares with this file. */
+export const shapeConstants = (): string => `const shape_STRIDE = ${STRIDE}u;
+const shape_SEGMENTS = ${SEGMENTS_AT}u;
+const shape_DIAGONAL = ${DIAGONAL};
+const shape_LAKE_DEPTH: f32 = ${LAKE_DEPTH};
+const shape_LAKE_SHELF: f32 = ${LAKE_SHELF};
+const shape_ISLAND_RUN: f32 = ${ISLAND_RUN};
+const shape_ISLAND_FALL = ${ISLAND_FALL};`;
 /** Radius of the paved corners where roads meet, metres, as in src/roads. */
 const CORNER = 6;
 
@@ -129,11 +140,6 @@ export function pack(
   out[0] = curveSegments;
   out[1] = areaCount;
   return segments === 0 ? 0 : SEGMENTS_AT + segments * STRIDE;
-}
-
-function smoothstep(a: number, b: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
 }
 
 /** Distance from (x, y, z) to the segment at `at`; `along` receives the position on it. */
@@ -266,22 +272,14 @@ export function filteredHeight(data: Float64Array, centre: Vec3, dir: Vec3, heig
   const at = (d: Vec3, h: number): number => shapeHeight(data, d[0] * R - centre[0], d[1] * R - centre[1], d[2] * R - centre[2], h, FINEST);
   const middle = at(dir, height);
   if (blended === 0) return middle;
-  let face = 0, major = 0;
-  for (let f = 0; f < 6; f++) {
-    const w = dir[0] * FACE_AXIS[f][0] + dir[1] * FACE_AXIS[f][1] + dir[2] * FACE_AXIS[f][2];
-    if (w > major) { major = w; face = f; }
-  }
-  const fu = FACE_U[face], fv = FACE_V[face];
-  const u = (dir[0] * fu[0] + dir[1] * fu[1] + dir[2] * fu[2]) / major;
-  const v = (dir[0] * fv[0] + dir[1] * fv[1] + dir[2] * fv[2]) / major;
+  const face = faceOf(dir[0], dir[1], dir[2]);
+  const { u, v } = project(face, dir);
   const tap: [number, number, number] = [0, 0, 0];
   let sum = 4 * middle;
   for (let j = -1; j <= 1; j++) {
     for (let i = -1; i <= 1; i++) {
       if (i === 0 && j === 0) continue;
-      const a = u + i * FINEST_FACE, b = v + j * FINEST_FACE;
-      const k = 1 / Math.hypot(1, a, b);
-      for (let c = 0; c < 3; c++) tap[c] = (FACE_AXIS[face][c] + a * fu[c] + b * fv[c]) * k;
+      cubeDirection(face, u + i * FINEST_FACE, v + j * FINEST_FACE, tap);
       sum += (2 - Math.abs(i)) * (2 - Math.abs(j)) * at(tap, raw(tap));
     }
   }

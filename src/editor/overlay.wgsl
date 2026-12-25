@@ -1,24 +1,11 @@
 // Screen-space capsules, discs and squares, a constant size on screen. They are
 // drawn over the finished image and dimmed where the terrain hides them.
 
-struct Frame {
-  viewProj: mat4x4f,
-  invViewProj: mat4x4f,
-  camUp: vec3f,
-  camRadius: f32,
-  sunDir: vec3f,
-  sunAngularRadius: f32,
-  viewport: vec2f,
-  time: f32,
-  camAltitude: f32,
-}
-
 struct Screen {
   size: vec2f,  // of the output, pixels
   scale: f32,   // output pixels per CSS pixel
 }
 
-@group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var sceneDepth: texture_depth_2d;
 @group(1) @binding(1) var<uniform> screen: Screen;
 

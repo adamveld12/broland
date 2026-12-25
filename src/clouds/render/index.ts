@@ -1,4 +1,5 @@
-import { CLOUDS, PLANET, type CloudField, type CloudLayer, type FrameTargets, type ViewState } from "../../contracts.ts";
+import { CLOUDS, PLANET, type CloudField, type CloudLayer, type FrameTargets, type Lighting, type ViewState } from "../../contracts.ts";
+import frameShader from "../../frame.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
 import resolveSrc from "./resolve.wgsl" with { type: "text" };
@@ -54,7 +55,7 @@ export class CloudRenderer implements CloudLayer {
     private readonly device: GPUDevice,
     frameLayout: GPUBindGroupLayout,
     private readonly field: CloudField & { readonly weather: { readonly drift: number; readonly repainting: boolean } },
-    private readonly lighting: { wgsl: string; layout: GPUBindGroupLayout; bindGroup: GPUBindGroup },
+    private readonly lighting: Lighting,
   ) {
     this.uniforms = device.createBuffer({ label: "cloud pass", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
@@ -88,14 +89,14 @@ export class CloudRenderer implements CloudLayer {
     };
     this.marchPipeline = pipeline(
       "cloud march",
-      `${commonSrc}\n${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
+      `${frameShader}\n${commonSrc}\n${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
       "march",
       [frameLayout, this.marchLayout, lighting.layout, field.layout],
       ["rgba16float", "rg32float"],
     );
     this.resolvePipeline = pipeline(
       "cloud resolve",
-      `${commonSrc}\n${resolveSrc}`,
+      `${frameShader}\n${commonSrc}\n${resolveSrc}`,
       "resolve",
       [frameLayout, this.resolveLayout],
       ["rgba16float", "r32float", "rg32float"],

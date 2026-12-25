@@ -2,20 +2,6 @@
 // lists cull.wgsl fills, and their shadows. Light is found per vertex. The
 // lighting code, common.wgsl, tree.wgsl and the forest's light.wgsl are prepended.
 
-struct Frame {
-  viewProj: mat4x4f,
-  invViewProj: mat4x4f,
-  camUp: vec3f,
-  camRadius: f32,
-  sunDir: vec3f,
-  sunAngularRadius: f32,
-  viewport: vec2f,
-  time: f32,
-  camAltitude: f32,
-}
-
-@group(0) @binding(0) var<uniform> frame: Frame;
-
 @group(1) @binding(6) var atlas: texture_2d_array<f32>;
 @group(1) @binding(7) var atlas_sampler: sampler;
 @group(1) @binding(8) var<storage, read> instances: array<u32>;

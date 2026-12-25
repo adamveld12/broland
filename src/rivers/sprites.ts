@@ -43,10 +43,10 @@ export class SpriteGrid {
     return this.sources.buffer.size + this.order.buffer.size + this.sprites.size + this.cells.size;
   }
 
-  /** `order` holds `count` particle numbers; `cells` is how many of the grid's are on screen. */
-  update(encoder: GPUCommandEncoder, order: Uint16Array<ArrayBuffer>, count: number, cells: number): void {
+  /** `order` holds `count` 16-bit particle numbers; `cells` is how many of the grid's are on screen. */
+  update(encoder: GPUCommandEncoder, order: Uint32Array<ArrayBuffer>, count: number, cells: number): void {
     if (count === 0) return;
-    this.order.write(new Uint32Array(order.buffer), Math.ceil(count / 2));
+    this.order.write(order, Math.ceil(count / 2));
     encoder.clearBuffer(this.cells, 0, Math.min(cells, MAX_CELLS) * PER_CELL * 4);
     const pass = encoder.beginComputePass({ label: "river sprites" });
     pass.setPipeline(this.pipeline);

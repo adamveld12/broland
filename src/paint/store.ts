@@ -6,7 +6,9 @@
  * direction alone, so terrain tiles, collision and plants agree, across tile
  * and cube edges too.
  */
-import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
+import { FACE_AXIS, PLANET, type Vec3 } from "../contracts.ts";
+import { cubeDirection, faceOf, project } from "../cube.ts";
+import type { ChangedRegion } from "../vector/types.ts";
 import { BIOME, CALM, CHANNELS, DENSITY, FIRST_BYTE, HEIGHT, MOISTURE, NATURAL, TEMPERATURE } from "./channels.ts";
 
 /** Quads per paint tile side. */
@@ -53,19 +55,9 @@ export interface PaintTile {
   sum: Planes;
 }
 
-export interface PaintRegion {
-  /** Unit direction. */
-  readonly centre: Vec3;
-  /** Metres along the ground. */
-  readonly radius: number;
-  /** Small changes add up in coarse tiles, so this is unbounded for paint. */
-  readonly width: number;
-  /** The ground may have moved by any amount. */
-  readonly reshapes: boolean;
-}
-
 export interface PaintChange {
-  readonly regions: readonly PaintRegion[];
+  /** Without a width: small changes add up in coarse tiles. */
+  readonly regions: readonly ChangedRegion[];
   /** Ids of the tiles that differ, for `delta`. */
   readonly tiles: readonly number[];
   /** Temperature or moisture may differ. */
@@ -90,36 +82,6 @@ type Changes = Map<number, Changed>[];
 const makeChanges = (): Changes => Array.from({ length: FINEST + 1 }, () => new Map<number, Changed>());
 
 export const tileId = (face: number, level: number, x: number, y: number): number => ((y * 2 ** level + x) * 6 + face) * 32 + level;
-
-export function faceOf(x: number, y: number, z: number): number {
-  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
-  if (ax >= ay && ax >= az) return x > 0 ? 0 : 1;
-  if (ay >= az) return y > 0 ? 2 : 3;
-  return z > 0 ? 4 : 5;
-}
-
-/** Unit direction of the point (u, v) in [-1, 1] of a face. */
-export function cubeDirection(face: number, u: number, v: number, out: [number, number, number]): [number, number, number] {
-  const a = FACE_AXIS[face], du = FACE_U[face], dv = FACE_V[face];
-  const x = a[0] + u * du[0] + v * dv[0];
-  const y = a[1] + u * du[1] + v * dv[1];
-  const z = a[2] + u * du[2] + v * dv[2];
-  const k = 1 / Math.sqrt(x * x + y * y + z * z);
-  out[0] = x * k;
-  out[1] = y * k;
-  out[2] = z * k;
-  return out;
-}
-
-/** Where `dir` pierces the plane of a face, into `projected`. */
-const projected = { u: 0, v: 0 };
-function project(face: number, dir: Vec3): typeof projected {
-  const a = FACE_AXIS[face], du = FACE_U[face], dv = FACE_V[face];
-  const major = dir[0] * a[0] + dir[1] * a[1] + dir[2] * a[2];
-  projected.u = (dir[0] * du[0] + dir[1] * du[1] + dir[2] * du[2]) / major;
-  projected.v = (dir[0] * dv[0] + dir[1] * dv[1] + dir[2] * dv[2]) / major;
-  return projected;
-}
 
 const probe: [number, number, number] = [0, 0, 0];
 const corner: [number, number, number] = [0, 0, 0];
@@ -273,7 +235,7 @@ export class PaintStore {
   /** Work still to do: tiles to stamp, then samples whose sums are out of date. */
   private readonly tasks: (() => void)[] = [];
   private readonly pending: Changes = makeChanges();
-  private readonly regions: PaintRegion[] = [];
+  private readonly regions: ChangedRegion[] = [];
   private climate = false;
   /** The timer of the next slice, 0 if none is due. */
   private timer = 0;
@@ -297,7 +259,7 @@ export class PaintStore {
    * Does the queued work for a few milliseconds and tells the listeners; what
    * is left follows on later turns, and the listeners hear again at its end.
    */
-  settle(regions: readonly PaintRegion[], climate: boolean): void {
+  settle(regions: readonly ChangedRegion[], climate: boolean): void {
     this.regions.push(...regions);
     this.climate ||= climate;
     if (!this.busy) this.work(performance.now() + SLICE_MS, true);
@@ -366,7 +328,7 @@ export class PaintStore {
   }
 
   /** Tells the listeners about the tiles altered since the last call. */
-  private publish(regions: readonly PaintRegion[], climate: boolean): void {
+  private publish(regions: readonly ChangedRegion[], climate: boolean): void {
     const change = { regions: [...regions], climate, tiles: [...this.dirty] };
     this.dirty.clear();
     for (const listener of this.listeners) listener(change);

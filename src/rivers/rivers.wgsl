@@ -2,19 +2,6 @@
 // and Holzschuch 2009, section 5.2 (algorithm 3). Sky's lighting and
 // sprites.wgsl are prepended.
 
-struct Frame {
-  viewProj: mat4x4f,
-  invViewProj: mat4x4f,
-  camUp: vec3f,
-  camRadius: f32,
-  sunDir: vec3f,
-  sunAngularRadius: f32,
-  viewport: vec2f,
-  time: f32,
-  camAltitude: f32,
-}
-@group(0) @binding(0) var<uniform> frame: Frame;
-
 @group(1) @binding(0) var<uniform> params: Params;
 @group(1) @binding(1) var<storage, read> sprites: array<Sprite>;
 @group(1) @binding(2) var<storage, read> cells: array<u32>;

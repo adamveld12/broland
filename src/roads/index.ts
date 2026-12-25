@@ -1,10 +1,11 @@
 /** Draws the roads near the camera over the terrain, built a few meshes a frame. */
-import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type Lighting, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate } from "../nav/math.ts";
-import type { FeatureId, ResolvedCurve, VectorFeatures } from "../vector/types.ts";
+import type { FeatureId, ResolvedCurve, VectorFeatures, VectorRegion } from "../vector/types.ts";
 import { nodeMesh, ribbonMesh, ribsOf, CHUNK_RIBS, VERTEX, type Build, type Heights, type MeshData } from "./mesh.ts";
 import { buildPath, frameAt, planNode, type NodePlan, type Path } from "./plan.ts";
 import { medianColour, PAINT_COLOUR, PATTERNS, SURFACE, SURFACES, totalWidth, type RoadProfile } from "./profile.ts";
+import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./roads.wgsl" with { type: "text" };
 
 const MAX_MESHES = 1024;
@@ -20,12 +21,6 @@ const MAX_FADE = 2500;
 const CEILING = 2 * MAX_FADE;
 /** Metres the camera moves before the pieces in range are chosen again. */
 const MOVE = 250;
-
-export interface RoadLighting {
-  readonly wgsl: string;
-  readonly layout: GPUBindGroupLayout;
-  readonly bindGroup: GPUBindGroup;
-}
 
 /** One mesh: a stretch of a ribbon, or a node's surface. */
 interface Piece {
@@ -83,7 +78,7 @@ export class Roads {
     private readonly vectors: VectorFeatures & { shape(dir: Vec3, height: number, raw: () => number): number },
     ground: { heightAt(dir: Vec3): number },
     frameLayout: GPUBindGroupLayout,
-    private readonly lighting: RoadLighting,
+    private readonly lighting: Lighting,
   ) {
     const zero = (): number => 0;
     this.heights = { level: (dir) => vectors.shape(dir, 0, zero), exact: (dir) => ground.heightAt(dir) };
@@ -93,7 +88,7 @@ export class Roads {
       entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } }],
     });
     this.bindGroup = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.profiles } }] });
-    const module = device.createShaderModule({ label: "roads", code: `${lighting.wgsl}\n${source}` });
+    const module = device.createShaderModule({ label: "roads", code: `${frameShader}\n${lighting.wgsl}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     this.pipeline = device.createRenderPipeline({
       label: "roads",
@@ -122,7 +117,7 @@ export class Roads {
   }
 
   /** Call when the ground has changed in these places: the meshes over them are rebuilt. */
-  invalidate(regions: readonly { centre: Vec3; radius: number }[]): void {
+  invalidate(regions: readonly VectorRegion[]): void {
     // The one under way may have read the ground as it was.
     if (this.job) this.job.stale = true;
     for (const mesh of this.meshes.values()) {

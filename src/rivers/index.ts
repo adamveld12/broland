@@ -2,13 +2,16 @@
  * Rivers and lakes drawn over the terrain, with advected waves after Yu,
  * Neyret, Bruneton and Holzschuch 2009, "Scalable real-time animation of rivers".
  */
-import { DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Lighting, type Vec3, type ViewState } from "../contracts.ts";
+import { faceOf } from "../cube.ts";
+import { FIRST_USER_ID } from "../vector/types.ts";
 import { rotate } from "../nav/math.ts";
 import { Mirror, splitPosition } from "../upload.ts";
 import type { ResolvedArea, ResolvedCurve, VectorFeatures } from "../vector/types.ts";
 import { Flow, toMetres } from "./flow.ts";
 import { lakeMesh, riverMesh, VERTEX, type MeshData } from "./mesh.ts";
 import { Particles, PER_CELL } from "./particles.ts";
+import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./rivers.wgsl" with { type: "text" };
 import { SpriteGrid } from "./sprites.ts";
 import spriteSource from "./sprites.wgsl" with { type: "text" };
@@ -27,8 +30,6 @@ const BUILD_BUDGET = 2;
 const MIN_WIDTH = 0.0004;
 /** Milliseconds between queries while features load or are edited. */
 const QUERY_INTERVAL = 100;
-/** Ids from here on are hand-made features (src/vector). */
-const FIRST_USER_ID = 2 ** 40;
 /** Above this height over the ground a sprite would cover only unresolved waves. */
 const SPRITE_CEILING = 1_500;
 /** Milliseconds of boundary values per frame. */
@@ -60,12 +61,6 @@ interface Mesh {
   stale: boolean;
 }
 
-export interface Lighting {
-  readonly wgsl: string;
-  readonly layout: GPUBindGroupLayout;
-  readonly bindGroup: GPUBindGroup;
-}
-
 export class Rivers {
   /** Depth first, then colour where it matches: one surface per pixel where meshes overlap. */
   private readonly depthPipeline: GPURenderPipeline;
@@ -74,6 +69,9 @@ export class Rivers {
   private readonly waves: WaveTextures;
   private readonly params: Mirror;
   private readonly paramData = new ArrayBuffer(128);
+  private readonly paramFloats = new Float32Array(this.paramData);
+  private readonly paramInts = new Int32Array(this.paramData);
+  private readonly paramWords = new Uint32Array(this.paramData);
   private readonly grid: SpriteGrid;
   /** Written once per mesh: where it stands. */
   private readonly instances: GPUBuffer;
@@ -142,7 +140,7 @@ export class Rivers {
       ],
     });
 
-    const module = device.createShaderModule({ label: "rivers", code: `${lighting.wgsl}\n${spriteSource}\n${source}` });
+    const module = device.createShaderModule({ label: "rivers", code: `${frameShader}\n${lighting.wgsl}\n${spriteSource}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const descriptor: GPURenderPipelineDescriptor = {
       label: "rivers",
@@ -236,9 +234,7 @@ export class Rivers {
     }
 
     const particles = this.particles;
-    const floats = new Float32Array(this.paramData);
-    const uints = new Uint32Array(this.paramData);
-    const ints = new Int32Array(this.paramData);
+    const floats = this.paramFloats, uints = this.paramWords;
     const { right, focal } = particles;
     floats[0] = particles.radius;
     floats[1] = particles.radius / 2;
@@ -251,7 +247,7 @@ export class Rivers {
     floats[9] = particles.clock;
     floats[10] = this.fadeTime;
     uints[11] = particles.count;
-    splitPosition(ints, floats, 12, camera[0], camera[1], camera[2]);
+    splitPosition(this.paramInts, floats, 12, camera[0], camera[1], camera[2]);
     floats[15] = focal;
     floats[19] = width;
     floats.set(right, 20);
@@ -259,7 +255,7 @@ export class Rivers {
     floats.set(particles.up, 24);
     floats.set(particles.forward, 28);
     this.params.write(uints);
-    this.grid.update(encoder, particles.order, particles.count, particles.columns * particles.rows);
+    this.grid.update(encoder, particles.orderWords, particles.count, particles.columns * particles.rows);
 
     this.waves.update(encoder, this.waveTime);
   }
@@ -313,7 +309,8 @@ export class Rivers {
     stale ||= !this.chosenAt || Math.hypot(camera[0] - this.chosenAt[0], camera[1] - this.chosenAt[1], camera[2] - this.chosenAt[2])
       > Math.max(300, 0.1 * altitude);
     if (!stale) return false;
-    this.chosenAt = camera;
+    // Copies: the navigator rewrites `camera` in place.
+    this.chosenAt = [camera[0], camera[1], camera[2]];
 
     // By distance over size: what covers the most pixels comes first.
     const ranked: { feature: Feature; rank: number }[] = [];
@@ -473,22 +470,19 @@ export class Rivers {
     const last = this.flowAt;
     if (this.next || (last && last.shaping === this.shaping && Math.hypot(camera[0] - last.position[0], camera[1] - last.position[1], camera[2] - last.position[2])
       < 0.2 * FLOW_RADIUS)) return;
-    this.flowAt = { shaping: this.shaping, position: camera };
+    const position: Vec3 = [camera[0], camera[1], camera[2]];
+    this.flowAt = { shaping: this.shaping, position };
     const { curves, areas } = this.touching(camera, FLOW_RADIUS * 1.2);
     if (same(curves, this.flowCurves) && same(areas, this.flowAreas)) return;
     this.flowCurves = curves;
     this.flowAreas = areas;
-    this.next = { flow: new Flow(curves, areas, (node) => this.vectors.curvesAt(node)), focus: camera };
+    this.next = { flow: new Flow(curves, areas, (node) => this.vectors.curvesAt(node)), focus: position };
   }
 }
 
 /** A point on the still-water pattern: along the axes of the cube face it is on, wrapped. */
 function patternAnchor(p: Vec3): number[] {
-  let face = 0, most = -Infinity;
-  FACE_AXIS.forEach((axis, i) => {
-    const d = p[0] * axis[0] + p[1] * axis[1] + p[2] * axis[2];
-    if (d > most) { most = d; face = i; }
-  });
+  const face = faceOf(p[0], p[1], p[2]);
   const along = (a: Vec3): number => (p[0] * a[0] + p[1] * a[1] + p[2] * a[2]) % PERIOD;
   return [along(FACE_U[face]), along(FACE_V[face]), face];
 }

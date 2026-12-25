@@ -2,7 +2,7 @@
 import { button, element } from "../shell/dom.ts";
 import { buttonRow, numberRow, selectRow, type Control } from "../studio/controls.ts";
 import type { Tab } from "../studio/types.ts";
-import { PATTERNS, PRESETS, SURFACES, type Line, type RoadProfile } from "./profile.ts";
+import { PAINT_COLOUR, PATTERNS, PRESETS, SURFACES, type Line, type RoadProfile } from "./profile.ts";
 
 export const ROAD_TOOLS = [
   { id: "select", name: "Select", key: "Escape", title: "Select (Esc)" },
@@ -36,7 +36,7 @@ type Field = readonly [label: string, path: string, values: readonly (string | n
 
 const LINE_FIELDS = (name: string, key: string): Field[] => [
   [`${name} line`, `${key}.pattern`, PATTERNS],
-  [`${name} colour`, `${key}.colour`, ["white", "yellow"]],
+  [`${name} colour`, `${key}.colour`, Object.keys(PAINT_COLOUR)],
   [`${name} line width (m)`, `${key}.width`, null],
 ];
 

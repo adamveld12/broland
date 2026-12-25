@@ -101,14 +101,6 @@ export function selectRow(
   return { row, set: (value) => (node.value = value) };
 }
 
-/** Colours are `#rrggbb`. */
-export function colourRow(parent: HTMLElement, label: string, onValue: (value: string) => void): Control<string> {
-  const row = labelled(parent, label);
-  const node = input(row, "color");
-  node.addEventListener("input", () => onValue(node.value));
-  return { row, set: (value) => (node.value = value) };
-}
-
 /** Buttons of which the chosen one shows pressed. */
 export function buttonRow<T extends string>(
   parent: HTMLElement,

@@ -5,6 +5,7 @@
  * its latitude, winding up and fading over a few days.
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { smoothstep } from "../planet/biomes.ts";
 
 /** Lows of the mid-latitudes, half in each hemisphere, then tropical clusters. */
 const LOWS = 20;
@@ -29,11 +30,6 @@ function hash(a: number, b: number, c: number, d: number): number {
   h = Math.imul(h ^ (h >>> 16), 0x27d4eb2f);
   return (h ^ (h >>> 15)) / 4294967296 + 0.5;
 }
-
-const smooth = (a: number, b: number, x: number): number => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
 
 interface Birth {
   seed: number;
@@ -67,13 +63,13 @@ export class Systems {
       const lat = birth.lat + (hemisphere * seconds * (tropical ? 0.5 : 1.5)) / PLANET.radius;
       const lon = birth.lon + ((tropical ? -6 : 11) * seconds) / (PLANET.radius * Math.cos(birth.lat));
       const size = hash(seed, i, generation, 2);
-      const radius = (tropical ? 0.06 + 0.07 * size : 0.1 + 0.13 * size) * (0.7 + 0.4 * smooth(0, 0.7, age));
-      const envelope = smooth(0, 0.25, age) * (1 - smooth(0.65, 1, age));
+      const radius = (tropical ? 0.06 + 0.07 * size : 0.1 + 0.13 * size) * (0.7 + 0.4 * smoothstep(0, 0.7, age));
+      const envelope = smoothstep(0, 0.25, age) * (1 - smoothstep(0.65, 1, age));
       const strength = envelope * (tropical ? Math.max(0, 1 + 0.05 * warmth) : 1);
       // The turning goes with the system: where one ends the next begins elsewhere.
       // Winding much further draws the pattern into threads finer than the map's
       // texels; the arms, a formula, carry the spiral instead.
-      const twist = (0.4 + 0.5 * smooth(0, 0.8, age)) * smooth(0, 0.15, age) * (1 - smooth(0.7, 1, age));
+      const twist = (0.4 + 0.5 * smoothstep(0, 0.8, age)) * smoothstep(0, 0.15, age) * (1 - smoothstep(0.7, 1, age));
       // The arms go round once in about five days.
       const phase = ((seconds * 2 * Math.PI) / (2.5 * DAY) + 2 * Math.PI * size) % (2 * Math.PI);
       const at = i * SYSTEM_WORDS;

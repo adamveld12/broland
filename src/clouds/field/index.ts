@@ -1,4 +1,5 @@
 import { PLANET, type CloudField, type Vec3, type ViewState } from "../../contracts.ts";
+import { cross, dot, normalize } from "../../nav/math.ts";
 import bakeSource from "./bake.wgsl" with { type: "text" };
 import densitySource from "./density.wgsl" with { type: "text" };
 import generateSource from "./generate.wgsl" with { type: "text" };
@@ -37,13 +38,6 @@ const CENTRE_GRID = 2_000;
 const BASE_RADIUS = PLANET.radius + 1_300;
 const PARAMS_FLOATS = 64;
 const SHADOW_FLOATS = 40;
-
-const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-const normalize = (a: Vec3): Vec3 => {
-  const k = 1 / Math.hypot(a[0], a[1], a[2]);
-  return [a[0] * k, a[1] * k, a[2] * k];
-};
 
 /** Rows of a rotation by `a` about x after `b` about z, so no noise lattice lines up with the planet's axes. */
 function tilt(a: number, b: number): readonly [Vec3, Vec3, Vec3] {

@@ -163,11 +163,6 @@ export class Navigator {
     this.water.max = maxWave;
   }
 
-  /** What the view is locked on to, if anything. */
-  get following(): Target | null {
-    return this.followed;
-  }
-
   update(dtReal: number, timeScale: number): ViewState {
     const dt = Math.min(Math.max(dtReal, 0), MAX_DT);
     const t0 = this.time;
@@ -299,10 +294,6 @@ export class Navigator {
     this.depth = 0;
     this.followed = null;
     set(0, 0, 0, this.vel);
-  }
-
-  dispose(): void {
-    this.input.dispose();
   }
 
   private spawn(suitable: SpawnFilter): void {

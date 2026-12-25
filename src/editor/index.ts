@@ -8,7 +8,6 @@
 import { PLANET, type HeightField, type Vec3, type ViewState } from "../contracts.ts";
 import { normalize, quatConjugate, rotate, scale, type MQuat, type MVec3 } from "../nav/math.ts";
 import type { PaintStore } from "../paint/store.ts";
-import { CpuHeightField } from "../planet/index.ts";
 import { joinRoads } from "../roads/join.ts";
 import { PRESETS, totalWidth, type RoadProfile } from "../roads/profile.ts";
 import { ROAD_TOOLS, RoadsTab, type RoadControls, type RoadState, type RoadTool } from "../roads/tab.ts";
@@ -120,6 +119,8 @@ export interface EditorOptions {
   features: VectorFeatures;
   /** The terrain as shown, with the features in it. */
   heightField: HeightField;
+  /** The painted terrain without features. */
+  bare: HeightField;
   paint: PaintStore;
   history: EditHistory;
 }
@@ -127,13 +128,12 @@ export interface EditorOptions {
 export class Editor implements CanvasTool, FeatureControls, RoadControls {
   readonly tab = new FeaturesTab(this);
   readonly roadsTab = new RoadsTab(this);
-  private active = false;
   /** Picks and draws roads, and nothing else. */
   private roads = false;
   private readonly features: VectorFeatures;
   private readonly field: HeightField;
   /** Terrain without features: dragging against it avoids a carve moving its own control point. */
-  private readonly raw: HeightField;
+  private readonly bare: HeightField;
   private readonly canvas: HTMLCanvasElement;
   private readonly ui: HTMLElement;
   private readonly overlay: Overlay;
@@ -182,7 +182,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   constructor(options: EditorOptions) {
     this.features = options.features;
     this.field = options.heightField;
-    this.raw = new CpuHeightField(PLANET.seed, undefined, options.paint);
+    this.bare = options.bare;
     this.canvas = options.canvas;
     this.ui = options.ui;
     this.overlay = new Overlay(options.device, options.format, options.frameLayout);
@@ -206,12 +206,12 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       leave: () => this.leave(),
       key: (event) => this.key(event),
       update: (view) => this.update(view),
+      draw: (encoder, output, depth, frameGroup) => this.draw(encoder, output, depth, frameGroup),
     };
   }
 
   start(): void {
     this.shown = null;
-    this.active = true;
   }
 
   stop(): void {
@@ -223,7 +223,6 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     this.points.length = this.lines.length = 0;
     this.overlay.clear();
     this.canvas.style.cursor = "";
-    this.active = false;
   }
 
   down(p: ToolPointer): void {
@@ -296,7 +295,6 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
 
   /** Draws over `output`; `depth` is the scene's, used to dim what the terrain hides. */
   draw(encoder: GPUCommandEncoder, output: GPUTextureView, depth: GPUTextureView, frameGroup: GPUBindGroup): void {
-    if (!this.active) return;
     const { width, height } = this.canvas;
     this.overlay.draw(encoder, output, depth, frameGroup, width, height, width / Math.max(1, this.width));
   }
@@ -410,7 +408,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
 
   private startDrag(ref: Ref, index: number, x: number, y: number): void {
     const item = this.find(ref);
-    const grab = this.ground(this.raw, x, y);
+    const grab = this.ground(this.bare, x, y);
     if (!item || !grab) return;
     const first = this.member(item);
     const count = first.points.length;
@@ -448,7 +446,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const drag = this.drag!;
     const { x, y } = this.pointer!;
     if (!drag.moved && Math.hypot(x - drag.startX, y - drag.startY) < DRAG_START) return;
-    const ground = this.ground(this.raw, x, y);
+    const ground = this.ground(this.bare, x, y);
     if (!ground) return;
     drag.moved = true;
     const { members, node, index, origin } = drag;

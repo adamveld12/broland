@@ -56,6 +56,8 @@ interface Particle {
 export class Particles {
   /** The GPU copies of the drawn particles, oldest first. */
   readonly order = new Uint16Array(MAX_SPRITES);
+  /** `order` as the words that are uploaded. */
+  readonly orderWords = new Uint32Array(this.order.buffer);
   columns = 1;
   rows = 1;
   /** Poisson radius and sprite radius, pixels. */
@@ -99,6 +101,8 @@ export class Particles {
     for (const q of this.list) this.release(q);
     this.list.length = 0;
     this.count = 0;
+    // No copy is left to read it, and as f32 a large clock steps coarsely.
+    this.clock = 0;
   }
 
   /** `dt` moves the water and is 0 while paused; fades follow `now`, in seconds. */

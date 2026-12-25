@@ -1,5 +1,6 @@
 /** Water surfaces built from resolved banks and lake outlines. */
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { smoothstep } from "../planet/biomes.ts";
 import type { ResolvedArea, ResolvedCurve } from "../vector/types.ts";
 import { lakeDepth, Segments, tangentBasis, toMetres, type Flow } from "./flow.ts";
 
@@ -349,7 +350,3 @@ function normalized(v: number[]): number[] {
   return [v[0] / n, v[1] / n, v[2] / n];
 }
 
-function smoothstep(a: number, b: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-}

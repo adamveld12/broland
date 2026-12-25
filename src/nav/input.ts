@@ -1,7 +1,6 @@
 /** Keyboard, pointer-lock mouse and wheel state. */
 export class Input {
   private readonly keys = new Set<string>();
-  private readonly listeners = new AbortController();
   /** Mouse travel in pixels since the last `consume`. */
   mouseX = 0;
   mouseY = 0;
@@ -13,22 +12,21 @@ export class Input {
   pointerLook = true;
 
   constructor(canvas: HTMLCanvasElement) {
-    const { signal } = this.listeners;
     const locked = () => document.pointerLockElement === canvas;
     canvas.addEventListener("click", () => {
       // Browsers may refuse the lock; dragging still turns the view.
       if (this.pointerLook && !locked()) Promise.resolve(canvas.requestPointerLock()).catch(() => {});
-    }, { signal });
+    });
     document.addEventListener("mousemove", (e) => {
       const dragging = e.target === canvas && (e.buttons & (this.pointerLook ? 1 : 2)) !== 0;
       if (!locked() && !dragging) return;
       this.mouseX += e.movementX;
       this.mouseY += e.movementY;
-    }, { signal });
+    });
     canvas.addEventListener("wheel", (e) => {
       e.preventDefault();
       this.multiplier = Math.min(4, Math.max(0.001, this.multiplier * Math.exp(-e.deltaY * 0.002)));
-    }, { signal, passive: false });
+    }, { passive: false });
     window.addEventListener("keydown", (e) => {
       const target = e.target as { tagName?: string } | null;
       if (e.metaKey || e.ctrlKey || target?.tagName === "INPUT" || target?.tagName === "SELECT") return;
@@ -37,13 +35,13 @@ export class Input {
       const digit = /^(?:Digit|Numpad)([123])$/.exec(e.code);
       if (digit && !e.repeat) this.followKey = Number(digit[1]);
       this.keys.add(e.code);
-    }, { signal });
+    });
     window.addEventListener("keyup", (e) => {
       // macOS drops keyup events for keys released while Command is held.
       if (e.code.startsWith("Meta")) this.keys.clear();
       else this.keys.delete(e.code);
-    }, { signal });
-    window.addEventListener("blur", () => this.keys.clear(), { signal });
+    });
+    window.addEventListener("blur", () => this.keys.clear());
   }
 
   down(code: string): boolean {
@@ -76,10 +74,5 @@ export class Input {
   consume(): void {
     this.mouseX = 0;
     this.mouseY = 0;
-  }
-
-  dispose(): void {
-    this.listeners.abort();
-    this.keys.clear();
   }
 }

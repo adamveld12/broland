@@ -4,8 +4,8 @@
  * when the features loaded or in which order the ground was painted.
  */
 import { PLANET } from "../contracts.ts";
-import type { PaintRegion, PaintStore } from "../paint/store.ts";
-import type { ChangedRegion } from "./index.ts";
+import type { PaintStore } from "../paint/store.ts";
+import type { ChangedRegion } from "./types.ts";
 import { buildArea, MAX_CUT, MAX_ROAD_SIDE, type AreaRecord, type CurveRecord, type Network, type NodeRecord } from "./network.ts";
 import { basinFootprint, basinOf, BASINS, type Basin } from "./procedural.ts";
 import type { FeatureId } from "./types.ts";
@@ -265,7 +265,7 @@ export class Releveller {
     }
   }
 
-  private repaint(regions: readonly PaintRegion[]): void {
+  private repaint(regions: readonly ChangedRegion[]): void {
     const R = PLANET.radius;
     this.quietUntil = performance.now() + QUIET;
     const hit = new Set<number>();

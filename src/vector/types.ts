@@ -70,10 +70,21 @@ export interface ResolvedArea {
   readonly buried?: boolean;
 }
 
+/** The first id of hand-made features, above every procedural one. */
+export const FIRST_USER_ID = 2 ** 40;
+
 export interface VectorRegion {
   readonly centre: Vec3;
   /** Metres. */
   readonly radius: number;
+}
+
+/** Where the ground has changed. */
+export interface ChangedRegion extends VectorRegion {
+  /** The widest feature in it, so that coarse tiles can ignore thin ones; missing for any width. */
+  readonly width?: number;
+  /** The ground may have moved by any amount. */
+  readonly reshapes?: boolean;
 }
 
 /** Everything here may be read every frame; results are cached until an edit changes them. */
@@ -97,5 +108,5 @@ export interface VectorFeatures {
   /** Removes a curve or area, and any node that no curve uses afterwards. */
   remove(id: FeatureId): void;
   /** Called after each edit, or when procedural features load, with what changed. Returns an unsubscribe function. */
-  onChange(listener: (regions: readonly VectorRegion[]) => void): () => void;
+  onChange(listener: (regions: readonly VectorRegion[]) => void): void;
 }

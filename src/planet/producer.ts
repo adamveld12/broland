@@ -2,7 +2,7 @@ import {
   FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, TILE_TEXELS,
   type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
-import { SHAPE_WORDS } from "../vector/shape.ts";
+import { SHAPE_WORDS, shapeConstants } from "../vector/shape.ts";
 import { CLIMATE_COUNT, climateTable } from "./biomes.ts";
 import biomeShader from "./biomes.wgsl" with { type: "text" };
 import landformShader from "./landforms.wgsl" with { type: "text" };
@@ -108,7 +108,7 @@ export class PlanetProducer implements TileProducer {
         { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
       ],
     });
-    const module = device.createShaderModule({ label: "planet terrain", code: [climateTable(), biomeShader, densityTables(), densityShader, featureShader, landformShader, paintShader, shader].join("\n") });
+    const module = device.createShaderModule({ label: "planet terrain", code: [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, featureShader, landformShader, paintShader, shader].join("\n") });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });

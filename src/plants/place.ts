@@ -3,7 +3,8 @@
  * with u = tan(s * pi/4), which keeps cells nearly equal in size. A cell's
  * plants depend only on the seed, the layer and its integer address.
  */
-import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
+import { PLANET, type Vec3 } from "../contracts.ts";
+import { cubeDirection } from "../cube.ts";
 import { BLOOMS, clearings, groveAt, GROWTH, pickSpecies, spacingOf, standAt, treeCover, treeLimits, lowland } from "../forest/density.ts";
 import { SPECIES, type PlantForm } from "../flora/index.ts";
 import { DENSITY } from "../paint/channels.ts";
@@ -93,16 +94,7 @@ export const cellsPerFace = (spec: LayerSpec): number => Math.round((PLANET.radi
 
 /** Unit direction of the point (s, t) of a face, written into `out`. */
 export function faceDirection(face: number, s: number, t: number, out: Float64Array): void {
-  const u = Math.tan((s * Math.PI) / 4), v = Math.tan((t * Math.PI) / 4);
-  const a = FACE_AXIS[face], du = FACE_U[face], dv = FACE_V[face];
-  const x = a[0] + u * du[0] + v * dv[0];
-  const y = a[1] + u * du[1] + v * dv[1];
-  const z = a[2] + u * du[2] + v * dv[2];
-  // Math.hypot is many times slower than this in V8, and this runs once per plant.
-  const k = 1 / Math.sqrt(x * x + y * y + z * z);
-  out[0] = x * k;
-  out[1] = y * k;
-  out[2] = z * k;
+  cubeDirection(face, Math.tan((s * Math.PI) / 4), Math.tan((t * Math.PI) / 4), out);
 }
 
 function mix(a: number, b: number): number {

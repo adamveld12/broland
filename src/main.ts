@@ -38,6 +38,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const paint = new PaintStore();
   const vectors = new Vectors(PLANET.seed, paint);
   const heightField = new CpuHeightField(PLANET.seed, vectors, paint);
+  /** The painted ground without features, which the editor and the brush work against. */
+  const bare = new CpuHeightField(PLANET.seed, undefined, paint);
   const navigator = new Navigator(canvas, heightField, (dir, height) => {
     const { temperature, moisture } = climateAt(dir, height, paint.at(dir));
     return temperature > 10 && temperature < 24 && moisture > 0.55;
@@ -73,10 +75,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   });
   const studio = new Studio({ canvas, ui, navigator });
   const editor = new Editor({
-    device, format, canvas, ui, features: vectors, heightField, paint, history: studio.history, frameLayout: uniforms.layout,
+    device, format, canvas, ui, features: vectors, heightField, bare, paint, history: studio.history, frameLayout: uniforms.layout,
   });
   const brush = new BrushTool({
-    device, format, canvas, ui, paint, heightField, history: studio.history, frameLayout: uniforms.layout,
+    device, format, canvas, ui, paint, heightField, bare, history: studio.history, frameLayout: uniforms.layout,
   });
   const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint), cloudField.weather.section], navigator });
   studio.add(editor.tab, editor.toolFor(false));
@@ -150,8 +152,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     clouds.render(frameTargets, view);
     const output = context.getCurrentTexture().createView();
     sky.composite(frameTargets, targets, output, timer.endWrites, clouds);
-    editor.draw(encoder, output, targets.depth, uniforms.bindGroup);
-    brush.draw(encoder, output, targets.depth, uniforms.bindGroup);
+    studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
     timer.collect();
@@ -162,7 +163,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
     pacer.next(frame);

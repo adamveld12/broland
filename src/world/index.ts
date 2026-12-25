@@ -69,9 +69,8 @@ export class World {
   }
 
   /** Calls the listener when the name or status changes; returns an unsubscribe function. */
-  onChange(listener: () => void): () => void {
+  onChange(listener: () => void): void {
     this.listeners.add(listener);
-    return () => void this.listeners.delete(listener);
   }
 
   /** Loads the autosaved world and begins saving. Call once, when every section is ready. */

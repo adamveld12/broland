@@ -5,12 +5,13 @@
 import { PLANET } from "../contracts.ts";
 import type { Section, SectionData } from "../studio/types.ts";
 import { CHANNELS } from "./channels.ts";
-import { makePlane, QUADS, type PaintRegion, type PaintStore, type Plane } from "./store.ts";
+import type { ChangedRegion } from "../vector/types.ts";
+import { makePlane, QUADS, type PaintStore, type Plane } from "./store.ts";
 
 /** face, level, x, y, then a bit per channel present. */
 type Entry = readonly [number, number, number, number, number];
 
-const EVERYWHERE: PaintRegion = { centre: [1, 0, 0], radius: 2 * Math.PI * PLANET.radius, width: Infinity, reshapes: true };
+const EVERYWHERE: ChangedRegion = { centre: [1, 0, 0], radius: 2 * Math.PI * PLANET.radius, reshapes: true };
 
 export function paintSection(store: PaintStore): Section {
   return {

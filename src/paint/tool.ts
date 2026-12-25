@@ -8,7 +8,6 @@ import { pickGround } from "../editor/pick.ts";
 import type { PlantForm } from "../flora/index.ts";
 import { normalize, rotate, type MVec3 } from "../nav/math.ts";
 import { smoothstep, type Biome } from "../planet/biomes.ts";
-import { CpuHeightField } from "../planet/index.ts";
 import type { CanvasTool, EditHistory, ToolPointer } from "../studio/types.ts";
 import type { PaintStore } from "./store.ts";
 import { MAX_RADIUS, MIN_RADIUS, Stroke, type Brush } from "./stroke.ts";
@@ -73,6 +72,8 @@ export interface BrushOptions {
   paint: PaintStore;
   /** The terrain as shown, with the features in it. */
   heightField: HeightField;
+  /** The painted terrain without features. */
+  bare: HeightField;
   history: EditHistory;
 }
 
@@ -97,7 +98,6 @@ export class BrushTool implements CanvasTool {
   /** Counts changes of the radius that the tabs have not made themselves. */
   resized = 0;
 
-  private active = false;
   private readonly overlay: Overlay;
   private readonly ground: (dir: Vec3) => number;
   /** The ground the pointer meets: as shown, without what the stroke has just raised. */
@@ -117,14 +117,12 @@ export class BrushTool implements CanvasTool {
   constructor(private readonly options: BrushOptions) {
     const { paint, heightField } = options;
     this.overlay = new Overlay(options.device, options.format, options.frameLayout);
-    const bare = new CpuHeightField(PLANET.seed, undefined, paint);
-    this.ground = (dir) => bare.heightAt(dir);
+    this.ground = (dir) => options.bare.heightAt(dir);
     this.picked = { heightAt: (dir) => heightField.heightAt(dir) - this.raisedAt(dir) };
     paint.onChange(() => (this.stale = this.ringStale = true));
   }
 
   start(): void {
-    this.active = true;
     this.stale = this.ringStale = true;
   }
 
@@ -133,7 +131,6 @@ export class BrushTool implements CanvasTool {
     this.pointer = this.hit = null;
     this.overlay.clear();
     this.options.canvas.style.cursor = "";
-    this.active = false;
   }
 
   down(p: ToolPointer): void {
@@ -221,7 +218,6 @@ export class BrushTool implements CanvasTool {
 
   /** Draws the ring over `output`; `depth` is the scene's, used to dim what the terrain hides. */
   draw(encoder: GPUCommandEncoder, output: GPUTextureView, depth: GPUTextureView, frameGroup: GPUBindGroup): void {
-    if (!this.active) return;
     const { canvas } = this.options;
     this.overlay.draw(encoder, output, depth, frameGroup, canvas.width, canvas.height, canvas.width / Math.max(1, canvas.clientWidth));
   }

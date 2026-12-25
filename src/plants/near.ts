@@ -3,7 +3,7 @@
  * instances of the nearby cells into one list, and one indirect draw, per
  * species and level of detail.
  */
-import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type Vec3 } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type Lighting, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import { Mirror } from "../upload.ts";
 import commonShader from "./common.wgsl" with { type: "text" };
@@ -11,6 +11,7 @@ import cullShader from "./cull.wgsl" with { type: "text" };
 import type { Layer } from "./layer.ts";
 import { MAX_SPECIES, type Library, type Loaded } from "./library.ts";
 import meshShader from "./meshes.wgsl" with { type: "text" };
+import frameShader from "../frame.wgsl" with { type: "text" };
 import { LAYER_GRASS, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
 import { VERTEX_STRIDE } from "./shared.ts";
 import treeShader from "./tree.wgsl" with { type: "text" };
@@ -27,11 +28,10 @@ export interface Scene {
   readonly frameLayout: GPUBindGroupLayout;
   readonly groupLayout: GPUBindGroupLayout;
   readonly casterLayout: GPUBindGroupLayout;
-  readonly lighting: { wgsl: string; layout: GPUBindGroupLayout };
+  readonly lighting: Lighting;
 }
 
 export class Near {
-  drawn = 0;
   readonly list: GPUBuffer;
   readonly bases: GPUBuffer;
 
@@ -41,6 +41,7 @@ export class Near {
   private readonly counts: GPUBuffer;
   private readonly camera: Mirror;
   private readonly cameraData = new Float32Array(12);
+  private readonly cameraWords = new Uint32Array(this.cameraData.buffer);
   private readonly jobs: Mirror[];
   private readonly jobData: Uint32Array<ArrayBuffer>[];
   private readonly jobCount: number[] = [];
@@ -105,7 +106,7 @@ export class Near {
     this.fillPipelines = sorter(1);
     this.layoutPipeline = computePipeline("layout_lists", {});
 
-    const code = `${scene.lighting.wgsl}\n${commonShader}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${meshShader}`;
+    const code = `${frameShader}\n${scene.lighting.wgsl}\n${commonShader}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${meshShader}`;
     const module = device.createShaderModule({ label: "plant meshes", code });
     const vertexBuffers: GPUVertexBufferLayout[] = [{
       arrayStride: VERTEX_STRIDE,
@@ -160,7 +161,7 @@ export class Near {
     cameraData[7] = tanY;
     cameraData.set(forward, 8);
     cameraData[11] = CAST_REACH;
-    this.camera.write(new Uint32Array(cameraData.buffer));
+    this.camera.write(this.cameraWords);
 
     encoder.clearBuffer(this.counts);
     const pass = encoder.beginComputePass({ label: "plant culling" });
@@ -186,7 +187,6 @@ export class Near {
     const { present, library } = this;
     const { near, middle } = library;
     present.fill(0);
-    this.drawn = 0;
     for (let i = 0; i < this.layers.length; i++) {
       const layer = this.layers[i];
       const { spec, offsets } = layer;
@@ -221,7 +221,6 @@ export class Near {
         data[jobs * 2 + 1] = shown;
         jobs++;
         size = Math.max(size, shown);
-        this.drawn += shown;
       }
       this.jobCount[i] = jobs;
       this.jobSize[i] = size;

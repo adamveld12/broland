@@ -39,6 +39,8 @@ export interface CanvasTool {
   key(event: KeyboardEvent): boolean;
   /** Once per frame while active, after the camera moved. */
   update(view: ViewState): void;
+  /** Once per frame while active, over the finished image; `depth` is the scene's. */
+  draw(encoder: GPUCommandEncoder, output: GPUTextureView, depth: GPUTextureView, frameGroup: GPUBindGroup): void;
 }
 
 /** One undoable step, already applied when it is recorded. */

@@ -3,11 +3,11 @@
  * near.ts draws the close ones from their meshes and quads.ts the rest from
  * baked views.
  */
-import type { ShadowCascade, ShadowCaster, Vec3, ViewState } from "../contracts.ts";
+import type { Lighting, ShadowCascade, ShadowCaster, Vec3, ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
-import type { PaintRegion, PaintStore } from "../paint/index.ts";
+import type { PaintStore } from "../paint/index.ts";
 import type { FeatureData } from "../vector/snapshot.ts";
-import type { VectorRegion } from "../vector/types.ts";
+import type { ChangedRegion, VectorRegion } from "../vector/types.ts";
 import { splitPosition } from "../upload.ts";
 import { CELL_WORDS, HEADER_WORDS, Layer } from "./layer.ts";
 import { Library } from "./library.ts";
@@ -54,7 +54,6 @@ export class Plants implements ShadowCaster {
   /** Messages from the worker not yet applied. */
   private readonly inbox: FromWorker[] = [];
   private inboxAt = 0;
-  private pending = 0;
   /** What the worker last heard about the camera. */
   private sentPos: Vec3 = [0, 0, 0];
   private sentState = -1;
@@ -63,20 +62,23 @@ export class Plants implements ShadowCaster {
   private featuresSent = 0;
   private readonly changed: VectorRegion[] = [];
   /** Paint the worker has not been sent. */
-  private readonly repainted: PaintRegion[] = [];
+  private readonly repainted: ChangedRegion[] = [];
   private readonly repaintedTiles = new Set<number>();
   private paintSent = 0;
   private readonly right: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
   private readonly forward: MVec3 = [0, 0, 0];
-  /** One cell, as `Cell` in common.wgsl. */
+  /** One cell, as `Cell` in common.wgsl, and its views. */
   private readonly cellData = new ArrayBuffer(CELL_WORDS * 4);
+  private readonly cellInts = new Int32Array(this.cellData);
+  private readonly cellFloats = new Float32Array(this.cellData);
+  private readonly cellWords = new Uint32Array(this.cellData);
 
   constructor(
     private readonly device: GPUDevice,
     seed: number,
     frameLayout: GPUBindGroupLayout,
-    private readonly lighting: { wgsl: string; layout: GPUBindGroupLayout; bindGroup: GPUBindGroup },
+    private readonly lighting: Lighting,
     casterLayout: GPUBindGroupLayout,
     private readonly features: PlantFeatures,
     private readonly paint: PaintStore,
@@ -91,7 +93,6 @@ export class Plants implements ShadowCaster {
       // A worker that cannot load or has crashed stays down; the rest of the app carries on.
       event.preventDefault();
       this.worker.terminate();
-      this.pending = 0;
       console.error(`Plants are off: ${PLANTS_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
     this.send({ type: "init", seed });
@@ -125,16 +126,12 @@ export class Plants implements ShadowCaster {
     return this.drawing?.quads.range ?? LAYERS[LAYER_TREE].range;
   }
 
-  get stats(): { drawn: number; pending: number; gpuBytes: number } {
+  get gpuBytes(): number {
     const { drawing } = this;
-    let gpuBytes = this.library.gpuBytes;
-    for (const layer of this.layers) gpuBytes += layer.instances.size + layer.cells.buffer.size;
-    if (drawing) gpuBytes += drawing.views.gpuBytes + drawing.near.gpuBytes;
-    return {
-      drawn: drawing ? drawing.near.drawn + drawing.quads.drawn : 0,
-      pending: this.pending + this.inbox.length - this.inboxAt,
-      gpuBytes,
-    };
+    let bytes = this.library.gpuBytes;
+    for (const layer of this.layers) bytes += layer.instances.size + layer.cells.buffer.size;
+    if (drawing) bytes += drawing.views.gpuBytes + drawing.near.gpuBytes;
+    return bytes;
   }
 
   /** Keeps trees and shrubs out of a circle (metres) around a unit surface direction. */
@@ -162,7 +159,7 @@ export class Plants implements ShadowCaster {
     drawing.quads.update();
     this.wantViews(drawing);
     drawing.views.update(encoder);
-    for (const layer of this.layers) layer.cells.write(new Uint32Array(layer.header));
+    for (const layer of this.layers) layer.cells.write(layer.headerWords);
     drawing.near.update(encoder, right, up, forward, tanX, tanY);
   }
 
@@ -284,21 +281,19 @@ export class Plants implements ShadowCaster {
         this.layers[message.layer].slots[message.slot] = null;
         continue;
       }
-      this.pending = message.pending;
-      if (message.type === "pending") continue;
       const layer = this.layers[message.layer];
       const { cell, data } = message;
       layer.slots[cell.slot] = cell;
       layer.highWater = Math.max(layer.highWater, cell.slot + 1);
       this.device.queue.writeBuffer(layer.instances, cell.slot * layer.spec.capacity * INSTANCE_STRIDE, data);
       const up = Math.sqrt(cell.ox * cell.ox + cell.oy * cell.oy + cell.oz * cell.oz);
-      const floats = new Float32Array(this.cellData);
-      splitPosition(new Int32Array(this.cellData), floats, 0, cell.ox, cell.oy, cell.oz);
+      const floats = this.cellFloats;
+      splitPosition(this.cellInts, floats, 0, cell.ox, cell.oy, cell.oz);
       floats[8] = cell.ox / up;
       floats[9] = cell.oy / up;
       floats[10] = cell.oz / up;
       floats.set(cell.normal, 12);
-      layer.cells.write(new Uint32Array(this.cellData), CELL_WORDS, HEADER_WORDS + cell.slot * CELL_WORDS);
+      layer.cells.write(this.cellWords, CELL_WORDS, HEADER_WORDS + cell.slot * CELL_WORDS);
       this.send(TAKEN);
       uploads++;
     }
@@ -312,7 +307,7 @@ export class Plants implements ShadowCaster {
     const [px, py, pz] = view.surfacePos;
 
     for (const layer of this.layers) {
-      splitPosition(new Int32Array(layer.header), new Float32Array(layer.header), 0, px, py, pz);
+      splitPosition(layer.headerInts, layer.headerFloats, 0, px, py, pz);
       let visible = 0;
       for (let slot = 0; slot < layer.highWater; slot++) {
         const cell = layer.slots[slot];

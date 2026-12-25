@@ -1,18 +1,5 @@
 // How much sunlight reaches the camera's surroundings through the clouds, for
 // exposure. Sky's lighting cannot tell the CPU, so it is read back.
-struct Frame {
-  viewProj: mat4x4f,
-  invViewProj: mat4x4f,
-  camUp: vec3f,
-  camRadius: f32,
-  sunDir: vec3f,
-  sunAngularRadius: f32,
-  viewport: vec2f,
-  time: f32,
-  camAltitude: f32,
-}
-
-@group(0) @binding(0) var<uniform> frame: Frame;
 @group(1) @binding(0) var sky_cloudMap: texture_2d<f32>;
 @group(1) @binding(1) var sky_sampler: sampler;
 @group(1) @binding(2) var<uniform> sky_cloud: cloud_Shadow;

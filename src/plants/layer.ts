@@ -10,6 +10,9 @@ export class Layer {
   readonly cells: Mirror;
   /** The buffer's header: the camera position, split, and the trees' range. */
   readonly header = new ArrayBuffer(HEADER_WORDS * 4);
+  readonly headerInts = new Int32Array(this.header);
+  readonly headerFloats = new Float32Array(this.header);
+  readonly headerWords = new Uint32Array(this.header);
   /** Each cell's origin relative to the camera, x y z. */
   readonly offsets: Float32Array;
   readonly slots: (Cell | null)[];

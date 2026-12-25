@@ -56,6 +56,11 @@ export class Studio {
     if (this.panel.visible) this.panel.refresh(view);
   }
 
+  /** Draws the canvas tool over the finished image. */
+  draw(encoder: GPUCommandEncoder, output: GPUTextureView, depth: GPUTextureView, frameGroup: GPUBindGroup): void {
+    this.tool?.draw(encoder, output, depth, frameGroup);
+  }
+
   /** Loads another planet with the canvas tool put away; once loaded, every step and id is forgotten. */
   async replace(load: () => Promise<void>): Promise<void> {
     this.replacing = true;

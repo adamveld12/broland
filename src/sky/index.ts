@@ -1,6 +1,8 @@
 import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
+import { smoothstep } from "../planet/biomes.ts";
+import frameShader from "../frame.wgsl" with { type: "text" };
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
 import cloudSkySrc from "./cloudsky.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
@@ -180,7 +182,7 @@ export class Sky {
     this.hazeLayout = device.createBindGroupLayout({ entries: [textureEntry(2, "depth"), textureEntry(7, "unfilterable-float"), textureEntry(8)] });
     const noneLayout = device.createBindGroupLayout({ entries: [] });
 
-    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${commonSrc}\n${marchSrc}\n${atmosphereSrc}` });
+    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${frameShader}\n${commonSrc}\n${marchSrc}\n${atmosphereSrc}` });
     const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, formats: GPUTextureFormat[], constants?: Record<string, number>): GPURenderPipeline =>
       device.createRenderPipeline({
         label: entryPoint,
@@ -372,7 +374,7 @@ ${postSrc}` });
         { ...entry, binding: 3, buffer: { type: "storage" } },
       ],
     });
-    const module = device.createShaderModule({ label: "sky probe", code: `${shadow.wgsl}\n${probeSrc}` });
+    const module = device.createShaderModule({ label: "sky probe", code: `${frameShader}\n${shadow.wgsl}\n${probeSrc}` });
     const pipeline = device.createComputePipeline({
       label: "sky_probe",
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout] }),
@@ -573,11 +575,6 @@ ${postSrc}` });
 
 function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
-}
-
-function smoothstep(a: number, b: number, x: number): number {
-  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
 }
 
 const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const;

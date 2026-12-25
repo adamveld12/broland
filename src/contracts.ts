@@ -120,19 +120,7 @@ export const HDR_FORMAT: GPUTextureFormat = "rgba16float";
 export const DEPTH_FORMAT: GPUTextureFormat = "depth32float";
 
 /**
- * Group 0, binding 0 in every render pipeline. WGSL:
- *
- * struct Frame {
- *   viewProj: mat4x4f,      // camera-relative surface axes to clip
- *   invViewProj: mat4x4f,
- *   camUp: vec3f,           // unit vector, planet centre to camera
- *   camRadius: f32,         // distance to planet centre; precision is 0.5 m
- *   sunDir: vec3f,          // unit vector, camera to sun
- *   sunAngularRadius: f32,
- *   viewport: vec2f,
- *   time: f32,              // wrapped to one hour
- *   camAltitude: f32,       // above sea level, computed in 64-bit
- * }
+ * Bytes of `struct Frame` (frame.wgsl), group 0, binding 0 in every render pipeline.
  */
 export const FRAME_UNIFORM_SIZE = 176;
 
@@ -247,6 +235,14 @@ export interface ShadowCascade {
  */
 export interface ShadowCaster {
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void;
+}
+
+/** Sky's lighting, as the renderers that shade surfaces take it. */
+export interface Lighting {
+  readonly wgsl: string;
+  readonly layout: GPUBindGroupLayout;
+  /** Group 2 of their pipelines. */
+  readonly bindGroup: GPUBindGroup;
 }
 
 /** The clouds of this frame, below the output resolution; Sky composites them. */

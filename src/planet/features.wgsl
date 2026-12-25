@@ -5,14 +5,6 @@
 
 @group(0) @binding(6) var<storage, read> shape: array<f32>;
 
-const shape_STRIDE = 12u;
-const shape_SEGMENTS = 772u; // 4 + 64 areas
-const shape_DIAGONAL = 1.41421356;
-const shape_LAKE_DEPTH = 6.0;
-const shape_LAKE_SHELF = 40.0;
-const shape_ISLAND_RUN = 10.0;
-const shape_ISLAND_FALL = 0.3;
-
 struct Shaped {
   height: f32,
   // x: bed under water or wet edge, y: stony bank, z: road coverage, w: share

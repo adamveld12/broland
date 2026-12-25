@@ -118,6 +118,18 @@ function refine(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, step: number, depth: num
   refine(f, e, c, p3, step, depth + 1, out, flatness);
 }
 
+/** The point `offset` metres to the side of points[i], square to the line there; the sign picks the side. */
+function beside(points: readonly Vec3[], i: number, offset: number): Vec3 {
+  const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)], p = points[i];
+  const t = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  const side = offset / R;
+  return unit(
+    p[0] + side * (p[1] * t[2] - p[2] * t[1]),
+    p[1] + side * (p[2] * t[0] - p[0] * t[2]),
+    p[2] + side * (p[0] * t[1] - p[1] * t[0]),
+  );
+}
+
 function metres(points: readonly Vec3[]): Float64Array {
   const m = new Float64Array(points.length * 3);
   for (let i = 0; i < points.length; i++) for (let c = 0; c < 3; c++) m[3 * i + c] = points[i][c] * R;
@@ -217,10 +229,10 @@ export class Network {
   /** Lakes whose surface the last `solve` moved. */
   readonly relevelled = new Set<FeatureId>();
 
-  /** `ground` is the terrain without features; `bare` gives the same without paint from the painted height. */
+  /** `ground` is the terrain without features; `unpainted` gives the same without paint from the painted height. */
   constructor(
     private readonly ground: (dir: Vec3) => number,
-    private readonly bare: (dir: Vec3, height: number) => number = (_, height) => height,
+    private readonly unpainted: (dir: Vec3, height: number) => number = (_, height) => height,
   ) {}
 
   curvesAt(node: FeatureId): CurveRecord[] {
@@ -283,19 +295,10 @@ export class Network {
     }
     // Where the land beside a river falls away, the water follows it down rather than standing on a dam.
     if (curve.kind === "river") {
-      const side = (curve.width / 2 + 10) / R;
-      const beside = (i: number, sign: number): number => {
-        const a = points[Math.max(0, i - 1)], b = points[Math.min(n - 1, i + 1)], p = points[i];
-        const t = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-        return this.ground(unit(
-          p[0] + sign * side * (p[1] * t[2] - p[2] * t[1]),
-          p[1] + sign * side * (p[2] * t[0] - p[0] * t[2]),
-          p[2] + sign * side * (p[0] * t[1] - p[1] * t[0]),
-        ));
-      };
+      const side = curve.width / 2 + 10;
       // Every few points, which is enough against land forms and spares most samples.
       for (let i = 0; i < n; i += 3) {
-        const low = Math.min(beside(i, 1), beside(i, -1)) + BANK_DROP - sink;
+        const low = Math.min(this.ground(beside(points, i, side)), this.ground(beside(points, i, -side))) + BANK_DROP - sink;
         for (let k = i - 1; k <= i + 1; k++) if (k >= 0 && k < n) raw[k] = Math.min(raw[k], low);
         if (i % 96 === 93) yield;
       }
@@ -330,18 +333,12 @@ export class Network {
     const c = this.curves.get(id)!;
     const { width, footprintWidth } = c.curve;
     // How far the higher side stands above the water, a little way out.
-    const side = (width / 2 + SIDE_REACH) / R;
+    const side = width / 2 + SIDE_REACH;
     const cut: number[] = [];
     for (let i = 1; i + 1 < c.points.length; i += 6) {
       if (c.buried?.[i]) continue;
-      const a = c.points[i - 1], b = c.points[i + 1], p = c.points[i];
-      const t = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-      const at = (sign: number): number => this.ground(unit(
-        p[0] + sign * side * (p[1] * t[2] - p[2] * t[1]),
-        p[1] + sign * side * (p[2] * t[0] - p[0] * t[2]),
-        p[2] + sign * side * (p[0] * t[1] - p[1] * t[0]),
-      ));
-      cut.push(Math.max(at(1), at(-1), this.ground(p)) - c.z[i]);
+      const left = this.ground(beside(c.points, i, side)), right = this.ground(beside(c.points, i, -side));
+      cut.push(Math.max(left, right, this.ground(c.points[i])) - c.z[i]);
     }
     if (cut.length === 0) return;
     cut.sort((a, b) => a - b);
@@ -370,7 +367,7 @@ export class Network {
       if (c.ground[i] - c.z[i] <= allowed) continue;
       if (!natural) {
         const height = this.ground(c.points[i]);
-        if (height - this.bare(c.points[i], height) < 1) continue;
+        if (height - this.unpainted(c.points[i], height) < 1) continue;
       }
       any = !!(buried[i] = 1);
     }
@@ -514,13 +511,7 @@ export class Network {
     const around = this.around(c);
     // Sides change slowly enough to be measured at every few points.
     for (let i = 0; i < n; i = i === n - 1 ? n : Math.min(n - 1, i + BANK_STRIDE)) {
-      const a = c.points[Math.max(0, i - 1)], b = c.points[Math.min(n - 1, i + 1)], p = c.points[i];
-      const t = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-      const off = (side: number): number => Math.abs(this.land(unit(
-        p[0] + (side / R) * (p[1] * t[2] - p[2] * t[1]),
-        p[1] + (side / R) * (p[2] * t[0] - p[0] * t[2]),
-        p[2] + (side / R) * (p[0] * t[1] - p[1] * t[0]),
-      ), around[Math.floor(i / CHUNK)]) - c.z[i]);
+      const off = (side: number): number => Math.abs(this.land(beside(c.points, i, side), around[Math.floor(i / CHUNK)]) - c.z[i]);
       let run = Math.max(MIN_ROAD_SIDE, ROAD_RUN * Math.max(off(0), off(half + MIN_ROAD_SIDE), off(-half - MIN_ROAD_SIDE)));
       // On a side slope the ground where the bank would end may lie further off still.
       const end = half + Math.min(MAX_ROAD_SIDE, run);
@@ -823,8 +814,8 @@ export class Network {
         if (c.curve.kind !== "river" || Math.hypot(c.bounds[0] - x, c.bounds[1] - y, c.bounds[2] - z) > c.bounds[3]) continue;
         for (let i = 0; i < c.z.length; i++) {
           const d = Math.hypot(c.m[3 * i] - x, c.m[3 * i + 1] - y, c.m[3 * i + 2] - z);
-        // Only a river the island stands in: one far off does not set its level.
-        if (d < best && d < c.curve.footprintWidth) { best = d; level = c.z[i]; }
+          // Only a river the island stands in: one far off does not set its level.
+          if (d < best && d < c.curve.footprintWidth) { best = d; level = c.z[i]; }
         }
       }
       // In the sea the water stands at 0, however deep the bottom lies.
@@ -832,7 +823,7 @@ export class Network {
     }
     // A quarter of the shore lies below the surface and is raised into a bank.
     const shore = probe.points.map((p) => this.ground(p));
-    const change = shore.map((h, i) => h - this.bare(probe.points[i], h));
+    const change = shore.map((h, i) => h - this.unpainted(probe.points[i], h));
     const quartile = (values: number[]): number => [...values].sort((a, b) => a - b)[values.length >> 2];
     let level = natural === undefined ? quartile(shore) - 0.5 : natural + quartile(change);
     // No further than the ground was lowered: a shore may have dipped under the level before.

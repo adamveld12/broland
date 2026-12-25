@@ -11,6 +11,7 @@ import type { Library } from "./library.ts";
 import { CAST_REACH, type Scene } from "./near.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
 import shader from "./quads.wgsl" with { type: "text" };
+import frameShader from "../frame.wgsl" with { type: "text" };
 import treeShader from "./tree.wgsl" with { type: "text" };
 
 /** Trees drawn per frame. Beyond it the range shrinks and the forest shader covers the rest. */
@@ -23,8 +24,6 @@ const FAR_SHADOW_SHARE = 0.3;
 export class Quads {
   /** Metres to which trees are drawn one by one. */
   range = MAX_RANGE;
-  drawn = 0;
-
   private readonly trees: GPURenderPipeline;
   private readonly shrubs: GPURenderPipeline;
   /** Per cascade. */
@@ -35,7 +34,7 @@ export class Quads {
   constructor(device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
     const module = device.createShaderModule({
       label: "plant quads",
-      code: `${scene.lighting.wgsl}\n${commonShader}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${shader}`,
+      code: `${frameShader}\n${scene.lighting.wgsl}\n${commonShader}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${shader}`,
     });
     const instances: GPUVertexBufferLayout = {
       arrayStride: INSTANCE_STRIDE,
@@ -97,19 +96,16 @@ export class Quads {
     }
     // Eased, so that turning the camera does not make far trees jump.
     this.range += (target - this.range) * 0.03;
-    new Float32Array(layer.header)[3] = this.range;
+    layer.headerFloats[3] = this.range;
   }
 
   draw(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
-    this.drawn = 0;
     const trees = this.layers[LAYER_TREE];
     pass.setPipeline(this.trees);
     pass.setBindGroup(1, groups[LAYER_TREE]);
     pass.setVertexBuffer(0, trees.instances);
     for (const slot of this.order) {
-      const count = trees.slots[slot]!.ranks[RANK_BUCKETS];
-      pass.draw(4, count, 0, slot * trees.spec.capacity);
-      this.drawn += count;
+      pass.draw(4, trees.slots[slot]!.ranks[RANK_BUCKETS], 0, slot * trees.spec.capacity);
     }
 
     const shrubs = this.layers[LAYER_SHRUB];
@@ -126,7 +122,6 @@ export class Quads {
       const count = cell.ranks[Math.ceil(keep * RANK_BUCKETS)];
       if (count === 0) continue;
       pass.draw(4, count, 0, cell.slot * spec.capacity);
-      this.drawn += count;
     }
   }
 

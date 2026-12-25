@@ -1,4 +1,5 @@
 /** Draws the editor's lines and points over the finished image. */
+import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./overlay.wgsl" with { type: "text" };
 
 export const enum Shape { Line, Disc, Square }
@@ -18,7 +19,7 @@ export class Overlay {
   private group: GPUBindGroup | null = null;
 
   constructor(private readonly device: GPUDevice, format: GPUTextureFormat, frameLayout: GPUBindGroupLayout) {
-    const module = device.createShaderModule({ label: "editor overlay", code: source });
+    const module = device.createShaderModule({ label: "editor overlay", code: `${frameShader}\n${source}` });
     const layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
