@@ -1,5 +1,5 @@
 import {
-  DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, MAX_LEVEL, PLANET, TILE_QUADS, TILE_TEXELS,
+  DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, MAX_LEVEL, PLANET, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
   type OceanSurface, type TileId, type TileProducer, type TileTextures, type Vec3, type ViewState,
 } from "../contracts.ts";
 import { FOREST_WGSL } from "../forest/index.ts";
@@ -14,10 +14,13 @@ import terrainSource from "./terrain.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
 
 const SLOTS = 512;
-const TILES_PER_FRAME = 8;
+/** A tile costs about 0.6 ms of GPU time, most of it its detail samples. */
+const TILES_PER_FRAME = 4;
 /** Of those, how many outdated tiles may take while missing ones wait. */
-const STALE_PER_FRAME = 5;
+const STALE_PER_FRAME = 3;
 const ROOTS = 6;
+/** The first frame produces every root at once. */
+const MOST_PRODUCED = Math.max(ROOTS, TILES_PER_FRAME);
 /** Vertices per side of the grid including the skirt ring. */
 const GRID = TILE_QUADS + 3;
 const INDEX_COUNT = (GRID - 1) * (GRID - 1) * 6;
@@ -101,8 +104,8 @@ export class Terrain {
   private readonly requestY = new Uint32Array(MAX_REQUESTS);
   private readonly requestParent = new Uint16Array(MAX_REQUESTS);
   private readonly requestDistance = new Float64Array(MAX_REQUESTS);
-  private readonly producedSlots = new Uint32Array(TILES_PER_FRAME);
-  private readonly producedKeys = new Float64Array(TILES_PER_FRAME);
+  private readonly producedSlots = new Uint32Array(MOST_PRODUCED);
+  private readonly producedKeys = new Float64Array(MOST_PRODUCED);
   private produced = 0;
   private readonly fixedBytes: number;
 
@@ -113,22 +116,23 @@ export class Terrain {
     lightingWgsl: string,
     options: TerrainOptions,
   ) {
-    const texture = (format: GPUTextureFormat) => device.createTexture({
-      size: [TILE_TEXELS, TILE_TEXELS, SLOTS],
+    const texture = (format: GPUTextureFormat, side: number) => device.createTexture({
+      size: [side, side, SLOTS],
       format,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING |
         GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
     });
     this.textures = {
-      height: texture("rg32float"), albedo: texture("rgba8unorm"), normal: texture("rgba8snorm"),
-      cover: texture("rgba8unorm"),
+      height: texture("rg32float", TILE_TEXELS), albedo: texture("rgba8unorm", TILE_FINE_TEXELS),
+      normal: texture("rgba8snorm", TILE_FINE_TEXELS), cover: texture("rgba8unorm", TILE_FINE_TEXELS),
     };
     const view = (t: GPUTexture) => t.createView({ dimension: "2d-array" });
 
     const code = terrainSource
       .replace("${RADIUS}", `${PLANET.radius}.0`)
       .replace("${QUADS}", `${TILE_QUADS}u`)
-      .replace("${TEXELS}", String(TILE_TEXELS))
+      .replace("${TEXELS}", String(TILE_FINE_TEXELS))
+      .replace("${SPLIT}", String(TILE_SPLIT))
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
     const module = device.createShaderModule({ code: `${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${code}` });
@@ -197,14 +201,14 @@ export class Terrain {
     }
     device.queue.writeBuffer(this.indices, 0, index);
 
-    this.bounds = new BoundsReader(device, view(this.textures.height), TILES_PER_FRAME, (slot, key, min, max) => {
+    this.bounds = new BoundsReader(device, view(this.textures.height), MOST_PRODUCED, (slot, key, min, max) => {
       // A read of an outdated tile would bring back the range that invalidate widened.
       if (this.cache.keyOf(slot) !== key || this.staleSince[slot] >= 0) return;
       this.heights[2 * slot] = min;
       this.heights[2 * slot + 1] = max;
     });
-    this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4 + 4) + this.records.size + this.list.buffer.size
-      + this.indices.size + this.detail.buffer.size;
+    this.fixedBytes = SLOTS * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
+      + this.records.size + this.list.buffer.size + this.indices.size + this.detail.buffer.size;
   }
 
   /** Every tile the last update wanted is drawn, current and done fading in. */

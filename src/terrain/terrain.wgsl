@@ -42,7 +42,12 @@ const FADE_FRAMES = 15.0;
 
 const R = ${RADIUS};
 const QUADS = ${QUADS};
+// Albedo, normal and cover: texels per side and per mesh quad, and the border.
 const TEXELS = ${TEXELS}.0;
+const SPLIT = ${SPLIT}.0;
+const BORDER = 0.5 * (TEXELS - 1.0 - f32(QUADS) * SPLIT);
+// Most taps along the long axis of a pixel; the border holds their reach.
+const MAX_TAPS = 4.0;
 
 struct Varyings {
   @builtin(position) position: vec4f,
@@ -320,27 +325,45 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, offset: 
 const SHORE_DEPTH = 0.2;
 
 // The terrain itself, dry or under water.
-fn ground_color(in: Varyings, footprint: f32, heightWidth: f32) -> vec3f {
-  let uv = (in.grid + 2.5) / TEXELS;
-  let parentUv = (vec2f(in.ids.zw) * f32(QUADS / 2u) + in.grid * 0.5 + 2.5) / TEXELS;
+// `gridDx` and `gridDy` are the screen derivatives of the grid position.
+fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, gridDy: vec2f) -> vec3f {
+  let uv = (in.grid * SPLIT + BORDER + 0.5) / TEXELS;
+  let parentUv = ((vec2f(in.ids.zw) * f32(QUADS / 2u) + in.grid * 0.5) * SPLIT + BORDER + 0.5) / TEXELS;
   let morph = in.heightMorph.y;
-  var albedo = mix(
-    textureSampleLevel(albedoTex, linearClamp, uv, in.ids.x, 0.0),
-    textureSampleLevel(albedoTex, linearClamp, parentUv, in.ids.y, 0.0),
-    morph,
-  );
-  let surfaceTexel = mix(
-    textureSampleLevel(normalTex, linearClamp, uv, in.ids.x, 0.0),
-    textureSampleLevel(normalTex, linearClamp, parentUv, in.ids.y, 0.0),
-    morph,
-  );
+  // Without mipmaps, a pixel on ground seen at a slant covers several texels
+  // along one axis: it averages taps along it, or the fine detail shimmers.
+  let long = SPLIT * select(gridDy, gridDx, dot(gridDx, gridDx) > dot(gridDy, gridDy));
+  let texels = length(long);
+  let taps = clamp(ceil(texels), 1.0, MAX_TAPS);
+  let reach = long * min(1.0, MAX_TAPS / max(texels, 1e-6)) / TEXELS;
+  var albedo = vec4f(0.0);
+  var surfaceTexel = vec4f(0.0);
+  var cover = vec4f(0.0);
+  for (var i = 0.0; i < taps; i += 1.0) {
+    let offset = reach * ((i + 0.5) / taps - 0.5);
+    let own = uv + offset;
+    let coarse = parentUv + 0.5 * offset;
+    albedo += mix(
+      textureSampleLevel(albedoTex, linearClamp, own, in.ids.x, 0.0),
+      textureSampleLevel(albedoTex, linearClamp, coarse, in.ids.y, 0.0),
+      morph,
+    );
+    surfaceTexel += mix(
+      textureSampleLevel(normalTex, linearClamp, own, in.ids.x, 0.0),
+      textureSampleLevel(normalTex, linearClamp, coarse, in.ids.y, 0.0),
+      morph,
+    );
+    cover += mix(
+      textureSampleLevel(coverTex, linearClamp, own, in.ids.x, 0.0),
+      textureSampleLevel(coverTex, linearClamp, coarse, in.ids.y, 0.0),
+      morph,
+    );
+  }
+  albedo /= taps;
+  surfaceTexel /= taps;
+  cover /= taps;
   var normal = normalize(surfaceTexel.xyz);
   let slope = 1.0 - dot(normal, normalize(in.vertical));
-  let cover = mix(
-    textureSampleLevel(coverTex, linearClamp, uv, in.ids.x, 0.0),
-    textureSampleLevel(coverTex, linearClamp, parentUv, in.ids.y, 0.0),
-    morph,
-  );
   var ground = Ground(albedo.rgb, normal);
   // Ponds stay smooth.
   if (albedo.a > 0.2) {
@@ -371,10 +394,12 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let heightWidth = fwidth(h);
   let seaDx = dpdx(in.sea);
   let seaDy = dpdy(in.sea);
+  let gridDx = dpdx(in.grid);
+  let gridDy = dpdy(in.grid);
   // The shore is cut per pixel from the interpolated height.
   let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
   var color = vec3f(0.0);
-  if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth); }
+  if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy); }
   if (water > 0.0) {
     color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, normalize(in.vertical), max(-h, 0.0), color), water);
   }

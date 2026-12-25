@@ -70,7 +70,9 @@ fn shape_ramp(a: f32, b: f32, x: f32) -> f32 {
   return 1.0 - t * t * (3.0 - 2.0 * t);
 }
 
-fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
+// `spacing` is that of the mesh the features shape, `texel` that of the samples
+// their tints are for.
+fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) -> Shaped {
   let pad = shape_DIAGONAL * spacing;
   var b = 0.0;
   var weight = 0.0;
@@ -83,8 +85,8 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
   // Trees thin out around 13 m from water, as src/plants places them, and keep
   // a verge of 4 m along roads; a texel loses the share of it so cleared.
   var cleared = 0.0;
-  let soft = max(spacing, 15.0);
-  let verge = max(spacing, 2.0);
+  let soft = max(texel, 15.0);
+  let verge = max(texel, 2.0);
   // The roads' own blend: x their weight, y its weighted height, z the largest
   // b, w the same for a footprint that ends just beyond the road.
   var roads = vec4f(0.0);
@@ -100,7 +102,8 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
     let d = near.x;
     let reach = select(13.0, 4.0, road);
     cleared = max(cleared, shape_cover(d - half, -2.0 * half - reach, reach, select(soft, verge, road)));
-    let thin = saturate(1.0 - d / spacing) * saturate(2.0 * half / spacing);
+    // A line wider than a texel fills it.
+    let thin = max(saturate(1.0 - d / texel) * saturate(2.0 * half / texel), shape_cover(d - half, -2.0 * half, 0.0, texel) * step(texel, 2.0 * half));
     // Roads level the ground to coarser tiles than water carves it, or their
     // cuttings would jump between levels of detail.
     if (half * select(1.0, 4.0, road) < spacing) {
@@ -124,7 +127,7 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
       let w = bi / (1.01 - bi) / (1.0 + 16.0 * past * past * length2);
       roads = vec4f(roads.x + w, roads.y + w * surface, max(roads.z, bi), max(roads.w, shape_ramp(inner, inner + 2.0, d)));
       // No colour round the end of a road; joints bend too little to leave a gap.
-      let covered = select(saturate((half - d) / spacing + 0.5), thin, half < spacing);
+      let covered = select(saturate((half - d) / texel + 0.5), thin, half < texel);
       if (covered > material.z && past * past * length2 < 2.0) { material.z = covered; paving = shape[at + 10u]; }
       continue;
     } else {
@@ -140,7 +143,7 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
       }
       // No banks where the river has reached the sea.
       bi = shape_ramp(crest, outer, d) * smoothstep(0.0, 1.5, surface);
-      let shore = shape_shore(d - half, min(6.0, 1.5 + 0.2 * half), spacing);
+      let shore = shape_shore(d - half, min(6.0, 1.5 + 0.2 * half), texel);
       material = vec4f(max(material.xy, shore), material.zw);
     }
     let w = bi / (1.01 - bi);
@@ -164,14 +167,14 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
         if (rise > island) {
           island = rise;
           // Stones along the shore and under water; the land's own ground inland.
-          beach = shape_ramp(3.0, 6.0 + spacing, -sd);
+          beach = shape_ramp(3.0, 6.0 + texel, -sd);
         }
       }
       continue;
     }
     let s = sd - pad;
     if (s >= bank) { continue; }
-    material = vec4f(max(material.xy, shape_shore(sd, 4.0, spacing)), material.zw);
+    material = vec4f(max(material.xy, shape_shore(sd, 4.0, texel)), material.zw);
     var ze: f32;
     if (s < 0.0) {
       let t = min(1.0, -s / shape_LAKE_SHELF);

@@ -1,5 +1,5 @@
 import {
-  FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, TILE_TEXELS,
+  FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_FINE_TEXELS, TILE_QUADS, TILE_TEXELS,
   type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
 import { SHAPE_WORDS, shapeConstants } from "../vector/shape.ts";
@@ -21,13 +21,23 @@ const HEADER_WORDS = 20;
 const OCTAVE_WORDS = 8;
 const TILE_BYTES = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
 const GRID = TILE_TEXELS + 4;
-const WORKGROUPS = Math.ceil(GRID / 8);
+/** Samples per side of the detail grid: its texels and a ring for the normals. */
+const FINE_GRID = TILE_FINE_TEXELS + 2;
+/** Bytes of `struct Point` in terrain.wgsl. */
+const POINT_BYTES = 112;
 // The warp octaves are sampled at the unwarped centre.
 const WARP_OCTAVES = 6;
 /** Tiles that may be recorded before the queue is submitted. */
 const SHAPE_SLOTS = 16;
 /** As SHAPE_SLOTS, for painted tiles. */
 const PAINT_SLOTS = 16;
+
+/** Runs a pipeline of 8 x 8 workgroups over `side` x `side` invocations. */
+function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, side: number): void {
+  const groups = Math.ceil(side / 8);
+  pass.setPipeline(pipeline);
+  pass.dispatchWorkgroups(groups, groups);
+}
 
 /** Vector features that shape tiles. */
 export interface TileFeatures {
@@ -41,6 +51,8 @@ export class PlanetProducer implements TileProducer {
   private readonly layout: GPUBindGroupLayout;
   private readonly heights: GPUComputePipeline;
   private readonly smoothing: GPUComputePipeline;
+  private readonly mesh: GPUComputePipeline;
+  private readonly detail: GPUComputePipeline;
   private readonly shade: GPUComputePipeline;
   private readonly uniforms: GPUBuffer;
   private readonly grid: GPUBuffer;
@@ -79,7 +91,7 @@ export class PlanetProducer implements TileProducer {
     });
     this.grid = device.createBuffer({
       label: "planet tile grid",
-      size: GRID * GRID * 112,
+      size: FINE_GRID * FINE_GRID * POINT_BYTES,
       usage: GPUBufferUsage.STORAGE,
     });
     const storageAlignment = device.limits.minStorageBufferOffsetAlignment;
@@ -112,6 +124,8 @@ export class PlanetProducer implements TileProducer {
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });
+    this.mesh = device.createComputePipeline({ layout, compute: { module, entryPoint: "mesh" } });
+    this.detail = device.createComputePipeline({ layout, compute: { module, entryPoint: "detail" } });
     this.shade = device.createComputePipeline({ layout, compute: { module, entryPoint: "shade" } });
   }
 
@@ -140,14 +154,11 @@ export class PlanetProducer implements TileProducer {
 
     const pass = encoder.beginComputePass();
     pass.setBindGroup(0, this.bindGroup(out), this.offsets);
-    pass.setPipeline(this.heights);
-    pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
-    if (!bare) {
-      pass.setPipeline(this.smoothing);
-      pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
-    }
-    pass.setPipeline(this.shade);
-    pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
+    dispatch(pass, this.heights, GRID);
+    if (!bare) dispatch(pass, this.smoothing, GRID);
+    dispatch(pass, this.mesh, TILE_TEXELS);
+    dispatch(pass, this.detail, FINE_GRID);
+    dispatch(pass, this.shade, TILE_FINE_TEXELS);
     pass.end();
   }
 

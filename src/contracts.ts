@@ -89,11 +89,18 @@ export const FACE_V: readonly Vec3[] = [[0, 0, 1], [0, 1, 0], [1, 0, 0], [0, 0, 
 
 /** Grid quads per tile side. */
 export const TILE_QUADS = 64;
-/** Texels per side: one sample per vertex plus a 2-texel border. */
+/** Height texels per side: one sample per vertex plus a 2-texel border. */
 export const TILE_TEXELS = TILE_QUADS + 1 + 4;
+/** Samples of albedo, normal and cover per mesh quad side. */
+export const TILE_SPLIT = 3;
+/** Texels per side of those: their samples plus a 2-texel border. */
+export const TILE_FINE_TEXELS = TILE_QUADS * TILE_SPLIT + 1 + 4;
 export const MAX_LEVEL = 18;
 
-/** Array textures with one tile per layer; layer index = cache slot. */
+/**
+ * Array textures with one tile per layer; layer index = cache slot. `height` is
+ * TILE_TEXELS wide, the others TILE_FINE_TEXELS.
+ */
 export interface TileTextures {
   /** rg32float: r = height, g = the parent mesh's height, for blending. */
   readonly height: GPUTexture;

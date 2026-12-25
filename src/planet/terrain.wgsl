@@ -36,10 +36,20 @@ const RIDGE_AMPLITUDE = 3200.0;
 const RIDGE_MEAN = 0.53;
 const WARP_AMPLITUDE = vec2f(60000.0, 8000.0);
 
-// Grid: texel (tx, ty) lives at (tx + 2, ty + 2); the extra rings feed the
-// filter, the parent's filter at twice the step, and normals.
+// Heights: texel (tx, ty) lives at (tx + 2, ty + 2) of the grid; the extra
+// rings feed the filter and the parent's filter at twice the step.
 const GRID = 73u;
 const TEXELS = 69u;
+// Albedo, normal and cover, as in contracts.ts: SPLIT samples per mesh quad and
+// a border of two texels, plus a ring for the normals: texel (tx, ty) lives at
+// (tx + 1, ty + 1) of a grid whose sample (x, y) lies at vertex
+// ((x, y) - 3) / SPLIT. It is filled after the heights, in the same buffer.
+const SPLIT = 3.0;
+const FINE_TEXELS = 197u;
+const FINE_GRID = 199u;
+
+// Sample spacings of the level being evaluated and of its parent.
+var<private> spacings: vec2f;
 
 struct Point {
   height: f32,
@@ -107,8 +117,7 @@ fn directionDelta(vertex: vec2f) -> vec3f {
 
 // Zero below twice the sample spacing; full from 2.6 times it.
 fn octaveWeights(wavelength: f32) -> vec2f {
-  let spacing = vec2f(tile.spacing, tile.parentSpacing);
-  return saturate((wavelength / (2.0 * spacing) - 1.0) / 0.3);
+  return saturate((wavelength / (2.0 * spacings) - 1.0) / 0.3);
 }
 
 fn terrain(delta: vec3f, paint: Paint) -> Point {
@@ -214,10 +223,12 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
       if (wavelength > 16.0) { plainDetail += unpainted; } else { plainMicro += unpainted; }
     }
     if (wavelength == 512.0 || wavelength == 32.0) { tint += w.x * n; }
-    if (wavelength == 16.0) { patches.x += 0.6 * w.x * n; }
-    if (wavelength == 8.0) { patches.y += 0.6 * w.x * n; }
-    if (wavelength == 4.0) { patches.x += w.x * n; patches.z += w.x * n; }
-    if (wavelength == 2.0) { patches.y += w.x * n; patches.x += 0.4 * w.x * n; patches.z += w.x * n; }
+    // Thresholds sharpen colour patches, so they need twice the samples of relief.
+    let seen = octaveWeights(0.5 * wavelength).x;
+    if (wavelength == 16.0) { patches.x += 0.6 * seen * n; }
+    if (wavelength == 8.0) { patches.y += 0.6 * seen * n; }
+    if (wavelength == 4.0) { patches.x += seen * n; patches.z += seen * n; }
+    if (wavelength == 2.0) { patches.y += seen * n; patches.x += 0.4 * seen * n; patches.z += seen * n; }
   }
 
   let keep = smoothstep(0.004, 0.05, d) * (1.0 - smoothstep(0.35, 0.5, hillNoise));
@@ -241,18 +252,16 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
 @compute @workgroup_size(8, 8)
 fn heights(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= GRID || id.y >= GRID) { return; }
+  spacings = vec2f(tile.spacing, tile.parentSpacing);
   let vertex = vec2f(id.xy) - 4.0;
   let delta = directionDelta(vertex);
   var point = terrain(delta, paint_at(id.y * GRID + id.x));
   if (shape[0] + shape[1] > 0.0) {
     // The parent height gets the same treatment at the parent's spacing, or levels would crack.
-    let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing);
-    let parent = shape_height(delta * RADIUS, point.parentHeight, 1u, tile.parentSpacing);
+    let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing, tile.spacing);
+    let parent = shape_height(delta * RADIUS, point.parentHeight, 1u, tile.parentSpacing, tile.parentSpacing);
     point.parentHeight = parent.height;
     point.height = own.height;
-    point.material = own.material;
-    point.growth = own.growth;
-    point.paving = own.paving;
     point.blend = vec2f(own.blend, parent.blend);
   }
   // What smoothing() gives where no feature blends; without features it is not run.
@@ -285,6 +294,48 @@ fn smoothing(@builtin(global_invocation_id) id: vec3u) {
 
 fn parentAt(g: vec2u) -> f32 {
   return grid[g.y * GRID + g.x].smoothed.y;
+}
+
+// The height texture: what the mesh is made of.
+@compute @workgroup_size(8, 8)
+fn mesh(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= TEXELS || id.y >= TEXELS) { return; }
+  let g = id.xy + 2u;
+  let height = grid[g.y * GRID + g.x].smoothed.x;
+
+  // The parent has a vertex on every even texel. Elsewhere its mesh is linear
+  // along a grid edge, or along the diagonal from (0,1) to (1,0).
+  let odd = id.xy & vec2u(1u);
+  var parent = grid[g.y * GRID + g.x].smoothed.y;
+  if (tile.parentSpacing == tile.spacing) {
+    parent = height; // root tiles have no parent
+  } else if (odd.x == 1u && odd.y == 1u) {
+    parent = 0.5 * (parentAt(g + vec2u(1u, 0u) - vec2u(0u, 1u)) + parentAt(g + vec2u(0u, 1u) - vec2u(1u, 0u)));
+  } else if (odd.x == 1u) {
+    parent = 0.5 * (parentAt(g - vec2u(1u, 0u)) + parentAt(g + vec2u(1u, 0u)));
+  } else if (odd.y == 1u) {
+    parent = 0.5 * (parentAt(g - vec2u(0u, 1u)) + parentAt(g + vec2u(0u, 1u)));
+  }
+  textureStore(heightOut, id.xy, tile.slot, vec4f(height, parent, 0.0, 0.0));
+}
+
+// Every octave and landform the detail grid can hold, for shading; the features
+// shape it as they shape the mesh, and tint it with their edges this much finer.
+@compute @workgroup_size(8, 8)
+fn detail(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= FINE_GRID || id.y >= FINE_GRID) { return; }
+  spacings = vec2f(tile.spacing / SPLIT);
+  let vertex = (vec2f(id.xy) - 3.0) / SPLIT;
+  let delta = directionDelta(vertex);
+  var point = terrain(delta, paint_between(vertex));
+  if (shape[0] + shape[1] > 0.0) {
+    let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing, spacings.x);
+    point.height = own.height;
+    point.material = own.material;
+    point.growth = own.growth;
+    point.paving = own.paving;
+  }
+  grid[id.y * FINE_GRID + id.x] = point;
 }
 
 struct Climate {
@@ -429,8 +480,9 @@ fn biome_ground(biome: i32, m: f32, temperature: f32, k: Climate, at: Point) -> 
 }
 
 // `shares` are the biome weights; `aspect` is how far the ground leans
-// towards the nearer pole, away from the sun.
-fn surface(k: Climate, at: Point, slope: f32, aspect: f32, shares: array<vec2f, 10>) -> vec4f {
+// towards the nearer pole, away from the sun. `lie` is the slope across a mesh
+// quad, which snow goes by.
+fn surface(k: Climate, at: Point, slope: f32, lie: f32, aspect: f32, shares: array<vec2f, 10>) -> vec4f {
   let height = at.height;
   let tint = at.tint;
   let temperature = k.weather.temperature.x;
@@ -481,13 +533,14 @@ fn surface(k: Climate, at: Point, slope: f32, aspect: f32, shares: array<vec2f, 
 
   // Steep faces shed snow; crests are windier and colder than the valleys.
   // Tundra thaws in summer where other ground that cold would keep its snow.
-  // In high mountains snow lies by height and by the side a slope faces.
-  let cold = temperature + 4.0 * k.breakup + 2.0 * tint - 3.0 * at.crest + 7.0 * shares[biome_TUNDRA].x
+  // In high mountains snow lies by height and by the side a slope faces, and the
+  // tint's 32 m noise would break its line into spots.
+  let cold = temperature + 4.0 * k.breakup + 2.0 * tint * (1.0 - 0.7 * alpine) - 3.0 * at.crest + 7.0 * shares[biome_TUNDRA].x
     - 9.0 * aspect * alpine;
-  // A wide, ragged line in high mountains, or it follows the texels along a ridge.
-  let snowy = (1.0 - smoothstep(mix(-12.0, -11.0, alpine), mix(-5.0, -2.0, alpine), cold + 3.0 * alpine * at.patches.x))
-    * (1.0 - smoothstep(0.08, mix(0.3, 0.19, alpine), slope + 0.05 * k.breakup))
-    * (1.0 - 0.85 * face) * (1.0 - floor_);
+  let snowy = (1.0 - smoothstep(mix(-12.0, -11.0, alpine), mix(-5.0, -2.0, alpine), cold + 0.5 * alpine * at.patches.x))
+    * (1.0 - smoothstep(0.08, mix(0.3, 0.19, alpine), lie + 0.05 * k.breakup))
+    * (1.0 - 0.85 * max(smoothstep(0.11, 0.19, lie + 0.03 * k.breakup), at.mark.y * (1.0 - shares[biome_DESERT].x)) * alpine)
+    * (1.0 - floor_);
   color = mix(color, snow, snowy);
   var roughness = mix(0.92, 0.55, snowy);
   // Ponds in hollows: still, dark water.
@@ -522,50 +575,47 @@ fn features_surface(ground: vec4f, at: Point) -> vec4f {
   return mix(color, vec4f(0.025, 0.055, 0.06, 0.25), m.w);
 }
 
-@compute @workgroup_size(8, 8)
-fn shade(@builtin(global_invocation_id) id: vec3u) {
-  if (id.x >= TEXELS || id.y >= TEXELS) { return; }
-  let g = id.xy + 2u;
-  var here = grid[g.y * GRID + g.x];
-  here.height = here.smoothed.x;
-  let vertex = vec2f(id.xy) - 2.0;
-  let delta = directionDelta(vertex);
-  let dir = tile.center / tile.centerLength + delta;
-
-  // The parent has a vertex on every even texel. Elsewhere its mesh is linear
-  // along a grid edge, or along the diagonal from (0,1) to (1,0).
-  let odd = id.xy & vec2u(1u);
-  var parent = here.smoothed.y;
-  if (tile.parentSpacing == tile.spacing) {
-    parent = here.height; // root tiles have no parent
-  } else if (odd.x == 1u && odd.y == 1u) {
-    parent = 0.5 * (parentAt(g + vec2u(1u, 0u) - vec2u(0u, 1u)) + parentAt(g + vec2u(0u, 1u) - vec2u(1u, 0u)));
-  } else if (odd.x == 1u) {
-    parent = 0.5 * (parentAt(g - vec2u(1u, 0u)) + parentAt(g + vec2u(1u, 0u)));
-  } else if (odd.y == 1u) {
-    parent = 0.5 * (parentAt(g - vec2u(0u, 1u)) + parentAt(g + vec2u(0u, 1u)));
-  }
-
-  // Central differences of the displaced sphere.
-  let deltaU = directionDelta(vertex + vec2f(1.0, 0.0)) - directionDelta(vertex - vec2f(1.0, 0.0));
-  let deltaV = directionDelta(vertex + vec2f(0.0, 1.0)) - directionDelta(vertex - vec2f(0.0, 1.0));
-  let e = grid[g.y * GRID + g.x + 1u].smoothed.x;
-  let w = grid[g.y * GRID + g.x - 1u].smoothed.x;
-  let n = grid[(g.y + 1u) * GRID + g.x].smoothed.x;
-  let s = grid[(g.y - 1u) * GRID + g.x].smoothed.x;
+// The normal of the displaced sphere through the detail samples `reach` to each
+// side of `g`, or as far as the grid goes.
+fn detail_normal(g: vec2u, reach: u32, dir: vec3f) -> vec3f {
+  let low = g - min(g, vec2u(reach));
+  let high = min(g + vec2u(reach), vec2u(FINE_GRID - 1u));
+  let at = (vec2f(g) - 3.0) / SPLIT;
+  let first = (vec2f(low) - 3.0) / SPLIT;
+  let last = (vec2f(high) - 3.0) / SPLIT;
+  let deltaU = directionDelta(vec2f(last.x, at.y)) - directionDelta(vec2f(first.x, at.y));
+  let deltaV = directionDelta(vec2f(at.x, last.y)) - directionDelta(vec2f(at.x, first.y));
+  let e = grid[g.y * FINE_GRID + high.x].height;
+  let w = grid[g.y * FINE_GRID + low.x].height;
+  let n = grid[high.y * FINE_GRID + g.x].height;
+  let s = grid[low.y * FINE_GRID + g.x].height;
   let du = deltaU * (RADIUS + 0.5 * (e + w)) + dir * (e - w);
   let dv = deltaV * (RADIUS + 0.5 * (n + s)) + dir * (n - s);
-  let normal = normalize(cross(du, dv));
+  return normalize(cross(du, dv));
+}
 
-  let paint = paint_at(g.y * GRID + g.x);
+@compute @workgroup_size(8, 8)
+fn shade(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= FINE_TEXELS || id.y >= FINE_TEXELS) { return; }
+  spacings = vec2f(tile.spacing / SPLIT);
+  let g = id.xy + 1u;
+  let here = grid[g.y * FINE_GRID + g.x];
+  let vertex = (vec2f(id.xy) - 2.0) / SPLIT;
+  let delta = directionDelta(vertex);
+  let dir = tile.center / tile.centerLength + delta;
+  let normal = detail_normal(g, 1u, dir);
+  // Snow goes by the slope across a mesh quad: it fills smaller bumps, and lies
+  // in an even line along a crest.
+  let broad = detail_normal(g, u32(SPLIT), dir);
+
+  let paint = paint_between(vertex);
   let k = climate(dir, here.height, here.air, paint);
   let steepness = clamp(dot(normal, dir), 0.1, 1.0);
   let rise = sqrt(max(1.0 - steepness * steepness, 0.0)) / steepness;
   let shares = biome_weights(k.weather, vec2f(here.height), rise, away_from_home(dir), paint);
-  let aspect = dot(normal, land_north(dir)) * select(-1.0, 1.0, dir.z >= 0.0);
-  let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir), aspect, shares), here);
+  let aspect = dot(broad, land_north(dir)) * select(-1.0, 1.0, dir.z >= 0.0);
+  let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir), 1.0 - dot(broad, dir), aspect, shares), here);
 
-  textureStore(heightOut, id.xy, tile.slot, vec4f(here.height, parent, 0.0, 0.0));
   textureStore(albedoOut, id.xy, tile.slot, albedo);
 
   var cover = forest_cover(dir, shares, here.height, rise, k.weather.temperature.x,
