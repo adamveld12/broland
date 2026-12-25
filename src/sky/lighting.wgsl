@@ -3,6 +3,8 @@
 @group(2) @binding(2) var sky_transmittance: texture_2d<f32>;
 @group(2) @binding(3) var sky_irradiance: texture_2d<f32>;
 @group(2) @binding(4) var sky_surface: texture_3d<f32>;
+@group(2) @binding(5) var sky_cloudMap: texture_2d<f32>;
+@group(2) @binding(6) var<uniform> sky_cloud: cloud_Shadow;
 
 const sky_NIGHT = vec3f(0.1, 0.14, 0.23);
 // Stands in for the light that bounces between terrain and foliage.
@@ -19,6 +21,17 @@ const sky_SHALLOW = vec3f(0.03, 0.13, 0.12);
 // Extra light through the thin crest of a wave that has the sun behind it.
 const sky_BACKLIT = vec3f(0.004, 0.05, 0.045);
 const sky_FOAM = 0.55;
+// Matches CLOUDS.base.
+const sky_CLOUD_BASE = 1200.0;
+
+// Sunlight that still arrives in full cloud shadow, scattered down through the cloud.
+const sky_SHADE = 0.08;
+
+// Extra skylight in cloud shadow, from the lit clouds around: without it a
+// shaded noon reads as dusk.
+fn sky_cloudLight(clearSun: vec3f, muS: f32, shadow: f32) -> vec3f {
+  return clearSun * (0.1 * max(muS, 0.0) * (1.0 - shadow));
+}
 
 fn sky_erfc(x: f32) -> f32 {
   return 2.0 * exp(-x * x) / (2.319 * x + sqrt(4.0 + 1.52 * x * x));
@@ -80,21 +93,36 @@ fn shade_water(normal: vec3f, vertical: vec3f, variance: f32, foam: f32, depth: 
   let s2 = max(0.5 * variance + 0.25 * sky_SUN_ALPHA * sky_SUN_ALPHA, 2e-5);
   let sigma = sqrt(s2);
   let muS = dot(vertical, l);
-  let sun = sky_SUN_E * sky_sunTransmittance(0.0, muS);
-  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.0, muS, vec2f(64.0, 16.0)), 0.0).rgb;
+  let shadow = cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, offset, 0.0);
+  let clearSun = sky_SUN_E * sky_sunTransmittance(0.0, muS);
+  let sun = clearSun * mix(sky_SHADE, 1.0, shadow);
+  let clearSkyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.0, muS, vec2f(64.0, 16.0)), 0.0).rgb;
+  let skyE = clearSkyE + sky_cloudLight(clearSun, muS, shadow);
 
   let nv = clamp(dot(n, v), 0.0, 1.0);
   let fresnel = 0.02 + 0.98 * pow(max(1.0 - nv, 1e-4), 5.0 * exp(-2.69 * sigma)) / (1.0 + 22.7 * pow(sigma, 1.5));
   // Starlight and airglow, which the sky table lacks.
-  let reflected = sky_reflection(reflect(-v, n), vertical, muS, sigma) + sky_NIGHT * 0.06;
+  let mirror = reflect(-v, n);
+  var reflected = sky_reflection(mirror, vertical, muS, sigma) + sky_NIGHT * 0.06;
+  // Cloud where the reflected ray meets the cloud base, read from the shadow map.
+  let rise = dot(mirror, vertical);
+  let lift = max(rise, 0.06);
+  let hit = offset + (mirror + vertical * (lift - rise)) * (sky_CLOUD_BASE / lift);
+  // Thick cloud still passes some light, so full cover is reached early.
+  let cover = min(1.25 * (1.0 - cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, hit, sky_CLOUD_BASE)), 1.0);
+  let grey = (clearSun * (0.1 * max(muS, 0.0)) + clearSkyE + sky_NIGHT * 0.06) / sky_PI;
+  reflected = mix(reflected, grey, cover);
 
   let light = sun * max(muS, 0.0) + skyE + sky_NIGHT;
   var body = mix(sky_DEEP, sky_SHALLOW, exp(-max(depth, 0.0) / 6.0)) * light / sky_PI;
   let facing = max(dot(n - vertical * dot(n, vertical), v), 0.0);
   let toSun = max(-dot(v, l), 0.0);
   body += sky_BACKLIT * sun * (facing * toSun * toSun * (1.0 - smoothstep(40.0, 250.0, dist)) / sky_PI);
+  // The water's own colour comes from the sky above it, grey under cloud.
+  body = mix(body, vec3f(dot(body, vec3f(0.2126, 0.7152, 0.0722))), 0.5 * cover);
 
-  var color = mix(body, reflected, fresnel) + min(sun * sky_glitter(l, v, n, s2), vec3f(2000.0));
+  // The glitter is the sun's disc, so like the disc it is dimmed twice.
+  var color = mix(body, reflected, fresnel) + min(clearSun * sky_glitter(l, v, n, s2), vec3f(2000.0)) * (shadow * shadow);
   if (foam > 0.0) {
     let white = sky_FOAM / sky_PI * (sun * max(dot(n, l), 0.0) * step(0.0, muS) + sky_AMBIENT * skyE + sky_NIGHT);
     color = mix(color, white, min(foam, 1.0));
@@ -113,13 +141,15 @@ fn shade_surface(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f) ->
   let l = sky_u.sunDir;
   let v = -normalize(offset);
   let muS = dot(up, l);
-  let sun = sky_SUN_E * sky_sunTransmittance(h, muS);
+  let shadow = cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, offset, h * 1000.0);
+  let clearSun = sky_SUN_E * sky_sunTransmittance(h, muS);
+  let sun = clearSun * mix(sky_SHADE, 1.0, shadow);
   let nl = max(dot(n, l), 0.0);
 
   let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb;
   // Sky dome from above, sunlit ground from below.
   let facing = dot(n, up);
-  let dome = sky_AMBIENT * skyE * (0.65 + 0.35 * facing);
+  let dome = (sky_AMBIENT * skyE + sky_cloudLight(clearSun, muS, shadow)) * (0.65 + 0.35 * facing);
   let bounce = sky_GROUND * (sun * max(muS, 0.0) + skyE) * (0.5 - 0.5 * facing);
   let ambient = dome + bounce + sky_NIGHT;
 
@@ -132,5 +162,5 @@ fn shade_surface(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f) ->
   let D = a * a / (sky_PI * q * q);
   let V = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a * a) + a * a) + nv * sqrt(nl * nl * (1.0 - a * a) + a * a), 1e-5);
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(v, half), 0.0), 5.0);
-  return albedo / sky_PI * (sun * nl + ambient) + min(sun * (nl * D * V * F), vec3f(2000.0));
+  return albedo / sky_PI * (sun * nl + ambient) + min(clearSun * (shadow * nl * D * V * F), vec3f(2000.0));
 }

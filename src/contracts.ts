@@ -161,6 +161,49 @@ export interface OceanSurface {
   readonly maxHeight: number;
 }
 
+/** Clouds exist only between these heights above sea level, in metres. */
+export const CLOUDS = { base: 1_200, top: 9_000 } as const;
+
+/**
+ * Where clouds are. Built before Sky, because Sky's lighting needs the shadow.
+ *
+ * `wgsl` declares its bindings in group 3 and prefixes every global name with
+ * `cloud_`. `offset` is camera to point, in metres, surface axes. The pattern
+ * is fixed to the ground apart from the wind, with no sliding or shaking.
+ *
+ * // Extinction per metre, 0 outside clouds. `altitude` is height above sea
+ * // level. `footprint` is the sample size in metres: detail smaller than it
+ * // is replaced by its average, so total cloud amount does not change.
+ * fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32
+ * // Cheap upper bound, for skipping empty air: 0 means none within `footprint`.
+ * fn cloud_bound(offset: vec3f, altitude: f32, footprint: f32) -> f32
+ *
+ * `shadow.wgsl` declares no bindings; Sky declares them in its own group 2.
+ *
+ * // Fraction of sunlight that reaches a point, 0 to 1.
+ * fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32
+ */
+export interface CloudField {
+  readonly wgsl: string;
+  readonly layout: GPUBindGroupLayout;
+  readonly bindGroup: GPUBindGroup;
+  readonly shadow: {
+    /** Declares `struct cloud_Shadow` and `cloud_shadow`. */
+    readonly wgsl: string;
+    readonly map: GPUTextureView;
+    /** Uniform buffer holding one `cloud_Shadow`. */
+    readonly params: GPUBuffer;
+  };
+}
+
+/** The clouds of this frame, below the output resolution; Sky composites them. */
+export interface CloudLayer {
+  /** rgba16float: rgb = light scattered to the camera, a = transmittance of what is behind. */
+  readonly color: GPUTextureView;
+  /** r32float: mean distance to the cloud light, in metres; 0 where there is none. */
+  readonly distance: GPUTextureView;
+}
+
 export interface FrameTargets {
   readonly encoder: GPUCommandEncoder;
   readonly frameBindGroup: GPUBindGroup;

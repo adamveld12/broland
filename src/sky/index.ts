@@ -1,4 +1,4 @@
-import { AU, HDR_FORMAT, PLANET, SUN, type FrameTargets, type ViewState } from "../contracts.ts";
+import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type ViewState } from "../contracts.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
@@ -7,6 +7,7 @@ import lightingSrc from "./lighting.wgsl" with { type: "text" };
 import lutSrc from "./luts.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
 import postSrc from "./post.wgsl" with { type: "text" };
+import probeSrc from "./probe.wgsl" with { type: "text" };
 
 /** vec3 + f32, vec3 + f32, mat3x3f, f32, padded to 16. */
 const UNIFORM_FLOATS = 24;
@@ -17,6 +18,11 @@ const SURFACE_SIZE = 32;
 /** Above this altitude the sky-view table is unused; matches sky_MARCH_FULL. */
 const VIEW_TABLE_CEILING = 70_000;
 const BLOOM_LEVELS = 5;
+/** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
+const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
+fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {
+  return 1.0;
+}`;
 
 interface Targets {
   width: number;
@@ -27,6 +33,10 @@ interface Targets {
   apLightView: GPUTextureView;
   apTrans: GPUTexture;
   apTransView: GPUTextureView;
+  cloudHazed: GPUTexture;
+  cloudHazedView: GPUTextureView;
+  cloudSpan: GPUTexture;
+  cloudSpanView: GPUTextureView;
   bloom: GPUTexture;
   bloomViews: GPUTextureView[];
   down: GPUBindGroup[];
@@ -35,8 +45,17 @@ interface Targets {
   tonemapPipeline: GPURenderPipeline;
 }
 
+/** Reads back the sunlight at the camera, one request at a time. */
+interface Probe {
+  pipeline: GPUComputePipeline;
+  group: GPUBindGroup;
+  result: GPUBuffer;
+  readback: GPUBuffer;
+  state: "idle" | "copied" | "mapping";
+}
+
 export class Sky {
-  readonly lightingWgsl = `${commonSrc}\n${lightingSrc}`;
+  readonly lightingWgsl: string;
   readonly lightingLayout: GPUBindGroupLayout;
   readonly lightingBindGroup: GPUBindGroup;
 
@@ -50,6 +69,14 @@ export class Sky {
   private readonly viewPipeline: GPURenderPipeline;
   private readonly aerialPipeline: GPURenderPipeline;
   private readonly compositePipeline: GPURenderPipeline;
+  private readonly cloudCompositePipeline: GPURenderPipeline;
+  private readonly hazePipeline: GPURenderPipeline;
+  private readonly hazeLayout: GPUBindGroupLayout;
+  private cloudColor: GPUTextureView | null = null;
+  private hazeGroup: GPUBindGroup | null = null;
+  private readonly probe: Probe | null;
+  /** Fraction of sunlight reaching the camera through the clouds. */
+  private sunlit = 1;
   private readonly downPipeline: GPURenderPipeline;
   private readonly upPipeline: GPURenderPipeline;
   private readonly tonemapPipelines: GPURenderPipeline[] = [];
@@ -64,8 +91,9 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat) {
+  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, shadow?: CloudField["shadow"]) {
     this.device = device;
+    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const transmittance = this.table("sky transmittance", 256, 64);
@@ -86,33 +114,46 @@ export class Sky {
 
     const shared = [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: this.sampler }, { binding: 2, resource: transmittance }];
     const surfaceEntry: GPUBindGroupLayoutEntry = { binding: 4, visibility: stages, texture: { viewDimension: "3d" } };
-    this.lightingLayout = device.createBindGroupLayout({ label: "sky lighting", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3), surfaceEntry] });
+    const cloudMap = shadow?.map ?? device.createTexture({ label: "sky no cloud shadow", size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
+    const cloudParams = shadow?.params ?? device.createBuffer({ label: "sky no cloud shadow", size: 16, usage: GPUBufferUsage.UNIFORM });
+    // Compute too: the cloud march lights itself with these bindings.
+    this.lightingLayout = device.createBindGroupLayout({
+      label: "sky lighting",
+      entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3), surfaceEntry, lutEntry(5), { ...uniformEntry, binding: 6 }]
+        .map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE })),
+    });
     this.lightingBindGroup = device.createBindGroup({
       layout: this.lightingLayout,
-      entries: [...shared, { binding: 3, resource: irradiance }, { binding: 4, resource: surfaceSky }],
+      entries: [...shared, { binding: 3, resource: irradiance }, { binding: 4, resource: surfaceSky },
+        { binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }],
     });
+    this.probe = shadow ? this.createProbe(frameLayout, shadow) : null;
     // The sky's own passes render into the view table, so their group must not hold it.
     const commonLayout = device.createBindGroupLayout({ label: "sky common", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });
     this.commonGroup = device.createBindGroup({ layout: commonLayout, entries: [...shared, { binding: 3, resource: multi }] });
 
     this.aerialLayout = device.createBindGroupLayout({ entries: [textureEntry(1), textureEntry(2, "depth")] });
     this.compositeLayout = device.createBindGroupLayout({
-      entries: [textureEntry(0), textureEntry(1), textureEntry(2, "depth"), textureEntry(3), textureEntry(4)],
+      entries: [textureEntry(0), textureEntry(1), textureEntry(2, "depth"), textureEntry(3), textureEntry(4),
+        textureEntry(5), textureEntry(6)],
     });
+    this.hazeLayout = device.createBindGroupLayout({ entries: [textureEntry(2, "depth"), textureEntry(7, "unfilterable-float"), textureEntry(8)] });
     const noneLayout = device.createBindGroupLayout({ entries: [] });
 
     const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${commonSrc}\n${marchSrc}\n${atmosphereSrc}` });
-    const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, targets: number): GPURenderPipeline =>
+    const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, formats: GPUTextureFormat[], constants?: Record<string, number>): GPURenderPipeline =>
       device.createRenderPipeline({
         label: entryPoint,
         layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, commonLayout, group2] }),
         vertex: { module: atmosphere, entryPoint: "sky_fullscreen" },
-        fragment: { module: atmosphere, entryPoint, targets: Array.from({ length: targets }, () => ({ format: HDR_FORMAT })) },
+        fragment: { module: atmosphere, entryPoint, constants, targets: formats.map((format) => ({ format })) },
       });
-    this.viewPipeline = atmospherePipeline("sky_viewTable", noneLayout, 1);
+    this.viewPipeline = atmospherePipeline("sky_viewTable", noneLayout, [HDR_FORMAT]);
     this.emptyGroup = device.createBindGroup({ layout: noneLayout, entries: [] });
-    this.aerialPipeline = atmospherePipeline("sky_aerialHalf", this.aerialLayout, 2);
-    this.compositePipeline = atmospherePipeline("sky_composite", this.compositeLayout, 1);
+    this.aerialPipeline = atmospherePipeline("sky_aerialHalf", this.aerialLayout, [HDR_FORMAT, HDR_FORMAT]);
+    this.hazePipeline = atmospherePipeline("sky_cloudHaze", this.hazeLayout, [HDR_FORMAT, "rg16float"]);
+    this.compositePipeline = atmospherePipeline("sky_composite", this.compositeLayout, [HDR_FORMAT]);
+    this.cloudCompositePipeline = atmospherePipeline("sky_composite", this.compositeLayout, [HDR_FORMAT], { sky_CLOUDS: 1 });
 
     this.postLayout = device.createBindGroupLayout({ entries: [uniformEntry, samplerEntry, textureEntry(2), textureEntry(3)] });
     const post = device.createShaderModule({ label: "sky post", code: `${commonSrc}
@@ -135,7 +176,9 @@ ${postSrc}` });
   }
 
   prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState): void {
+    this.readProbe();
     this.writeUniforms(view);
+    if (this.probe?.state === "idle") this.recordProbe(this.probe, encoder, frameBindGroup);
     const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
     if (altitude >= VIEW_TABLE_CEILING) return;
     const pass = this.pass(encoder, this.viewTable);
@@ -147,10 +190,17 @@ ${postSrc}` });
     pass.end();
   }
 
-  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites): void {
+  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites, clouds?: CloudLayer): void {
     const { encoder, frameBindGroup } = targets;
     const own = this.resize(targets.width, targets.height);
-    if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || !this.aerialGroup) {
+    if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || !this.aerialGroup) {
+      this.cloudColor = clouds?.color ?? null;
+      this.hazeGroup = clouds
+        ? this.device.createBindGroup({
+          layout: this.hazeLayout,
+          entries: [{ binding: 2, resource: scene.depth }, { binding: 7, resource: clouds.distance }, { binding: 8, resource: clouds.color }],
+        })
+        : null;
       this.sceneColor = scene.color;
       this.sceneDepth = scene.depth;
       this.aerialGroup = this.device.createBindGroup({
@@ -165,6 +215,8 @@ ${postSrc}` });
           { binding: 2, resource: scene.depth },
           { binding: 3, resource: own.apLightView },
           { binding: 4, resource: own.apTransView },
+          { binding: 5, resource: own.cloudHazedView },
+          { binding: 6, resource: own.cloudSpanView },
         ],
       });
     }
@@ -177,8 +229,18 @@ ${postSrc}` });
     aerial.draw(3);
     aerial.end();
 
+    if (this.hazeGroup) {
+      const haze = this.pass(encoder, own.cloudHazedView, own.cloudSpanView);
+      haze.setPipeline(this.hazePipeline);
+      haze.setBindGroup(0, frameBindGroup);
+      haze.setBindGroup(1, this.commonGroup);
+      haze.setBindGroup(2, this.hazeGroup);
+      haze.draw(3);
+      haze.end();
+    }
+
     const sky = this.pass(encoder, own.colorView);
-    sky.setPipeline(this.compositePipeline);
+    sky.setPipeline(this.hazeGroup ? this.cloudCompositePipeline : this.compositePipeline);
     sky.setBindGroup(0, frameBindGroup);
     sky.setBindGroup(1, this.commonGroup);
     sky.setBindGroup(2, this.compositeGroup!);
@@ -190,6 +252,62 @@ ${postSrc}` });
     for (let i = levels - 2; i >= 0; i--) this.fullscreen(encoder, own.bloomViews[i], this.upPipeline, own.up[i], "load");
     // Last pass recorded, so the caller's GPU timer covers the whole composite.
     this.fullscreen(encoder, output, own.tonemapPipeline, own.tonemap, "clear", timestampWrites);
+  }
+
+  private createProbe(frameLayout: GPUBindGroupLayout, shadow: CloudField["shadow"]): Probe {
+    const device = this.device;
+    const entry = { visibility: GPUShaderStage.COMPUTE };
+    const layout = device.createBindGroupLayout({
+      entries: [
+        { ...entry, binding: 0, texture: {} },
+        { ...entry, binding: 1, sampler: {} },
+        { ...entry, binding: 2, buffer: {} },
+        { ...entry, binding: 3, buffer: { type: "storage" } },
+      ],
+    });
+    const module = device.createShaderModule({ label: "sky probe", code: `${shadow.wgsl}\n${probeSrc}` });
+    const pipeline = device.createComputePipeline({
+      label: "sky_probe",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout] }),
+      compute: { module, entryPoint: "sky_probe" },
+    });
+    const result = device.createBuffer({ label: "sky probe", size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const readback = device.createBuffer({ label: "sky probe readback", size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const group = device.createBindGroup({
+      layout,
+      entries: [
+        { binding: 0, resource: shadow.map },
+        { binding: 1, resource: this.sampler },
+        { binding: 2, resource: { buffer: shadow.params } },
+        { binding: 3, resource: { buffer: result } },
+      ],
+    });
+    return { pipeline, group, result, readback, state: "idle" };
+  }
+
+  private recordProbe(probe: Probe, encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup): void {
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(probe.pipeline);
+    pass.setBindGroup(0, frameBindGroup);
+    pass.setBindGroup(1, probe.group);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    encoder.copyBufferToBuffer(probe.result, 0, probe.readback, 0, 4);
+    probe.state = "copied";
+  }
+
+  /** Mapping waits for the next frame: the copy has to be submitted first. */
+  private readProbe(): void {
+    const probe = this.probe;
+    if (probe?.state !== "copied") return;
+    probe.state = "mapping";
+    probe.readback.mapAsync(GPUMapMode.READ).then(() => {
+      this.sunlit = new Float32Array(probe.readback.getMappedRange())[0];
+      probe.readback.unmap();
+      probe.state = "idle";
+    }, () => {
+      // Only a lost device rejects, and main reports that.
+    });
   }
 
   private pass(encoder: GPUCommandEncoder, view: GPUTextureView, second?: GPUTextureView, loadOp: GPULoadOp = "clear", timestampWrites?: GPURenderPassTimestampWrites): GPURenderPassEncoder {
@@ -241,19 +359,21 @@ ${postSrc}` });
   private resize(width: number, height: number): Targets {
     const old = this.targets;
     if (old && old.width === width && old.height === height) return old;
-    if (old) for (const texture of [old.color, old.apLight, old.apTrans, old.bloom]) texture.destroy();
+    if (old) for (const texture of [old.color, old.apLight, old.apTrans, old.cloudHazed, old.cloudSpan, old.bloom]) texture.destroy();
     this.aerialGroup = null;
 
     const device = this.device;
     const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
-    const make = (label: string, w: number, h: number, mipLevelCount = 1): GPUTexture =>
-      device.createTexture({ label, size: [w, h], format: HDR_FORMAT, usage, mipLevelCount });
+    const make = (label: string, w: number, h: number, mipLevelCount = 1, format = HDR_FORMAT): GPUTexture =>
+      device.createTexture({ label, size: [w, h], format, usage, mipLevelCount });
     const hw = Math.ceil(width / 2);
     const hh = Math.ceil(height / 2);
     const levels = Math.min(BLOOM_LEVELS, Math.floor(Math.log2(Math.max(1, Math.min(hw, hh)))) + 1);
     const color = make("sky hdr", width, height);
     const apLight = make("sky aerial light", hw, hh);
     const apTrans = make("sky aerial transmittance", hw, hh);
+    const cloudHazed = make("sky hazed clouds", hw, hh);
+    const cloudSpan = make("sky cloud span", hw, hh, 1, "rg16float");
     const bloom = make("sky bloom", hw, hh, levels);
     const colorView = color.createView();
     const bloomViews = Array.from({ length: levels }, (_, i) => bloom.createView({ baseMipLevel: i, mipLevelCount: 1 }));
@@ -278,6 +398,10 @@ ${postSrc}` });
       apLightView: apLight.createView(),
       apTrans,
       apTransView: apTrans.createView(),
+      cloudHazed,
+      cloudHazedView: cloudHazed.createView(),
+      cloudSpan,
+      cloudSpanView: cloudSpan.createView(),
       bloom,
       bloomViews,
       down: bloomViews.map((_, i) => group(i === 0 ? colorView : bloomViews[i - 1], colorView)),
@@ -316,10 +440,14 @@ ${postSrc}` });
     const altitude = radius - PLANET.radius;
     const muSun = (p[0] * sx + p[1] * sy + p[2] * sz) / radius;
     const day = smoothstep(-0.18, 0.2, muSun);
-    const ground = mix(Math.log(10), Math.log(1.1), day);
+    // Above the cloud tops, leave headroom so their shape shows.
+    const above = smoothstep(2_000, 10_000, altitude);
+    // Open the aperture under cloud, as an eye does.
+    const shade = (1 - this.sunlit) * (1 - smoothstep(9_000, 20_000, altitude));
+    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above) + Math.log(1.5) * shade, day);
     // From space the lit planet and sun dominate; lift only on the close night side.
     const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / PLANET.radius));
-    const space = mix(Math.log(0.9), Math.log(4), nightSide);
+    const space = mix(Math.log(0.65), Math.log(4), nightSide);
     let target = mix(ground, space, smoothstep(20_000, 300_000, altitude));
 
     const [x, y, z, w] = view.orientation;

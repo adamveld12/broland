@@ -21,6 +21,17 @@ struct Frame {
 @group(2) @binding(2) var sky_depth: texture_depth_2d;
 @group(2) @binding(3) var sky_apLight: texture_2d<f32>;
 @group(2) @binding(4) var sky_apTrans: texture_2d<f32>;
+// Clouds at half resolution with the air in front applied: final = rgb + a * behind.
+@group(2) @binding(5) var sky_cloudHazed: texture_2d<f32>;
+// Per cloud texel, in km: r = farthest scene distance, which the march ran up
+// to, g = mean distance of the cloud.
+@group(2) @binding(6) var sky_cloudSpan: texture_2d<f32>;
+@group(2) @binding(7) var sky_cloudDistance: texture_2d<f32>;
+@group(2) @binding(8) var sky_cloudColor: texture_2d<f32>;
+
+override sky_CLOUDS: bool = false;
+// Stands for the distance of open sky, in km.
+const sky_FAR = 60000.0;
 
 // Altitudes (km) between which the sky-view table gives way to per-pixel marching.
 const sky_LUT_END = 40.0;
@@ -97,7 +108,7 @@ fn sky_sampleView(dir: vec3f, mu: f32, sinv: f32, h: f32) -> vec3f {
 }
 
 // Air between the camera and a surface `dist` kilometres along dir.
-fn sky_aerial(dir: vec3f, dist: f32) -> sky_Light {
+fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   let h = max(frame.camAltitude * 0.001, 0.0005);
   let mu = dot(frame.camUp, dir);
   let ray = sky_ray(h, mu, length(cross(frame.camUp, dir)));
@@ -107,7 +118,7 @@ fn sky_aerial(dir: vec3f, dist: f32) -> sky_Light {
   let top = sqrt(max((sky_RT - ray.perp) * (sky_RT + ray.perp), 0.0));
   let end = min(dist + ray.r * mu, top);
   if (end <= ray.s0) { return result; }
-  var light = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, 12, select(1, 2, mu < 0.0));
+  var light = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, steps, select(1, 2, mu < 0.0));
   // From high up the full haze washes the ground out (orbital photographs are
   // corrected for it). Thinned where the surface is seen steeply only, so the
   // limb still meets the sky without a step.
@@ -135,8 +146,77 @@ fn sky_aerialHalf(@builtin(position) pos: vec4f) -> sky_Aerial {
   if (depth <= 0.0) { return sky_Aerial(vec4f(0.0, 0.0, 0.0, -1.0), vec4f(1.0)); }
   let p = sky_unproject(uv, depth);
   let dist = length(p) * 0.001;
-  let light = sky_aerial(normalize(p), dist);
-  return sky_Aerial(vec4f(light.L, min(dist, 60000.0)), vec4f(light.T, 1.0));
+  let light = sky_aerial(normalize(p), dist, 12);
+  return sky_Aerial(vec4f(light.L, min(dist, sky_FAR)), vec4f(light.T, 1.0));
+}
+
+struct sky_Cloud {
+  @location(0) hazed: vec4f,
+  @location(1) span: vec2f,
+}
+
+// Run at the cloud layer's resolution: texel p covers depth texels 2p and 2p + 1.
+@fragment
+fn sky_cloudHaze(@builtin(position) pos: vec4f) -> sky_Cloud {
+  let at = vec2u(pos.xy);
+  let dsize = textureDimensions(sky_depth);
+  let a = min(at * 2u, dsize - 1u);
+  let b = min(at * 2u + 1u, dsize - 1u);
+  let depth = min(
+    min(textureLoad(sky_depth, a, 0), textureLoad(sky_depth, b, 0)),
+    min(textureLoad(sky_depth, vec2u(a.x, b.y), 0), textureLoad(sky_depth, vec2u(b.x, a.y), 0)));
+  let uv = (vec2f(at) * 2.0 + 1.0) / vec2f(dsize);
+  var limit = sky_FAR;
+  if (depth > 0.0) { limit = min(length(sky_unproject(uv, depth)) * 0.001, sky_FAR); }
+  let cloud = textureLoad(sky_cloudColor, at, 0);
+  let dist = textureLoad(sky_cloudDistance, at, 0).r * 0.001;
+  let span = vec2f(limit, min(dist, sky_FAR));
+  if (dist <= 0.0) { return sky_Cloud(cloud, span); }
+  let air = sky_aerial(normalize(sky_unproject(uv, 1.0)), dist, 4);
+  return sky_Cloud(vec4f(air.T * cloud.rgb + (1.0 - cloud.a) * air.L, cloud.a), span);
+}
+
+// Edge-aware upsample for a pixel whose surface is `dist` km away. The texel
+// covering the pixel marched at least that far, so one of the four always fits.
+fn sky_cloudAt(pixel: vec2f, dist: f32) -> vec4f {
+  let x = pixel * 0.5 - 0.5;
+  let base = vec2i(floor(x));
+  let f = x - floor(x);
+  let size = textureDimensions(sky_cloudHazed);
+  let last = vec2i(size) - 1;
+  // Open sky all round: nothing to keep apart, so the sampler can filter.
+  if (dist >= sky_FAR) {
+    let limits = textureGather(0, sky_cloudSpan, sky_sampler, pixel * 0.5 / vec2f(size));
+    if (all(limits >= vec4f(sky_FAR))) {
+      return textureSampleLevel(sky_cloudHazed, sky_sampler, pixel * 0.5 / vec2f(size), 0.0);
+    }
+  }
+  var sum = vec4f(0.0);
+  var total = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let o = vec2i(i & 1, i >> 1);
+    let w2 = mix(1.0 - f, f, vec2f(o));
+    let at = clamp(base + o, vec2i(0), last);
+    let span = textureLoad(sky_cloudSpan, at, 0).rg;
+    // Depths only matter up to the cloud: two surfaces well behind it see the
+    // same. Small differences must leave the bilinear weights alone, or ground
+    // seen at a shallow angle prints a two-pixel grid on the cloud over it.
+    var reach = sky_FAR;
+    if (span.g > 0.0) { reach = 2.0 * span.g; }
+    let a = min(span.r, reach);
+    let b = min(dist, reach);
+    let rel = clamp(abs(a - b) / max(min(a, b), 0.01) - 0.2, 0.0, 100.0);
+    let w = w2.x * w2.y / (0.01 + rel * rel);
+    var cloud = textureLoad(sky_cloudHazed, at, 0);
+    // Cloud beyond the surface belongs to a neighbour's longer march. Only at a
+    // silhouette: over one continuous ground, cloud just above it can be a
+    // little farther than the nearer pixels of a block, and from orbit half
+    // floats cannot tell them apart.
+    if (span.g > dist && span.r > dist * 1.05) { cloud = vec4f(0.0, 0.0, 0.0, 1.0); }
+    sum += cloud * w;
+    total += w;
+  }
+  return sum / max(total, 1e-8);
 }
 
 fn sky_applyAerial(pixel: vec2u, uv: vec2f, depth: f32, color: vec3f) -> vec3f {
@@ -163,7 +243,7 @@ fn sky_applyAerial(pixel: vec2u, uv: vec2f, depth: f32, color: vec3f) -> vec3f {
   }
   if (total > 1e-5) { return color * T / total + L / total; }
   // Silhouettes with no matching halfTexel-resolution neighbour.
-  let light = sky_aerial(normalize(p), dist);
+  let light = sky_aerial(normalize(p), dist, 12);
   return color * light.T + light.L;
 }
 
@@ -216,7 +296,12 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
   let depth = textureLoad(sky_depth, vec2u(min(in.uv * dsize, dsize - 1.0)), 0);
   if (depth > 0.0) {
     let color = textureSampleLevel(sky_scene, sky_sampler, in.uv, 0.0).rgb;
-    return vec4f(sky_applyAerial(vec2u(in.position.xy), in.uv, depth, color), 1.0);
+    var lit = sky_applyAerial(vec2u(in.position.xy), in.uv, depth, color);
+    if (sky_CLOUDS) {
+      let cloud = sky_cloudAt(in.position.xy, min(length(sky_unproject(in.uv, depth)) * 0.001, sky_FAR));
+      lit = lit * cloud.a + cloud.rgb;
+    }
+    return vec4f(lit, 1.0);
   }
 
   let h = max(frame.camAltitude * 0.001, 0.0005);
@@ -250,14 +335,22 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
   let entry = (ray.s0 - ray.r * mu) * 0.001;
   let behind = ray.hit && entry > sky_u.sunDist * 0.001;
   if (behind && disc > 0.0) { color *= 1.0 - disc; T = mix(T, vec3f(1.0), disc); ground = false; }
+  var cloud = vec4f(0.0, 0.0, 0.0, 1.0);
+  if (sky_CLOUDS) {
+    cloud = sky_cloudAt(in.position.xy, sky_FAR);
+    // A sun nearer than the planet is in front of its clouds too.
+    if (behind) { cloud = mix(cloud, vec4f(0.0, 0.0, 0.0, 1.0), disc); }
+  }
   if (!ground) {
     if (disc > 0.0) {
       let k = min(sin(min(angle, sky_u.sunAlpha)) / max(sin(sky_u.sunAlpha), 1e-6), 1.0);
       let limb = 1.0 - sqrt(max(0.0, 1.0 - k * k));
-      color += T * (1500.0 * disc) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
+      // The disc is so bright that it is dimmed twice: thick cloud hides it, thin cloud glows.
+      let through = select(cloud.a, 1.0, behind);
+      color += T * (1500.0 * disc * through) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
     }
     let skyLum = dot(L, vec3f(0.2126, 0.7152, 0.0722));
     color += sky_stars(sky_u.toInertial * dir, pixel) * T * exp(-skyLum * 40.0) * (1.0 - disc);
   }
-  return vec4f(color, 1.0);
+  return vec4f(color * cloud.a + cloud.rgb, 1.0);
 }
