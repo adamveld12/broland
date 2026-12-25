@@ -183,8 +183,11 @@ function icosphere(fine: boolean): { points: Vec3[]; faces: number[] } {
   return { points, faces: split };
 }
 
-/** meshes[layer][species][lod]: lod 0 full, 1 simple, 2 impostor. */
-export function buildMeshes(device: GPUDevice): { vertices: GPUBuffer; indices: GPUBuffer; meshes: Mesh[][][] } {
+/**
+ * meshes[layer][species][lod]: lod 0 full, 1 simple, 2 impostor.
+ * casters[species]: the few triangles that stand for a tree in the far shadow maps.
+ */
+export function buildMeshes(device: GPUDevice): { vertices: GPUBuffer; indices: GPUBuffer; meshes: Mesh[][][]; casters: Mesh[] } {
   const b = new Builder();
   const bark: Vec3 = [0.09, 0.055, 0.032];
   const conifer: Vec3 = [0.022, 0.065, 0.028];
@@ -240,9 +243,15 @@ export function buildMeshes(device: GPUDevice): { vertices: GPUBuffer; indices: 
   b.card([[-0.25, -0.3], [0.25, -0.3], [0.25, 3.2], [-0.25, 3.2]], bark, 0);
   broadleaf.push(b.finish());
 
+  const casters: Mesh[] = [];
+  b.frustum(5, 1.8, 2.8, 12, 0, conifer, 0);
+  casters.push(b.finish());
+  b.blob([0, 6.4, 0], 3.4, 3.3, false, leaf, 0);
+  casters.push(b.finish());
+
   const meshes: Mesh[][][] = [];
   meshes[LAYER_GRASS] = [grass];
   meshes[LAYER_SHRUB] = [shrub];
   meshes[LAYER_TREE] = [pine, broadleaf];
-  return { ...b.upload(device), meshes };
+  return { ...b.upload(device), meshes, casters };
 }

@@ -53,6 +53,7 @@ struct Point {
 @group(0) @binding(2) var heightOut: texture_storage_2d_array<rg32float, write>;
 @group(0) @binding(3) var albedoOut: texture_storage_2d_array<rgba8unorm, write>;
 @group(0) @binding(4) var normalOut: texture_storage_2d_array<rgba8snorm, write>;
+@group(0) @binding(5) var coverOut: texture_storage_2d_array<rgba8unorm, write>;
 
 fn hash(p: vec3i, seed: u32) -> u32 {
   let q = bitcast<vec3u>(p);
@@ -187,6 +188,7 @@ struct Climate {
   temperature: f32,
   moisture: f32,
   breakup: f32, // noise down to 256 m, for ragged snow and rock lines
+  spread: f32,  // standard deviation of the moisture the tile leaves out
 }
 
 fn climate(dir: vec3f, delta: vec3f, height: f32) -> Climate {
@@ -194,10 +196,12 @@ fn climate(dir: vec3f, delta: vec3f, height: f32) -> Climate {
   var gain = array<f32, 7>(0.7, 0.45, 0.36, 0.3, 0.22, 0.15, 0.1);
   var n = array<f32, 7>();
   var wet = 0.0;
+  var missing = 0.0;
   for (var i = CLIMATE; i < CLIMATE_END; i++) {
     let w = octaveWeights(tile.octaves[i].wavelength).x;
-    if (w <= 0.0) { break; }
     let k = i - CLIMATE;
+    missing += gain[k] * gain[k] * (1.0 - w * w);
+    if (w <= 0.0) { continue; }
     n[k] = w * noise(i, local);
     wet += gain[k] * n[k];
   }
@@ -210,6 +214,7 @@ fn climate(dir: vec3f, delta: vec3f, height: f32) -> Climate {
     saturate(0.5 + wet + 0.2 * (1.0 - smoothstep(20.0, 450.0, height)) - 0.25 * smoothstep(500.0, 2800.0, height)
       - 0.22 * exp(-dry * dry) + 0.25 * exp(-rain * rain)),
     n[2] + 0.8 * n[3] + 0.6 * n[4] + 0.5 * n[5] + 0.4 * n[6],
+    0.3 * sqrt(missing),
   );
 }
 
@@ -219,7 +224,6 @@ fn surface(k: Climate, at: Point, slope: f32) -> vec4f {
   let desert = vec3f(0.42, 0.29, 0.15);
   let dryGrass = vec3f(0.23, 0.19, 0.07);
   let grass = vec3f(0.08, 0.145, 0.032);
-  let forest = vec3f(0.022, 0.06, 0.018);
   let tundra = vec3f(0.15, 0.13, 0.09);
   let rock = mix(vec3f(0.10, 0.09, 0.082), vec3f(0.24, 0.19, 0.145), saturate(0.5 + tint + 0.6 * k.breakup));
   let soil = vec3f(0.17, 0.105, 0.055);
@@ -232,7 +236,6 @@ fn surface(k: Climate, at: Point, slope: f32) -> vec4f {
   color = mix(color, vec3f(0.22, 0.17, 0.12), smoothstep(500.0, 1800.0, height + 500.0 * k.breakup));
   color = mix(color, dryGrass, smoothstep(0.24, 0.38, m));
   color = mix(color, grass, smoothstep(0.38, 0.52, m));
-  color = mix(color, forest, smoothstep(0.56, 0.66, m + 0.1 * k.breakup) * smoothstep(1.0, 8.0, k.temperature));
   color = mix(color, tundra, 1.0 - smoothstep(-2.0, 7.0, k.temperature));
   color *= 1.0 + 0.22 * clamp(tint + 0.5 * k.breakup, -1.0, 1.0);
 
@@ -303,4 +306,13 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   textureStore(heightOut, id.xy, tile.slot, vec4f(here.height, parent, 0.0, 0.0));
   textureStore(albedoOut, id.xy, tile.slot, albedo);
   textureStore(normalOut, id.xy, tile.slot, vec4f(normal, 0.0));
+
+  let cosSlope = clamp(dot(normal, dir), 0.1, 1.0);
+  var cover = forest_cover(dir, here.height, sqrt(max(1.0 - cosSlope * cosSlope, 0.0)) / cosSlope,
+    k.temperature, k.moisture, 2.0 * k.spread,
+    octaveWeights(forest_STAND).x, octaveWeights(forest_GROVE).x);
+  // Coarse tiles flatten mountains; the crest measure still knows where rock is.
+  let craggy = smoothstep(0.25, 0.7, here.crest);
+  cover.x *= 1.0 - 0.9 * craggy * (1.0 - octaveWeights(2000.0).x);
+  textureStore(coverOut, id.xy, tile.slot, vec4f(cover, 0.0, 0.0));
 }

@@ -4,11 +4,15 @@
  * plants depend only on the seed, the layer and its integer address.
  */
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type HeightField, type Vec3 } from "../contracts.ts";
+import { MAX_TREE_DENSITY, treeCover } from "../forest/density.ts";
 import { LAYER_GRASS, LAYER_SHRUB, LAYER_TREE } from "./meshes.ts";
 
 export type ClimateAt = (dir: Vec3, height: number) => { temperature: number; moisture: number };
 
-/** Bytes per instance: offset + scale f32x4, then yaw, tint, rank, dryness unorm8x4. */
+/**
+ * Bytes per instance: offset + scale f32x4, then yaw, tint and stand density
+ * (four bits each), rank, dryness unorm8x4.
+ */
 export const INSTANCE_STRIDE = 20;
 export const RANK_BUCKETS = 64;
 
@@ -38,8 +42,11 @@ export const LAYERS: readonly LayerSpec[] = [
   // The 1.5 m grid keeps bilinear heights within 5 cm of the field.
   { id: LAYER_GRASS, size: 24, side: 22, capacity: 512, slots: 224, grid: 16, species: 1, range: 150, maxSpeed: 40, lodAt: [20, 55], lodWidth: [1.5, 3], thinNear: 25, thinMin: 0.18 },
   { id: LAYER_SHRUB, size: 64, side: 13, capacity: 192, slots: 320, grid: 0, species: 1, range: 500, maxSpeed: 80, lodAt: [35, 120], lodWidth: [1.5, 4], thinNear: 100, thinMin: 0.2 },
-  { id: LAYER_TREE, size: 200, side: 18, capacity: 384, slots: 1024, grid: 0, species: 2, range: 3000, maxSpeed: 600, lodAt: [70, 260], lodWidth: [2, 5], thinNear: 500, thinMin: 0.14 },
+  // side * side / size^2 reaches the density of a closed stand.
+  { id: LAYER_TREE, size: 200, side: 28, capacity: 784, slots: 1024, grid: 0, species: 2, range: 3000, maxSpeed: 600, lodAt: [70, 260], lodWidth: [2, 5], thinNear: 500, thinMin: 0.14 },
 ];
+
+const MAX_CAPACITY = Math.max(...LAYERS.map((spec) => spec.capacity));
 
 /** Classification samples per cell side: climate, slope and cell bounds. */
 const COARSE = 4;
@@ -113,15 +120,15 @@ export interface Cell {
  */
 export class CellBuilder {
   /** Instance data of the last finished cell, `count` entries. */
-  readonly data = new ArrayBuffer(512 * INSTANCE_STRIDE);
+  readonly data = new ArrayBuffer(MAX_CAPACITY * INSTANCE_STRIDE);
   count = 0;
 
-  private readonly staging = new ArrayBuffer(512 * INSTANCE_STRIDE);
+  private readonly staging = new ArrayBuffer(MAX_CAPACITY * INSTANCE_STRIDE);
   private readonly stagingWords = new Uint32Array(this.staging);
   private readonly stagingFloats = new Float32Array(this.staging);
   private readonly stagingBytes = new Uint8Array(this.staging);
   private readonly words = new Uint32Array(this.data);
-  private readonly bucketOf = new Uint8Array(512);
+  private readonly bucketOf = new Uint8Array(MAX_CAPACITY);
   private readonly cursor = new Uint16Array(2 * RANK_BUCKETS);
   private readonly heights = new Float64Array((MAX_GRID + 1) ** 2);
   private readonly temperature = new Float64Array((COARSE + 1) ** 2);
@@ -248,15 +255,21 @@ export class CellBuilder {
 
     const temperature = this.lerp(this.temperature, COARSE, fx, fy);
     const moisture = this.lerp(this.moisture, COARSE, fx, fy);
-    // None on snow, steep rock or desert.
-    let density = 1 - smoothstep(0.45, 0.75, this.slope(fx, fy));
-    if (spec.id === LAYER_GRASS) density *= smoothstep(0.24, 0.42, moisture) * smoothstep(-5, 1, temperature);
-    else if (spec.id === LAYER_SHRUB) density *= 0.55 * smoothstep(0.27, 0.45, moisture) * smoothstep(-5, 2, temperature);
-    else density *= smoothstep(0.4, 0.66, moisture) * smoothstep(-3, 4, temperature);
+    const slope = this.slope(fx, fy);
+    const tree = spec.id === LAYER_TREE;
     const accept = unit(mix(h0, 3));
-    if (accept >= density) return;
+    let density = 0;
+    // Grass and shrubs: none on snow, steep rock or desert.
+    if (!tree) {
+      density = 1 - smoothstep(0.45, 0.75, slope);
+      if (spec.id === LAYER_GRASS) density *= smoothstep(0.24, 0.42, moisture) * smoothstep(-5, 1, temperature);
+      else density *= 0.55 * smoothstep(0.27, 0.45, moisture) * smoothstep(-5, 2, temperature);
+      if (accept >= density) return;
+    }
 
     const dir = this.direction(fx, fy);
+    // Height only ever lowers the cover, so this spares most height lookups.
+    if (tree && accept * MAX_TREE_DENSITY >= treeCover(dir, PLANET.maxHeight, slope, temperature, moisture).density) return;
     const radiusOut = this.excludedRadius[spec.id];
     if (radiusOut) {
       const e = this.excluded;
@@ -264,15 +277,20 @@ export class CellBuilder {
       if ((dx * dx + dy * dy + dz * dz) * PLANET.radius ** 2 < radiusOut ** 2) return;
     }
     const height = spec.grid ? this.lerp(this.heights, spec.grid, fx, fy) : this.heightField.heightAt(dir);
-    // None in water or on beaches.
-    density *= smoothstep(2.5, 5, height);
-    if (spec.id !== LAYER_GRASS) {
-      const k = PLANET.radius / (spec.id === LAYER_TREE ? 140 : 45);
-      density *= 0.15 + 0.85 * smoothstep(0.3, 0.55, patch(dir[0] * k, dir[1] * k, dir[2] * k, this.seed + spec.id));
+    const cover = treeCover(dir, height, slope, temperature, moisture);
+    if (tree) {
+      if (accept * MAX_TREE_DENSITY >= cover.density) return;
+    } else {
+      // None in water or on beaches.
+      density *= smoothstep(2.5, 5, height);
+      if (spec.id === LAYER_SHRUB) {
+        const k = PLANET.radius / 45;
+        density *= 0.15 + 0.85 * smoothstep(0.3, 0.55, patch(dir[0] * k, dir[1] * k, dir[2] * k, this.seed + spec.id));
+      }
+      if (accept >= density) return;
     }
-    if (accept >= density) return;
 
-    const species = spec.species > 1 && unit(mix(h0, 4)) < smoothstep(16, 6, temperature) ? 0 : spec.species - 1;
+    const species = tree && unit(mix(h0, 4)) >= cover.conifer ? 1 : 0;
     const radius = PLANET.radius + height;
     const at = this.count * 5;
     const floats = this.stagingFloats;
@@ -284,7 +302,7 @@ export class CellBuilder {
     const rank = unit(mix(h0, 6));
     const bytes = this.count * INSTANCE_STRIDE + 16;
     this.stagingBytes[bytes] = mix(h0, 7) & 255;
-    this.stagingBytes[bytes + 1] = mix(h0, 8) & 255;
+    this.stagingBytes[bytes + 1] = (mix(h0, 8) & 0xf0) | Math.round((15 * cover.density) / MAX_TREE_DENSITY);
     this.stagingBytes[bytes + 2] = (rank * 256) | 0;
     this.stagingBytes[bytes + 3] = 255 * (1 - smoothstep(0.34, 0.6, moisture));
     this.bucketOf[this.count] = species * RANK_BUCKETS + ((rank * RANK_BUCKETS) | 0);

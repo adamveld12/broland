@@ -1,4 +1,4 @@
-// The lighting code (shade_surface) is prepended by the Plants class.
+// The lighting code (shade_occluded) and common.wgsl are prepended by the Plants class.
 
 struct Frame {
   viewProj: mat4x4f,
@@ -12,24 +12,17 @@ struct Frame {
   camAltitude: f32,
 }
 
-struct Cell {
-  origin: vec4f, // camera-relative
-  up: vec4f,
-}
-
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(1) @binding(0) var<storage, read> cells: array<Cell>;
 
 // One pipeline per layer and level of detail.
-override CAPACITY: u32;
 override IN_AT: f32;
 override IN_WIDTH: f32;
 override OUT_AT: f32;
 override OUT_WIDTH: f32;
-override THIN_NEAR: f32;
-override THIN_MIN: f32;
 override IMPOSTOR: bool;
 override PIVOT: f32;
+// Metres the shadow lookup moves towards the sun, per unit of width.
+override LIFT: f32;
 
 struct Varyings {
   @builtin(position) position: vec4f,
@@ -38,6 +31,8 @@ struct Varyings {
   @location(2) color: vec3f,
   // Dither thresholds: a pixel survives between out and in.
   @location(3) @interpolate(flat) fade: vec2f,
+  // Share of the sky in sight, and the shadow lookup's lift.
+  @location(4) shade: vec2f,
 }
 
 @vertex
@@ -47,35 +42,27 @@ fn vs(
   @location(1) normal: vec4f,
   @location(2) color: vec4f,
   @location(3) place: vec4f, // offset from the cell origin, scale
-  @location(4) look: vec4f, // yaw, tint, rank, dryness
+  @location(4) look: vec4f, // yaw, tint and stand density, rank, dryness
 ) -> Varyings {
-  let cell = cells[instance / CAPACITY];
-  let base = cell.origin.xyz + place.xyz;
-  let distance = length(base);
-  let keep = clamp(THIN_NEAR / distance, THIN_MIN, 1.0);
-  let grow = saturate((keep * 1.25 - look.z) / (keep * 0.25));
+  let plant = plant_at(instance, place, look);
+  let base = plant.base;
+  let distance = plant.distance;
   // Neighbouring levels compute the same value at a shared boundary, so their pixels complement.
   let fadeIn = saturate((distance - IN_AT + IN_WIDTH) / (2.0 * IN_WIDTH));
   let fadeOut = saturate((distance - OUT_AT + OUT_WIDTH) / (2.0 * OUT_WIDTH));
 
   var out: Varyings;
-  if (fadeIn <= 0.0 || fadeOut >= 1.0 || grow <= 0.0) {
+  if (fadeIn <= 0.0 || fadeOut >= 1.0 || plant.grow <= 0.0) {
     out.position = vec4f(0.0, 0.0, -1.0, 1.0);
     return out;
   }
 
-  let up = cell.up.xyz;
-  let east = normalize(cross(select(vec3f(1.0, 0.0, 0.0), vec3f(0.0, 0.0, 1.0), abs(up.z) < 0.9), up));
-  let north = cross(up, east);
-  let yaw = look.x * 6.28318531;
-  let a = east * cos(yaw) + north * sin(yaw);
-  let b = cross(a, up);
-
-  // Thinned survivors spread out to keep the ground covered.
-  let size = place.w * grow;
-  let wide = size * min(inverseSqrt(keep), 2.3);
-  let tall = size * min(pow(keep, -0.2), 1.3);
-  let local = vec3f(position.x * wide, position.y * tall, position.z * wide);
+  let up = plant.up;
+  let a = plant.a;
+  let b = plant.b;
+  let size = plant.size;
+  let tall = plant.tall;
+  let local = vec3f(position.x * plant.wide, position.y * tall, position.z * plant.wide);
 
   var world: vec3f;
   var n: vec3f;
@@ -96,10 +83,14 @@ fn vs(
   let behind = max(-dot(n, frame.sunDir), 0.0);
   n = normalize(n + up * 0.5 + frame.sunDir * (0.1 + 0.7 * behind));
   let wind = color.a * (1.0 - smoothstep(40.0, 90.0, distance));
-  let phase = frame.time * 1.7 + yaw + dot(place.xyz, vec3f(0.23, 0.19, 0.21));
-  world += east * (wind * size * min(local.y, 1.0) * 0.09 * (sin(phase) + 0.4 * sin(phase * 2.7)));
+  let phase = frame.time * 1.7 + look.x * 6.28318531 + dot(place.xyz, vec3f(0.23, 0.19, 0.21));
+  world += plant.east * (wind * size * min(local.y, 1.0) * 0.09 * (sin(phase) + 0.4 * sin(phase * 2.7)));
 
-  let tint = look.y - 0.5;
+  let packed = u32(look.y * 255.0 + 0.5);
+  let tint = f32(packed >> 4u) / 15.0 - 0.5;
+  // MAX_TREE_DENSITY, over a canopy about 11 m tall at scale 1.
+  let density = f32(packed & 15u) / 15.0 * 0.02;
+  let depth = max(11.0 * size - local.y, 0.0);
   var albedo = color.rgb * color.rgb * (1.0 + 0.5 * tint);
   albedo = mix(albedo, albedo * vec3f(2.1, 1.35, 0.9), look.w * 0.8 + max(tint, 0.0) * 0.3);
 
@@ -108,11 +99,12 @@ fn vs(
   out.normal = n;
   out.color = albedo;
   out.fade = vec2f(fadeOut, fadeIn);
+  out.shade = vec2f(sky_standOpenness(density, depth), LIFT * plant.wide);
   return out;
 }
 
 fn light(in: Varyings) -> vec4f {
-  return vec4f(shade_surface(in.color, 0.92, normalize(in.normal), in.offset), 1.0);
+  return vec4f(shade_occluded(in.color, 0.92, normalize(in.normal), in.offset, in.shade.x, in.shade.y), 1.0);
 }
 
 @fragment

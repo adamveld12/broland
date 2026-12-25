@@ -1,4 +1,4 @@
-import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type ViewState } from "../contracts.ts";
+import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
@@ -91,9 +91,9 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, shadow?: CloudField["shadow"]) {
+  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, trees: TreeShadowMap, shadow?: CloudField["shadow"]) {
     this.device = device;
-    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${lightingSrc}`;
+    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const transmittance = this.table("sky transmittance", 256, 64);
@@ -119,13 +119,20 @@ export class Sky {
     // Compute too: the cloud march lights itself with these bindings.
     this.lightingLayout = device.createBindGroupLayout({
       label: "sky lighting",
-      entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3), surfaceEntry, lutEntry(5), { ...uniformEntry, binding: 6 }]
-        .map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE })),
+      entries: [
+        uniformEntry, samplerEntry, lutEntry(2), lutEntry(3), surfaceEntry, lutEntry(5), { ...uniformEntry, binding: 6 },
+        { binding: 7, visibility: stages, texture: { sampleType: "depth" as const, viewDimension: "2d-array" as const } },
+        { binding: 8, visibility: stages, sampler: { type: "comparison" as const } },
+        { ...uniformEntry, binding: 9 },
+      ].map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE })),
     });
     this.lightingBindGroup = device.createBindGroup({
       layout: this.lightingLayout,
       entries: [...shared, { binding: 3, resource: irradiance }, { binding: 4, resource: surfaceSky },
-        { binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }],
+        { binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } },
+        { binding: 7, resource: trees.map },
+        { binding: 8, resource: device.createSampler({ compare: "greater-equal", magFilter: "linear", minFilter: "linear" }) },
+        { binding: 9, resource: { buffer: trees.params } }],
     });
     this.probe = shadow ? this.createProbe(frameLayout, shadow) : null;
     // The sky's own passes render into the view table, so their group must not hold it.

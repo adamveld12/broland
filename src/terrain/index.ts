@@ -2,6 +2,7 @@ import {
   DEPTH_FORMAT, HDR_FORMAT, MAX_LEVEL, PLANET, TILE_QUADS, TILE_TEXELS,
   type OceanSurface, type TileId, type TileProducer, type TileTextures, type ViewState,
 } from "../contracts.ts";
+import { FOREST_WGSL } from "../forest/index.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
 import lambertSource from "./lambert.wgsl" with { type: "text" };
@@ -116,7 +117,10 @@ export class Terrain {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING |
         GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
     });
-    this.textures = { height: texture("rg32float"), albedo: texture("rgba8unorm"), normal: texture("rgba8snorm") };
+    this.textures = {
+      height: texture("rg32float"), albedo: texture("rgba8unorm"), normal: texture("rgba8snorm"),
+      cover: texture("rgba8unorm"),
+    };
     const view = (t: GPUTexture) => t.createView({ dimension: "2d-array" });
 
     const code = terrainSource
@@ -125,7 +129,7 @@ export class Terrain {
       .replace("${TEXELS}", String(TILE_TEXELS));
     this.ocean = options.ocean;
     const water = this.ocean ? `${this.ocean.wgsl}\n${wavesSource}` : stillSource;
-    const module = device.createShaderModule({ code: `${FRAME_WGSL}\n${lightingWgsl}\n${water}\n${code}` });
+    const module = device.createShaderModule({ code: `${FRAME_WGSL}\n${lightingWgsl}\n${water}\n${FOREST_WGSL}\n${code}` });
 
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
@@ -136,6 +140,7 @@ export class Terrain {
         { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 4, visibility: F, sampler: {} },
         { binding: 5, visibility: F, buffer: { type: "uniform" } },
+        { binding: 6, visibility: F, texture: { viewDimension: "2d-array" } },
       ],
     });
     const groups = [frameLayout, layout];
@@ -167,6 +172,7 @@ export class Terrain {
         { binding: 3, resource: view(this.textures.normal) },
         { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
         { binding: 5, resource: { buffer: this.detail } },
+        { binding: 6, resource: view(this.textures.cover) },
       ],
     });
 
@@ -188,7 +194,7 @@ export class Terrain {
       this.heights[2 * slot] = min;
       this.heights[2 * slot + 1] = max;
     });
-    this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4) + this.instances.size + this.indices.size + this.detail.size;
+    this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4 + 4) + this.instances.size + this.indices.size + this.detail.size;
   }
 
   setLightingBindGroup(bindGroup: GPUBindGroup): void {

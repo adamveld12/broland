@@ -1,6 +1,8 @@
-import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
-import { buildMeshes, VERTEX_STRIDE, type Mesh } from "./meshes.ts";
+import casterShader from "./caster.wgsl" with { type: "text" };
+import commonShader from "./common.wgsl" with { type: "text" };
+import { buildMeshes, LAYER_TREE, VERTEX_STRIDE, type Mesh } from "./meshes.ts";
 import { INSTANCE_STRIDE, LAYERS, RANK_BUCKETS, type Cell, type LayerSpec } from "./place.ts";
 import shader from "./plants.wgsl" with { type: "text" };
 import type { FromWorker, ToWorker } from "./worker.ts";
@@ -48,8 +50,29 @@ class Layer {
   }
 }
 
-export class Plants {
+const VERTEX_BUFFERS: GPUVertexBufferLayout[] = [
+  {
+    arrayStride: VERTEX_STRIDE,
+    attributes: [
+      { shaderLocation: 0, offset: 0, format: "float32x3" },
+      { shaderLocation: 1, offset: 12, format: "snorm8x4" },
+      { shaderLocation: 2, offset: 16, format: "unorm8x4" },
+    ],
+  },
+  {
+    arrayStride: INSTANCE_STRIDE,
+    stepMode: "instance",
+    attributes: [
+      { shaderLocation: 3, offset: 0, format: "float32x4" },
+      { shaderLocation: 4, offset: 16, format: "unorm8x4" },
+    ],
+  },
+];
+
+export class Plants implements ShadowCaster {
   private readonly layers: Layer[];
+  private readonly casters: Mesh[];
+  private readonly casterPipeline: GPURenderPipeline;
   private readonly vertices: GPUBuffer;
   private readonly indices: GPUBuffer;
   private readonly meshes: Mesh[][][];
@@ -71,6 +94,7 @@ export class Plants {
     seed: number,
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: { wgsl: string; layout: GPUBindGroupLayout; bindGroup: GPUBindGroup },
+    casterLayout: GPUBindGroupLayout,
   ) {
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => void this.inbox.push(data);
     this.worker.onerror = (event) => {
@@ -81,16 +105,31 @@ export class Plants {
       console.error(`Plants are off: ${PLANTS_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
     this.send({ type: "init", seed });
-    const { vertices, indices, meshes } = buildMeshes(device);
+    const { vertices, indices, meshes, casters } = buildMeshes(device);
     this.vertices = vertices;
     this.indices = indices;
     this.meshes = meshes;
+    this.casters = casters;
 
     const cellLayout = device.createBindGroupLayout({
       entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }],
     });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, cellLayout, lighting.layout] });
-    const module = device.createShaderModule({ label: "plants", code: `${lighting.wgsl}\n${shader}` });
+    const module = device.createShaderModule({ label: "plants", code: `${lighting.wgsl}\n${commonShader}\n${shader}` });
+    const caster = device.createShaderModule({ label: "plant shadows", code: `${commonShader}\n${casterShader}` });
+    const trees = LAYERS[LAYER_TREE];
+    this.casterPipeline = device.createRenderPipeline({
+      label: "plant shadows",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [casterLayout, cellLayout] }),
+      vertex: {
+        module: caster,
+        entryPoint: "vs",
+        constants: { CAPACITY: trees.capacity, THIN_NEAR: trees.thinNear, THIN_MIN: trees.thinMin },
+        buffers: VERTEX_BUFFERS,
+      },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+    });
     this.layers = LAYERS.map((spec) => {
       const layer = new Layer(device, spec, cellLayout);
       for (let variant = 0; variant < 6; variant++) {
@@ -112,25 +151,10 @@ export class Plants {
               THIN_MIN: spec.thinMin,
               IMPOSTOR: lod === 2 ? 1 : 0,
               PIVOT: PIVOT[spec.id],
+              // Only trees cast, so only they must look past their own caster.
+              LIFT: spec.id !== LAYER_TREE ? 0 : lod === 2 ? 2.6 : 0.5,
             },
-            buffers: [
-              {
-                arrayStride: VERTEX_STRIDE,
-                attributes: [
-                  { shaderLocation: 0, offset: 0, format: "float32x3" },
-                  { shaderLocation: 1, offset: 12, format: "snorm8x4" },
-                  { shaderLocation: 2, offset: 16, format: "unorm8x4" },
-                ],
-              },
-              {
-                arrayStride: INSTANCE_STRIDE,
-                stepMode: "instance",
-                attributes: [
-                  { shaderLocation: 3, offset: 0, format: "float32x4" },
-                  { shaderLocation: 4, offset: 16, format: "unorm8x4" },
-                ],
-              },
-            ],
+            buffers: VERTEX_BUFFERS,
           },
           fragment: { module, entryPoint: variant & 1 ? "fs_solid" : "fs", targets: [{ format: HDR_FORMAT }] },
           primitive: { topology: "triangle-list", cullMode: "none" },
@@ -207,6 +231,7 @@ export class Plants {
     if (this.inboxAt === this.inbox.length) this.inbox.length = this.inboxAt = 0;
   }
 
+  /** Places every resident cell relative to the camera, then lists those in view. */
   private cull(view: ViewState, aspect: number): void {
     const q = view.orientation;
     const right = rotate(q, CAMERA_RIGHT, this.right);
@@ -223,23 +248,55 @@ export class Plants {
         if (!cell) continue;
         const x = cell.ox - px, y = cell.oy - py, z = cell.oz - pz;
         const r = cell.radius;
+        const at = slot * CELL_WORDS;
+        // Cells out of view still cast shadows into it.
+        layer.cellData[at] = x;
+        layer.cellData[at + 1] = y;
+        layer.cellData[at + 2] = z;
         const distance = Math.sqrt(x * x + y * y + z * z);
         if (distance - r > layer.spec.range) continue;
         const depth = x * forward[0] + y * forward[1] + z * forward[2];
         if (depth < -r) continue;
         if (Math.abs(x * right[0] + y * right[1] + z * right[2]) > depth * tanX + r * secX) continue;
         if (Math.abs(x * up[0] + y * up[1] + z * up[2]) > depth * tanY + r * secY) continue;
-        const at = slot * CELL_WORDS;
-        layer.cellData[at] = x;
-        layer.cellData[at + 1] = y;
-        layer.cellData[at + 2] = z;
         layer.visible[visible] = slot;
         layer.near[visible] = Math.max(distance - r, 0);
         layer.far[visible] = distance + r;
         visible++;
       }
       layer.visibleCount = visible;
-      if (visible > 0) this.device.queue.writeBuffer(layer.cellBuffer, 0, layer.cellData, 0, layer.highWater * CELL_WORDS);
+      if (layer.highWater > 0) this.device.queue.writeBuffer(layer.cellBuffer, 0, layer.cellData, 0, layer.highWater * CELL_WORDS);
+    }
+  }
+
+  drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {
+    const layer = this.layers[LAYER_TREE];
+    const { spec, cellData } = layer;
+    const m = cascade.viewProj;
+    pass.setPipeline(this.casterPipeline);
+    pass.setBindGroup(0, cascade.bindGroup);
+    pass.setBindGroup(1, layer.group);
+    pass.setVertexBuffer(0, this.vertices);
+    pass.setVertexBuffer(1, layer.instances);
+    pass.setIndexBuffer(this.indices, "uint16");
+    for (let slot = 0; slot < layer.highWater; slot++) {
+      const cell = layer.slots[slot];
+      if (!cell) continue;
+      const at = slot * CELL_WORDS;
+      const x = cellData[at], y = cellData[at + 1], z = cellData[at + 2];
+      const distance = Math.sqrt(x * x + y * y + z * z);
+      if (distance - cell.radius > spec.range) continue;
+      const reach = 1 + cell.radius / cascade.radius;
+      if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) > reach) continue;
+      if (Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) > reach) continue;
+      const keep = Math.min(1, Math.max(spec.thinMin, spec.thinNear / Math.max(distance - cell.radius, 1)) * 1.25);
+      const bucket = Math.ceil(keep * RANK_BUCKETS);
+      for (let species = 0; species < spec.species; species++) {
+        const count = cell.ranks[species * (RANK_BUCKETS + 1) + bucket];
+        if (count === 0) continue;
+        const mesh = cascade.index === 0 ? this.meshes[LAYER_TREE][species][1] : this.casters[species];
+        pass.drawIndexed(mesh.indexCount, count, mesh.firstIndex, mesh.baseVertex, slot * spec.capacity + cell.first[species]);
+      }
     }
   }
 

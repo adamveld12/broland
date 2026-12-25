@@ -7,6 +7,7 @@ import { Ocean } from "./ocean/index.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
 import { AdaptiveResolution, createDevice, GpuTimer, Hud, showFatal, TimeControl } from "./shell/index.ts";
+import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
 import { Terrain } from "./terrain/index.ts";
 
@@ -27,7 +28,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
   const cloudField = new Clouds(device, climateAt);
-  const sky = new Sky(device, uniforms.layout, format, cloudField.shadow);
+  const shadows = new TreeShadows(device);
+  const sky = new Sky(device, uniforms.layout, format, shadows, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const ocean = new Ocean(device, heightField);
@@ -36,7 +38,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });
-  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting);
+  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout);
   // Keep the first view clear of trees and shrubs.
   plants.exclude(normalize(navigator.view.surfacePos), 6, 2);
   const hud = new Hud(ui);
@@ -72,6 +74,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     ocean.update(view, timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1), encoder);
     terrain.update(view, encoder, targets.width / targets.height);
     plants.update(view, targets.width / targets.height);
+    shadows.update(view, encoder, plants);
     cloudField.update(view, encoder);
     sky.prepare(encoder, uniforms.bindGroup, view);
 
@@ -104,7 +107,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
     requestAnimationFrame(frame);

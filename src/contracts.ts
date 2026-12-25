@@ -97,6 +97,11 @@ export interface TileTextures {
   readonly albedo: GPUTexture;
   /** rgba8snorm: xyz = normal in surface axes. */
   readonly normal: GPUTexture;
+  /**
+   * rgba8unorm: r = trees as a share of MAX_TREE_DENSITY (src/forest), g =
+   * share of conifers. Coarse tiles hold the average. b and a are unused.
+   */
+  readonly cover: GPUTexture;
 }
 
 /** Records compute work that fills one cache slot. */
@@ -194,6 +199,45 @@ export interface CloudField {
     /** Uniform buffer holding one `cloud_Shadow`. */
     readonly params: GPUBuffer;
   };
+}
+
+/**
+ * Tree shadow maps (src/shadows), read by Sky's lighting. `wgsl` declares no
+ * bindings; Sky declares them in its group 2.
+ *
+ * // Fraction of sunlight that passes the trees, 0 to 1; 1 beyond 3 km.
+ * fn shadow_trees(map: texture_depth_2d_array, samp: sampler_comparison, params: shadow_Params, offset: vec3f) -> f32
+ */
+export interface TreeShadowMap {
+  /** Declares `struct shadow_Params` and `shadow_trees`. */
+  readonly wgsl: string;
+  readonly map: GPUTextureView;
+  /** Uniform buffer holding one `shadow_Params`. */
+  readonly params: GPUBuffer;
+}
+
+/** One square of the tree shadow maps, being drawn. */
+export interface ShadowCascade {
+  /** 0 is the nearest and finest. */
+  readonly index: number;
+  /** Half the side of the square, metres. */
+  readonly radius: number;
+  /**
+   * Camera-relative surface axes to the cascade's clip space, column-major.
+   * Clip w is 1, x and y span the square, and z is larger nearer the sun.
+   */
+  readonly viewProj: Float32Array;
+  /** Holds `viewProj` as a uniform mat4x4f at binding 0, for group 0. */
+  readonly bindGroup: GPUBindGroup;
+}
+
+/**
+ * Whatever casts tree shadows. Its pipelines are depth-only (DEPTH_FORMAT,
+ * compare "greater"), with `TreeShadows.casterLayout` as group 0. It must cull
+ * against the cascade, not the camera.
+ */
+export interface ShadowCaster {
+  drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void;
 }
 
 /** The clouds of this frame, below the output resolution; Sky composites them. */

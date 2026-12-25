@@ -25,6 +25,7 @@ struct Detail {
   fraction: vec3f,
 }
 @group(1) @binding(5) var<uniform> detail: Detail;
+@group(1) @binding(6) var coverTex: texture_2d_array<f32>;
 
 const R = ${RADIUS};
 const QUADS = ${QUADS};
@@ -263,7 +264,22 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32) -> vec3f {
   let h = in.heightMorph.x;
   let wet = (1.0 - smoothstep(0.08, 0.35, h)) * min(1.0, 0.35 / max(heightWidth, 1e-6));
   let roughness = mix(albedo.a, 0.4, select(0.0, wet, h > 0.0));
-  return shade_surface(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset);
+  let cover = mix(
+    textureSampleLevel(coverTex, linearClamp, uv, in.ids.x, 0.0).rg,
+    textureSampleLevel(coverTex, linearClamp, parentUv, in.ids.y, 0.0).rg,
+    morph,
+  );
+  // Nearer than this the trees are drawn one by one over plain ground.
+  let forest = smoothstep(forest_BLEND_START, forest_BLEND_END, length(in.offset)) * min(8.0 * cover.x, 1.0);
+  var color = vec3f(0.0);
+  if (forest < 1.0) {
+    let open = sky_standOpenness(cover.x * forest_MAX_DENSITY, 10.0);
+    color = shade_occluded(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset, open, 0.0);
+  }
+  if (forest > 0.0) {
+    color = mix(color, forest_shade(cover, ground.albedo, ground.normal, in.offset, footprint), forest);
+  }
+  return color;
 }
 
 @fragment

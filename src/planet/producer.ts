@@ -2,6 +2,7 @@ import {
   FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, TILE_TEXELS,
   type TileId, type TileProducer, type TileTextures,
 } from "../contracts.ts";
+import densityShader from "../forest/density.wgsl" with { type: "text" };
 import shader from "./terrain.wgsl" with { type: "text" };
 import { CLIMATE_COUNT, OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
 
@@ -60,9 +61,10 @@ export class PlanetProducer implements TileProducer {
         storage(2, "rg32float"),
         storage(3, "rgba8unorm"),
         storage(4, "rgba8snorm"),
+        storage(5, "rgba8unorm"),
       ],
     });
-    const module = device.createShaderModule({ label: "planet terrain", code: shader });
+    const module = device.createShaderModule({ label: "planet terrain", code: `${densityShader}\n${shader}` });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.shade = device.createComputePipeline({ layout, compute: { module, entryPoint: "shade" } });
@@ -94,6 +96,7 @@ export class PlanetProducer implements TileProducer {
           { binding: 2, resource: out.height.createView({ dimension: "2d-array" }) },
           { binding: 3, resource: out.albedo.createView({ dimension: "2d-array" }) },
           { binding: 4, resource: out.normal.createView({ dimension: "2d-array" }) },
+          { binding: 5, resource: out.cover.createView({ dimension: "2d-array" }) },
         ],
       });
       this.bindGroups.set(out, group);
