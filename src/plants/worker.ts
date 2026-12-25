@@ -42,7 +42,7 @@ interface Wanted {
 
 class Layer {
   readonly cells = new Map<number, Cell>();
-  /** Resident cells whose features changed; they keep their plants until rebuilt. */
+  /** Resident cells whose features or paint changed; they keep their plants until rebuilt. */
   readonly stale = new Set<number>();
   readonly slots: (Cell | null)[];
   private readonly free: number[];
@@ -231,7 +231,6 @@ function startStale(): boolean {
   let best: Layer | null = null;
   let key = 0, distance = Infinity;
   for (const layer of layers) {
-    if (!layer.active) continue;
     for (const k of layer.stale) {
       const cell = layer.cells.get(k)!;
       const d = groundDistance(pos!, cell.ox, cell.oy, cell.oz);
@@ -245,6 +244,19 @@ function startStale(): boolean {
   if (!best) return false;
   start(best, key, true);
   return true;
+}
+
+/**
+ * A layer that is not being generated drops its outdated cells: they are still
+ * drawn when in range, and would show the ground as it was.
+ */
+function dropStale(): void {
+  for (const layer of layers) {
+    if (layer.active || layer.stale.size === 0) continue;
+    for (const key of layer.stale) layer.evict(layer.cells.get(key)!);
+    // So that they are built again once the layer is.
+    layer.cursor = 0;
+  }
 }
 
 /** Puts the new content of a resident cell into its slot, so that it swaps without a gap. */
@@ -306,6 +318,7 @@ function store(layer: Layer, cell: Cell): void {
 function work(): void {
   scheduled = false;
   if (!pos) return;
+  dropStale();
   const deadline = performance.now() + SLICE_MS;
   while (untaken < MAX_UNTAKEN) {
     if (!building && !startStale() && !startNearest()) return;
