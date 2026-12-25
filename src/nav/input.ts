@@ -8,6 +8,7 @@ export class Input {
   /** Wheel-controlled speed multiplier. */
   multiplier = 1;
   private toggles = 0;
+  private followKey = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     const { signal } = this.listeners;
@@ -31,6 +32,8 @@ export class Input {
       if (e.metaKey || e.ctrlKey || target?.tagName === "INPUT" || target?.tagName === "SELECT") return;
       if (e.code === "Space") e.preventDefault();
       if (e.code === "KeyF" && !e.repeat) this.toggles++;
+      const digit = /^(?:Digit|Numpad)([123])$/.exec(e.code);
+      if (digit && !e.repeat) this.followKey = Number(digit[1]);
       this.keys.add(e.code);
     }, { signal });
     window.addEventListener("keyup", (e) => {
@@ -59,6 +62,13 @@ export class Input {
     const odd = this.toggles % 2 === 1;
     this.toggles = 0;
     return odd;
+  }
+
+  /** The last of keys 1 to 3 pressed since the previous call, or 0. */
+  takeFollow(): number {
+    const key = this.followKey;
+    this.followKey = 0;
+    return key;
   }
 
   consume(): void {

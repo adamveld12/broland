@@ -20,6 +20,7 @@ const HINTS = [
   ["Shift", "boost"],
   ["Wheel", "speed"],
   ["F", "walk or fly"],
+  ["1 2 3", "face sun, planet, start"],
   ["[ ]", "time speed"],
   ["P", "pause"],
   ["H", "hide interface"],

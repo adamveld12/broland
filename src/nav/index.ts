@@ -1,6 +1,7 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
-import { LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type ViewState } from "../contracts";
+import { LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type Vec3, type ViewState } from "../contracts";
 import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
+import { route, type Target } from "./follow";
 import { convertOrientation, convertPosition, convertVelocity, planetPosition, surfaceRotation } from "./frames";
 import { Input } from "./input";
 import {
@@ -36,6 +37,14 @@ const SURFACE_ENTER = 90_000;
 const SURFACE_EXIT = 110_000;
 const SOI_ENTER = PLANET.sphereOfInfluence * 0.98;
 const SOI_EXIT = PLANET.sphereOfInfluence * 1.02;
+const FOLLOW_TURN_TIME = 0.8;
+/** Slowest a followed route is flown, so that it can lift off from the ground. */
+const FOLLOW_MIN_SPEED = 20;
+/** Mouse travel in pixels, forgotten over FOLLOW_MOUSE_MEMORY, that ends following. */
+const FOLLOW_MOUSE_LIMIT = 6;
+const FOLLOW_MOUSE_MEMORY = 0.3;
+const TARGETS: readonly Target[] = ["sun", "planet", "start"];
+const ORIGIN: Vec3 = [0, 0, 0];
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -50,6 +59,13 @@ export class Navigator {
   private readonly orient: MQuat = [0, 0, 0, 1];
   private walking = true;
   private grounded = true;
+  private followed: Target | null = null;
+  private followAge = 0;
+  private followMouse = 0;
+  /** The spawn point on the ground, surface frame. */
+  private readonly start: MVec3 = [0, 0, 0];
+  private readonly goal: MVec3 = [0, 0, 0];
+  private readonly heading: MVec3 = [0, 0, 0];
 
   private readonly prevPos: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
@@ -95,12 +111,18 @@ export class Navigator {
     return this.state;
   }
 
+  /** What the view is locked on to, if anything. */
+  get following(): Target | null {
+    return this.followed;
+  }
+
   update(dtReal: number, timeScale: number): ViewState {
     const dt = Math.min(Math.max(dtReal, 0), MAX_DT);
     const t0 = this.time;
     const t1 = t0 + dt * timeScale;
 
     if (this.input.takeToggle()) this.toggleWalk();
+    this.selectTarget(dt);
     if (this.walking) {
       this.look(1, dt);
       this.walk(dt);
@@ -109,6 +131,7 @@ export class Navigator {
       this.fly(dt, t0, t1);
       this.time = t1;
       this.switchFrames();
+      this.aim(dt);
     }
     this.input.consume();
     this.publish();
@@ -122,6 +145,7 @@ export class Navigator {
   private spawn(suitable: SpawnFilter): void {
     const sun = normalize(convertPosition([0, 0, 0], "system", "surface", 0));
     const dir = findSpawn(this.field, sun, suitable);
+    scale(dir, groundRadius(this.field, dir), this.start);
     scale(dir, groundRadius(this.field, dir) + EYE_HEIGHT, this.pos);
 
     // Face the horizon, 60 degrees off the sun so the ground is side-lit.
@@ -187,6 +211,51 @@ export class Navigator {
     this.basis();
   }
 
+  private selectTarget(dt: number): void {
+    const { input } = this;
+    const key = input.takeFollow();
+    if (this.walking) {
+      this.followed = null;
+      return;
+    }
+    if (key) {
+      const target = TARGETS[key - 1]!;
+      this.followed = this.followed === target ? null : target;
+      this.followAge = 0;
+      this.followMouse = 0;
+    }
+    if (!this.followed) return;
+    this.followMouse = this.followMouse * Math.exp(-dt / FOLLOW_MOUSE_MEMORY) + Math.hypot(input.mouseX, input.mouseY);
+    if (this.followMouse > FOLLOW_MOUSE_LIMIT) this.followed = null;
+    // Small jitter must not move a locked view.
+    else input.consume();
+  }
+
+  /** Offset from the camera to the followed point, in the active frame. */
+  private toTarget(target: Target, out: MVec3): MVec3 {
+    const from: FrameId = target === "sun" ? "system" : target === "planet" ? "planet" : "surface";
+    convertPosition(target === "start" ? this.start : ORIGIN, from, this.frame, this.time, out);
+    return sub(out, this.pos, out);
+  }
+
+  /** Turns the view to the followed target, arriving after FOLLOW_TURN_TIME and then exact. */
+  private aim(dt: number): void {
+    if (!this.followed) return;
+    const goal = normalize(this.toTarget(this.followed, this.goal), this.goal);
+    const before = Math.min(1, this.followAge / FOLLOW_TURN_TIME);
+    this.followAge += dt;
+    const after = Math.min(1, this.followAge / FOLLOW_TURN_TIME);
+    const eased = before * before * (3 - 2 * before);
+    const share = after >= 1 ? 1 : (after * after * (3 - 2 * after) - eased) / (1 - eased);
+
+    this.basis();
+    const axis = cross(this.forward, goal, this.a);
+    const sine = length(axis);
+    const angle = Math.atan2(sine, dot(this.forward, goal));
+    // Facing exactly away leaves no preferred axis; turn sideways.
+    this.turn(sine > 1e-12 ? scale(axis, 1 / sine, axis) : this.camUp, angle * share);
+  }
+
   private fly(dt: number, t0: number, t1: number): void {
     const { input, pos, vel, up, target, prevPos } = this;
     const ground = this.altitudeGround();
@@ -197,14 +266,16 @@ export class Navigator {
     this.look(level, dt);
 
     const vertical = normalize(addScaled(scale(this.camUp, 1 - level, this.a), up, level, this.a), this.a);
-    scale(this.forward, input.axis("KeyW", "KeyS"), target);
+    const thrust = input.axis("KeyW", "KeyS");
+    scale(this.forward, this.followed ? 0 : thrust, target);
     addScaled(target, this.right, input.axis("KeyD", "KeyA"), target);
     addScaled(target, vertical, input.axis("Space", "KeyC"), target);
 
-    const limit = Math.min(MAX_SPEED, Math.max(MIN_SPEED, distance));
+    const limit = Math.min(MAX_SPEED, Math.max(this.followed ? FOLLOW_MIN_SPEED : MIN_SPEED, distance));
     const throttle = Math.min(1, input.multiplier * (input.boost ? 1 : 0.25));
     const speed = Math.max(MIN_SPEED * Math.min(1, input.multiplier), Math.min(MAX_SPEED, distance * throttle));
     scale(normalize(target, target), speed, target);
+    if (this.followed && thrust !== 0) this.thrustToTarget(this.followed, thrust, speed, throttle);
 
     addScaled(vel, sub(target, vel, this.b), 1 - Math.exp(-dt / ACCEL_TIME), vel);
     const now = length(vel);
@@ -213,6 +284,18 @@ export class Navigator {
     copy(pos, prevPos);
     addScaled(pos, vel, dt, pos);
     this.collide(t0, t1);
+  }
+
+  /** Adds forward or backward motion along the way to the target, easing to rest on arrival. */
+  private thrustToTarget(followed: Target, thrust: number, speed: number, throttle: number): void {
+    const { frame, heading } = this;
+    const here = convertPosition(this.pos, frame, "surface", this.time, this.c);
+    const point = followed === "sun" ? convertPosition(ORIGIN, "system", "surface", this.time, this.goal) : this.start;
+    const remaining = route(this.field, followed, point, here, heading);
+    if (frame !== "surface") rotate(surfaceRotation(this.time, this.q), heading, heading);
+    const free = Math.max(FOLLOW_MIN_SPEED * Math.min(1, this.input.multiplier), speed);
+    const forward = thrust > 0 ? Math.min(free, Math.max(0, remaining) * throttle) : -free;
+    addScaled(this.target, heading, forward, this.target);
   }
 
   private collide(t0: number, t1: number): void {
@@ -252,6 +335,7 @@ export class Navigator {
     if (this.frame !== "surface" || this.altitudeGround() >= WALK_TOGGLE_HEIGHT) return;
     this.walking = true;
     this.grounded = false;
+    this.followed = null;
   }
 
   private walk(dt: number): void {
