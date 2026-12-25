@@ -77,12 +77,13 @@ fn tree_fs(in: tree_Varyings) -> @location(0) vec4f {
 
   let views = tree_views_of(in.layers.x);
   let slot = in.layers.x >> 18u;
-  let lod = max(in.info.x - 1.0, 0.0);
+  // The depth views' level, in the coarser colour views.
+  let lod = max(in.info.x - log2(view_DEPTH / view_COLOR), 0.0);
   let w = vec3f(in.viewAt.w, in.viewStep.w, 1.0 - in.viewAt.w - in.viewStep.w);
   let t = hit.along;
-  let sum = textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvA.xy + t * in.stepA.xy, views.x, 64.0, lod), slot, lod) * w.x
-    + textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvA.zw + t * in.stepA.zw, views.y, 64.0, lod), slot, lod) * w.y
-    + textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvB.xy + t * in.stepB.xy, views.z, 64.0, lod), slot, lod) * w.z;
+  let sum = textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvA.xy + t * in.stepA.xy, views.x, view_COLOR, lod), slot, lod) * w.x
+    + textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvA.zw + t * in.stepA.zw, views.y, view_COLOR, lod), slot, lod) * w.y
+    + textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvB.xy + t * in.stepB.xy, views.z, view_COLOR, lod), slot, lod) * w.z;
   let species = flora.species[u32(in.info.w)];
   let albedo = view_albedo(sum, species.tint.rgb, in.extra.w);
 
@@ -147,7 +148,7 @@ fn shrub_vs(
   out.light = shade_occluded(vec3f(1.0), 0.92, n, center, open, 0.0)
     + canopy_glow(dot(up, frame.sunDir), tree.density / forest_MAX_DENSITY);
   let row1 = vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y);
-  let texel = 2.0 * radius * plant.wide / 64.0;
+  let texel = 2.0 * radius * plant.wide / view_SHRUB;
   let pixel = 2.0 * plant.distance / (length(row1) * frame.viewport.y);
   out.look = vec4f(f32(id), tree.tint, max(log2(pixel / texel), 0.0), fade);
   return out;
@@ -157,9 +158,9 @@ fn shrub_vs(
 fn shrub_fs(in: ShrubVaryings) -> @location(0) vec4f {
   let lod = in.look.z;
   let layer = in.views.w;
-  let sum = textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvA.xy, in.views.x, 64.0, lod), layer, lod) * in.weights.x
-    + textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvA.zw, in.views.y, 64.0, lod), layer, lod) * in.weights.y
-    + textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvB.xy, in.views.z, 64.0, lod), layer, lod) * in.weights.z;
+  let sum = textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvA.xy, in.views.x, view_SHRUB, lod), layer, lod) * in.weights.x
+    + textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvA.zw, in.views.y, view_SHRUB, lod), layer, lod) * in.weights.y
+    + textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvB.xy, in.views.z, view_SHRUB, lod), layer, lod) * in.weights.z;
   // Low enough that thin stems still hold the crown up.
   if (sum.a < 0.25 || fade_noise(in.position.xy) >= in.look.w) { discard; }
   // Darker below, as the meshes are inside and underneath, so that it stands as a volume.

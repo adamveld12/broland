@@ -5,9 +5,8 @@
 import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import casterShader from "./caster.wgsl" with { type: "text" };
-import commonShader from "./common.wgsl" with { type: "text" };
 import type { Layer } from "./layer.ts";
-import type { Library } from "./library.ts";
+import { COMMON_WGSL, type Library } from "./library.ts";
 import { CAST_REACH, type Scene } from "./near.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
 import shader from "./quads.wgsl" with { type: "text" };
@@ -34,7 +33,7 @@ export class Quads {
   constructor(device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
     const module = device.createShaderModule({
       label: "plant quads",
-      code: `${frameShader}\n${scene.lighting.wgsl}\n${commonShader}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${shader}`,
+      code: `${frameShader}\n${scene.lighting.wgsl}\n${COMMON_WGSL}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${shader}`,
     });
     const instances: GPUVertexBufferLayout = {
       arrayStride: INSTANCE_STRIDE,
@@ -58,7 +57,7 @@ export class Quads {
     this.trees = trees;
     this.shrubs = shrubs;
 
-    const caster = device.createShaderModule({ label: "tree shadows", code: `${commonShader}\n${treeShader}\n${casterShader}` });
+    const caster = device.createShaderModule({ label: "tree shadows", code: `${COMMON_WGSL}\n${treeShader}\n${casterShader}` });
     const casterLayout = device.createPipelineLayout({ bindGroupLayouts: [scene.casterLayout, scene.groupLayout] });
     const widened = Math.min(1 / Math.sqrt(FAR_SHADOW_SHARE), 1.6);
     this.casters = [{ WIDEN: 1, FROM: CAST_REACH }, { WIDEN: 1, FROM: 0 }, { WIDEN: widened, FROM: 0 }].map((overrides) =>

@@ -3,14 +3,15 @@
  * over a few frames and keeps the species table the shaders read.
  */
 import { createAtlas, type AtlasTexture } from "../flora/upload.ts";
+import commonShader from "./common.wgsl" with { type: "text" };
 import type { Flora, SpeciesModel } from "./flora-worker.ts";
 import { LAYER_SHRUB, LAYER_TREE } from "./place.ts";
-import { VIEW_AXES, VIEWS } from "./shared.ts";
+import { TREE_SLOTS, VIEW_AXES, VIEW_WGSL, VIEWS } from "./shared.ts";
 
+/** common.wgsl with the view sizes it and tree.wgsl are written against. */
+export const COMMON_WGSL = `${VIEW_WGSL}\n${commonShader}`;
 /** Room in the species table; ids are one byte and `Flora` in common.wgsl matches. */
 export const MAX_SPECIES = 192;
-/** Tree species whose views are resident at once. */
-export const TREE_SLOTS = 28;
 const SPECIES_FLOATS = 12;
 const BASIS_AT = MAX_SPECIES * SPECIES_FLOATS;
 const EXTENTS_AT = BASIS_AT + VIEWS * 8;
@@ -37,7 +38,6 @@ export class Library {
   readonly middle = new Float32Array(MAX_SPECIES);
 
   private readonly data = new Float32Array(TABLE_FLOATS);
-  private dirty = false;
   private flora: Flora | null = null;
   private atlas: AtlasTexture | null = null;
   private vertices: GPUBuffer | null = null;
@@ -82,19 +82,21 @@ export class Library {
     const { centre, radius, top } = species[from];
     const scale = species[id].height / species[from].height;
     this.data.set([centre * scale, radius * scale, top * scale, slot], id * SPECIES_FLOATS);
+    this.write(id * SPECIES_FLOATS, 4);
     if (slot >= 0 && from === id && species[id].layer === LAYER_TREE) {
-      this.data.set(extents.subarray(id * VIEWS * 4, (id + 1) * VIEWS * 4), EXTENTS_AT + slot * VIEWS * 4);
+      const at = EXTENTS_AT + slot * VIEWS * 4;
+      this.data.set(extents.subarray(id * VIEWS * 4, (id + 1) * VIEWS * 4), at);
+      this.write(at, VIEWS * 4);
     }
-    this.dirty = true;
   }
 
-  /** Uploads a share of what has arrived, and the table if it changed. */
+  /** Uploads a share of what has arrived. */
   update(): void {
     if (this.flora && !this.loaded) this.upload(this.flora);
-    if (this.dirty) {
-      this.device.queue.writeBuffer(this.table, 0, this.data);
-      this.dirty = false;
-    }
+  }
+
+  private write(from: number, floats: number): void {
+    this.device.queue.writeBuffer(this.table, from * 4, this.data, from, floats);
   }
 
   private upload(flora: Flora): void {
@@ -130,7 +132,7 @@ export class Library {
         id * SPECIES_FLOATS,
       );
     });
-    this.dirty = true;
+    this.write(0, TABLE_FLOATS);
     this.loaded = { species: flora.species, vertices: this.vertices, indices: this.indices, atlas: this.atlas.texture };
   }
 }

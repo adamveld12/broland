@@ -6,10 +6,9 @@
 import { DEPTH_FORMAT, HDR_FORMAT, type Lighting, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import { Mirror } from "../upload.ts";
-import commonShader from "./common.wgsl" with { type: "text" };
 import cullShader from "./cull.wgsl" with { type: "text" };
 import type { Layer } from "./layer.ts";
-import { MAX_SPECIES, type Library, type Loaded } from "./library.ts";
+import { COMMON_WGSL, MAX_SPECIES, type Library, type Loaded } from "./library.ts";
 import meshShader from "./meshes.wgsl" with { type: "text" };
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { LAYER_GRASS, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
@@ -96,7 +95,7 @@ export class Near {
     }));
 
     const constants = layers.map(({ spec }) => ({ CAPACITY: spec.capacity, THIN_NEAR: spec.thinNear, THIN_MIN: spec.thinMin }));
-    const cull = device.createShaderModule({ label: "plant culling", code: `${commonShader}\n${cullShader}` });
+    const cull = device.createShaderModule({ label: "plant culling", code: `${COMMON_WGSL}\n${cullShader}` });
     const cullPipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [sharedLayout, cullLayout] });
     const computePipeline = (entryPoint: string, overrides: Record<string, number>): GPUComputePipeline =>
       device.createComputePipeline({ label: "plant culling", layout: cullPipelineLayout, compute: { module: cull, entryPoint, constants: overrides } });
@@ -106,7 +105,7 @@ export class Near {
     this.fillPipelines = sorter(1);
     this.layoutPipeline = computePipeline("layout_lists", {});
 
-    const code = `${frameShader}\n${scene.lighting.wgsl}\n${commonShader}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${meshShader}`;
+    const code = `${frameShader}\n${scene.lighting.wgsl}\n${COMMON_WGSL}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${meshShader}`;
     const module = device.createShaderModule({ label: "plant meshes", code });
     const vertexBuffers: GPUVertexBufferLayout[] = [{
       arrayStride: VERTEX_STRIDE,

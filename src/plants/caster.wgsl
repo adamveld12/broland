@@ -42,7 +42,7 @@ fn vs(
   if (lit.weights.z > max(lit.weights.x, lit.weights.y)) { view = lit.views.z; }
 
   let slot = u32(shape.w);
-  let extent = flora.extents[slot * 36u + view];
+  let extent = flora.extents[slot * view_COUNT + view];
   let at = vec2f(select(-extent.z, extent.x, (corner & 1u) != 0u), select(-extent.w, extent.y, corner > 1u));
   let right = flora.basis[view * 2u].xyz;
   let toEye = flora.basis[view * 2u + 1u].xyz;
@@ -54,9 +54,9 @@ fn vs(
   out.rise = (viewProj * vec4f(axes * toEye * radius, 0.0)).z;
   out.view = view;
   out.slot = slot;
-  // Metres per texel of the map and of the view, which spans 128 texels.
+  // Metres per texel of the map and of the view, which spans view_DEPTH texels.
   let mapTexel = 2.0 / (2048.0 * length(vec3f(viewProj[0].x, viewProj[1].x, viewProj[2].x)));
-  out.lod = max(log2(mapTexel * 64.0 / radius), 0.0);
+  out.lod = max(log2(mapTexel * 0.5 * view_DEPTH / radius), 0.0);
   return out;
 }
 

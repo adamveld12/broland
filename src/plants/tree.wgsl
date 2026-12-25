@@ -9,9 +9,6 @@
 // Foliage extinction per metre, and the hotspot's depth and narrowness.
 const tree_EXTINCTION = 1.3;
 const tree_HOTSPOT = vec2f(0.35, 3.0);
-// The views reach this far below the horizon. Matches shared.ts.
-const tree_BELOW = 0.34906585;
-
 struct tree_Varyings {
   @builtin(position) position: vec4f,
   // Texture coordinates on the centre plane: view 0 and 1; view 2 and light 0; light 1 and 2.
@@ -55,21 +52,22 @@ struct tree_Blend {
 }
 
 // The three views around a unit direction in the tree's axes: a hemi-octahedral
-// 6 x 6 grid with elevations stretched to reach below the horizon.
+// grid with elevations stretched to reach below the horizon.
 fn tree_blend(dir: vec3f) -> tree_Blend {
   let elevation = asin(clamp(dir.y, -1.0, 1.0));
-  let e = clamp((elevation + tree_BELOW) * (1.57079633 / (1.57079633 + tree_BELOW)), 0.0, 1.57079633);
+  let e = clamp((elevation + view_BELOW) * (1.57079633 / (1.57079633 + view_BELOW)), 0.0, 1.57079633);
   let flatLength = max(length(dir.xz), 1e-6);
   let d = vec3f(dir.x / flatLength * cos(e), sin(e), dir.z / flatLength * cos(e));
   let p = d.xz / (abs(d.x) + abs(d.y) + abs(d.z));
-  let grid = clamp((vec2f(p.x + p.y, p.x - p.y) + 1.0) * 2.5, vec2f(0.0), vec2f(5.0));
-  let cell = min(vec2u(grid), vec2u(4u));
+  let last = f32(view_GRID - 1u);
+  let grid = clamp((vec2f(p.x + p.y, p.x - p.y) + 1.0) * (0.5 * last), vec2f(0.0), vec2f(last));
+  let cell = min(vec2u(grid), vec2u(view_GRID - 2u));
   let f = grid - vec2f(cell);
-  let low = cell.x + cell.y * 6u;
+  let low = cell.x + cell.y * view_GRID;
   if (f.x + f.y < 1.0) {
-    return tree_Blend(vec3u(low, low + 1u, low + 6u), vec3f(1.0 - f.x - f.y, f.x, f.y));
+    return tree_Blend(vec3u(low, low + 1u, low + view_GRID), vec3f(1.0 - f.x - f.y, f.x, f.y));
   }
-  return tree_Blend(vec3u(low + 7u, low + 6u, low + 1u), vec3f(f.x + f.y - 1.0, 1.0 - f.x, 1.0 - f.y));
+  return tree_Blend(vec3u(low + view_GRID + 1u, low + view_GRID, low + 1u), vec3f(f.x + f.y - 1.0, 1.0 - f.x, 1.0 - f.y));
 }
 
 // A view's projection of a point, and of a direction, in radii.
@@ -83,11 +81,11 @@ fn tree_project(view: u32, p: vec3f) -> vec3f {
 fn view_uv(uv: vec2f, view: u32, size: f32, lod: f32) -> vec2f {
   // Half a texel of the coarser level read, so that no view bleeds into the next.
   let edge = min(0.5 * exp2(ceil(lod)) / size, 0.5);
-  return (vec2f(f32(view % 6u), f32(view / 6u)) + clamp(uv, vec2f(edge), vec2f(1.0 - edge))) / 6.0;
+  return (vec2f(f32(view % view_GRID), f32(view / view_GRID)) + clamp(uv, vec2f(edge), vec2f(1.0 - edge))) / f32(view_GRID);
 }
 
 fn tree_fetch(uv: vec2f, view: u32, slot: u32, lod: f32) -> vec4f {
-  return textureSampleLevel(tree_views, view_sampler, view_uv(uv, view, 128.0, lod), slot, lod);
+  return textureSampleLevel(tree_views, view_sampler, view_uv(uv, view, view_DEPTH, lod), slot, lod);
 }
 
 /**
@@ -110,7 +108,7 @@ fn tree_vertex(index: u32, base: vec3f, axes: mat3x3f, scale: f32, species: u32,
   let seen = tree_blend(toEye);
   let lit = tree_blend(sun);
 
-  let first = slot * 36u;
+  let first = slot * view_COUNT;
   let extent = max(flora.extents[first + seen.views.x],
     max(flora.extents[first + seen.views.y], flora.extents[first + seen.views.z]));
   let corner = vec2f(select(-extent.z, extent.x, (index & 1u) != 0u), select(-extent.w, extent.y, index > 1u));
@@ -151,8 +149,8 @@ fn tree_vertex(index: u32, base: vec3f, axes: mat3x3f, scale: f32, species: u32,
   out.lightStep = vec4f(depthStep[3], depthStep[4], depthStep[5], lit.weights.y);
   out.offset = vec4f(offset, plane.y);
   out.ray = vec4f(axes * ray * radius, ray.y);
-  // 128 texels span the diameter.
-  let lod = max(log2(reach * pixelAngle * 64.0), 0.0);
+  // view_DEPTH texels span the diameter.
+  let lod = max(log2(reach * pixelAngle * 0.5 * view_DEPTH), 0.0);
   // The dither shift must not move with the camera, so it comes from the tree's size.
   out.info = vec4f(lod, fract(scale * 437.585), radius, f32(species));
   let pack = vec3u(1u, 64u, 4096u);
@@ -184,8 +182,10 @@ fn tree_march(v: tree_Varyings, weights: vec3f, t: f32) -> vec3f {
 fn tree_fragment(v: tree_Varyings) -> tree_Hit {
   let weights = vec3f(v.viewAt.w, v.viewStep.w, 1.0 - v.viewAt.w - v.viewStep.w);
   var march = tree_march(v, weights, 0.0);
+  // How small the tree is on screen, whatever the views' size: 0 at 128 pixels across.
+  let small = v.info.x - log2(view_DEPTH / 128.0);
   // Trees a few pixels tall show no difference after the first step.
-  if (v.info.x < 1.5) { march = tree_march(v, weights, march.x); }
+  if (small < 1.5) { march = tree_march(v, weights, march.x); }
   let t = march.x;
 
   let lod = v.info.x;
@@ -205,7 +205,7 @@ fn tree_fragment(v: tree_Varyings) -> tree_Hit {
   let height = shape.x * scale + (v.offset.w + t * v.ray.w) * v.info.z;
   // Half covered texels are mostly where the three views disagree; up close,
   // push them towards solid or empty. Far away they are true coverage.
-  let opacity = clamp((march.y - 0.5) * mix(1.8, 1.0, clamp(lod * 0.5, 0.0, 1.0)) + 0.5, 0.0, 1.0);
+  let opacity = clamp((march.y - 0.5) * mix(1.8, 1.0, clamp(small * 0.5, 0.0, 1.0)) + 0.5, 0.0, 1.0);
   return tree_Hit(opacity, v.offset.xyz + t * v.ray.xyz, march.z / max(march.y, 1e-4), path * v.info.z,
     max(shape.z * scale - height, 0.0), t);
 }
@@ -221,9 +221,11 @@ fn tree_path(slot: u32, p: vec3f, sun: vec3f, radius: f32) -> f32 {
   let lit = tree_blend(sun);
   var through = 0.0;
   var cover = 0.0;
+  // Soft: the level that spans a crown with 64 texels.
+  let lod = log2(view_DEPTH / 64.0);
   for (var i = 0; i < 3; i++) {
     let q = tree_project(lit.views[i], p);
-    let s = tree_fetch(q.xy * 0.5 + 0.5, lit.views[i], slot, 1.0);
+    let s = tree_fetch(q.xy * 0.5 + 0.5, lit.views[i], slot, lod);
     through += (s.a * (q.z + 1.0) - 2.0 * s.r) * lit.weights[i];
     cover += s.a * lit.weights[i];
   }

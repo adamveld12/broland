@@ -7,7 +7,7 @@ struct View {
   toEye: vec4f,
 }
 
-@group(0) @binding(0) var<uniform> views: array<View, 36>;
+@group(0) @binding(0) var<uniform> views: array<View, view_COUNT>;
 // xyz: the plant's centre; w: the radius the views cover.
 @group(0) @binding(1) var<uniform> bounds: vec4f;
 @group(0) @binding(2) var atlas: texture_2d_array<f32>;

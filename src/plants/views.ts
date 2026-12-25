@@ -2,18 +2,18 @@
  * The baked views of distant plants. Trees have depth and colour views in a
  * limited number of slots, given to the species present around the camera;
  * shrubs have small colour views, one layer per species. A layer holds all the
- * views of one species in a square grid.
+ * views of one species in a square grid, baked over a few frames.
  */
 import bakeWgsl from "./bake.wgsl" with { type: "text" };
 import type { SpeciesModel } from "./flora-worker.ts";
-import { TREE_SLOTS, type Library } from "./library.ts";
+import type { Library } from "./library.ts";
 import { LAYER_SHRUB, LAYER_TREE } from "./place.ts";
-import { GRID, VERTEX_STRIDE, VIEW_AXES, VIEWS } from "./shared.ts";
+import {
+  DEPTH_SIZE, GRID, SHRUB_COLOR_SIZE, TREE_COLOR_SIZE, TREE_SLOTS, VERTEX_STRIDE, VIEW_AXES, VIEW_WGSL, VIEWS,
+} from "./shared.ts";
 
-/** Texels per view. */
-const DEPTH_SIZE = 128;
-const TREE_COLOR_SIZE = 64;
-const SHRUB_COLOR_SIZE = 64;
+/** Rows of a tree's views baked per frame, so that no frame stalls. */
+const TREE_ROWS = 1;
 /** Samples per side of a tree's render target for each depth texel. */
 const SUPERSAMPLE = 2;
 const TARGET = DEPTH_SIZE * SUPERSAMPLE;
@@ -24,6 +24,18 @@ interface Atlas {
   readonly texture: GPUTexture;
   /** Texels per view. */
   readonly size: number;
+}
+
+/** The species whose views are being baked. It gets them once all are done. */
+interface Job {
+  readonly id: number;
+  readonly model: SpeciesModel;
+  /** Its tree slot or shrub layer. */
+  readonly layer: number;
+  /** How near it was when asked for, metres. */
+  readonly distance: number;
+  /** The next row of views; GRID when only the mipmaps are left. */
+  row: number;
 }
 
 export class Views {
@@ -40,9 +52,8 @@ export class Views {
   private readonly borrows = new Int16Array(256).fill(-1);
   private readonly shrubLayer = new Int16Array(256).fill(-1);
   private readonly shrubBaked = new Uint8Array(256);
+  private job: Job | null = null;
   private frame = 0;
-  /** Whether the last update baked anything. */
-  baked = false;
   /** The nearest species found without views this frame. */
   private wanted = -1;
   private wantedDistance = Infinity;
@@ -98,6 +109,11 @@ export class Views {
     return bytes;
   }
 
+  /** Views are on their way. */
+  get baking(): boolean {
+    return this.job !== null;
+  }
+
   /** Call once when the flora has loaded; the shrub views then have their final size. */
   prepare(species: readonly SpeciesModel[]): void {
     let shrubs = 0;
@@ -127,43 +143,60 @@ export class Views {
     }
   }
 
-  /** Bakes the views of at most one of the species asked for since the last call. */
+  /** Carries on the bake under way, or starts that of the nearest species asked for since the last call. */
   update(encoder: GPUCommandEncoder): void {
     const id = this.wanted, distance = this.wantedDistance;
     this.wanted = -1;
     this.wantedDistance = Infinity;
     const last = this.frame++;
-    const loaded = this.library.loaded;
-    this.baked = false;
-    if (id < 0 || !loaded) return;
-    const model = loaded.species[id];
+    if (this.job) this.advance(encoder, this.job);
+    else if (id >= 0) this.begin(id, distance, last);
+  }
+
+  /** Makes room for a species' views and takes them away from whoever had it, before any is overwritten. */
+  private begin(id: number, distance: number, last: number): void {
+    const { species } = this.library.loaded!;
+    const model = species[id];
+    let layer = this.shrubLayer[id];
     if (model.layer !== LAYER_TREE) {
-      this.baked = true;
       this.shrubBaked[id] = 1;
-      this.bake(encoder, model, this.shrubLayer[id], false);
-      this.library.setSlot(id, this.shrubLayer[id]);
+    } else {
+      layer = this.freeSlot(last, distance);
+      if (layer < 0) return;
+      const evicted = this.slots[layer];
+      if (evicted >= 0) {
+        this.slots[layer] = -1;
+        this.slotOf[evicted] = -1;
+        this.library.setSlot(evicted, -1);
+        // Those that borrowed the evicted views, and their owner, look elsewhere.
+        for (let other = 0; other < species.length; other++) {
+          if (other === evicted || this.borrows[other] === evicted) this.borrow(other);
+        }
+      }
+    }
+    // One species is baked at a time, so this write is in effect for all of its passes.
+    this.device.queue.writeBuffer(this.boundsBuffer, 0, new Float32Array([0, model.centre, 0, model.radius]));
+    this.job = { id, model, layer, distance, row: 0 };
+  }
+
+  private advance(encoder: GPUCommandEncoder, job: Job): void {
+    const { id, model, layer } = job;
+    const tree = model.layer === LAYER_TREE;
+    if (job.row < GRID) {
+      const end = tree ? Math.min(job.row + TREE_ROWS, GRID) : GRID;
+      while (job.row < end) this.bakeRow(encoder, model, layer, job.row++);
       return;
     }
-    const slot = this.freeSlot(last, distance);
-    if (slot < 0) return;
-    const evicted = this.slots[slot];
-    if (evicted >= 0) {
-      this.slotOf[evicted] = -1;
-      this.library.setSlot(evicted, -1);
+    this.mipmap(encoder, layer, tree);
+    if (tree) {
+      this.slots[layer] = id;
+      this.slotOf[id] = layer;
+      this.used[layer] = this.frame;
+      this.near[layer] = job.distance;
+      this.borrows[id] = -1;
     }
-    this.slots[slot] = id;
-    this.slotOf[id] = slot;
-    this.used[slot] = this.frame;
-    this.near[slot] = distance;
-    this.borrows[id] = -1;
-    this.baked = true;
-    this.bake(encoder, model, slot, true);
-    this.library.setSlot(id, slot);
-    if (evicted < 0) return;
-    // Those that borrowed the evicted views, and their owner, look elsewhere.
-    for (let other = 0; other < loaded.species.length; other++) {
-      if (other === evicted || this.borrows[other] === evicted) this.borrow(other);
-    }
+    this.library.setSlot(id, layer);
+    this.job = null;
   }
 
   /**
@@ -225,7 +258,7 @@ export class Views {
   private createBaker(): NonNullable<Views["baker"]> {
     const { device } = this;
     const { atlas } = this.library.loaded!;
-    const module = device.createShaderModule({ label: "plant bake", code: bakeWgsl });
+    const module = device.createShaderModule({ label: "plant bake", code: `${VIEW_WGSL}\n${bakeWgsl}` });
     const pipeline = (fragment: string, targets: number, depthCompare: GPUCompareFunction): GPURenderPipeline =>
       device.createRenderPipeline({
         layout: "auto",
@@ -270,18 +303,16 @@ export class Views {
     };
   }
 
-  private bake(encoder: GPUCommandEncoder, model: SpeciesModel, layer: number, tree: boolean): void {
+  private bakeRow(encoder: GPUCommandEncoder, model: SpeciesModel, layer: number, row: number): void {
     const { device } = this;
     const loaded = this.library.loaded!;
     const baker = this.baker ??= this.createBaker();
-    const color = tree ? this.treeColor : this.shrubColor;
+    const tree = model.layer === LAYER_TREE;
     const size = tree ? TARGET : SHRUB_COLOR_SIZE * SUPERSAMPLE;
     const [near, nearColor, far, depth] = this.targets;
     const mesh = model.meshes[0];
-    // One species is baked per frame, so this write is in effect for all of its passes.
-    device.queue.writeBuffer(this.boundsBuffer, 0, new Float32Array([0, model.centre, 0, model.radius]));
 
-    const resolve = (pipeline: GPUComputePipeline, atlas: Atlas, source: GPUBindGroupEntry[], row: number, sizeAt: number): void => {
+    const resolve = (pipeline: GPUComputePipeline, atlas: Atlas, source: GPUBindGroupEntry[], sizeAt: number): void => {
       const pass = encoder.beginComputePass();
       pass.setPipeline(pipeline);
       pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [] }));
@@ -297,35 +328,38 @@ export class Views {
       pass.end();
     };
 
-    for (let row = 0; row < GRID; row++) {
-      for (const [pipeline, group, targets, clear] of [
-        [baker.near, baker.groups[0], [near, nearColor], 1],
-        [baker.far, baker.groups[1], [far], 0],
-      ] as const) {
-        if (!tree && pipeline === baker.far) continue;
-        const pass = encoder.beginRenderPass({
-          colorAttachments: targets.map((view) => ({ view, loadOp: "clear" as const, storeOp: "store" as const })),
-          depthStencilAttachment: { view: depth, depthClearValue: clear, depthLoadOp: "clear", depthStoreOp: "discard" },
-        });
-        pass.setPipeline(pipeline);
-        pass.setBindGroup(0, group);
-        pass.setVertexBuffer(0, loaded.vertices);
-        pass.setIndexBuffer(loaded.indices, "uint16");
-        for (let column = 0; column < GRID; column++) {
-          pass.setViewport(column * size, 0, size, size, 0, 1);
-          pass.drawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.baseVertex, row * GRID + column);
-        }
-        pass.end();
+    for (const [pipeline, group, targets, clear] of [
+      [baker.near, baker.groups[0], [near, nearColor], 1],
+      [baker.far, baker.groups[1], [far], 0],
+    ] as const) {
+      if (!tree && pipeline === baker.far) continue;
+      const pass = encoder.beginRenderPass({
+        colorAttachments: targets.map((view) => ({ view, loadOp: "clear" as const, storeOp: "store" as const })),
+        depthStencilAttachment: { view: depth, depthClearValue: clear, depthLoadOp: "clear", depthStoreOp: "discard" },
+      });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, group);
+      pass.setVertexBuffer(0, loaded.vertices);
+      pass.setIndexBuffer(loaded.indices, "uint16");
+      for (let column = 0; column < GRID; column++) {
+        pass.setViewport(column * size, 0, size, size, 0, 1);
+        pass.drawIndexed(mesh.indexCount, 1, mesh.firstIndex, mesh.baseVertex, row * GRID + column);
       }
-      if (tree) resolve(baker.depth, this.treeDepth, [{ binding: 0, resource: near }, { binding: 1, resource: far }], row, 0);
-      resolve(tree ? baker.treeColor : baker.shrubColor, color, [{ binding: 2, resource: nearColor }], row, tree ? 1 : 2);
+      pass.end();
     }
+    if (tree) resolve(baker.depth, this.treeDepth, [{ binding: 0, resource: near }, { binding: 1, resource: far }], 0);
+    const color = tree ? this.treeColor : this.shrubColor;
+    resolve(tree ? baker.treeColor : baker.shrubColor, color, [{ binding: 2, resource: nearColor }], tree ? 1 : 2);
+  }
 
+  private mipmap(encoder: GPUCommandEncoder, layer: number, tree: boolean): void {
+    const { device } = this;
+    const baker = this.baker!;
     const pass = encoder.beginComputePass();
     pass.setPipeline(baker.mip);
     pass.setBindGroup(0, device.createBindGroup({ layout: baker.mip.getBindGroupLayout(0), entries: [] }));
     pass.setBindGroup(1, device.createBindGroup({ layout: baker.mip.getBindGroupLayout(1), entries: [] }));
-    for (const { texture } of tree ? [this.treeDepth, color] : [color]) {
+    for (const { texture } of tree ? [this.treeDepth, this.treeColor] : [this.shrubColor]) {
       for (let level = 1; level < texture.mipLevelCount; level++) {
         const view = (baseMipLevel: number): GPUTextureView =>
           texture.createView({ dimension: "2d-array", baseMipLevel, mipLevelCount: 1, baseArrayLayer: layer, arrayLayerCount: 1 });

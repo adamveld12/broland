@@ -5,7 +5,7 @@
 import { paintAtlas, SPECIES, type Atlas, type PlantMesh } from "../flora/index.ts";
 import { formOf } from "../forest/density.ts";
 import { LAYER_GRASS, LAYER_SHRUB, LAYER_TREE } from "./place.ts";
-import { VERTEX_STRIDE, VIEW_AXES, VIEWS } from "./shared.ts";
+import { DEPTH_SIZE, VERTEX_STRIDE, VIEW_AXES, VIEWS } from "./shared.ts";
 
 export interface MeshRange {
   readonly firstIndex: number;
@@ -137,7 +137,7 @@ function build(): Flora {
     if (layer === LAYER_TREE) {
       // Corners thinned to one per texel or so.
       const sparse = new Map<number, number>();
-      const step = 64 / radius;
+      const step = DEPTH_SIZE / 2 / radius;
       for (let at = 0; at < near.length; at += 3) {
         sparse.set(Math.round(near[at] * step) + 1024 * (Math.round(near[at + 1] * step) + 1024 * Math.round(near[at + 2] * step)), at);
       }
@@ -153,7 +153,7 @@ function build(): Flora {
           minY = Math.min(minY, y);
           maxY = Math.max(maxY, y);
         }
-        const margin = 2 / 128;
+        const margin = 2 / DEPTH_SIZE;
         extents.set(
           [maxX / radius + margin, maxY / radius + margin, -minX / radius + margin, -minY / radius + margin],
           (id * VIEWS + view) * 4,

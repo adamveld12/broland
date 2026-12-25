@@ -143,7 +143,7 @@ export class Plants implements ShadowCaster {
   /** The cells and views around the camera are there, or plants are off and none will be. */
   get settled(): boolean {
     if (this.off || this.library.failed) return true;
-    return this.drawing !== null && this.built === this.sent && !this.drawing.views.baked;
+    return this.drawing !== null && this.built === this.sent && !this.drawing.views.baking;
   }
 
   /** Keeps trees and shrubs out of a circle (metres) around a unit surface direction. */

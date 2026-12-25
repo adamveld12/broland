@@ -27,10 +27,10 @@ struct Species {
 struct Flora {
   species: array<Species, 192>,
   // Per view, shared by the species: its right axis and its direction towards the eye.
-  basis: array<vec4f, 72>,
+  basis: array<vec4f, view_COUNT * 2u>,
   // Per tree slot and view: how far the tree reaches right, up, left and down in
   // the view plane, in units of the radius.
-  extents: array<vec4f, 1008>,
+  extents: array<vec4f, view_SLOTS * view_COUNT>,
 }
 
 @group(1) @binding(0) var<storage, read> cells: Cells;

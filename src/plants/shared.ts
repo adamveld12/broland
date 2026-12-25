@@ -10,11 +10,27 @@ import type { Vec3 } from "../contracts.ts";
  */
 export const VERTEX_STRIDE = 20;
 
-/** Views per side of the grid they are baked on. Matches tree_blend in tree.wgsl. */
-export const GRID = 6;
+/** Views per side of the grid they are baked on; at most 8, as a view's number is packed in 6 bits. */
+export const GRID = 8;
 export const VIEWS = GRID * GRID;
+/** Texels per side of a view, powers of two. */
+export const DEPTH_SIZE = 256;
+export const TREE_COLOR_SIZE = 128;
+export const SHRUB_COLOR_SIZE = 64;
+/** Tree species whose views are resident at once. */
+export const TREE_SLOTS = 28;
 /** The views reach this far below the horizon, radians. */
 const BELOW = (20 * Math.PI) / 180;
+
+/** The above for the shaders. */
+export const VIEW_WGSL = `const view_GRID = ${GRID}u;
+const view_COUNT = ${VIEWS}u;
+const view_SLOTS = ${TREE_SLOTS}u;
+const view_DEPTH = ${DEPTH_SIZE}.0;
+const view_COLOR = ${TREE_COLOR_SIZE}.0;
+const view_SHRUB = ${SHRUB_COLOR_SIZE}.0;
+const view_BELOW = ${BELOW};
+`;
 
 /** Right, up and towards-the-eye axes of the view at grid index `view`: a hemi-octahedral grid. */
 export const VIEW_AXES: readonly { right: Vec3; up: Vec3; toEye: Vec3 }[] = Array.from({ length: VIEWS }, (_, view) => {
