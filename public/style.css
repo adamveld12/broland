@@ -1,0 +1,179 @@
+/* border-box keeps any padding the host puts on <html> inside the window height. */
+html {
+  box-sizing: border-box;
+  height: 100%;
+  background: #000;
+}
+
+*, *::before, *::after {
+  box-sizing: inherit;
+}
+
+body {
+  position: relative;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  font: 13px/1.4 system-ui, -apple-system, sans-serif;
+  color: #fff;
+}
+
+#view, #ui {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#view {
+  display: block;
+  outline: none;
+  touch-action: none;
+}
+
+#ui {
+  pointer-events: none;
+  user-select: none;
+  font-variant-numeric: tabular-nums;
+}
+
+#ui [hidden], #ui.ui-hidden > :not(.fatal) {
+  display: none;
+}
+
+.panel {
+  position: absolute;
+  background: rgb(8 12 18 / 0.76);
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 6px;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 16px;
+  margin: 0;
+  padding: 10px 12px;
+}
+
+dt {
+  color: #c5cfdb;
+}
+
+dd {
+  margin: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.readout {
+  top: 12px;
+  left: 12px;
+  width: 290px;
+}
+
+.debug {
+  top: 12px;
+  right: 12px;
+  width: 200px;
+}
+
+.crosshair {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px rgb(0 0 0 / 0.75);
+}
+
+button {
+  pointer-events: auto;
+  min-width: 48px;
+  padding: 5px 10px;
+  font: inherit;
+  color: #fff;
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / 0.4);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+button:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+
+button:focus-visible {
+  outline: 2px solid #8cc8ff;
+  outline-offset: 2px;
+}
+
+button[aria-pressed="true"] {
+  color: #0a0f16;
+  background: #fff;
+  border-color: #fff;
+}
+
+.time-control, .hint {
+  left: 50%;
+  translate: -50% 0;
+}
+
+.time-control {
+  bottom: 12px;
+  display: flex;
+  gap: 4px;
+  padding: 6px;
+}
+
+.hint {
+  bottom: 64px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: min(640px, calc(100% - 24px));
+  padding: 10px 12px;
+}
+
+.hint ul {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+kbd {
+  padding: 0 5px;
+  font: inherit;
+  border: 1px solid rgb(255 255 255 / 0.4);
+  border-radius: 3px;
+}
+
+.fatal {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: #05080d;
+  pointer-events: auto;
+}
+
+.fatal .panel {
+  position: static;
+  max-width: 480px;
+  padding: 20px 24px;
+  font-size: 15px;
+  user-select: text;
+}
+
+.fatal h1 {
+  margin: 0;
+  font-size: 18px;
+}

@@ -1,0 +1,187 @@
+import { AU, LIGHT_SPEED, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
+import { button, element, onKey } from "./dom";
+
+const TEXT_INTERVAL_MS = 100;
+const FRAME_SAMPLES = 300;
+const DEG = 180 / Math.PI;
+
+const FRAMES: Record<FrameId, { name: string; speed: string; position: string }> = {
+  surface: { name: "Surface", speed: "Ground speed", position: "Lat, long" },
+  planet: { name: "Planet", speed: "Speed vs planet", position: "From centre" },
+  system: { name: "Star system", speed: "Speed vs sun", position: "From sun" },
+};
+
+const HINTS = [
+  ["Click", "capture the mouse"],
+  ["WASD", "move"],
+  ["Space / C", "up / down"],
+  ["Q / E", "roll"],
+  ["Shift", "boost"],
+  ["Wheel", "speed"],
+  ["F", "walk or fly"],
+  ["[ ]", "time speed"],
+  ["P", "pause"],
+  ["H", "hide interface"],
+  ["G", "debug view"],
+];
+
+interface Row {
+  label: HTMLElement;
+  value: HTMLElement;
+}
+
+function rows<K extends string>(parent: HTMLElement, labels: Record<K, string>): Record<K, Row> {
+  const list = element(parent, "dl");
+  const result = {} as Record<K, Row>;
+  for (const key in labels) {
+    result[key] = { label: element(list, "dt", "", labels[key]), value: element(list, "dd") };
+  }
+  return result;
+}
+
+function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+function showRow(row: Row, visible: boolean): void {
+  if (row.value.hidden === visible) row.label.hidden = row.value.hidden = !visible;
+}
+
+function speedText(speed: number): string {
+  if (speed < 999.95) return `${speed.toFixed(1)} m/s`;
+  if (speed < 0.01 * LIGHT_SPEED) return `${(speed / 1000).toFixed(speed < 99_995 ? 2 : 0)} km/s`;
+  const c = speed / LIGHT_SPEED;
+  return `${c.toFixed(c < 10 ? 3 : 1)} c`;
+}
+
+function distanceText(metres: number): string {
+  const size = Math.abs(metres);
+  if (size < 10_000) return `${metres.toFixed(size < 100 ? 1 : 0)} m`;
+  const km = metres / 1000;
+  return `${size < 1e6 ? km.toFixed(1) : Math.round(km).toLocaleString("en-US")} km`;
+}
+
+function latLongText([x, y, z]: Vec3): string {
+  const lat = Math.atan2(z, Math.hypot(x, y)) * DEG;
+  const lon = Math.atan2(y, x) * DEG;
+  return `${Math.abs(lat).toFixed(4)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(lon).toFixed(4)}° ${lon < 0 ? "W" : "E"}`;
+}
+
+export class Hud {
+  private readonly readout;
+  private readonly debug;
+  private readonly debugPanel: HTMLElement;
+  private readonly frameMs = new Float32Array(FRAME_SAMPLES);
+  private readonly sorted = new Float32Array(FRAME_SAMPLES);
+  private frameCount = 0;
+  private lastFrame = 0;
+  private lastText = -Infinity;
+
+  constructor(root: HTMLElement) {
+    element(root, "div", "crosshair").setAttribute("aria-hidden", "true");
+
+    const readout = element(root, "section", "panel readout");
+    readout.setAttribute("aria-label", "Flight data");
+    this.readout = rows(readout, {
+      speed: "Speed",
+      frame: "Coordinates",
+      position: "Position",
+      altitude: "Altitude",
+      ground: "Above ground",
+      mode: "Mode",
+      time: "Time",
+    });
+
+    this.debugPanel = element(root, "section", "panel debug");
+    this.debugPanel.setAttribute("aria-label", "Debug");
+    this.debugPanel.hidden = true;
+    this.debug = rows(this.debugPanel, {
+      fps: "FPS",
+      low: "1% low",
+      cpu: "CPU",
+      gpu: "GPU",
+      drawn: "Tiles drawn",
+      cached: "Tiles cached",
+      pending: "Tiles pending",
+      memory: "GPU memory",
+      scale: "Render scale",
+    });
+
+    const hint = element(root, "section", "panel hint");
+    hint.setAttribute("aria-label", "Controls");
+    const list = element(hint, "ul");
+    for (const [key, action] of HINTS) {
+      const item = element(list, "li");
+      element(item, "kbd", "", key);
+      item.append(` ${action}`);
+    }
+    button(hint, "Got it", () => hint.remove());
+
+    onKey((code) => {
+      if (code === "KeyH") root.classList.toggle("ui-hidden");
+      else if (code === "KeyG") {
+        this.debugPanel.hidden = !this.debugPanel.hidden;
+        this.lastText = -Infinity;
+      }
+    });
+  }
+
+  /** Call once per rendered frame; the frame rate is measured from these calls. */
+  update(view: ViewState, stats: EngineStats, timeScale: number): void {
+    const now = performance.now();
+    const interval = now - this.lastFrame;
+    // Longer gaps are a hidden tab, not a slow frame.
+    if (this.lastFrame > 0 && interval < 1000) this.frameMs[this.frameCount++ % FRAME_SAMPLES] = interval;
+    this.lastFrame = now;
+    if (now - this.lastText < TEXT_INTERVAL_MS) return;
+    this.lastText = now;
+
+    const r = this.readout;
+    const frame = FRAMES[view.frame];
+    setText(r.speed.label, frame.speed);
+    setText(r.speed.value, speedText(view.speed));
+    setText(r.frame.value, frame.name);
+    setText(r.position.label, frame.position);
+    setText(
+      r.position.value,
+      view.frame === "surface"
+        ? latLongText(view.surfacePos)
+        : view.frame === "planet"
+          ? distanceText(Math.hypot(...view.planetPos))
+          : `${(Math.hypot(...view.systemPos) / AU).toFixed(5)} AU`,
+    );
+    showRow(r.altitude, view.altitudeSea !== null);
+    if (view.altitudeSea !== null) setText(r.altitude.value, distanceText(view.altitudeSea));
+    const ground = view.altitudeGround;
+    showRow(r.ground, ground !== null && ground < 10_000);
+    if (ground !== null) setText(r.ground.value, distanceText(ground));
+    setText(r.mode.value, view.walking ? "Walking" : "Flying");
+    setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);
+
+    if (!this.debugPanel.hidden) this.updateDebug(stats);
+  }
+
+  private updateDebug(stats: EngineStats): void {
+    const d = this.debug;
+    const count = Math.min(this.frameCount, FRAME_SAMPLES);
+    if (count > 0) {
+      // Unfilled slots are zero and sort to the front.
+      this.sorted.set(this.frameMs);
+      this.sorted.sort();
+      let total = 0;
+      for (let i = FRAME_SAMPLES - count; i < FRAME_SAMPLES; i++) total += this.sorted[i];
+      const worst = Math.ceil(count / 100);
+      let slow = 0;
+      for (let i = FRAME_SAMPLES - worst; i < FRAME_SAMPLES; i++) slow += this.sorted[i];
+      setText(d.fps.value, ((1000 * count) / total).toFixed(0));
+      setText(d.low.value, ((1000 * worst) / slow).toFixed(0));
+    }
+    setText(d.cpu.value, `${stats.cpuMs.toFixed(1)} ms`);
+    setText(d.gpu.value, stats.gpuMs === null ? "n/a" : `${stats.gpuMs.toFixed(1)} ms`);
+    setText(d.drawn.value, String(stats.tilesDrawn));
+    setText(d.cached.value, String(stats.tilesCached));
+    setText(d.pending.value, String(stats.tilesPending));
+    setText(d.memory.value, `${(stats.gpuBytes / 2 ** 20).toFixed(0)} MiB`);
+    setText(d.scale.value, `${Math.round(stats.renderScale * 100)}%`);
+  }
+}
