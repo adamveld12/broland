@@ -18,10 +18,12 @@ const RIDGE_COUNT = 7;
 const DETAIL = 23;
 const DETAIL_COUNT = 15;
 const CLIMATE = 38;
-export const OCTAVE_COUNT = 40;
+export const CLIMATE_COUNT = 7;
+export const OCTAVE_COUNT = CLIMATE + CLIMATE_COUNT;
+const CLIMATE_GAIN = [0.7, 0.45, 0.36, 0.3, 0.22, 0.15, 0.1];
 
 export const WARP_AMPLITUDE = [60_000, 8_000] as const;
-const RIDGE_AMPLITUDE = 2_800;
+const RIDGE_AMPLITUDE = 3_200;
 // Climate ignores the planet seed so that climateAt needs none.
 const CLIMATE_SEED = 7777;
 
@@ -39,7 +41,7 @@ function makeOctaves(seed: number): Octave[] {
     15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1,
   ];
   const octaves = exponents.map((e, i) => makeOctave(2 ** e, hash(i, seed, 0, 0x5eed)));
-  octaves.push(makeOctave(2 ** 20, CLIMATE_SEED), makeOctave(2 ** 17, CLIMATE_SEED + 1));
+  for (let i = 0; i < CLIMATE_COUNT; i++) octaves.push(makeOctave(2 ** (20 - 2 * i), CLIMATE_SEED + i));
   return octaves;
 }
 
@@ -118,13 +120,16 @@ export class CpuHeightField implements HeightField {
     const land = smoothstep(-0.02, 0.08, d);
     const base =
       d > 0
-        ? 150 * clamp01(d * 10) + 1100 * d
+        ? 150 * clamp01(d * 10) + 1800 * d
         : -150 * clamp01(-d * 20) - 3800 * smoothstep(0.02, 0.55, -d) + 1500 * d;
-    // Wide ramps: a steep mask would magnify f32 noise error into centimetres.
+    // Ranges follow the zero line of one noise, gated by another. The ramps are
+    // wide because a steep mask magnifies f32 noise error into centimetres.
     const mountain =
-      smoothstep(0, 0.4, d) *
-      smoothstep(0, 0.5, sample(octaves[MASK], x, y, z) + 0.5 * sample(octaves[MASK + 1], x, y, z));
-    const hills = land * smoothstep(-0.1, 0.35, sample(octaves[MASK + 2], x, y, z));
+      smoothstep(0, 0.3, d) *
+      smoothstep(0.45, 1, 1 - Math.abs(2.2 * sample(octaves[MASK], x, y, z))) *
+      smoothstep(-0.25, 0.25, sample(octaves[MASK + 1], x, y, z));
+    const hillNoise = sample(octaves[MASK + 2], x, y, z);
+    const hills = land * smoothstep(-0.1, 0.35, hillNoise);
 
     let ridges = 0, weight = 1, amplitude = RIDGE_AMPLITUDE;
     if (mountain > 0) {
@@ -136,14 +141,22 @@ export class CpuHeightField implements HeightField {
       }
     }
 
-    const rough = 0.006 + 0.035 * hills + 0.09 * mountain;
-    let detail = 0;
+    const rough = 0.006 + 0.05 * hills + 0.09 * mountain;
+    let detail = 0, micro = 0;
     for (let i = 0; i < DETAIL_COUNT; i++) {
       const o = octaves[DETAIL + i];
-      detail += o.wavelength * (o.wavelength < 64 ? 0.6 : 1) * sample(o, x, y, z);
+      const value = o.wavelength * (o.wavelength < 64 ? 0.6 : 1) * sample(o, x, y, z);
+      if (o.wavelength > 16) detail += value;
+      else micro += value;
     }
 
-    let h = base + mountain * ridges + rough * detail;
+    let h = base + mountain * ridges + rough * detail + Math.max(rough, 0.08) * micro;
+    // Inland hollows are lifted out of the sea except in a few lake districts,
+    // so the continents are not peppered with puddles.
+    if (h < 25) {
+      const keep = smoothstep(0.004, 0.05, d) * (1 - smoothstep(0.35, 0.5, hillNoise));
+      h += (25 + (h - 25) * 0.03 - h) * keep;
+    }
     if (h > 6000) h = 6000 + 3000 * Math.tanh((h - 6000) / 3000);
     return Math.min(Math.max(h, PLANET.minHeight), PLANET.maxHeight);
   }
@@ -155,14 +168,21 @@ export class CpuHeightField implements HeightField {
 export function climateAt(dir: Vec3, height: number): { temperature: number; moisture: number } {
   const x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
   climate ??= makeOctaves(0);
-  const a = sample(climate[CLIMATE], x, y, z);
-  const b = sample(climate[CLIMATE + 1], x, y, z);
+  let wet = 0;
+  for (let i = 0; i < CLIMATE_COUNT; i++) {
+    climateNoise[i] = sample(climate[CLIMATE + i], x, y, z);
+    wet += CLIMATE_GAIN[i] * climateNoise[i];
+  }
   const sinLat = Math.abs(dir[2]);
   const lat = Math.asin(Math.min(sinLat, 1));
-  const temperature = 29 - 46 * sinLat * sinLat - 0.0065 * Math.max(height, 0) + 6 * b;
+  const temperature = 29 - 46 * sinLat * sinLat - 0.0065 * Math.max(height, 0) + 5 * climateNoise[1] + 3 * (climateNoise[3] + climateNoise[5]);
+  // Lowlands collect water; high ground is drier.
   const moisture = clamp01(
-    0.52 + 0.8 * a + 0.4 * b - 0.3 * Math.exp(-(((lat - 0.45) / 0.18) ** 2)) + 0.25 * Math.exp(-((lat / 0.2) ** 2)),
+    0.5 + wet +
+      0.2 * (1 - smoothstep(20, 450, height)) - 0.25 * smoothstep(500, 2800, height) -
+      0.22 * Math.exp(-(((lat - 0.45) / 0.18) ** 2)) + 0.25 * Math.exp(-((lat / 0.2) ** 2)),
   );
   return { temperature, moisture };
 }
 let climate: Octave[] | undefined;
+const climateNoise = new Float64Array(CLIMATE_COUNT);

@@ -3,7 +3,7 @@ import {
   type TileId, type TileProducer, type TileTextures,
 } from "../contracts.ts";
 import shader from "./terrain.wgsl" with { type: "text" };
-import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
+import { CLIMATE_COUNT, OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
 
 /** produce() calls that may be recorded before the queue is submitted. */
 const UNIFORM_SLOTS = 512;
@@ -14,8 +14,6 @@ const GRID = TILE_TEXELS + 2;
 const WORKGROUPS = Math.ceil(GRID / 8);
 // The warp octaves are sampled at the unwarped centre.
 const WARP_OCTAVES = 6;
-// The last two octaves are climate noise, also unwarped.
-const CLIMATE_OCTAVES = 2;
 
 export class PlanetProducer implements TileProducer {
   private readonly device: GPUDevice;
@@ -47,7 +45,7 @@ export class PlanetProducer implements TileProducer {
     });
     this.grid = device.createBuffer({
       label: "planet tile grid",
-      size: GRID * GRID * 16,
+      size: GRID * GRID * 32,
       usage: GPUBufferUsage.STORAGE,
     });
     const storage = (binding: number, format: GPUTextureFormat): GPUBindGroupLayoutEntry => ({
@@ -129,7 +127,7 @@ export class PlanetProducer implements TileProducer {
 
     for (let i = 0; i < OCTAVE_COUNT; i++) {
       const o = octaves[i];
-      const warped = i >= WARP_OCTAVES && i < OCTAVE_COUNT - CLIMATE_OCTAVES;
+      const warped = i >= WARP_OCTAVES && i < OCTAVE_COUNT - CLIMATE_COUNT;
       const inv = 1 / o.wavelength;
       const x = (warped ? px + warp[0] : px) * inv + o.shift[0];
       const y = (warped ? py + warp[1] : py) * inv + o.shift[1];

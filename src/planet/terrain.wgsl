@@ -20,7 +20,7 @@ struct Tile {
   spacing: f32,         // nominal metres between vertices
   parentSpacing: f32,
   slot: u32,
-  octaves: array<Octave, 40>,
+  octaves: array<Octave, 45>,
 }
 
 const RADIUS = 6360000.0;
@@ -30,7 +30,8 @@ const MASK = 13;
 const RIDGE = 16;
 const DETAIL = 23;
 const CLIMATE = 38;
-const RIDGE_AMPLITUDE = 2800.0;
+const CLIMATE_END = 45;
+const RIDGE_AMPLITUDE = 3200.0;
 const RIDGE_MEAN = 0.53;
 const WARP_AMPLITUDE = vec2f(60000.0, 8000.0);
 
@@ -38,8 +39,17 @@ const WARP_AMPLITUDE = vec2f(60000.0, 8000.0);
 const GRID = 71u;
 const TEXELS = 69u;
 
+struct Point {
+  height: f32,
+  parentHeight: f32,
+  crest: f32,        // mountain mask times ridge height
+  tint: f32,         // metre-to-kilometre colour variation
+  patches: vec3f,    // ground cover at 2 to 16 m: soil, stone, brightness
+  mountain: f32,
+}
+
 @group(0) @binding(0) var<uniform> tile: Tile;
-@group(0) @binding(1) var<storage, read_write> grid: array<vec4f>; // height, parent-cutoff height, mountain mask, tint
+@group(0) @binding(1) var<storage, read_write> grid: array<Point>;
 @group(0) @binding(2) var heightOut: texture_storage_2d_array<rg32float, write>;
 @group(0) @binding(3) var albedoOut: texture_storage_2d_array<rgba8unorm, write>;
 @group(0) @binding(4) var normalOut: texture_storage_2d_array<rgba8snorm, write>;
@@ -88,13 +98,7 @@ fn octaveWeights(wavelength: f32) -> vec2f {
   return saturate((wavelength / (2.0 * spacing) - 1.0) / 0.3);
 }
 
-struct Sample {
-  height: vec2f, // this level, parent level
-  mountain: f32,
-  tint: f32,
-}
-
-fn terrain(delta: vec3f) -> Sample {
+fn terrain(delta: vec3f) -> Point {
   let local = delta * RADIUS;
   var warp = vec3f(0.0);
   for (var layer = 0; layer < 2; layer++) {
@@ -113,12 +117,15 @@ fn terrain(delta: vec3f) -> Sample {
   let land = smoothstep(-0.02, 0.08, d);
   var base: f32;
   if (d > 0.0) {
-    base = 150.0 * saturate(d * 10.0) + 1100.0 * d;
+    base = 150.0 * saturate(d * 10.0) + 1800.0 * d;
   } else {
     base = -150.0 * saturate(-d * 20.0) - 3800.0 * smoothstep(0.02, 0.55, -d) + 1500.0 * d;
   }
-  let mountain = smoothstep(0.0, 0.4, d) * smoothstep(0.0, 0.5, noise(MASK, p) + 0.5 * noise(MASK + 1, p));
-  let hills = land * smoothstep(-0.1, 0.35, noise(MASK + 2, p));
+  let mountain = smoothstep(0.0, 0.3, d)
+    * smoothstep(0.45, 1.0, 1.0 - abs(2.2 * noise(MASK, p)))
+    * smoothstep(-0.25, 0.25, noise(MASK + 1, p));
+  let hillNoise = noise(MASK + 2, p);
+  let hills = land * smoothstep(-0.1, 0.35, hillNoise);
 
   var ridges = vec2f(0.0);
   if (mountain > 0.0) {
@@ -138,73 +145,115 @@ fn terrain(delta: vec3f) -> Sample {
     }
   }
 
-  let rough = 0.006 + 0.035 * hills + 0.09 * mountain;
+  let rough = 0.006 + 0.05 * hills + 0.09 * mountain;
   var detail = vec2f(0.0);
+  var micro = vec2f(0.0);
   var tint = 0.0;
+  var patches = vec3f(0.0);
   for (var i = DETAIL; i < CLIMATE; i++) {
     let wavelength = tile.octaves[i].wavelength;
     let w = octaveWeights(wavelength);
     if (w.x <= 0.0) { break; }
     let n = noise(i, p);
-    detail += w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * n);
+    let value = w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * n);
+    if (wavelength > 16.0) { detail += value; } else { micro += value; }
     if (wavelength == 512.0 || wavelength == 32.0) { tint += w.x * n; }
+    if (wavelength == 16.0) { patches.x += 0.6 * w.x * n; }
+    if (wavelength == 8.0) { patches.y += 0.6 * w.x * n; }
+    if (wavelength == 4.0) { patches.x += w.x * n; patches.z += w.x * n; }
+    if (wavelength == 2.0) { patches.y += w.x * n; patches.x += 0.4 * w.x * n; patches.z += w.x * n; }
   }
 
-  var h = base + mountain * ridges + rough * detail;
+  var h = base + mountain * ridges + rough * detail + max(rough, 0.08) * micro;
+  let keep = smoothstep(0.004, 0.05, d) * (1.0 - smoothstep(0.35, 0.5, hillNoise));
+  h = select(h, h + (25.0 + (h - 25.0) * 0.03 - h) * keep, h < vec2f(25.0));
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
-  return Sample(clamp(h, vec2f(-8000.0), vec2f(9000.0)), mountain, tint);
+  h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
+  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE, tint, patches, mountain);
 }
 
 @compute @workgroup_size(8, 8)
 fn heights(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= GRID || id.y >= GRID) { return; }
   let vertex = vec2f(id.xy) - 3.0;
-  let s = terrain(directionDelta(vertex));
-  grid[id.y * GRID + id.x] = vec4f(s.height, s.mountain, s.tint);
+  grid[id.y * GRID + id.x] = terrain(directionDelta(vertex));
 }
 
 fn parentAt(g: vec2u) -> f32 {
-  return grid[g.y * GRID + g.x].y;
+  return grid[g.y * GRID + g.x].parentHeight;
 }
 
 struct Climate {
   temperature: f32,
   moisture: f32,
+  breakup: f32, // noise down to 256 m, for ragged snow and rock lines
 }
 
 fn climate(dir: vec3f, delta: vec3f, height: f32) -> Climate {
   let local = delta * RADIUS;
-  let a = noise(CLIMATE, local);
-  let b = noise(CLIMATE + 1, local);
+  var gain = array<f32, 7>(0.7, 0.45, 0.36, 0.3, 0.22, 0.15, 0.1);
+  var n = array<f32, 7>();
+  var wet = 0.0;
+  for (var i = CLIMATE; i < CLIMATE_END; i++) {
+    let w = octaveWeights(tile.octaves[i].wavelength).x;
+    if (w <= 0.0) { break; }
+    let k = i - CLIMATE;
+    n[k] = w * noise(i, local);
+    wet += gain[k] * n[k];
+  }
   let sinLat = min(abs(dir.z), 1.0);
   let lat = asin(sinLat);
   let dry = (lat - 0.45) / 0.18;
-  let wet = lat / 0.2;
+  let rain = lat / 0.2;
   return Climate(
-    29.0 - 46.0 * sinLat * sinLat - 0.0065 * max(height, 0.0) + 6.0 * b,
-    saturate(0.52 + 0.8 * a + 0.4 * b - 0.3 * exp(-dry * dry) + 0.25 * exp(-wet * wet)),
+    29.0 - 46.0 * sinLat * sinLat - 0.0065 * max(height, 0.0) + 5.0 * n[1] + 3.0 * (n[3] + n[5]),
+    saturate(0.5 + wet + 0.2 * (1.0 - smoothstep(20.0, 450.0, height)) - 0.25 * smoothstep(500.0, 2800.0, height)
+      - 0.22 * exp(-dry * dry) + 0.25 * exp(-rain * rain)),
+    n[2] + 0.8 * n[3] + 0.6 * n[4] + 0.5 * n[5] + 0.4 * n[6],
   );
 }
 
-fn surface(k: Climate, height: f32, slope: f32, mountain: f32, tint: f32) -> vec4f {
+fn surface(k: Climate, at: Point, slope: f32) -> vec4f {
+  let height = at.height;
+  let tint = at.tint;
   let desert = vec3f(0.42, 0.29, 0.15);
-  let dryGrass = vec3f(0.23, 0.20, 0.075);
-  let grass = vec3f(0.085, 0.15, 0.035);
-  let forest = vec3f(0.028, 0.072, 0.022);
-  let tundra = vec3f(0.16, 0.14, 0.095);
-  let rock = mix(vec3f(0.13, 0.115, 0.10), vec3f(0.22, 0.18, 0.14), saturate(0.5 + tint));
+  let dryGrass = vec3f(0.23, 0.19, 0.07);
+  let grass = vec3f(0.08, 0.145, 0.032);
+  let forest = vec3f(0.022, 0.06, 0.018);
+  let tundra = vec3f(0.15, 0.13, 0.09);
+  let rock = mix(vec3f(0.10, 0.09, 0.082), vec3f(0.24, 0.19, 0.145), saturate(0.5 + tint + 0.6 * k.breakup));
+  let soil = vec3f(0.17, 0.105, 0.055);
+  let stone = vec3f(0.23, 0.215, 0.19);
   let snow = vec3f(0.74, 0.76, 0.80);
   let beach = vec3f(0.46, 0.37, 0.22);
 
-  let m = k.moisture + 0.12 * tint;
-  var color = mix(desert, dryGrass, smoothstep(0.22, 0.38, m));
-  color = mix(color, grass, smoothstep(0.36, 0.52, m));
-  color = mix(color, forest, smoothstep(0.55, 0.68, m) * smoothstep(1.0, 8.0, k.temperature));
+  let m = k.moisture + 0.05 * tint;
+  var color = mix(desert, vec3f(0.25, 0.13, 0.07), smoothstep(-0.15, 0.3, k.breakup + 0.5 * tint));
+  color = mix(color, vec3f(0.22, 0.17, 0.12), smoothstep(500.0, 1800.0, height + 500.0 * k.breakup));
+  color = mix(color, dryGrass, smoothstep(0.24, 0.38, m));
+  color = mix(color, grass, smoothstep(0.38, 0.52, m));
+  color = mix(color, forest, smoothstep(0.56, 0.66, m + 0.1 * k.breakup) * smoothstep(1.0, 8.0, k.temperature));
   color = mix(color, tundra, 1.0 - smoothstep(-2.0, 7.0, k.temperature));
-  color *= 1.0 + 0.22 * clamp(tint, -1.0, 1.0);
+  color *= 1.0 + 0.22 * clamp(tint + 0.5 * k.breakup, -1.0, 1.0);
+
+  // Ground seen from close by: bare soil where cover is thin, then stones.
+  // Tufts of dry and lush growth a few metres across.
+  let green = smoothstep(0.24, 0.45, m);
+  color = mix(color, vec3f(0.21, 0.19, 0.05), 0.75 * green * smoothstep(-0.05, 0.25, at.patches.y - 0.5 * at.patches.z));
+  let bare = smoothstep(0.05, 0.28, at.patches.x + 0.5 * (0.5 - m));
+  color = mix(color, mix(soil, desert * 0.65, 1.0 - smoothstep(0.24, 0.42, m)), 0.8 * bare);
+  color = mix(color, stone, smoothstep(0.42, 0.56, at.patches.y + 0.15 * at.mountain));
+  color *= 1.0 + 0.8 * clamp(at.patches.z, -0.7, 0.8);
+
   color = mix(color, beach, (1.0 - smoothstep(2.0, 6.0, height + 2.0 * tint)) * smoothstep(-2.0, 6.0, k.temperature));
-  color = mix(color, rock, max(smoothstep(0.08, 0.22, slope), 0.7 * smoothstep(1800.0, 3500.0, height + 600.0 * tint) * mountain));
-  let snowy = (1.0 - smoothstep(-8.0, -2.0, k.temperature + 4.0 * tint)) * (1.0 - smoothstep(0.2, 0.45, slope));
+
+  // Crests show rock even where the tile is too coarse to resolve their slopes.
+  let craggy = smoothstep(0.25, 0.7, at.crest + 0.25 * k.breakup + 0.1 * tint);
+  color = mix(color, rock, max(smoothstep(0.07, 0.2, slope + 0.03 * k.breakup), 0.9 * craggy));
+
+  // Steep faces shed snow; crests are windier and colder than the valleys.
+  let cold = k.temperature + 4.0 * k.breakup + 2.0 * tint - 3.0 * at.crest;
+  let snowy = (1.0 - smoothstep(-12.0, -5.0, cold)) * (1.0 - smoothstep(0.08, 0.3, slope + 0.05 * k.breakup));
   color = mix(color, snow, snowy);
   var roughness = mix(0.92, 0.55, snowy);
   if (height < 0.0) {
@@ -226,9 +275,9 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // The parent has a vertex on every even texel. Elsewhere its mesh is linear
   // along a grid edge, or along the diagonal from (0,1) to (1,0).
   let odd = id.xy & vec2u(1u);
-  var parent = here.y;
+  var parent = here.parentHeight;
   if (tile.parentSpacing == tile.spacing) {
-    parent = here.x; // root tiles have no parent
+    parent = here.height; // root tiles have no parent
   } else if (odd.x == 1u && odd.y == 1u) {
     parent = 0.5 * (parentAt(g + vec2u(1u, 0u) - vec2u(0u, 1u)) + parentAt(g + vec2u(0u, 1u) - vec2u(1u, 0u)));
   } else if (odd.x == 1u) {
@@ -240,18 +289,18 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // Central differences of the displaced sphere.
   let deltaU = directionDelta(vertex + vec2f(1.0, 0.0)) - directionDelta(vertex - vec2f(1.0, 0.0));
   let deltaV = directionDelta(vertex + vec2f(0.0, 1.0)) - directionDelta(vertex - vec2f(0.0, 1.0));
-  let e = grid[g.y * GRID + g.x + 1u].x;
-  let w = grid[g.y * GRID + g.x - 1u].x;
-  let n = grid[(g.y + 1u) * GRID + g.x].x;
-  let s = grid[(g.y - 1u) * GRID + g.x].x;
+  let e = grid[g.y * GRID + g.x + 1u].height;
+  let w = grid[g.y * GRID + g.x - 1u].height;
+  let n = grid[(g.y + 1u) * GRID + g.x].height;
+  let s = grid[(g.y - 1u) * GRID + g.x].height;
   let du = deltaU * (RADIUS + 0.5 * (e + w)) + dir * (e - w);
   let dv = deltaV * (RADIUS + 0.5 * (n + s)) + dir * (n - s);
   let normal = normalize(cross(du, dv));
 
-  let k = climate(dir, delta, here.x);
-  let albedo = surface(k, here.x, 1.0 - dot(normal, dir), here.z, here.w);
+  let k = climate(dir, delta, here.height);
+  let albedo = surface(k, here, 1.0 - dot(normal, dir));
 
-  textureStore(heightOut, id.xy, tile.slot, vec4f(here.x, parent, 0.0, 0.0));
+  textureStore(heightOut, id.xy, tile.slot, vec4f(here.height, parent, 0.0, 0.0));
   textureStore(albedoOut, id.xy, tile.slot, albedo);
   textureStore(normalOut, id.xy, tile.slot, vec4f(normal, 0.0));
 }
