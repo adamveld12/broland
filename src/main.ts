@@ -1,0 +1,98 @@
+import { PLANET, type EngineStats } from "./contracts.ts";
+import { FrameUniforms, SceneTargets } from "./frame.ts";
+import { Navigator } from "./nav/index.ts";
+import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
+import { AdaptiveResolution, createDevice, GpuTimer, Hud, showFatal, TimeControl } from "./shell/index.ts";
+import { Sky } from "./sky/index.ts";
+import { Terrain } from "./terrain/index.ts";
+
+async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
+  const { device, context, format } = await createDevice(canvas);
+  let running = true;
+  const fail = (message: string): void => {
+    running = false;
+    showFatal(ui, message);
+  };
+  void device.lost.then((info) => fail(`The graphics device was lost. Reload the page to continue. ${info.message}`));
+
+  const uniforms = new FrameUniforms(device);
+  const targets = new SceneTargets(device);
+  const navigator = new Navigator(canvas, new CpuHeightField(PLANET.seed), (dir, height) => {
+    const { temperature, moisture } = climateAt(dir, height);
+    return temperature > 10 && temperature < 24 && moisture > 0.55;
+  });
+  const sky = new Sky(device, uniforms.layout, format);
+  const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed), uniforms.layout, sky.lightingWgsl, {
+    lightingLayout: sky.lightingLayout,
+    lightingBindGroup: sky.lightingBindGroup,
+  });
+  const hud = new Hud(ui);
+  const timeControl = new TimeControl(ui);
+  const resolution = new AdaptiveResolution();
+  const timer = new GpuTimer(device);
+
+  let last = performance.now();
+  let cpuMs = 0;
+
+  const frame = (now: number): void => {
+    if (!running) return;
+    const began = performance.now();
+    const elapsed = now - last;
+    last = now;
+
+    const renderScale = resolution.update(elapsed, timer.ms);
+    const pixels = Math.min(devicePixelRatio, 1920 / Math.max(1, canvas.clientWidth));
+    canvas.width = Math.max(1, Math.round(canvas.clientWidth * pixels));
+    canvas.height = Math.max(1, Math.round(canvas.clientHeight * pixels));
+    targets.resize(
+      Math.max(1, Math.round(canvas.width * renderScale)),
+      Math.max(1, Math.round(canvas.height * renderScale)),
+    );
+
+    const view = navigator.update(elapsed / 1000, timeControl.timeScale);
+    uniforms.write(view, targets.width, targets.height);
+
+    const encoder = device.createCommandEncoder();
+    timer.begin(encoder);
+    terrain.update(view, targets.height, encoder);
+    sky.prepare(encoder, uniforms.bindGroup, view);
+
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
+      depthStencilAttachment: { view: targets.depth, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+    });
+    pass.setBindGroup(0, uniforms.bindGroup);
+    terrain.draw(pass);
+    pass.end();
+
+    sky.composite(
+      {
+        encoder,
+        frameBindGroup: uniforms.bindGroup,
+        hdr: targets.color,
+        depth: targets.depth,
+        width: targets.width,
+        height: targets.height,
+      },
+      targets,
+      context.getCurrentTexture().createView(),
+      timer.endWrites,
+    );
+    timer.resolve(encoder);
+    device.queue.submit([encoder.finish()]);
+    timer.collect();
+
+    cpuMs += (performance.now() - began - cpuMs) * 0.1;
+    const stats: EngineStats = { cpuMs, gpuMs: timer.ms, renderScale, ...terrain.stats };
+    hud.update(view, stats, timeControl.timeScale);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
+const ui = document.querySelector<HTMLElement>("#ui")!;
+start(canvas, ui).catch((error: unknown) => {
+  showFatal(ui, error instanceof Error ? error.message : String(error));
+  throw error;
+});

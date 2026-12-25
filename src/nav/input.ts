@@ -13,10 +13,12 @@ export class Input {
     const { signal } = this.listeners;
     const locked = () => document.pointerLockElement === canvas;
     canvas.addEventListener("click", () => {
-      if (!locked()) void canvas.requestPointerLock();
+      // Browsers may refuse the lock; dragging still turns the view.
+      if (!locked()) Promise.resolve(canvas.requestPointerLock()).catch(() => {});
     }, { signal });
     document.addEventListener("mousemove", (e) => {
-      if (!locked()) return;
+      const dragging = e.target === canvas && (e.buttons & 1) === 1;
+      if (!locked() && !dragging) return;
       this.mouseX += e.movementX;
       this.mouseY += e.movementY;
     }, { signal });

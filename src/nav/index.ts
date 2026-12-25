@@ -8,7 +8,7 @@ import {
   quatFromBasis, quatFromUnitVectors, quatMul, quatNormalize, rotate, scale, set, sub,
   type MQuat, type MVec3,
 } from "./math";
-import { findSpawn } from "./spawn";
+import { findSpawn, type SpawnFilter } from "./spawn";
 
 export * from "./math";
 export * from "./frames";
@@ -69,10 +69,10 @@ export class Navigator {
   private readonly sunOffset: MVec3 = [0, 0, 0];
   private readonly state: Mutable<ViewState>;
 
-  constructor(canvas: HTMLCanvasElement, heightField: HeightField) {
+  constructor(canvas: HTMLCanvasElement, heightField: HeightField, suitableSpawn: SpawnFilter) {
     this.field = heightField;
     this.input = new Input(canvas);
-    this.spawn();
+    this.spawn(suitableSpawn);
     this.state = {
       time: 0,
       frame: this.frame,
@@ -119,9 +119,9 @@ export class Navigator {
     this.input.dispose();
   }
 
-  private spawn(): void {
+  private spawn(suitable: SpawnFilter): void {
     const sun = normalize(convertPosition([0, 0, 0], "system", "surface", 0));
-    const dir = findSpawn(this.field, sun);
+    const dir = findSpawn(this.field, sun, suitable);
     scale(dir, groundRadius(this.field, dir) + EYE_HEIGHT, this.pos);
 
     // Face the horizon, 60 degrees off the sun so the ground is side-lit.
