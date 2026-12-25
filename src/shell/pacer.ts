@@ -51,7 +51,8 @@ export class FramePacer {
   }
 
   private run(frame: FrameRequestCallback, now: number): void {
-    this.due = Math.max(this.due + INTERVAL, now);
+    // Uncapped frames must not add up to a due time in the future.
+    this.due = this.saving ? Math.max(this.due + INTERVAL, now) : now;
     frame(now);
   }
 }
