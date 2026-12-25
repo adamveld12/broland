@@ -1,0 +1,436 @@
+/**
+ * The vector features of the planet: the spline network, its spatial index,
+ * procedural basins loaded around the camera, and editing with incremental
+ * updates whose cost follows the size of the edit (Bruneton and Neyret 2008,
+ * sections 4 and 6).
+ */
+import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
+import { CpuHeightField } from "../planet/terrain.ts";
+import { buildArea, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
+import { basinKey, BASINS, type Basin } from "./procedural.ts";
+import { FINEST, pack, seaPoint, THINNEST } from "./shape.ts";
+import { FeatureCells, type FeatureData } from "./snapshot.ts";
+import type { FeatureId, ResolvedArea, VectorArea, VectorCurve, VectorFeatures, VectorNode, VectorRegion } from "./types.ts";
+import type { BasinRequest } from "./worker.ts";
+
+/** A changed region and the widest feature in it, so that coarse tiles can ignore thin ones. */
+export interface ChangedRegion extends VectorRegion {
+  readonly width: number;
+}
+
+const R = PLANET.radius;
+const BASIN_SIZE = (2 * R) / BASINS;
+/** Basins load within three altitudes of the camera, between these distances. */
+const MIN_LOAD = 60_000;
+const MAX_LOAD = 150_000;
+/**
+ * Above each altitude only features this wide are kept: narrower ones cover
+ * less than a quarter of a pixel there. Above the last nothing is loaded.
+ */
+const BANDS = [
+  { altitude: 0, width: 0 },
+  { altitude: 8_000, width: 12 },
+  { altitude: 30_000, width: 40 },
+] as const;
+const MAX_LOAD_ALTITUDE = 100_000;
+/** A lake must be this many times wider than a river to be worth keeping: it is compact, not a line. */
+const AREA_WIDTHS = 8;
+/** A basin keeps its detail until the camera is this much above the band's altitude. */
+const BAND_HYSTERESIS = 1.3;
+/** The first id of hand-made features, above every procedural one. */
+const FIRST_USER_ID = 2 ** 40;
+
+/** One square of the spatial index. */
+interface Bucket {
+  readonly curves: Set<FeatureId>;
+  readonly areas: Set<FeatureId>;
+  /** x, y, z, r around the footprints, metres; recomputed when `stale`. */
+  readonly sphere: Float64Array;
+  stale: boolean;
+  /** Holds a change made by hand, so it is never unloaded. */
+  edited: boolean;
+}
+
+export class Vectors implements VectorFeatures {
+  version = 0;
+  private readonly raw: CpuHeightField;
+  private readonly network: Network;
+  private readonly buckets = new Map<number, Bucket>();
+  private readonly home = new Map<FeatureId, number>();
+  /** Loaded basins and the band they are filtered for. */
+  private readonly loaded = new Map<number, number>();
+  private readonly listeners = new Set<(regions: readonly ChangedRegion[]) => void>();
+  private readonly worker = new Worker(VECTOR_WORKER_URL, { type: "module" });
+  private busy = false;
+  /** The band wanted at the camera's altitude, and the one to thin down to. */
+  private band = 0;
+  private coarse = 0;
+  private readonly cells = new FeatureCells((centre, radius, out) => this.clip(centre, radius, [FINEST], out));
+  private nextId = FIRST_USER_ID;
+  /** Features removed by hand, which reloading must not bring back. */
+  private readonly removed = new Set<FeatureId>();
+  private readonly camera: [number, number, number] = [0, 0, 0];
+  private loadRadius = 0;
+
+  constructor(private readonly seed: number) {
+    this.raw = new CpuHeightField(seed);
+    this.network = new Network((dir) => this.raw.heightAt(dir));
+    this.worker.addEventListener("message", (event: MessageEvent<Basin>) => {
+      this.busy = false;
+      this.insert(event.data);
+      this.request();
+    });
+  }
+
+  /** Call once per frame with the camera position in surface axes. */
+  update(surfacePos: Vec3): void {
+    const r = Math.hypot(...surfacePos);
+    const altitude = r - R;
+    for (let c = 0; c < 3; c++) this.camera[c] = (surfacePos[c] / r) * R;
+    this.loadRadius = altitude > MAX_LOAD_ALTITUDE ? 0 : Math.max(MIN_LOAD, Math.min(MAX_LOAD, 3 * altitude));
+    this.band = BANDS.findLastIndex((b) => altitude >= b.altitude);
+    this.coarse = Math.max(0, BANDS.findLastIndex((b) => altitude >= b.altitude * BAND_HYSTERESIS));
+    this.thin();
+    if (!this.busy) this.request();
+  }
+
+  /** Asks the worker for the nearest missing basin, and forgets distant ones. */
+  private request(): void {
+    const [x, y, z] = this.camera;
+    if (this.loadRadius === 0) return;
+    let best = this.loadRadius, wanted: BasinRequest | undefined;
+    for (let face = 0; face < 6; face++) {
+      const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
+      const w = (x * axis[0] + y * axis[1] + z * axis[2]) / R;
+      if (w < 0.4) continue;
+      const u = (x * fu[0] + y * fu[1] + z * fu[2]) / R / w, v = (x * fv[0] + y * fv[1] + z * fv[2]) / R / w;
+      const cu = Math.floor(((u + 1) / 2) * BASINS), cv = Math.floor(((v + 1) / 2) * BASINS);
+      const span = Math.ceil((2 * this.loadRadius) / BASIN_SIZE);
+      for (let j = Math.max(0, cv - span); j <= Math.min(BASINS - 1, cv + span); j++) {
+        for (let i = Math.max(0, cu - span); i <= Math.min(BASINS - 1, cu + span); i++) {
+          const have = this.loaded.get(basinKey(face, i, j));
+          if (have !== undefined && have <= this.band) continue;
+          const d = this.basinDistance(face, i, j);
+          if (d < best) { best = d; wanted = { seed: this.seed, face, x: i, y: j }; }
+        }
+      }
+    }
+    if (wanted) {
+      this.busy = true;
+      this.worker.postMessage(wanted);
+    }
+    for (const key of this.loaded.keys()) {
+      const face = Math.floor(key / (BASINS * BASINS)), rest = key % (BASINS * BASINS);
+      if (this.buckets.get(key)?.edited || this.basinDistance(face, rest % BASINS, Math.floor(rest / BASINS)) < 1.5 * this.loadRadius) continue;
+      this.unload(key);
+      return;
+    }
+  }
+
+  private basinDistance(face: number, i: number, j: number): number {
+    const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
+    const u = -1 + (2 * i + 1) / BASINS, v = -1 + (2 * j + 1) / BASINS;
+    const k = R / Math.hypot(1, u, v);
+    return Math.hypot(
+      (axis[0] + u * fu[0] + v * fv[0]) * k - this.camera[0],
+      (axis[1] + u * fu[1] + v * fv[1]) * k - this.camera[1],
+      (axis[2] + u * fu[2] + v * fv[2]) * k - this.camera[2],
+    );
+  }
+
+  /** Drops what is too narrow to see from one basin, one a frame. */
+  private thin(): void {
+    const least = BANDS[this.coarse].width;
+    for (const [key, band] of this.loaded) {
+      const bucket = this.buckets.get(key);
+      if (band >= this.coarse || !bucket || bucket.edited) continue;
+      this.loaded.set(key, this.coarse);
+      for (const id of bucket.curves) {
+        if (this.network.curves.get(id)!.curve.width >= least) continue;
+        this.network.drop(id);
+        this.home.delete(id);
+        bucket.curves.delete(id);
+      }
+      for (const id of bucket.areas) {
+        if (areaWidth(this.network.areas.get(id)!) >= AREA_WIDTHS * least) continue;
+        this.network.areas.delete(id);
+        this.home.delete(id);
+        bucket.areas.delete(id);
+      }
+      bucket.stale = true;
+      // Too small to see, so no tile needs regenerating.
+      this.version++;
+      this.cells.clear();
+      return;
+    }
+  }
+
+  private insert(basin: Basin): void {
+    const band = this.band;
+    const least = BANDS[band].width;
+    this.loaded.set(basin.key, band);
+    // What is here already, moved or edited by hand, stays as it is.
+    for (const n of basin.nodes) if (!this.network.nodes.has(n.id)) this.network.nodes.set(n.id, n);
+    const regions: ChangedRegion[] = [];
+    for (const c of basin.curves) {
+      if (c.curve.width < least || this.network.curves.has(c.curve.id) || this.removed.has(c.curve.id)) continue;
+      this.network.put(c);
+      this.file(c.curve.id, basin.key);
+      regions.push(region(c.bounds, c.curve.width));
+    }
+    for (const a of basin.areas) {
+      if (areaWidth(a) < AREA_WIDTHS * least || this.network.areas.has(a.area.id) || this.removed.has(a.area.id)) continue;
+      this.network.areas.set(a.area.id, a);
+      this.file(a.area.id, basin.key);
+      regions.push(region(a.bounds, 2 * a.bounds[3]));
+    }
+    if (regions.length > 0) this.changed(regions);
+  }
+
+  private unload(key: number): void {
+    this.loaded.delete(key);
+    const bucket = this.buckets.get(key);
+    if (!bucket) return;
+    // Far beyond any tile that shows these features, so nothing needs regenerating.
+    for (const id of bucket.curves) { this.network.drop(id); this.home.delete(id); }
+    for (const id of bucket.areas) { this.network.areas.delete(id); this.home.delete(id); }
+    this.buckets.delete(key);
+    this.version++;
+    this.cells.clear();
+  }
+
+  private file(id: FeatureId, key: number): void {
+    let bucket = this.buckets.get(key);
+    if (!bucket) this.buckets.set(key, (bucket = { curves: new Set(), areas: new Set(), sphere: new Float64Array(4), stale: true, edited: false }));
+    (this.network.curves.has(id) ? bucket.curves : bucket.areas).add(id);
+    bucket.stale = true;
+    this.home.set(id, key);
+  }
+
+  private changed(regions: readonly ChangedRegion[]): void {
+    this.version++;
+    this.cells.clear();
+    for (const listener of this.listeners) listener(regions);
+  }
+
+  onChange(listener: (regions: readonly ChangedRegion[]) => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  /** Features whose footprint comes within `radius` of a point on the sea-level sphere. */
+  private near(centre: Vec3, radius: number, curves: CurveRecord[], areas: AreaRecord[]): void {
+    const [x, y, z] = centre;
+    const touches = (s: Float64Array): boolean => Math.hypot(s[0] - x, s[1] - y, s[2] - z) <= s[3] + radius;
+    for (const bucket of this.buckets.values()) {
+      if (bucket.stale) this.enclose(bucket);
+      if (!touches(bucket.sphere)) continue;
+      for (const id of bucket.curves) {
+        const c = this.network.curves.get(id)!;
+        if (touches(c.bounds)) curves.push(c);
+      }
+      for (const id of bucket.areas) {
+        const a = this.network.areas.get(id)!;
+        if (touches(a.bounds)) areas.push(a);
+      }
+    }
+  }
+
+  private enclose(bucket: Bucket): void {
+    const spheres = [
+      ...[...bucket.curves].map((id) => this.network.curves.get(id)!.bounds),
+      ...[...bucket.areas].map((id) => this.network.areas.get(id)!.bounds),
+    ];
+    const s = bucket.sphere;
+    s.fill(0);
+    for (const b of spheres) for (let c = 0; c < 3; c++) s[c] += b[c] / spheres.length;
+    for (const b of spheres) s[3] = Math.max(s[3], Math.hypot(b[0] - s[0], b[1] - s[1], b[2] - s[2]) + b[3]);
+    bucket.stale = false;
+  }
+
+  node(id: FeatureId): VectorNode | undefined {
+    return this.network.nodes.get(id);
+  }
+
+  curvesNear(area: VectorRegion): readonly CurveRecord[] {
+    const curves: CurveRecord[] = [];
+    this.near(seaPoint(area.centre), area.radius, curves, []);
+    return curves;
+  }
+
+  areasNear(area: VectorRegion): readonly ResolvedArea[] {
+    const areas: AreaRecord[] = [];
+    this.near(seaPoint(area.centre), area.radius, [], areas);
+    return areas;
+  }
+
+  curvesAt(node: FeatureId): readonly CurveRecord[] {
+    return this.network.curvesAt(node);
+  }
+
+  /**
+   * Packs the features of a tile for the height producer: around `centre`
+   * (metres on the sea-level sphere) for each sample spacing. Returns the words
+   * written, 0 if there are none.
+   */
+  clip(centre: Vec3, radius: number, spacings: readonly number[], out: Float32Array | Float64Array): number {
+    let curves: CurveRecord[] = [];
+    const areas: AreaRecord[] = [];
+    this.near(centre, radius, curves, areas);
+    const narrowest = Math.min(...spacings) / THINNEST;
+    curves = curves.filter((c) => c.curve.width >= narrowest);
+    if (curves.length === 0 && areas.length === 0) return 0;
+    // The widest first, should a coarse tile hold more than fits.
+    curves.sort((a, b) => b.curve.width - a.curve.width || a.curve.id - b.curve.id);
+    areas.sort((a, b) => a.area.id - b.area.id);
+    return pack(curves, areas, centre, radius, spacings, out);
+  }
+
+  /** Raw terrain height as shaped by the features, as the finest tiles have it. */
+  shape(dir: Vec3, height: number, raw: (dir: Vec3) => number): number {
+    return this.cells.shape(dir, height, raw);
+  }
+
+  /** Inland water surface above sea level at a direction, or -Infinity. */
+  waterAt(dir: Vec3): number {
+    return this.cells.waterAt(dir);
+  }
+
+  /** A copy of the features around a region, for a worker: see snapshot.ts. */
+  snapshot(area: VectorRegion): FeatureData {
+    const curves: CurveRecord[] = [], areas: AreaRecord[] = [];
+    this.near(seaPoint(area.centre), area.radius, curves, areas);
+    curves.sort((a, b) => b.curve.width - a.curve.width || a.curve.id - b.curve.id);
+    areas.sort((a, b) => a.area.id - b.area.id);
+    // Without what packing does not read, which is most of a record.
+    return {
+      curves: curves.map(({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth }) =>
+        ({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth })),
+      areas: areas.map(({ area: { id, island, bankWidth }, m, z, bounds, e1, e2 }) => ({ area: { id, island, bankWidth }, m, z, bounds, e1, e2 })),
+    };
+  }
+
+  addNode(position: Vec3): FeatureId {
+    const node: NodeRecord = { id: this.nextId++, position, z: NaN };
+    this.network.nodes.set(node.id, node);
+    return node.id;
+  }
+
+  moveNode(id: FeatureId, position: Vec3): void {
+    const old = this.network.nodes.get(id);
+    if (!old) return;
+    this.network.nodes.set(id, { id, position, z: NaN });
+    const curves = this.network.curvesAt(id);
+    this.apply(curves.map((c) => c.curve), curves.map((c) => region(c.bounds, c.curve.width)));
+  }
+
+  addCurve(curve: Omit<VectorCurve, "id">): FeatureId {
+    const id = this.nextId++;
+    this.apply([{ ...curve, id }], []);
+    return id;
+  }
+
+  updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth">>): void {
+    const old = this.network.curves.get(id);
+    if (old) this.apply([{ ...old.curve, ...change }], [region(old.bounds, old.curve.width)]);
+  }
+
+  /** Rebuilds these curves, solves what they affect and reports what moved. */
+  private apply(curves: readonly VectorCurve[], regions: ChangedRegion[]): void {
+    const dirty: FeatureId[] = [];
+    for (const curve of curves) {
+      this.network.put(this.network.build(curve));
+      dirty.push(curve.id);
+    }
+    this.publish(this.network.solve(dirty), regions);
+    for (const curve of curves) this.buckets.get(this.home.get(curve.id)!)!.edited = true;
+  }
+
+  private publish(curves: readonly CurveRecord[], regions: ChangedRegion[]): void {
+    for (const c of curves) {
+      let key = this.home.get(c.curve.id);
+      if (key === undefined) key = this.keyAt(c.bounds);
+      this.file(c.curve.id, key);
+      regions.push(region(c.bounds, c.curve.width));
+    }
+    this.changed(regions);
+  }
+
+  /** The bucket of a new feature. */
+  private keyAt(sphere: Float64Array): number {
+    let best = 0;
+    for (let face = 1; face < 6; face++) {
+      const a = FACE_AXIS[face], b = FACE_AXIS[best];
+      if (sphere[0] * a[0] + sphere[1] * a[1] + sphere[2] * a[2] > sphere[0] * b[0] + sphere[1] * b[1] + sphere[2] * b[2]) best = face;
+    }
+    const axis = FACE_AXIS[best], fu = FACE_U[best], fv = FACE_V[best];
+    const w = sphere[0] * axis[0] + sphere[1] * axis[1] + sphere[2] * axis[2];
+    const u = (sphere[0] * fu[0] + sphere[1] * fu[1] + sphere[2] * fu[2]) / w;
+    const v = (sphere[0] * fv[0] + sphere[1] * fv[1] + sphere[2] * fv[2]) / w;
+    const cell = (t: number): number => Math.max(0, Math.min(BASINS - 1, Math.floor(((t + 1) / 2) * BASINS)));
+    return basinKey(best, cell(u), cell(v));
+  }
+
+  addArea(area: Omit<VectorArea, "id">): FeatureId {
+    const id = this.nextId++;
+    this.setArea({ ...area, id }, []);
+    return id;
+  }
+
+  updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth">>): void {
+    const old = this.network.areas.get(id);
+    if (old) this.setArea({ ...old.area, ...change }, [region(old.bounds, 2 * old.bounds[3])]);
+  }
+
+  private setArea(area: VectorArea, regions: ChangedRegion[]): void {
+    this.network.areas.delete(area.id);
+    const record = buildArea(area, this.network.areaLevel(area));
+    this.network.areas.set(area.id, record);
+    this.file(area.id, this.home.get(area.id) ?? this.keyAt(record.bounds));
+    this.buckets.get(this.home.get(area.id)!)!.edited = true;
+    regions.push(region(record.bounds, 2 * record.bounds[3]));
+    // A lake sets the level of the river nodes inside it.
+    this.publish(area.island ? [] : this.network.solve(this.curveIdsNear(record.bounds)), regions);
+  }
+
+  private curveIdsNear(sphere: Float64Array): FeatureId[] {
+    const curves: CurveRecord[] = [];
+    this.near([sphere[0], sphere[1], sphere[2]], sphere[3], curves, []);
+    return curves.map((c) => c.curve.id);
+  }
+
+  remove(id: FeatureId): void {
+    const key = this.home.get(id);
+    if (key === undefined) return;
+    const bucket = this.buckets.get(key)!;
+    bucket.edited = true;
+    bucket.stale = true;
+    this.home.delete(id);
+    this.removed.add(id);
+    const curve = this.network.curves.get(id);
+    if (curve) {
+      const ends = [curve.curve.from, curve.curve.to];
+      this.network.drop(id);
+      bucket.curves.delete(id);
+      const dirty = ends.flatMap((node) => this.network.curvesAt(node).map((c) => c.curve.id));
+      this.publish(this.network.solve(dirty), [region(curve.bounds, curve.curve.width)]);
+      return;
+    }
+    const area = this.network.areas.get(id)!;
+    this.network.areas.delete(id);
+    bucket.areas.delete(id);
+    const regions = [region(area.bounds, 2 * area.bounds[3])];
+    this.publish(area.area.island ? [] : this.network.solve(this.curveIdsNear(area.bounds)), regions);
+  }
+}
+
+/** Rough width of the water or island inside the banks. */
+function areaWidth(a: AreaRecord): number {
+  return 2 * (a.bounds[3] - a.area.bankWidth);
+}
+
+/** A bounding sphere in metres as a changed region. */
+function region(sphere: Float64Array, width: number): ChangedRegion {
+  const l = Math.hypot(sphere[0], sphere[1], sphere[2]);
+  return { centre: [sphere[0] / l, sphere[1] / l, sphere[2] / l], radius: sphere[3], width };
+}

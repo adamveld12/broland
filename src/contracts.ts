@@ -64,6 +64,8 @@ export interface ViewState {
 export interface HeightField {
   /** Height above sea level at a unit direction in surface axes. */
   heightAt(dir: Vec3): number;
+  /** Surface of a river or lake above sea level, or -Infinity where there is none. */
+  waterAt?(dir: Vec3): number;
 }
 
 /** Quadtree address on a cube face. Children of (x, y) are (2x+i, 2y+j). */

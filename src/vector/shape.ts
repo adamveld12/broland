@@ -1,0 +1,289 @@
+/**
+ * Features clipped to a neighbourhood, and their effect on terrain height:
+ * z = b * ze + (1 - b) * zo with b combined by max (Bruneton and Neyret 2008,
+ * section 5.2). `shapeHeight` must stay formula-for-formula in step with
+ * src/planet/features.wgsl.
+ */
+import { FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { CHUNK, type AreaRecord, type CurveRecord } from "./network.ts";
+import type { VectorArea, VectorCurve } from "./types.ts";
+
+/** The parts of a resolved curve or area that packing needs; records qualify. */
+export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth"> {
+  readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind">;
+}
+export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1" | "e2"> {
+  readonly area: Pick<VectorArea, "id" | "island" | "bankWidth">;
+}
+
+export const MAX_AREAS = 64;
+export const MAX_SEGMENTS = 2048;
+/**
+ * Layout, all numbers: segment count, area count, 2 unused; MAX_AREAS areas of
+ * (e1, z, e2, bank, first, count, island, set); then segments of (a, za, b, zb,
+ * half width, half footprint, depth, road + 2 * set), followed by area edges.
+ */
+export const STRIDE = 12;
+/** How far beyond the water's edge plants still feel it, metres. */
+const PLANT_REACH = 24;
+/** Features narrower than a sample spacing over this are left out altogether. */
+export const THINNEST = 8;
+export const SEGMENTS_AT = 4 + MAX_AREAS * STRIDE;
+export const SHAPE_WORDS = SEGMENTS_AT + MAX_SEGMENTS * STRIDE;
+
+const DIAGONAL = Math.SQRT2;
+/** Vertex spacing of the finest tiles, which collision must match. */
+export const FINEST = (2 * PLANET.radius) / 2 ** 18 / TILE_QUADS;
+/** The same spacing in cube-face units. */
+const FINEST_FACE = 2 / 2 ** 18 / TILE_QUADS;
+const LAKE_DEPTH = 6;
+const LAKE_SHELF = 40;
+
+/**
+ * Writes the features within `radius` of `centre` (metres on the sea-level
+ * sphere), relative to it, once for each sample spacing in `spacings`. Returns
+ * the number of words used, 0 when nothing is near.
+ */
+export function pack(
+  curves: readonly PackedCurve[], areas: readonly PackedArea[],
+  centre: Vec3, radius: number, spacings: readonly number[], out: Float32Array | Float64Array,
+): number {
+  const [ox, oy, oz] = centre;
+  let segments = 0, areaCount = 0;
+  const write = (m: Float64Array, i: number, j: number, za: number, zb: number): number => {
+    const at = SEGMENTS_AT + segments++ * STRIDE;
+    out[at] = m[3 * i] - ox; out[at + 1] = m[3 * i + 1] - oy; out[at + 2] = m[3 * i + 2] - oz; out[at + 3] = za;
+    out[at + 4] = m[3 * j] - ox; out[at + 5] = m[3 * j + 1] - oy; out[at + 6] = m[3 * j + 2] - oz; out[at + 7] = zb;
+    return at;
+  };
+
+  for (let set = 0; set < spacings.length; set++) {
+    const spacing = spacings[set];
+    for (const c of curves) {
+      const { width, footprintWidth, kind } = c.curve;
+      // Too thin even to tint the ground: the tint stays visible far below the
+      // carving limit, as appearance textures are finer than elevation in the paper.
+      if (width < spacing / THINNEST) continue;
+      // Coarse levels skip points; the choice depends on the spacing alone, so neighbours agree.
+      const stride = 2 ** Math.max(0, Math.floor(Math.log2((1.5 * spacing) / c.step)));
+      // Plants are thinned near the water, which may be past a narrow footprint.
+      const reach = Math.max(footprintWidth / 2, width / 2 + PLANT_REACH) + (DIAGONAL + 1) * spacing;
+      const slack = radius + PLANT_REACH + 2.5 * spacing + stride * c.step;
+      const b = c.bounds;
+      if (Math.hypot(b[0] - ox, b[1] - oy, b[2] - oz) > b[3] + slack) continue;
+      const last = c.m.length / 3 - 1;
+      let i = 0;
+      for (let chunk = 0; 4 * chunk < c.chunks.length; chunk++) {
+        const end = Math.min(last, (chunk + 1) * CHUNK);
+        const s = c.chunks, k = 4 * chunk;
+        if (Math.hypot(s[k] - ox, s[k + 1] - oy, s[k + 2] - oz) > s[k + 3] + slack) continue;
+        for (i = Math.ceil(Math.max(i, chunk * CHUNK) / stride) * stride; i < end; i += stride) {
+          const j = Math.min(last, i + stride);
+          const m = c.m;
+          const mx = (m[3 * i] + m[3 * j]) / 2 - ox, my = (m[3 * i + 1] + m[3 * j + 1]) / 2 - oy, mz = (m[3 * i + 2] + m[3 * j + 2]) / 2 - oz;
+          if (Math.hypot(mx, my, mz) > radius + reach + (stride * c.step) / 2 || segments === MAX_SEGMENTS) continue;
+          const at = write(m, i, j, c.z[i], c.z[j]);
+          out[at + 8] = width / 2;
+          out[at + 9] = footprintWidth / 2;
+          out[at + 10] = c.depth;
+          out[at + 11] = (kind === "road" ? 1 : 0) + 2 * set;
+        }
+      }
+    }
+  }
+  const curveSegments = segments;
+
+  for (let set = 0; set < spacings.length; set++) {
+    const spacing = spacings[set];
+    for (const a of areas) {
+      const b = a.bounds;
+      if (b[3] - a.area.bankWidth < spacing || areaCount === MAX_AREAS) continue;
+      if (Math.hypot(b[0] - ox, b[1] - oy, b[2] - oz) > b[3] + radius + (DIAGONAL + 1) * spacing) continue;
+      const n = a.m.length / 3;
+      const stride = Math.max(1, Math.min(n >> 4, Math.floor(spacing / 16)));
+      const count = Math.ceil(n / stride);
+      if (segments + count > MAX_SEGMENTS) continue;
+      const first = segments;
+      for (let i = 0; i < n; i += stride) write(a.m, i, i + stride >= n ? 0 : i + stride, a.z, a.z);
+      const at = 4 + areaCount++ * STRIDE;
+      out[at] = a.e1[0]; out[at + 1] = a.e1[1]; out[at + 2] = a.e1[2]; out[at + 3] = a.z;
+      out[at + 4] = a.e2[0]; out[at + 5] = a.e2[1]; out[at + 6] = a.e2[2]; out[at + 7] = a.area.bankWidth;
+      out[at + 8] = first; out[at + 9] = count; out[at + 10] = a.area.island ? 1 : 0; out[at + 11] = set;
+    }
+  }
+  out[0] = curveSegments;
+  out[1] = areaCount;
+  return segments === 0 ? 0 : SEGMENTS_AT + segments * STRIDE;
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+/** Distance from (x, y, z) to the segment at `at`; `along` receives the position on it. */
+let along = 0;
+function segmentDistance(data: Float32Array | Float64Array, at: number, x: number, y: number, z: number): number {
+  const ax = data[at], ay = data[at + 1], az = data[at + 2];
+  const dx = data[at + 4] - ax, dy = data[at + 5] - ay, dz = data[at + 6] - az;
+  const px = x - ax, py = y - ay, pz = z - az;
+  along = Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / Math.max(dx * dx + dy * dy + dz * dz, 1e-6)));
+  return Math.hypot(px - along * dx, py - along * dy, pz - along * dz);
+}
+
+/** Signed distance to an area's outline, negative inside. */
+function areaDistance(data: Float32Array | Float64Array, at: number, x: number, y: number, z: number): number {
+  const first = data[at + 8], count = data[at + 9];
+  let nearest = Infinity, inside = false;
+  for (let i = 0; i < count; i++) {
+    const s = SEGMENTS_AT + (first + i) * STRIDE;
+    nearest = Math.min(nearest, segmentDistance(data, s, x, y, z));
+    const ax = data[s] - x, ay = data[s + 1] - y, az = data[s + 2] - z;
+    const bx = data[s + 4] - x, by = data[s + 5] - y, bz = data[s + 6] - z;
+    const au = ax * data[at] + ay * data[at + 1] + az * data[at + 2], av = ax * data[at + 4] + ay * data[at + 5] + az * data[at + 6];
+    const bu = bx * data[at] + by * data[at + 1] + bz * data[at + 2], bv = bx * data[at + 4] + by * data[at + 5] + bz * data[at + 6];
+    if ((av > 0) !== (bv > 0) && au + ((bu - au) * -av) / (bv - av) > 0) inside = !inside;
+  }
+  return inside ? -nearest : nearest;
+}
+
+/** The b of the last `shapeHeight` call: how far features enforce the height there. */
+let blended = 0;
+
+/**
+ * Terrain height `h` at the point (relative to the packing centre) as shaped by
+ * the features packed for set 0, sampled `spacing` apart. Features thinner than
+ * two samples leave the terrain alone, and wider ones are padded by a sample
+ * diagonal so that triangles crossing their border follow them (section 5.2).
+ */
+export function shapeHeight(data: Float64Array, x: number, y: number, z: number, h: number, spacing: number): number {
+  const pad = DIAGONAL * spacing;
+  let b = 0, weight = 0, level = 0, bed = Infinity, island = -Infinity;
+  const blend = (bi: number, ze: number): void => {
+    const w = bi / (1.01 - bi);
+    weight += w;
+    level += w * ze;
+    b = Math.max(b, bi);
+  };
+  for (let i = 0; i < data[0]; i++) {
+    const at = SEGMENTS_AT + i * STRIDE;
+    const half = data[at + 8];
+    if (half < spacing) continue;
+    const d = segmentDistance(data, at, x, y, z);
+    const inner = half + pad, outer = data[at + 9] + pad;
+    if (d >= outer) continue;
+    const surface = data[at + 3] + (data[at + 7] - data[at + 3]) * along;
+    if (data[at + 11] % 2 === 1) {
+      blend(1 - smoothstep(inner, outer, d), surface);
+      continue;
+    }
+    let ze: number;
+    if (d < inner) {
+      // Rounded cross-section.
+      const q = d / inner;
+      ze = surface - data[at + 10] * (1 - q * q);
+      bed = Math.min(bed, ze);
+    } else {
+      ze = surface + Math.min(0.5, ((d - inner) * 2 * data[at + 10]) / inner);
+    }
+    // No banks where the river has reached the sea.
+    blend((1 - smoothstep(inner + Math.min(0.3 * (data[at + 9] - half), 6), outer, d)) * smoothstep(0, 1.5, surface), ze);
+  }
+  for (let i = 0; i < data[1]; i++) {
+    const at = 4 + i * STRIDE;
+    const surface = data[at + 3], bank = data[at + 7];
+    const sd = areaDistance(data, at, x, y, z);
+    if (data[at + 10] === 1) {
+      if (sd < bank) island = Math.max(island, surface + (sd < 0 ? Math.min(2, -0.2 * sd) : -0.3 * sd));
+      continue;
+    }
+    const s = sd - pad;
+    if (s >= bank) continue;
+    let ze: number;
+    if (s < 0) {
+      const t = Math.min(1, -s / LAKE_SHELF);
+      ze = surface - LAKE_DEPTH * t * (2 - t);
+      bed = Math.min(bed, ze);
+    } else {
+      ze = surface + Math.min(0.5, 0.3 * s);
+    }
+    blend(1 - smoothstep(Math.min(0.3 * bank, 8), bank, s), ze);
+  }
+  if (weight > 0) h += (level / weight - h) * b;
+  h = Math.min(h, bed);
+  blended = island > h ? 1 : b;
+  return Math.max(h, island);
+}
+
+/**
+ * The height at `dir` as the finest tiles have it: where b is not zero, the
+ * modified heights pass a 3x3 Gaussian filter along the tile grid (section
+ * 5.2). `data` is packed around `centre`, metres; `raw` is the bare terrain and
+ * `height` its value at `dir`.
+ */
+export function filteredHeight(data: Float64Array, centre: Vec3, dir: Vec3, height: number, raw: (dir: Vec3) => number): number {
+  const R = PLANET.radius;
+  const at = (d: Vec3, h: number): number => shapeHeight(data, d[0] * R - centre[0], d[1] * R - centre[1], d[2] * R - centre[2], h, FINEST);
+  const middle = at(dir, height);
+  if (blended === 0) return middle;
+  let face = 0, major = 0;
+  for (let f = 0; f < 6; f++) {
+    const w = dir[0] * FACE_AXIS[f][0] + dir[1] * FACE_AXIS[f][1] + dir[2] * FACE_AXIS[f][2];
+    if (w > major) { major = w; face = f; }
+  }
+  const fu = FACE_U[face], fv = FACE_V[face];
+  const u = (dir[0] * fu[0] + dir[1] * fu[1] + dir[2] * fu[2]) / major;
+  const v = (dir[0] * fv[0] + dir[1] * fv[1] + dir[2] * fv[2]) / major;
+  const tap: [number, number, number] = [0, 0, 0];
+  let sum = 4 * middle;
+  for (let j = -1; j <= 1; j++) {
+    for (let i = -1; i <= 1; i++) {
+      if (i === 0 && j === 0) continue;
+      const a = u + i * FINEST_FACE, b = v + j * FINEST_FACE;
+      const k = 1 / Math.hypot(1, a, b);
+      for (let c = 0; c < 3; c++) tap[c] = (FACE_AXIS[face][c] + a * fu[c] + b * fv[c]) * k;
+      sum += (2 - Math.abs(i)) * (2 - Math.abs(j)) * at(tap, raw(tap));
+    }
+  }
+  return sum / 16;
+}
+
+/** Water surface above sea level at a point, or -Infinity, from one packed set. */
+export function waterLevel(data: Float64Array, x: number, y: number, z: number): number {
+  let level = -Infinity;
+  for (let i = 0; i < data[0]; i++) {
+    const at = SEGMENTS_AT + i * STRIDE;
+    if (data[at + 11] % 2 === 1 || segmentDistance(data, at, x, y, z) >= data[at + 8]) continue;
+    level = Math.max(level, data[at + 3] + (data[at + 7] - data[at + 3]) * along);
+  }
+  for (let i = 0; i < data[1]; i++) {
+    const at = 4 + i * STRIDE;
+    if (data[at + 10] === 0 && areaDistance(data, at, x, y, z) < 0) level = Math.max(level, data[at + 3]);
+  }
+  return level;
+}
+
+/** Signed distances in metres, negative inside: to the nearest water and the nearest roadway. */
+export function nearestEdges(data: Float64Array, x: number, y: number, z: number): { water: number; road: number } {
+  let water = Infinity, road = Infinity, island = Infinity;
+  for (let i = 0; i < data[0]; i++) {
+    const at = SEGMENTS_AT + i * STRIDE;
+    if (data[at + 11] >= 2) continue;
+    const edge = segmentDistance(data, at, x, y, z) - data[at + 8];
+    if (data[at + 11] === 1) road = Math.min(road, edge);
+    else water = Math.min(water, edge);
+  }
+  for (let i = 0; i < data[1]; i++) {
+    const at = 4 + i * STRIDE;
+    const sd = areaDistance(data, at, x, y, z);
+    if (data[at + 10] === 1) island = Math.min(island, sd);
+    else water = Math.min(water, sd);
+  }
+  // An island is a hole in the water around it.
+  return { water: Math.max(water, -island), road };
+}
+
+/** Sea-level point of a direction, metres. */
+export function seaPoint(dir: Vec3): Vec3 {
+  return [dir[0] * PLANET.radius, dir[1] * PLANET.radius, dir[2] * PLANET.radius];
+}

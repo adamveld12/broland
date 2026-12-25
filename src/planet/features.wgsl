@@ -1,0 +1,183 @@
+// Vector features in a tile's height grid: z = b * ze + (1 - b) * zo with b
+// combined by max (Bruneton and Neyret 2008, section 5.2). Mirrors
+// shapeHeight in src/vector/shape.ts, which also documents the layout of
+// `shape`; positions are metres relative to the tile centre.
+
+@group(0) @binding(6) var<storage, read> shape: array<f32>;
+
+const shape_STRIDE = 12u;
+const shape_SEGMENTS = 772u; // 4 + 64 areas
+const shape_DIAGONAL = 1.41421356;
+const shape_LAKE_DEPTH = 6.0;
+const shape_LAKE_SHELF = 40.0;
+
+struct Shaped {
+  height: f32,
+  // x: bed under water or wet edge, y: stony bank, z: road coverage (doubled
+  // for asphalt), w: share of a texel covered by water too thin to shape the
+  // ground. All are shares of a texel's true area, not of the padded footprint.
+  material: vec4f,
+  blend: f32, // b
+  growth: f32, // share of the forest that the features leave
+}
+
+fn shape_vec(at: u32) -> vec3f {
+  return vec3f(shape[at], shape[at + 1u], shape[at + 2u]);
+}
+
+// x: distance to the segment at `at`, y: position along it.
+fn shape_segment(at: u32, p: vec3f) -> vec2f {
+  let a = shape_vec(at);
+  let d = shape_vec(at + 4u) - a;
+  let along = saturate(dot(p - a, d) / max(dot(d, d), 1e-6));
+  return vec2f(length(p - a - along * d), along);
+}
+
+// Signed distance to an area's outline, negative inside.
+fn shape_area(at: u32, p: vec3f) -> f32 {
+  let first = u32(shape[at + 8u]);
+  let count = u32(shape[at + 9u]);
+  let e1 = shape_vec(at);
+  let e2 = shape_vec(at + 4u);
+  var nearest = 1e9;
+  var inside = false;
+  for (var i = 0u; i < count; i++) {
+    let s = shape_SEGMENTS + (first + i) * shape_STRIDE;
+    nearest = min(nearest, shape_segment(s, p).x);
+    let a = shape_vec(s) - p;
+    let b = shape_vec(s + 4u) - p;
+    let au = dot(a, e1);
+    let av = dot(a, e2);
+    let bu = dot(b, e1);
+    let bv = dot(b, e2);
+    if ((av > 0.0) != (bv > 0.0)) {
+      if (au + (bu - au) * -av / (bv - av) > 0.0) { inside = !inside; }
+    }
+  }
+  return select(nearest, -nearest, inside);
+}
+
+// Share of a texel at signed distance `d` from an edge that lies between `lo`
+// and `hi` from it.
+fn shape_cover(d: f32, lo: f32, hi: f32, texel: f32) -> f32 {
+  return saturate((min(d + 0.5 * texel, hi) - max(d - 0.5 * texel, lo)) / texel);
+}
+
+// x: water with a thin wet edge, y: a bank `width` metres wide that fades out.
+fn shape_shore(d: f32, width: f32, texel: f32) -> vec2f {
+  let water = shape_cover(d, -1e9, 0.0, texel);
+  let bank = shape_cover(d, 0.0, 0.5 * width, texel) + 0.5 * shape_cover(d, 0.5 * width, width, texel);
+  return vec2f(max(water, 0.4 * shape_cover(d, 0.0, 1.0, texel)), bank);
+}
+
+fn shape_ramp(a: f32, b: f32, x: f32) -> f32 {
+  let t = saturate((x - a) / (b - a));
+  return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+
+fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
+  let pad = shape_DIAGONAL * spacing;
+  var b = 0.0;
+  var weight = 0.0;
+  var level = 0.0;
+  var bed = 1e9;
+  var island = -1e9;
+  var material = vec4f(0.0);
+  // Trees thin out around 13 m from water, as src/plants places them, and keep
+  // a verge of 4 m along roads; a texel loses the share of it so cleared.
+  var cleared = 0.0;
+  let soft = max(spacing, 15.0);
+  let verge = max(spacing, 2.0);
+  let segments = u32(shape[0]);
+  for (var i = 0u; i < segments; i++) {
+    let at = shape_SEGMENTS + i * shape_STRIDE;
+    let flags = u32(shape[at + 11u]);
+    if ((flags >> 1u) != level_set) { continue; }
+    let road = (flags & 1u) == 1u;
+    let half = shape[at + 8u];
+    let outer = shape[at + 9u] + pad;
+    let near = shape_segment(at, p);
+    let d = near.x;
+    let reach = select(13.0, 4.0, road);
+    cleared = max(cleared, shape_cover(d - half, -2.0 * half - reach, reach, select(soft, verge, road)));
+    if (half < spacing) {
+      // Thinner than two samples: only the colour of the covered share.
+      let covered = saturate(1.0 - d / spacing) * saturate(2.0 * half / spacing);
+      if (road) { material.z = max(material.z, covered); } else { material.w = max(material.w, covered); }
+      continue;
+    }
+    if (d >= outer) { continue; }
+    let surface = mix(shape[at + 3u], shape[at + 7u], near.y);
+    let inner = half + pad;
+    var ze = surface;
+    var bi: f32;
+    if (road) {
+      bi = shape_ramp(inner, outer, d);
+      material.z = max(material.z, shape_ramp(half, half + 0.3 + 0.5 * spacing, d) * select(1.0, 2.0, half >= 3.0));
+    } else {
+      let depth = shape[at + 10u];
+      let crest = inner + min(0.3 * (shape[at + 9u] - half), 6.0);
+      if (d < inner) {
+        // Rounded cross-section.
+        let q = d / inner;
+        ze = surface - depth * (1.0 - q * q);
+        bed = min(bed, ze);
+      } else {
+        ze = surface + min(0.5, (d - inner) * 2.0 * depth / inner);
+      }
+      // No banks where the river has reached the sea.
+      bi = shape_ramp(crest, outer, d) * smoothstep(0.0, 1.5, surface);
+      let shore = shape_shore(d - half, min(6.0, 1.5 + 0.2 * half), spacing);
+      material = vec4f(max(material.xy, shore), material.zw);
+    }
+    let w = bi / (1.01 - bi);
+    weight += w;
+    level += w * ze;
+    b = max(b, bi);
+  }
+  let areas = u32(shape[1]);
+  for (var i = 0u; i < areas; i++) {
+    let at = 4u + i * shape_STRIDE;
+    if (u32(shape[at + 11u]) != level_set) { continue; }
+    let surface = shape[at + 3u];
+    let bank = shape[at + 7u];
+    let sd = shape_area(at, p);
+    if (shape[at + 10u] != 1.0) { cleared = max(cleared, shape_cover(sd, -1e9, 13.0, soft)); }
+    if (shape[at + 10u] == 1.0) {
+      if (sd < bank) {
+        let rise = surface + select(-0.3 * sd, min(2.0, -0.2 * sd), sd < 0.0);
+        island = max(island, rise);
+      }
+      continue;
+    }
+    let s = sd - pad;
+    if (s >= bank) { continue; }
+    material = vec4f(max(material.xy, shape_shore(sd, 4.0, spacing)), material.zw);
+    var ze: f32;
+    if (s < 0.0) {
+      let t = min(1.0, -s / shape_LAKE_SHELF);
+      ze = surface - shape_LAKE_DEPTH * t * (2.0 - t);
+      bed = min(bed, ze);
+    } else {
+      ze = surface + min(0.5, 0.3 * s);
+    }
+    let bi = shape_ramp(min(0.3 * bank, 8.0), bank, s);
+    let w = bi / (1.01 - bi);
+    weight += w;
+    level += w * ze;
+    b = max(b, bi);
+  }
+  var h = raw;
+  if (weight > 0.0) { h += (level / weight - h) * b; }
+  h = min(h, bed);
+  if (island > h) {
+    h = island;
+    material.x = 0.0;
+    material.y = 1.0;
+    b = 1.0;
+    cleared = 0.0;
+  }
+  // Water hides whatever bank overlaps it.
+  material.y *= 1.0 - material.x;
+  return Shaped(h, material, b, 1.0 - cleared);
+}

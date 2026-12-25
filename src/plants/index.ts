@@ -1,5 +1,7 @@
 import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
+import type { FeatureData } from "../vector/snapshot.ts";
+import type { VectorRegion } from "../vector/types.ts";
 import commonShader from "./common.wgsl" with { type: "text" };
 import { CELL_WORDS, Layer } from "./layer.ts";
 import { buildMeshes, LAYER_TREE, VERTEX_STRIDE, type Mesh } from "./meshes.ts";
@@ -11,12 +13,23 @@ import type { FromWorker, ToWorker } from "./worker.ts";
 const UPLOADS_PER_FRAME = 6;
 /** Camera movement, metres, before the worker is told. */
 const REPORT_STEP = 3;
+/** The worker's features reach this far, metres: past the farthest cell it may build before the next copy. */
+const FEATURE_RADIUS = 4_000;
+const FEATURE_STEP = 500;
+/** A copy per this many milliseconds at most, while features keep changing. */
+const FEATURE_INTERVAL = 100;
 const TAKEN: ToWorker = { type: "taken" };
 /** Height above the root that impostors turn about, per layer. */
 const PIVOT = [0.15, 0.5];
 const CAMERA_RIGHT: Vec3 = [1, 0, 0];
 const CAMERA_UP: Vec3 = [0, 1, 0];
 const CAMERA_FORWARD: Vec3 = [0, 0, -1];
+
+/** The rivers, lakes and roads that plants keep out of. */
+export interface PlantFeatures {
+  snapshot(region: VectorRegion): FeatureData;
+  onChange(listener: (regions: readonly VectorRegion[]) => void): void;
+}
 
 /** How one of the mesh layers, grass or shrubs, is drawn. */
 interface Meshed {
@@ -60,6 +73,10 @@ export class Plants implements ShadowCaster {
   /** What the worker last heard about the camera. */
   private sentPos: Vec3 = [0, 0, 0];
   private sentState = -1;
+  /** Where the worker's copy of the features is centred, and what changed since. */
+  private featuresAt: Vec3 | null = null;
+  private featuresSent = 0;
+  private readonly changed: VectorRegion[] = [];
   private drawnCount = 0;
   private readonly right: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
@@ -71,7 +88,9 @@ export class Plants implements ShadowCaster {
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: { wgsl: string; layout: GPUBindGroupLayout; bindGroup: GPUBindGroup },
     casterLayout: GPUBindGroupLayout,
+    private readonly features: PlantFeatures,
   ) {
+    features.onChange((regions) => void this.changed.push(...regions));
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => void this.inbox.push(data);
     this.worker.onerror = (event) => {
       // A worker that cannot load or has crashed stays down; the rest of the app carries on.
@@ -146,6 +165,7 @@ export class Plants implements ShadowCaster {
 
   /** `aspect` is the viewport's width over height, for culling. */
   update(view: ViewState, aspect: number = globalThis.innerWidth / globalThis.innerHeight || 16 / 9): void {
+    this.sendFeatures(view);
     this.report(view);
     this.receive();
     this.cull(view, aspect);
@@ -153,6 +173,23 @@ export class Plants implements ShadowCaster {
 
   private send(message: ToWorker): void {
     this.worker.postMessage(message);
+  }
+
+  /** Keeps the worker's features around the camera up to date; before `report`, so cells are built with them. */
+  private sendFeatures(view: ViewState): void {
+    const altitude = view.altitudeGround;
+    if (altitude === null || altitude >= LAYERS[LAYER_TREE].range) return;
+    const [x, y, z] = view.surfacePos;
+    const at = this.featuresAt;
+    const moved = !at || Math.hypot(x - at[0], y - at[1], z - at[2]) > FEATURE_STEP;
+    const now = performance.now();
+    if (!moved && (this.changed.length === 0 || now - this.featuresSent < FEATURE_INTERVAL)) return;
+    const k = 1 / Math.hypot(x, y, z);
+    const data = this.features.snapshot({ centre: [x * k, y * k, z * k], radius: FEATURE_RADIUS });
+    this.send({ type: "features", data, changed: this.changed });
+    this.changed.length = 0;
+    this.featuresAt = [x, y, z];
+    this.featuresSent = now;
   }
 
   private report(view: ViewState): void {

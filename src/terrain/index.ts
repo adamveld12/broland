@@ -1,8 +1,9 @@
 import {
-  DEPTH_FORMAT, HDR_FORMAT, MAX_LEVEL, PLANET, TILE_QUADS, TILE_TEXELS,
-  type OceanSurface, type TileId, type TileProducer, type TileTextures, type ViewState,
+  DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, MAX_LEVEL, PLANET, TILE_QUADS, TILE_TEXELS,
+  type OceanSurface, type TileId, type TileProducer, type TileTextures, type Vec3, type ViewState,
 } from "../contracts.ts";
 import { FOREST_WGSL } from "../forest/index.ts";
+import { THINNEST } from "../vector/shape.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
 import lambertSource from "./lambert.wgsl" with { type: "text" };
@@ -16,6 +17,8 @@ export const LAMBERT_WGSL: string = lambertSource;
 
 const SLOTS = 512;
 const TILES_PER_FRAME = 8;
+/** Of those, how many outdated tiles may take while missing ones wait. */
+const STALE_PER_FRAME = 5;
 const ROOTS = 6;
 /** Vertices per side of the grid including the skirt ring. */
 const GRID = TILE_QUADS + 3;
@@ -78,6 +81,12 @@ export class Terrain {
   private readonly detail: GPUBuffer;
   /** Frame each slot was first in view; fades count from it. */
   private readonly born = new Float64Array(SLOTS);
+  /** Address of the tile in each slot. */
+  private readonly tiles: TileId[] = new Array(SLOTS);
+  /** Frame a resident tile's features changed, -1 when it is current. */
+  private readonly staleSince = new Float64Array(SLOTS).fill(-1);
+  /** Outdated tiles in view this frame, which keep their old content until redone. */
+  private readonly stale: number[] = [];
   /** Fades are off until the first view has loaded. */
   private loaded = false;
   private readonly floats = new Float32Array(this.instanceData);
@@ -197,6 +206,35 @@ export class Terrain {
     this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4 + 4) + this.instances.size + this.indices.size + this.detail.size;
   }
 
+  /**
+   * Marks the resident tiles that features changed within these regions. Each
+   * is regenerated in place when in view, coarse to fine.
+   */
+  invalidate(regions: readonly { centre: Vec3; radius: number; width: number }[]): void {
+    for (let slot = 0; slot < SLOTS; slot++) {
+      if (this.cache.keyOf(slot) < 0 || this.staleSince[slot] >= 0) continue;
+      const { face, level, x, y } = this.tiles[slot];
+      const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
+      const side = 2 / 2 ** level;
+      const u = -1 + (x + 0.5) * side, v = -1 + (y + 0.5) * side;
+      const k = 1 / Math.hypot(1, u, v);
+      const cx = (axis[0] + u * fu[0] + v * fv[0]) * k;
+      const cy = (axis[1] + u * fu[1] + v * fv[1]) * k;
+      const cz = (axis[2] + u * fu[2] + v * fv[2]) * k;
+      const spacing = tileSize(level) / TILE_QUADS;
+      // The same border the producer clips features with.
+      const reach = spacing * (TILE_QUADS / 2 + 4) * 1.5;
+      for (const r of regions) {
+        // Thinner than the tile can show, even as a tint.
+        if (r.width < spacing / THINNEST) continue;
+        if (Math.hypot(cx - r.centre[0], cy - r.centre[1], cz - r.centre[2]) * PLANET.radius < reach + r.radius) {
+          this.staleSince[slot] = this.frame;
+          break;
+        }
+      }
+    }
+  }
+
   setLightingBindGroup(bindGroup: GPUBindGroup): void {
     this.lightingBindGroup = bindGroup;
   }
@@ -212,6 +250,7 @@ export class Terrain {
     this.drawn = 0;
     this.requestCount = 0;
     this.produced = 0;
+    this.stale.length = 0;
     this.camera.set(view, aspect);
     this.camera.waveHeight = this.ocean?.maxHeight ?? 0;
     for (let c = 0; c < 3; c++) {
@@ -261,6 +300,7 @@ export class Terrain {
     const chord2 = this.camera.nearestChord2(dirs);
     if (!this.camera.visible(dirs, chord2, this.heights[2 * slot], this.heights[2 * slot + 1])) return;
     this.cache.touch(slot, this.frame);
+    if (this.staleSince[slot] >= 0) this.stale.push(slot);
     if (this.born[slot] === -1) this.born[slot] = this.loaded ? this.frame : -Infinity;
     const fade = Math.max(0, 1 - (this.frame - this.born[slot]) / FADE_FRAMES);
 
@@ -354,6 +394,16 @@ export class Terrain {
   /** Produces the coarsest, then nearest, requests; returns how many remain. */
   private generate(encoder: GPUCommandEncoder): number {
     let pending = this.requestCount;
+    // Longest outdated first, so continuous editing cannot starve any tile, then coarse to fine.
+    const since = this.staleSince;
+    this.stale.sort((a, b) => since[a] - since[b] || this.tiles[a].level - this.tiles[b].level);
+    const redo = Math.min(this.stale.length, pending > 0 ? STALE_PER_FRAME : TILES_PER_FRAME);
+    for (let i = 0; i < redo; i++) {
+      const slot = this.stale[i];
+      since[slot] = -1;
+      this.record(encoder, this.tiles[slot], slot, this.cache.keyOf(slot));
+    }
+    pending += this.stale.length - redo;
     while (this.produced < TILES_PER_FRAME) {
       let best = -1;
       for (let r = 0; r < this.requestCount; r++) {
@@ -384,10 +434,16 @@ export class Terrain {
       h[2 * slot + 1] = Math.min(PLANET.maxHeight, h[2 * parentSlot + 1] + pad);
     }
     const tile: TileId = { face: face as TileId["face"], level, x, y };
+    this.tiles[slot] = tile;
+    this.staleSince[slot] = -1;
+    this.record(encoder, tile, slot, key);
+    return true;
+  }
+
+  private record(encoder: GPUCommandEncoder, tile: TileId, slot: number, key: number): void {
     this.producer.produce(encoder, tile, slot, this.textures);
     this.producedSlots[this.produced] = slot;
     this.producedKeys[this.produced] = key;
     this.produced++;
-    return true;
   }
 }

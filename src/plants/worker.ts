@@ -4,6 +4,8 @@
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
 import { climateAt, CpuHeightField } from "../planet/index.ts";
+import { FeatureSnapshot, type FeatureData } from "../vector/snapshot.ts";
+import type { VectorRegion } from "../vector/types.ts";
 import { CellBuilder, cellsPerFace, faceDirection, INSTANCE_STRIDE, LAYERS, type Cell, type LayerSpec } from "./place.ts";
 import { LAYER_GRASS, LAYER_SHRUB, LAYER_TREE } from "./meshes.ts";
 
@@ -11,6 +13,8 @@ export type ToWorker =
   | { type: "init"; seed: number }
   | { type: "view"; pos: Vec3; altitude: number | null; speed: number }
   | { type: "exclude"; dir: Vec3; trees: number; shrubs: number }
+  /** Rivers, lakes and roads around the camera, and where they changed since the last message. */
+  | { type: "features"; data: FeatureData; changed: readonly VectorRegion[] }
   | { type: "taken" };
 
 export type FromWorker =
@@ -35,6 +39,8 @@ interface Wanted {
 
 class Layer {
   readonly cells = new Map<number, Cell>();
+  /** Resident cells whose features changed; they keep their plants until rebuilt. */
+  readonly stale = new Set<number>();
   readonly slots: (Cell | null)[];
   private readonly free: number[];
   wanted: Wanted[] = [];
@@ -51,6 +57,7 @@ class Layer {
 
   evict(cell: Cell): void {
     this.cells.delete(cell.key);
+    this.stale.delete(cell.key);
     if (cell.slot < 0) return;
     this.slots[cell.slot] = null;
     this.free.push(cell.slot);
@@ -144,7 +151,12 @@ function wantedCells(spec: LayerSpec, pos: Vec3): Wanted[] {
 const send = (message: FromWorker, transfer: Transferable[] = []): void => postMessage(message, { transfer });
 
 const layers = LAYERS.map((spec) => new Layer(spec));
+const features = new FeatureSnapshot();
 let builder: CellBuilder;
+/** Whether the cell being built replaces a resident one. */
+let rebuilding = false;
+/** Key of the cell being built. */
+let buildingKey = 0;
 /** The layer the builder is working for. */
 let building: Layer | null = null;
 let pos: Vec3 | null = null;
@@ -160,7 +172,7 @@ function schedule(): void {
   channel.port2.postMessage(null);
 }
 
-const pendingCells = (): number => layers.reduce((sum, layer) => sum + (layer.active ? layer.pending : 0), 0);
+const pendingCells = (): number => layers.reduce((sum, layer) => sum + (layer.active ? layer.pending + layer.stale.size : 0), 0);
 
 function moveTo(next: Vec3, altitude: number | null, speed: number): void {
   pos = next;
@@ -205,6 +217,74 @@ function exclude(dir: Vec3, trees: number, shrubs: number): void {
   }
 }
 
+/** Takes new features and marks the cells that the changes reach. */
+function refeature(data: FeatureData, changed: readonly VectorRegion[]): void {
+  features.load(data);
+  const R = PLANET.radius;
+  for (const layer of layers) {
+    for (const cell of layer.cells.values()) {
+      const reach = layer.spec.size * 0.75;
+      if (!changed.some((r) => groundDistance([r.centre[0] * R, r.centre[1] * R, r.centre[2] * R], cell.ox, cell.oy, cell.oz) < reach + r.radius)) continue;
+      layer.stale.add(cell.key);
+    }
+  }
+  // Whatever is half built may have read the old features.
+  if (changed.length > 0) building = null;
+  send({ type: "pending", pending: pendingCells() });
+}
+
+function start(layer: Layer, key: number, rebuild: boolean): void {
+  const n = cellsPerFace(layer.spec);
+  builder.start(layer.spec, key, Math.floor(key / (n * n)), key % n, Math.floor((key % (n * n)) / n));
+  building = layer;
+  buildingKey = key;
+  rebuilding = rebuild;
+}
+
+/** Outdated cells come first, nearest first: they show plants in the wrong places. */
+function startStale(): boolean {
+  let best: Layer | null = null;
+  let key = 0, distance = Infinity;
+  for (const layer of layers) {
+    if (!layer.active) continue;
+    for (const k of layer.stale) {
+      const cell = layer.cells.get(k)!;
+      const d = groundDistance(pos!, cell.ox, cell.oy, cell.oz);
+      if (d < distance) {
+        best = layer;
+        key = k;
+        distance = d;
+      }
+    }
+  }
+  if (!best) return false;
+  start(best, key, true);
+  return true;
+}
+
+/** Puts the new content of a resident cell into its slot, so that it swaps without a gap. */
+function replace(layer: Layer, cell: Cell): void {
+  layer.stale.delete(buildingKey);
+  const old = layer.cells.get(cell.key);
+  if (!old) return;
+  const { count, data } = builder;
+  if (count === 0) {
+    layer.evict(old);
+    layer.cells.set(cell.key, cell);
+    return;
+  }
+  if (old.slot >= 0) {
+    cell.slot = old.slot;
+    layer.slots[cell.slot] = cell;
+  } else if (!layer.claim(cell, pos!)) {
+    return;
+  }
+  layer.cells.set(cell.key, cell);
+  const copy = data.slice(0, count * INSTANCE_STRIDE);
+  untaken++;
+  send({ type: "cell", layer: layer.spec.id, cell, data: copy, pending: pendingCells() }, [copy]);
+}
+
 function startNearest(): boolean {
   let best: Layer | null = null;
   let distance = Infinity;
@@ -218,9 +298,7 @@ function startNearest(): boolean {
     }
   }
   if (!best) return false;
-  const { key, face, i, j } = best.wanted[best.cursor];
-  builder.start(best.spec, key, face, i, j);
-  building = best;
+  start(best, best.wanted[best.cursor].key, false);
   return true;
 }
 
@@ -247,13 +325,13 @@ function work(): void {
   if (!pos) return;
   const deadline = performance.now() + SLICE_MS;
   while (untaken < MAX_UNTAKEN) {
-    if (!building && !startNearest()) {
+    if (!building && !startStale() && !startNearest()) {
       send({ type: "pending", pending: pendingCells() });
       return;
     }
     const cell = builder.step();
     if (cell) {
-      store(building!, cell);
+      (rebuilding ? replace : store)(building!, cell);
       building = null;
     }
     if (performance.now() >= deadline) {
@@ -264,7 +342,8 @@ function work(): void {
 }
 
 onmessage = ({ data }: MessageEvent<ToWorker>): void => {
-  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed), climateAt);
+  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features), climateAt, features);
+  else if (data.type === "features") refeature(data.data, data.changed);
   else if (data.type === "view") moveTo(data.pos, data.altitude, data.speed);
   else if (data.type === "exclude") exclude(data.dir, data.trees, data.shrubs);
   else untaken--;

@@ -1,7 +1,9 @@
 import {
   FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_QUADS, TILE_TEXELS,
-  type TileId, type TileProducer, type TileTextures,
+  type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
+import { SHAPE_WORDS } from "../vector/shape.ts";
+import featureShader from "./features.wgsl" with { type: "text" };
 import densityShader from "../forest/density.wgsl" with { type: "text" };
 import shader from "./terrain.wgsl" with { type: "text" };
 import { CLIMATE_COUNT, OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
@@ -11,16 +13,25 @@ const UNIFORM_SLOTS = 512;
 const HEADER_WORDS = 20;
 const OCTAVE_WORDS = 8;
 const TILE_BYTES = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
-const GRID = TILE_TEXELS + 2;
+const GRID = TILE_TEXELS + 4;
 const WORKGROUPS = Math.ceil(GRID / 8);
 // The warp octaves are sampled at the unwarped centre.
 const WARP_OCTAVES = 6;
+/** Tiles that may be recorded before the queue is submitted. */
+const SHAPE_SLOTS = 16;
+
+/** Vector features that shape tiles. */
+export interface TileFeatures {
+  /** See `pack` in src/vector/shape.ts; returns the words written, 0 if nothing is near. */
+  clip(centre: Vec3, radius: number, spacings: readonly number[], out: Float32Array): number;
+}
 
 export class PlanetProducer implements TileProducer {
   private readonly device: GPUDevice;
   private readonly terrain: Terrain;
   private readonly layout: GPUBindGroupLayout;
   private readonly heights: GPUComputePipeline;
+  private readonly smoothing: GPUComputePipeline;
   private readonly shade: GPUComputePipeline;
   private readonly uniforms: GPUBuffer;
   private readonly grid: GPUBuffer;
@@ -31,10 +42,17 @@ export class PlanetProducer implements TileProducer {
   private readonly i32 = new Int32Array(this.data);
   private readonly u32 = new Uint32Array(this.data);
   private readonly warp = new Float64Array(3);
-  private readonly offset = [0];
+  private readonly offsets = [0, 0];
   private next = 0;
+  private readonly shapes: GPUBuffer;
+  private readonly shape = new Float32Array(SHAPE_WORDS);
+  private readonly shapeStride: number;
+  private nextShape = 0;
+  /** Centre and sample spacings of the tile being produced. */
+  private readonly centre: [number, number, number] = [0, 0, 0];
+  private readonly spacings: [number, number] = [0, 0];
 
-  constructor(device: GPUDevice, seed: number) {
+  constructor(device: GPUDevice, seed: number, private readonly features: TileFeatures) {
     this.device = device;
     this.terrain = terrainFor(seed);
     const alignment = device.limits.minUniformBufferOffsetAlignment;
@@ -46,8 +64,15 @@ export class PlanetProducer implements TileProducer {
     });
     this.grid = device.createBuffer({
       label: "planet tile grid",
-      size: GRID * GRID * 32,
+      size: GRID * GRID * 80,
       usage: GPUBufferUsage.STORAGE,
+    });
+    const storageAlignment = device.limits.minStorageBufferOffsetAlignment;
+    this.shapeStride = Math.ceil((SHAPE_WORDS * 4) / storageAlignment) * storageAlignment;
+    this.shapes = device.createBuffer({
+      label: "planet tile features",
+      size: this.shapeStride * SHAPE_SLOTS,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     const storage = (binding: number, format: GPUTextureFormat): GPUBindGroupLayoutEntry => ({
       binding,
@@ -62,23 +87,37 @@ export class PlanetProducer implements TileProducer {
         storage(3, "rgba8unorm"),
         storage(4, "rgba8snorm"),
         storage(5, "rgba8unorm"),
+        { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
       ],
     });
-    const module = device.createShaderModule({ label: "planet terrain", code: `${densityShader}\n${shader}` });
+    const module = device.createShaderModule({ label: "planet terrain", code: `${densityShader}\n${featureShader}\n${shader}` });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
+    this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });
     this.shade = device.createComputePipeline({ layout, compute: { module, entryPoint: "shade" } });
   }
 
   produce(encoder: GPUCommandEncoder, tile: TileId, slot: number, out: TileTextures): void {
     this.writeTile(tile, slot);
-    this.offset[0] = this.next * this.stride;
+    this.offsets[0] = this.next * this.stride;
     this.next = (this.next + 1) % UNIFORM_SLOTS;
-    this.device.queue.writeBuffer(this.uniforms, this.offset[0], this.data);
+    this.device.queue.writeBuffer(this.uniforms, this.offsets[0], this.data);
+
+    // The grid reaches four quads beyond the tile; 1.5 covers the diagonal.
+    let words = this.features.clip(this.centre, this.spacings[0] * (TILE_QUADS / 2 + 4) * 1.5, this.spacings, this.shape);
+    if (words === 0) {
+      this.shape.fill(0, 0, 4);
+      words = 4;
+    }
+    this.offsets[1] = this.nextShape * this.shapeStride;
+    this.nextShape = (this.nextShape + 1) % SHAPE_SLOTS;
+    this.device.queue.writeBuffer(this.shapes, this.offsets[1], this.shape, 0, words);
 
     const pass = encoder.beginComputePass();
-    pass.setBindGroup(0, this.bindGroup(out), this.offset);
+    pass.setBindGroup(0, this.bindGroup(out), this.offsets);
     pass.setPipeline(this.heights);
+    pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
+    pass.setPipeline(this.smoothing);
     pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
     pass.setPipeline(this.shade);
     pass.dispatchWorkgroups(WORKGROUPS, WORKGROUPS);
@@ -97,6 +136,7 @@ export class PlanetProducer implements TileProducer {
           { binding: 3, resource: out.albedo.createView({ dimension: "2d-array" }) },
           { binding: 4, resource: out.normal.createView({ dimension: "2d-array" }) },
           { binding: 5, resource: out.cover.createView({ dimension: "2d-array" }) },
+          { binding: 6, resource: { buffer: this.shapes, size: SHAPE_WORDS * 4 } },
         ],
       });
       this.bindGroups.set(out, group);
@@ -126,6 +166,8 @@ export class PlanetProducer implements TileProducer {
     f32[8] = v[0]; f32[9] = v[1]; f32[10] = v[2]; f32[11] = sea;
     f32[12] = warp[0]; f32[13] = warp[1]; f32[14] = warp[2]; f32[15] = spacing;
     f32[16] = tile.level === 0 ? spacing : 2 * spacing;
+    this.centre[0] = px; this.centre[1] = py; this.centre[2] = pz;
+    this.spacings[0] = spacing; this.spacings[1] = f32[16];
     u32[17] = slot;
 
     for (let i = 0; i < OCTAVE_COUNT; i++) {

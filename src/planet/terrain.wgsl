@@ -35,8 +35,9 @@ const RIDGE_AMPLITUDE = 3200.0;
 const RIDGE_MEAN = 0.53;
 const WARP_AMPLITUDE = vec2f(60000.0, 8000.0);
 
-// Grid: texel (tx, ty) lives at (tx + 1, ty + 1); the extra ring feeds normals.
-const GRID = 71u;
+// Grid: texel (tx, ty) lives at (tx + 2, ty + 2); the extra rings feed the
+// filter, the parent's filter at twice the step, and normals.
+const GRID = 73u;
 const TEXELS = 69u;
 
 struct Point {
@@ -46,6 +47,10 @@ struct Point {
   tint: f32,         // metre-to-kilometre colour variation
   patches: vec3f,    // ground cover at 2 to 16 m: soil, stone, brightness
   mountain: f32,
+  material: vec4f,   // see Shaped
+  blend: vec2f,      // b of the vertex and of the parent's
+  smoothed: vec2f,   // height and parent height after the filter
+  growth: f32,       // see Shaped
 }
 
 @group(0) @binding(0) var<uniform> tile: Tile;
@@ -170,18 +175,53 @@ fn terrain(delta: vec3f) -> Point {
   h = select(h, h + (25.0 + (h - 25.0) * 0.03 - h) * keep, h < vec2f(25.0));
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
   h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
-  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE, tint, patches, mountain);
+  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE, tint, patches, mountain, vec4f(0.0), vec2f(0.0), vec2f(0.0), 1.0);
 }
 
 @compute @workgroup_size(8, 8)
 fn heights(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= GRID || id.y >= GRID) { return; }
-  let vertex = vec2f(id.xy) - 3.0;
-  grid[id.y * GRID + id.x] = terrain(directionDelta(vertex));
+  let vertex = vec2f(id.xy) - 4.0;
+  let delta = directionDelta(vertex);
+  var point = terrain(delta);
+  if (shape[0] + shape[1] > 0.0) {
+    // The parent height gets the same treatment at the parent's spacing, or levels would crack.
+    let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing);
+    let parent = shape_height(delta * RADIUS, point.parentHeight, 1u, tile.parentSpacing);
+    point.parentHeight = parent.height;
+    point.height = own.height;
+    point.material = own.material;
+    point.growth = own.growth;
+    point.blend = vec2f(own.blend, parent.blend);
+  }
+  grid[id.y * GRID + id.x] = point;
+}
+
+// 3x3 Gaussian over the modified heights where b is not zero, against aliasing
+// (section 5.2). The parent's samples lie two vertices apart.
+@compute @workgroup_size(8, 8)
+fn smoothing(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= GRID || id.y >= GRID) { return; }
+  let at = id.y * GRID + id.x;
+  var result = vec2f(grid[at].height, grid[at].parentHeight);
+  for (var k = 0u; k < 2u; k++) {
+    let reach = k + 1u;
+    if (grid[at].blend[k] <= 0.0 || any(id.xy < vec2u(reach)) || any(id.xy + reach >= vec2u(GRID))) { continue; }
+    var sum = 0.0;
+    for (var j = 0u; j < 3u; j++) {
+      for (var i = 0u; i < 3u; i++) {
+        let n = (id.y + j * reach - reach) * GRID + id.x + i * reach - reach;
+        let weight = f32((1u + (i & 1u)) * (1u + (j & 1u)));
+        sum += weight * select(grid[n].parentHeight, grid[n].height, k == 0u);
+      }
+    }
+    result[k] = sum / 16.0;
+  }
+  grid[at].smoothed = result;
 }
 
 fn parentAt(g: vec2u) -> f32 {
-  return grid[g.y * GRID + g.x].parentHeight;
+  return grid[g.y * GRID + g.x].smoothed.y;
 }
 
 struct Climate {
@@ -266,11 +306,28 @@ fn surface(k: Climate, at: Point, slope: f32) -> vec4f {
   return vec4f(color, roughness);
 }
 
+// A bank of sand or stone close to the local ground's colour, the bed under
+// water, road surfaces, and the colour of water too narrow to shape the ground.
+fn features_surface(ground: vec4f, at: Point) -> vec4f {
+  let m = at.material;
+  let grain = 1.0 + 0.2 * clamp(at.patches.z, -0.6, 0.6);
+  let sand = vec3f(0.27, 0.22, 0.14) * grain;
+  var color = mix(ground, vec4f(mix(ground.rgb, sand, 0.65), 0.85), saturate(m.y));
+  // Too far for the water's own surface to be sure to show, the bed looks like water.
+  let far = smoothstep(4.0, 24.0, tile.spacing);
+  let bed = mix(vec4f(sand * 0.45, 0.5), vec4f(0.025, 0.055, 0.06, 0.25), far);
+  color = mix(color, bed, m.x);
+  let road = select(vec4f(vec3f(0.2, 0.17, 0.13) * grain, 0.9), vec4f(vec3f(0.05) * grain, 0.75), m.z > 1.0);
+  color = mix(color, road, saturate(m.z));
+  return mix(color, vec4f(0.025, 0.055, 0.06, 0.25), m.w);
+}
+
 @compute @workgroup_size(8, 8)
 fn shade(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= TEXELS || id.y >= TEXELS) { return; }
-  let g = id.xy + 1u;
-  let here = grid[g.y * GRID + g.x];
+  let g = id.xy + 2u;
+  var here = grid[g.y * GRID + g.x];
+  here.height = here.smoothed.x;
   let vertex = vec2f(id.xy) - 2.0;
   let delta = directionDelta(vertex);
   let dir = tile.center / tile.centerLength + delta;
@@ -278,7 +335,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // The parent has a vertex on every even texel. Elsewhere its mesh is linear
   // along a grid edge, or along the diagonal from (0,1) to (1,0).
   let odd = id.xy & vec2u(1u);
-  var parent = here.parentHeight;
+  var parent = here.smoothed.y;
   if (tile.parentSpacing == tile.spacing) {
     parent = here.height; // root tiles have no parent
   } else if (odd.x == 1u && odd.y == 1u) {
@@ -292,16 +349,16 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // Central differences of the displaced sphere.
   let deltaU = directionDelta(vertex + vec2f(1.0, 0.0)) - directionDelta(vertex - vec2f(1.0, 0.0));
   let deltaV = directionDelta(vertex + vec2f(0.0, 1.0)) - directionDelta(vertex - vec2f(0.0, 1.0));
-  let e = grid[g.y * GRID + g.x + 1u].height;
-  let w = grid[g.y * GRID + g.x - 1u].height;
-  let n = grid[(g.y + 1u) * GRID + g.x].height;
-  let s = grid[(g.y - 1u) * GRID + g.x].height;
+  let e = grid[g.y * GRID + g.x + 1u].smoothed.x;
+  let w = grid[g.y * GRID + g.x - 1u].smoothed.x;
+  let n = grid[(g.y + 1u) * GRID + g.x].smoothed.x;
+  let s = grid[(g.y - 1u) * GRID + g.x].smoothed.x;
   let du = deltaU * (RADIUS + 0.5 * (e + w)) + dir * (e - w);
   let dv = deltaV * (RADIUS + 0.5 * (n + s)) + dir * (n - s);
   let normal = normalize(cross(du, dv));
 
   let k = climate(dir, delta, here.height);
-  let albedo = surface(k, here, 1.0 - dot(normal, dir));
+  let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir)), here);
 
   textureStore(heightOut, id.xy, tile.slot, vec4f(here.height, parent, 0.0, 0.0));
   textureStore(albedoOut, id.xy, tile.slot, albedo);
@@ -314,5 +371,6 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // Coarse tiles flatten mountains; the crest measure still knows where rock is.
   let craggy = smoothstep(0.25, 0.7, here.crest);
   cover.x *= 1.0 - 0.9 * craggy * (1.0 - octaveWeights(2000.0).x);
+  cover.x *= here.growth;
   textureStore(coverOut, id.xy, tile.slot, vec4f(cover, 0.0, 0.0));
 }

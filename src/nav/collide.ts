@@ -17,7 +17,8 @@ const up: MVec3 = [0, 0, 0];
 
 /** Distance from the planet centre to the terrain or water below `p` (surface frame); `sea` is the water's height. */
 export function groundRadius(field: HeightField, p: Vec3, sea = 0): number {
-  return PLANET.radius + Math.max(field.heightAt(normalize(p, unit)), sea);
+  normalize(p, unit);
+  return PLANET.radius + Math.max(field.heightAt(unit), sea, field.waterAt?.(unit) ?? sea);
 }
 
 function clearance(field: HeightField, p: Vec3, sea: number): number {

@@ -5,6 +5,7 @@
  */
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type HeightField, type Vec3 } from "../contracts.ts";
 import { MAX_TREE_DENSITY, treeCover } from "../forest/density.ts";
+import type { FeatureCells } from "../vector/snapshot.ts";
 import { LAYER_GRASS, LAYER_SHRUB, LAYER_TREE } from "./meshes.ts";
 
 export type ClimateAt = (dir: Vec3, height: number) => { temperature: number; moisture: number };
@@ -51,6 +52,17 @@ const MAX_CAPACITY = Math.max(...LAYERS.map((spec) => spec.capacity));
 /** Classification samples per cell side: climate, slope and cell bounds. */
 const COARSE = 4;
 const MAX_GRID = 16;
+/** Crown radii, metres. */
+const TREE_CROWN = 3.5;
+const SHRUB_CROWN = 1;
+/**
+ * Trees and shrubs start this much further than their crown from water, and
+ * reach full density over the next stretch; features.wgsl clears the far
+ * forest to match. A road only has a narrow verge.
+ */
+const SHORE_GAP = 2;
+const SHORE_RAMP = 15;
+const VERGE = 0.5;
 
 export const cellsPerFace = (spec: LayerSpec): number => Math.round((PLANET.radius * Math.PI) / 2 / spec.size);
 
@@ -155,6 +167,7 @@ export class CellBuilder {
     private readonly seed: number,
     private readonly heightField: HeightField,
     private readonly climateAt: ClimateAt,
+    private readonly features: FeatureCells,
   ) {}
 
   /** No plants of a layer within its radius (metres) of the unit direction. */
@@ -275,6 +288,13 @@ export class CellBuilder {
       const e = this.excluded;
       const dx = dir[0] - e[0], dy = dir[1] - e[1], dz = dir[2] - e[2];
       if ((dx * dx + dy * dy + dz * dz) * PLANET.radius ** 2 < radiusOut ** 2) return;
+    }
+    // Nothing grows in water or on roads; trees and shrubs thin out towards the water.
+    const { water, road } = this.features.edges(dir);
+    if (water < 0 || road < 0) return;
+    if (spec.id !== LAYER_GRASS) {
+      const crown = tree ? TREE_CROWN : SHRUB_CROWN;
+      if (road < crown + VERGE || unit(mix(h0, 9)) >= smoothstep(crown + SHORE_GAP, crown + SHORE_GAP + SHORE_RAMP, water)) return;
     }
     const height = spec.grid ? this.lerp(this.heights, spec.grid, fx, fy) : this.heightField.heightAt(dir);
     const cover = treeCover(dir, height, slope, temperature, moisture);

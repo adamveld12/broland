@@ -1,0 +1,92 @@
+import type { Vec3 } from "../contracts.ts";
+
+/**
+ * Vector features that shape the terrain, after Bruneton and Neyret 2008,
+ * "Real-time rendering and editing of vector-based terrains".
+ *
+ * Positions are unit directions in surface axes, 64-bit. Lengths are metres.
+ */
+export type FeatureId = number;
+export type CurveKind = "river" | "road";
+
+export interface VectorNode {
+  readonly id: FeatureId;
+  readonly position: Vec3;
+}
+
+/**
+ * Cubic Bezier spline between two nodes. Rivers run from `from` to `to`.
+ * `controls` holds the points between the nodes: two handles per cubic piece,
+ * with a shared joint between pieces, so its length is 3 * pieces - 1.
+ */
+export interface VectorCurve {
+  readonly id: FeatureId;
+  readonly kind: CurveKind;
+  readonly from: FeatureId;
+  readonly to: FeatureId;
+  readonly controls: readonly Vec3[];
+  /** Full width of the water or roadway. */
+  readonly width: number;
+  /** Full width including banks or roadsides. */
+  readonly footprintWidth: number;
+}
+
+/** A lake, or an island where `island` is set. The outline is a closed spline: 3 points per piece. */
+export interface VectorArea {
+  readonly id: FeatureId;
+  readonly outline: readonly Vec3[];
+  readonly island: boolean;
+  /** Width of the bank outside the outline. */
+  readonly bankWidth: number;
+}
+
+/** A curve refined to a polyline, with the height profile that the terrain follows. */
+export interface ResolvedCurve {
+  readonly curve: VectorCurve;
+  readonly points: readonly Vec3[];
+  /** Distance along the curve at each point, metres. */
+  readonly u: Float64Array;
+  /** Water or road surface above sea level at each point. Never rises along a river. */
+  readonly z: Float64Array;
+  /** Water depth in the middle of the channel; 0 for roads. */
+  readonly depth: number;
+  /** Volume flow, m³/s, conserved at junctions; 0 for roads. */
+  readonly flow: number;
+}
+
+export interface ResolvedArea {
+  readonly area: VectorArea;
+  readonly points: readonly Vec3[];
+  /** Water surface above sea level; for an island, that of the water around it. */
+  readonly z: number;
+}
+
+export interface VectorRegion {
+  readonly centre: Vec3;
+  /** Metres. */
+  readonly radius: number;
+}
+
+/** Everything here may be read every frame; results are cached until an edit changes them. */
+export interface VectorFeatures {
+  /** Increases with every change, including features that load as the camera moves. */
+  readonly version: number;
+  node(id: FeatureId): VectorNode | undefined;
+  /** Whole features, never clipped, whose footprint touches the region. */
+  curvesNear(region: VectorRegion): readonly ResolvedCurve[];
+  areasNear(region: VectorRegion): readonly ResolvedArea[];
+  /** Curves that meet at a node. */
+  curvesAt(node: FeatureId): readonly ResolvedCurve[];
+
+  // Editing. Each call updates profiles, terrain tiles and CPU heights around the change.
+  addNode(position: Vec3): FeatureId;
+  moveNode(id: FeatureId, position: Vec3): void;
+  addCurve(curve: Omit<VectorCurve, "id">): FeatureId;
+  updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth">>): void;
+  addArea(area: Omit<VectorArea, "id">): FeatureId;
+  updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth">>): void;
+  /** Removes a curve or area, and any node that no curve uses afterwards. */
+  remove(id: FeatureId): void;
+  /** Called after each edit, or when procedural features load, with what changed. Returns an unsubscribe function. */
+  onChange(listener: (regions: readonly VectorRegion[]) => void): () => void;
+}

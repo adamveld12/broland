@@ -9,16 +9,18 @@ export class Input {
   multiplier = 1;
   private toggles = 0;
   private followKey = 0;
+  /** Off while the editor owns the left button; the right button turns the view then. */
+  pointerLook = true;
 
   constructor(canvas: HTMLCanvasElement) {
     const { signal } = this.listeners;
     const locked = () => document.pointerLockElement === canvas;
     canvas.addEventListener("click", () => {
       // Browsers may refuse the lock; dragging still turns the view.
-      if (!locked()) Promise.resolve(canvas.requestPointerLock()).catch(() => {});
+      if (this.pointerLook && !locked()) Promise.resolve(canvas.requestPointerLock()).catch(() => {});
     }, { signal });
     document.addEventListener("mousemove", (e) => {
-      const dragging = e.target === canvas && (e.buttons & 1) === 1;
+      const dragging = e.target === canvas && (e.buttons & (this.pointerLook ? 1 : 2)) !== 0;
       if (!locked() && !dragging) return;
       this.mouseX += e.movementX;
       this.mouseY += e.movementY;

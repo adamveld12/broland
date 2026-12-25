@@ -100,15 +100,32 @@ export function terrainFor(seed: number): Terrain {
   return terrain;
 }
 
+/** Vector features as collision sees them. */
+export interface GroundFeatures {
+  /** The height as the features shape it; `raw` gives the bare terrain anywhere nearby. */
+  shape(dir: Vec3, height: number, raw: (dir: Vec3) => number): number;
+  waterAt(dir: Vec3): number;
+}
+
 export class CpuHeightField implements HeightField {
   private readonly terrain: Terrain;
   private readonly warp = new Float64Array(3);
 
-  constructor(seed: number) {
+  constructor(seed: number, private readonly features?: GroundFeatures) {
     this.terrain = terrainFor(seed);
   }
 
+  waterAt(dir: Vec3): number {
+    return this.features?.waterAt(dir) ?? -Infinity;
+  }
+
   heightAt(dir: Vec3): number {
+    const h = this.bareHeight(dir);
+    return this.features ? this.features.shape(dir, h, this.bareHeight) : h;
+  }
+
+  /** The terrain without vector features. */
+  private readonly bareHeight = (dir: Vec3): number => {
     const { octaves, sea } = this.terrain;
     let x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
     warpAt(octaves, x, y, z, this.warp);
@@ -159,7 +176,7 @@ export class CpuHeightField implements HeightField {
     }
     if (h > 6000) h = 6000 + 3000 * Math.tanh((h - 6000) / 3000);
     return Math.min(Math.max(h, PLANET.minHeight), PLANET.maxHeight);
-  }
+  };
 }
 
 /**

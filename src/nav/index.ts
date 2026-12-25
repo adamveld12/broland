@@ -133,6 +133,10 @@ export class Navigator {
     return this.swim;
   }
 
+  set pointerLook(on: boolean) {
+    this.input.pointerLook = on;
+  }
+
   /** Call once per frame before `update`: the wave height at the camera and the largest possible wave. */
   setWater(waveHeight: number, maxWave: number): void {
     this.water.level = waveHeight;
@@ -399,10 +403,12 @@ export class Navigator {
     addScaled(pos, horizontal, dt, pos);
     const dir = normalize(pos, this.b);
     const terrain = this.field.heightAt(dir);
-    this.depth = Math.max(0, -terrain);
+    // A river or lake replaces the sea's surface where it lies above it.
+    const inland = this.field.waterAt?.(dir) ?? -Infinity;
+    this.depth = Math.max(0, Math.max(inland, 0) - terrain);
     // Stand on the ground or float, whichever holds the eye higher, without a corner between them.
     const standing = terrain + EYE_HEIGHT;
-    const afloat = this.water.eye;
+    const afloat = inland > this.water.mean ? inland + this.water.eye - this.water.level : this.water.eye;
     const overlap = Math.max(0, FLOAT_BLEND - Math.abs(standing - afloat));
     const floor = PLANET.radius + Math.max(standing, afloat) + (overlap * overlap) / (4 * FLOAT_BLEND);
     // Follow the ground downhill unless it drops away faster than a steep slope.

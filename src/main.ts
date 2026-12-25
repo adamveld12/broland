@@ -9,7 +9,10 @@ import { Plants } from "./plants/index.ts";
 import { AdaptiveResolution, createDevice, GpuTimer, Hud, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
+import { Editor } from "./editor/index.ts";
+import { Rivers } from "./rivers/index.ts";
 import { Terrain } from "./terrain/index.ts";
+import { Vectors } from "./vector/index.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
   const { device, context, format } = await createDevice(canvas);
@@ -22,7 +25,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
 
   const uniforms = new FrameUniforms(device);
   const targets = new SceneTargets(device);
-  const heightField = new CpuHeightField(PLANET.seed);
+  const vectors = new Vectors(PLANET.seed);
+  const heightField = new CpuHeightField(PLANET.seed, vectors);
   const navigator = new Navigator(canvas, heightField, (dir, height) => {
     const { temperature, moisture } = climateAt(dir, height);
     return temperature > 10 && temperature < 24 && moisture > 0.55;
@@ -33,16 +37,19 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const ocean = new Ocean(device, heightField);
-  const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed), uniforms.layout, sky.lightingWgsl, {
+  const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed, vectors), uniforms.layout, sky.lightingWgsl, {
     ocean,
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });
-  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout);
+  vectors.onChange((regions) => terrain.invalidate(regions));
+  const rivers = new Rivers(device, vectors, uniforms.layout, lighting);
+  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors);
   // Keep the first view clear of trees and shrubs.
   plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   const hud = new Hud(ui);
   const timeControl = new TimeControl(ui);
+  const editor = new Editor({ device, format, canvas, ui, features: vectors, heightField, navigator, frameLayout: uniforms.layout });
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
 
@@ -67,11 +74,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.setWater(ocean.heightAtCamera, ocean.maxHeight);
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
     uniforms.write(view, targets.width, targets.height);
+    vectors.update(view.surfacePos);
+    editor.update(view);
 
     const encoder = device.createCommandEncoder();
     timer.begin(encoder);
     // Waves keep real time: at the planet's time scales they would only flicker.
-    ocean.update(view, timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1), encoder);
+    const waveStep = timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1);
+    ocean.update(view, waveStep, encoder);
+    rivers.update(view, targets.width, targets.height, waveStep, encoder);
     plants.update(view, targets.width / targets.height);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, plants);
@@ -85,6 +96,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     pass.setBindGroup(0, uniforms.bindGroup);
     terrain.draw(pass);
     plants.draw(pass);
+    rivers.draw(pass);
     pass.end();
 
     const frameTargets: FrameTargets = {
@@ -96,7 +108,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       height: targets.height,
     };
     clouds.render(frameTargets, view);
-    sky.composite(frameTargets, targets, context.getCurrentTexture().createView(), timer.endWrites, clouds);
+    const output = context.getCurrentTexture().createView();
+    sky.composite(frameTargets, targets, output, timer.endWrites, clouds);
+    editor.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
     timer.collect();
@@ -107,7 +121,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
     requestAnimationFrame(frame);

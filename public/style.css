@@ -223,6 +223,79 @@ kbd {
   opacity: 0.45;
 }
 
+.editor {
+  bottom: 12px;
+  left: 12px;
+  max-height: calc(100% - 200px);
+  overflow-y: auto;
+  padding: 6px;
+  pointer-events: auto;
+}
+
+.editor-body, .editor-body label, .editor-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.editor-body {
+  margin-top: 8px;
+}
+
+.editor-body label, .editor-flow {
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.editor-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.editor-row button {
+  min-width: 0;
+  padding: 3px 7px;
+}
+
+.editor input {
+  width: 90px;
+  font: inherit;
+  color: #fff;
+  text-align: right;
+  background: transparent;
+  border: 1px solid rgb(255 255 255 / 0.4);
+  border-radius: 4px;
+}
+
+.editor input:focus-visible {
+  outline: 2px solid #8cc8ff;
+}
+
+.editor-type {
+  font-weight: 600;
+}
+
+.editor-hint {
+  margin: 0;
+  color: #c5cfdb;
+  font-size: 12px;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#ui.editing .editor {
+  width: 290px;
+}
+
+#ui.editing .crosshair {
+  display: none;
+}
+
 .fatal h1 {
   margin: 0;
   font-size: 18px;

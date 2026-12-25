@@ -1,0 +1,483 @@
+/**
+ * Rivers and lakes drawn over the terrain, with advected waves after Yu,
+ * Neyret, Bruneton and Holzschuch 2009, "Scalable real-time animation of rivers".
+ */
+import { DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import { rotate } from "../nav/math.ts";
+import type { ResolvedArea, ResolvedCurve, VectorFeatures } from "../vector/types.ts";
+import { Flow, toMetres } from "./flow.ts";
+import { lakeMesh, riverMesh, VERTEX, type MeshData } from "./mesh.ts";
+import { MAX_SPRITES, Particles, PER_CELL, SPRITE } from "./particles.ts";
+import source from "./rivers.wgsl" with { type: "text" };
+import { WAVE_LAYERS, WaveTextures } from "./waves.ts";
+
+const MAX_MESHES = 1024;
+/** Metres after which the still-water pattern of rivers.wgsl repeats exactly. */
+const PERIOD = 550;
+/** Floats per mesh instance: camera-relative origin and depth rank, pattern anchor. */
+const INSTANCE = 8;
+/** Drift of the ripples on still water, m/s. */
+const DRIFT = 0.1;
+/** Milliseconds of mesh building per frame. */
+const BUILD_BUDGET = 2;
+/** Water narrower than this share of the altitude is not drawn. */
+const MIN_WIDTH = 0.0004;
+/** Milliseconds between queries while features load or are edited. */
+const QUERY_INTERVAL = 100;
+/** Ids from here on are hand-made features (src/vector). */
+const FIRST_USER_ID = 2 ** 40;
+/** Above this height over the ground a sprite would cover only unresolved waves. */
+const SPRITE_CEILING = 1_500;
+/** Milliseconds of boundary values per frame. */
+const FLOW_BUDGET = 1;
+/** Particles, and the velocity field, cover water this close to the camera, metres. */
+const FLOW_RADIUS = 3_000;
+/** Above this altitude no water is drawn or kept. */
+const CEILING = 100_000;
+/** Indirection cells: enough for 4096 x 2304 at the smallest sprite. */
+const MAX_CELLS = 1 << 16;
+
+type Feature = ResolvedCurve | ResolvedArea;
+
+interface Bounds {
+  readonly centre: Vec3;
+  readonly reach: number;
+}
+
+interface Mesh {
+  readonly feature: Feature;
+  readonly origin: Vec3;
+  readonly radius: number;
+  readonly vertices: GPUBuffer;
+  readonly indices: GPUBuffer;
+  readonly count: number;
+  /** Its origin on the still-water pattern, and the cube face whose axes that uses. */
+  readonly anchor: readonly number[];
+  /** How far off the outline may be, metres. */
+  readonly detail: number;
+  /** A feature it shares water with has changed. */
+  stale: boolean;
+}
+
+export interface Lighting {
+  readonly wgsl: string;
+  readonly layout: GPUBindGroupLayout;
+  readonly bindGroup: GPUBindGroup;
+}
+
+export class Rivers {
+  /** Depth first, then colour where it matches: one surface per pixel where meshes overlap. */
+  private readonly depthPipeline: GPURenderPipeline;
+  private readonly pipeline: GPURenderPipeline;
+  private readonly bindGroup: GPUBindGroup;
+  private readonly waves: WaveTextures;
+  private readonly params: GPUBuffer;
+  private readonly paramData = new ArrayBuffer(48);
+  private readonly spriteBuffer: GPUBuffer;
+  private readonly cellBuffer: GPUBuffer;
+  private readonly instances: GPUBuffer;
+  private readonly instanceData = new Float32Array(MAX_MESHES * INSTANCE);
+  private readonly particles = new Particles();
+
+  /** By feature id. */
+  private readonly meshes = new Map<number, Mesh>();
+  private readonly drawn: Mesh[] = [];
+  /** Everything the last query returned, what of it gets a mesh, and cached spheres. */
+  private found: readonly Feature[] = [];
+  private wanted: readonly Feature[] = [];
+  /** `wanted` and the islands among them: what shapes depths and flow. */
+  private shaping: readonly Feature[] = [];
+  private chosenAt: Vec3 | null = null;
+  private readonly bounds = new WeakMap<Feature, Bounds>();
+  private queried: { version: number; position: Vec3; radius: number; time: number } | null = null;
+  private pending = true;
+  private flow = new Flow([], []);
+  /** The next flow, while its boundary values are being computed. */
+  private next: { flow: Flow; focus: Vec3 } | null = null;
+  private flowCurves: readonly ResolvedCurve[] = [];
+  private flowAreas: readonly ResolvedArea[] = [];
+  private flowAt: { shaping: readonly Feature[]; position: Vec3 } | null = null;
+  private waveTime = 0;
+  private gpuMeshBytes = 0;
+
+  constructor(
+    private readonly device: GPUDevice,
+    private readonly vectors: VectorFeatures,
+    frameLayout: GPUBindGroupLayout,
+    private readonly lighting: Lighting,
+  ) {
+    this.waves = new WaveTextures(device);
+    this.params = device.createBuffer({ size: this.paramData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
+    this.spriteBuffer = device.createBuffer({ size: MAX_SPRITES * SPRITE * 4, usage: storage });
+    this.cellBuffer = device.createBuffer({ size: MAX_CELLS * PER_CELL * 4, usage: storage });
+    this.instances = device.createBuffer({ size: this.instanceData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+
+    const F = GPUShaderStage.FRAGMENT;
+    const layout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility: F, buffer: {} },
+        { binding: 1, visibility: F, buffer: { type: "read-only-storage" } },
+        { binding: 2, visibility: F, buffer: { type: "read-only-storage" } },
+        { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
+        { binding: 4, visibility: F, sampler: {} },
+      ],
+    });
+    this.bindGroup = device.createBindGroup({
+      layout,
+      entries: [
+        { binding: 0, resource: { buffer: this.params } },
+        { binding: 1, resource: { buffer: this.spriteBuffer } },
+        { binding: 2, resource: { buffer: this.cellBuffer } },
+        { binding: 3, resource: this.waves.view },
+        { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4, addressModeU: "repeat", addressModeV: "repeat" }) },
+      ],
+    });
+
+    const module = device.createShaderModule({ label: "rivers", code: `${lighting.wgsl}\n${source}` });
+    const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
+    const descriptor: GPURenderPipelineDescriptor = {
+      label: "rivers",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, lighting.layout] }),
+      vertex: {
+        module,
+        entryPoint: "vs",
+        buffers: [
+          {
+            arrayStride: INSTANCE * 4,
+            stepMode: "instance",
+            attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }, { shaderLocation: 5, offset: 16, format: "float32x3" }],
+          },
+          {
+            arrayStride: VERTEX * 4,
+            attributes: [
+              { shaderLocation: 1, offset: 0, format: "float32x3" },
+              { shaderLocation: 2, offset: 12, format: "float32x3" },
+              { shaderLocation: 3, offset: 24, format: "float32x4" },
+              { shaderLocation: 4, offset: 40, format: "float32x2" },
+            ],
+          },
+        ],
+      },
+      fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT, blend: { color: blend, alpha: blend } }] },
+      // Sharp bends and lake outlines wind either way.
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "equal" },
+    };
+    this.pipeline = device.createRenderPipeline(descriptor);
+    this.depthPipeline = device.createRenderPipeline({
+      ...descriptor,
+      label: "rivers depth",
+      fragment: { module, entryPoint: "depth_fs", targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+    });
+  }
+
+  get gpuBytes(): number {
+    return this.spriteBuffer.size + this.cellBuffer.size + this.instances.size + this.gpuMeshBytes;
+  }
+
+  /**
+   * Call before the scene pass. `width` and `height` are the render target's.
+   * `dt` is real seconds, 0 while the simulation is paused.
+   */
+  update(view: ViewState, width: number, height: number, dt: number, encoder: GPUCommandEncoder): void {
+    this.drawn.length = 0;
+    const camera = view.surfacePos;
+    const radius = Math.hypot(camera[0], camera[1], camera[2]);
+    const altitude = radius - PLANET.radius;
+    if (altitude > CEILING) {
+      if (this.found.length > 0) this.release();
+      return;
+    }
+    const ground: Vec3 = [camera[0] / radius, camera[1] / radius, camera[2] / radius];
+
+    // Choosing and building on different frames, to keep the worst one short.
+    if (!this.gather(camera, ground, altitude) && this.pending) this.build(camera);
+
+    const forward = rotate(view.orientation, [0, 0, -1], [0, 0, 0]);
+    const tan = Math.tan(view.fovY / 2);
+    const cone = Math.atan(tan * Math.hypot(1, width / height));
+    const data = this.instanceData;
+    for (const mesh of this.meshes.values()) {
+      const x = mesh.origin[0] - camera[0], y = mesh.origin[1] - camera[1], z = mesh.origin[2] - camera[2];
+      const d = Math.hypot(x, y, z);
+      if (d > mesh.radius) {
+        const angle = Math.acos(Math.max(-1, Math.min(1, (x * forward[0] + y * forward[1] + z * forward[2]) / d)));
+        if (angle > cone + Math.asin(mesh.radius / d)) continue;
+      }
+      const i = this.drawn.push(mesh) - 1;
+      const o = i * INSTANCE;
+      data[o] = x;
+      data[o + 1] = y;
+      data[o + 2] = z;
+      data[o + 3] = (i % 16) * 2e-6;
+      data.set(mesh.anchor, o + 4);
+    }
+    if (this.drawn.length === 0) {
+      this.particles.clear();
+      return;
+    }
+    this.device.queue.writeBuffer(this.instances, 0, data, 0, this.drawn.length * INSTANCE);
+
+    const high = (view.altitudeGround ?? altitude) > SPRITE_CEILING;
+    if (!high) this.gatherFlow(camera);
+    if (high || this.flow.empty) this.particles.clear();
+    else this.particles.update(view, width, height, this.flow, dt, performance.now() / 1000);
+
+    const particles = this.particles;
+    const floats = new Float32Array(this.paramData);
+    const uints = new Uint32Array(this.paramData);
+    floats[0] = particles.radius;
+    floats[1] = particles.radius / 2;
+    uints[2] = particles.columns;
+    uints[3] = particles.count > 0 ? PER_CELL : 0;
+    floats.set([WAVE_LAYERS[0].tile, WAVE_LAYERS[1].tile, WAVE_LAYERS[0].variance, WAVE_LAYERS[1].variance], 4);
+    this.waveTime += dt;
+    // Wrapped where the turned ripples repeat, five tiles, so that no jump shows.
+    floats[8] = (this.waveTime * DRIFT) % (5 * WAVE_LAYERS[0].tile);
+    this.device.queue.writeBuffer(this.params, 0, this.paramData);
+    if (particles.count > 0) this.device.queue.writeBuffer(this.spriteBuffer, 0, particles.sprites, 0, particles.count * SPRITE);
+    this.device.queue.writeBuffer(this.cellBuffer, 0, particles.cells, 0, Math.min(particles.cells.length, MAX_CELLS * PER_CELL));
+
+    this.waves.update(encoder, this.waveTime);
+  }
+
+  /** Call in the scene pass after the terrain. Leaves group 0 as it was. */
+  draw(pass: GPURenderPassEncoder): void {
+    if (this.drawn.length === 0) return;
+    pass.setBindGroup(1, this.bindGroup);
+    pass.setBindGroup(2, this.lighting.bindGroup);
+    pass.setVertexBuffer(0, this.instances);
+    for (const pipeline of [this.depthPipeline, this.pipeline]) {
+      pass.setPipeline(pipeline);
+      for (let i = 0; i < this.drawn.length; i++) {
+        const mesh = this.drawn[i];
+        pass.setVertexBuffer(1, mesh.vertices);
+        pass.setIndexBuffer(mesh.indices, "uint32");
+        pass.drawIndexed(mesh.count, 1, 0, 0, i);
+      }
+    }
+  }
+
+  /** Frees everything that is kept for the water in view. */
+  private release(): void {
+    for (const [id, mesh] of this.meshes) this.destroy(id, mesh);
+    this.found = this.wanted = this.shaping = [];
+    this.queried = this.chosenAt = this.flowAt = this.next = null;
+    this.flow = new Flow([], []);
+    this.flowCurves = [];
+    this.flowAreas = [];
+    this.particles.clear();
+  }
+
+  /**
+   * The features wide enough to see. The network is asked again only when it
+   * changes or the camera has moved far, because the query scans every basin.
+   */
+  private gather(camera: Vec3, ground: Vec3, altitude: number): boolean {
+    const radius = Math.min(200_000, 30_000 + 2 * Math.max(altitude, 0));
+    const last = this.queried;
+    const now = performance.now();
+    const changed = last !== null && last.version !== this.vectors.version && now - last.time > QUERY_INTERVAL;
+    let stale = !last || changed || Math.abs(radius - last.radius) > 0.25 * last.radius || apart(ground, last.position) > 0.1 * radius;
+    if (stale) {
+      this.queried = { version: this.vectors.version, position: ground, radius, time: now };
+      const region = { centre: ground, radius };
+      this.found = [
+        ...this.vectors.curvesNear(region).filter((c) => c.curve.kind === "river"),
+        ...this.vectors.areasNear(region),
+      ];
+    }
+    stale ||= !this.chosenAt || Math.hypot(camera[0] - this.chosenAt[0], camera[1] - this.chosenAt[1], camera[2] - this.chosenAt[2])
+      > Math.max(300, 0.1 * altitude);
+    if (!stale) return false;
+    this.chosenAt = camera;
+
+    // By distance over size: what covers the most pixels comes first.
+    const ranked: { feature: Feature; rank: number }[] = [];
+    const islands: Feature[] = [];
+    const narrowest = altitude * MIN_WIDTH;
+    for (const feature of this.found) {
+      const river = "curve" in feature;
+      if (river && feature.curve.width < narrowest) continue;
+      const { centre, reach } = this.boundsOf(feature);
+      const size = river ? feature.curve.width : reach;
+      if (size < narrowest) continue;
+      const distance = Math.max(Math.hypot(centre[0] - camera[0], centre[1] - camera[1], centre[2] - camera[2]) - reach, 1);
+      // Beyond this a river is under half a pixel.
+      if (distance > 2_500 * size) continue;
+      // Islands are boundaries of the flow, not water.
+      if (!river && feature.area.island) islands.push(feature);
+      else ranked.push({ feature, rank: distance / size });
+    }
+    ranked.sort((a, b) => a.rank - b.rank);
+    if (ranked.length > MAX_MESHES) ranked.length = MAX_MESHES;
+    this.wanted = ranked.map((r) => r.feature);
+    this.shaping = this.wanted.concat(islands);
+
+    const ids = new Set(this.wanted.map(idOf));
+    const present = changed ? new Set(this.found.map(idOf)) : null;
+    for (const [id, mesh] of this.meshes) {
+      if (ids.has(id)) continue;
+      this.destroy(id, mesh);
+      // Removed, not just out of sight: what it overlapped has lost its water.
+      if (present && !present.has(id)) this.staleAround(mesh.feature);
+    }
+    this.pending = true;
+    return true;
+  }
+
+  /** Sphere about a feature, on the sea-level sphere, metres. */
+  private boundsOf(feature: Feature): Bounds {
+    let bounds = this.bounds.get(feature);
+    if (!bounds) {
+      const points = feature.points;
+      const middle = points[points.length >> 1];
+      // A sample of the points is enough for a sphere.
+      let reach = apart(points[0], middle);
+      for (let i = 4; i < points.length; i += 8) reach = Math.max(reach, apart(points[i], middle));
+      reach = Math.max(reach, apart(points[points.length - 1], middle));
+      reach += "curve" in feature ? feature.curve.footprintWidth / 2 : feature.area.bankWidth;
+      this.bounds.set(feature, (bounds = { centre: toMetres(middle), reach }));
+    }
+    return bounds;
+  }
+
+  /** The gathered features whose spheres touch the given one. */
+  private touching(centre: Vec3, reach: number): { curves: ResolvedCurve[]; areas: ResolvedArea[] } {
+    const curves: ResolvedCurve[] = [], areas: ResolvedArea[] = [];
+    for (const feature of this.shaping) {
+      const bounds = this.boundsOf(feature);
+      const d = Math.hypot(bounds.centre[0] - centre[0], bounds.centre[1] - centre[1], bounds.centre[2] - centre[2]);
+      if (d >= bounds.reach + reach) continue;
+      if ("curve" in feature) curves.push(feature);
+      else areas.push(feature);
+    }
+    return { curves, areas };
+  }
+
+  /** Builds missing and changed meshes, nearest first, a few per frame. */
+  private build(camera: Vec3): void {
+    const began = performance.now();
+    let built = 0;
+    let again = false;
+    for (const feature of this.wanted) {
+      const id = idOf(feature);
+      const mesh = this.meshes.get(id);
+      const { centre, reach } = this.boundsOf(feature);
+      // About a pixel at the nearest it can be, never finer than the river needs.
+      const distance = Math.hypot(centre[0] - camera[0], centre[1] - camera[1], centre[2] - camera[2]) - reach;
+      const detail = Math.max(0.25, "curve" in feature ? 0.02 * feature.curve.width : 0, 0.0007 * distance);
+      // Only what changed, or is now seen from much closer, is rebuilt.
+      if (mesh?.feature === feature && !mesh.stale && mesh.detail <= 3 * detail) continue;
+      if (built > 0 && performance.now() - began > BUILD_BUDGET) return;
+      // The water around it, for depths where surfaces overlap.
+      const near = this.touching(centre, reach);
+      const flow = new Flow(near.curves.filter((c) => c !== feature), near.areas.filter((a) => a !== feature));
+      const data = "curve" in feature ? riverMesh(feature, flow, detail) : lakeMesh(feature, flow, detail);
+      if (mesh) this.destroy(id, mesh);
+      this.meshes.set(id, this.upload(feature, data, detail));
+      built++;
+      // Depths are shared where surfaces overlap, so an edit reaches its neighbours.
+      if (mesh ? mesh.feature !== feature : id >= FIRST_USER_ID) {
+        if (mesh) this.staleAround(mesh.feature);
+        this.staleAround(feature);
+        again = true;
+      }
+    }
+    this.pending = again;
+  }
+
+  /** Marks the other meshes that share water with a feature. */
+  private staleAround(feature: Feature): void {
+    const { centre, reach } = this.boundsOf(feature);
+    const id = idOf(feature);
+    // Point by point: the sphere about a long river would take in everything near it.
+    const points = feature.points.map(toMetres);
+    for (const [other, mesh] of this.meshes) {
+      if (other === id) continue;
+      const bounds = this.boundsOf(mesh.feature);
+      if (Math.hypot(bounds.centre[0] - centre[0], bounds.centre[1] - centre[1], bounds.centre[2] - centre[2]) > bounds.reach + reach) continue;
+      const theirs = mesh.feature.points;
+      const margin = widthOf(feature) + widthOf(mesh.feature);
+      if (points.some((p) => theirs.some((q) => Math.hypot(q[0] * PLANET.radius - p[0], q[1] * PLANET.radius - p[1], q[2] * PLANET.radius - p[2]) < margin))) {
+        mesh.stale = true;
+      }
+    }
+  }
+
+  private upload(feature: Feature, data: MeshData, detail: number): Mesh {
+    const buffer = (array: Float32Array | Uint32Array, usage: GPUBufferUsageFlags): GPUBuffer => {
+      // Not mappedAtCreation: WebKit loses data written that way.
+      const out = this.device.createBuffer({ size: array.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
+      this.device.queue.writeBuffer(out, 0, array.buffer, 0, array.byteLength);
+      this.gpuMeshBytes += out.size;
+      return out;
+    };
+    return {
+      feature,
+      origin: data.origin,
+      anchor: patternAnchor(data.origin),
+      radius: data.radius,
+      vertices: buffer(data.vertices, GPUBufferUsage.VERTEX),
+      indices: buffer(data.indices, GPUBufferUsage.INDEX),
+      count: data.indices.length,
+      detail,
+      stale: false,
+    };
+  }
+
+  private destroy(id: number, mesh: Mesh): void {
+    this.gpuMeshBytes -= mesh.vertices.size + mesh.indices.size;
+    mesh.vertices.destroy();
+    mesh.indices.destroy();
+    this.meshes.delete(id);
+  }
+
+  /** Keeps the velocity field to the water near the camera. */
+  private gatherFlow(camera: Vec3): void {
+    if (this.next?.flow.prepare(FLOW_BUDGET, this.next.focus, FLOW_RADIUS * 1.2)) {
+      this.flow = this.next.flow;
+      this.next = null;
+    }
+    const last = this.flowAt;
+    if (this.next || (last && last.shaping === this.shaping && Math.hypot(camera[0] - last.position[0], camera[1] - last.position[1], camera[2] - last.position[2])
+      < 0.2 * FLOW_RADIUS)) return;
+    this.flowAt = { shaping: this.shaping, position: camera };
+    const { curves, areas } = this.touching(camera, FLOW_RADIUS * 1.2);
+    if (same(curves, this.flowCurves) && same(areas, this.flowAreas)) return;
+    this.flowCurves = curves;
+    this.flowAreas = areas;
+    this.next = { flow: new Flow(curves, areas, (node) => this.vectors.curvesAt(node)), focus: camera };
+  }
+}
+
+/** A point on the still-water pattern: along the axes of the cube face it is on, wrapped. */
+function patternAnchor(p: Vec3): number[] {
+  let face = 0, most = -Infinity;
+  FACE_AXIS.forEach((axis, i) => {
+    const d = p[0] * axis[0] + p[1] * axis[1] + p[2] * axis[2];
+    if (d > most) { most = d; face = i; }
+  });
+  const along = (a: Vec3): number => (p[0] * a[0] + p[1] * a[1] + p[2] * a[2]) % PERIOD;
+  return [along(FACE_U[face]), along(FACE_V[face]), face];
+}
+
+/** How far from its points a feature's water or banks may lie. */
+function widthOf(feature: Feature): number {
+  return "curve" in feature ? feature.curve.footprintWidth / 2 : feature.area.bankWidth;
+}
+
+function idOf(feature: Feature): number {
+  return "curve" in feature ? feature.curve.id : feature.area.id;
+}
+
+/** Metres between two unit directions. */
+function apart(a: Vec3, b: Vec3): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * PLANET.radius;
+}
+
+function same<T>(a: readonly T[], b: readonly T[]): boolean {
+  return a.length === b.length && a.every((item, i) => item === b[i]);
+}
