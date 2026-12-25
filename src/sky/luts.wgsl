@@ -78,6 +78,22 @@ fn sky_computeMulti(@builtin(global_invocation_id) id: vec3u) {
   textureStore(sky_out, id.xy, vec4f(second / (1.0 - transfer), 1.0));
 }
 
+@group(0) @binding(4) var sky_outSurface: texture_storage_3d<rgba16float, write>;
+
+// Inverse of the lookup in shade_water.
+@compute @workgroup_size(4, 4, 4)
+fn sky_computeSurfaceSky(@builtin(global_invocation_id) id: vec3u) {
+  let x = vec3f(id) / (sky_SURFACE_SIZE - 1.0);
+  let cosAzimuth = 1.0 - 2.0 * x.x * x.x;
+  let mu = x.y * x.y;
+  let w = x.z * 2.0 - 1.0;
+  let muS = w * abs(w);
+  let ce = sqrt(max(0.0, 1.0 - mu * mu));
+  let nu = mu * muS + ce * cosAzimuth * sqrt(max(0.0, 1.0 - muS * muS));
+  let ray = sky_ray(0.0005, mu, ce);
+  textureStore(sky_outSurface, id, vec4f(sky_march(ray, nu, muS, ray.s0, ray.s1, 32, 1).L, 1.0));
+}
+
 // Sky irradiance on a horizontal surface.
 @compute @workgroup_size(8, 8)
 fn sky_computeIrradiance(@builtin(global_invocation_id) id: vec3u) {

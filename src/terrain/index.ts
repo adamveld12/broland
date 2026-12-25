@@ -1,14 +1,16 @@
 import {
   DEPTH_FORMAT, HDR_FORMAT, MAX_LEVEL, PLANET, TILE_QUADS, TILE_TEXELS,
-  type TileId, type TileProducer, type TileTextures, type ViewState,
+  type OceanSurface, type TileId, type TileProducer, type TileTextures, type ViewState,
 } from "../contracts.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
 import lambertSource from "./lambert.wgsl" with { type: "text" };
 import { Camera, Corners, MAX_SPLIT, MIN_SPLIT, tileKey, tileSize } from "./quadtree.ts";
+import stillSource from "./still.wgsl" with { type: "text" };
 import terrainSource from "./terrain.wgsl" with { type: "text" };
+import wavesSource from "./waves.wgsl" with { type: "text" };
 
-/** A Lambert shade_surface() for running the terrain without a sky. */
+/** Lambert shade_surface() and shade_water() for running the terrain without a sky. */
 export const LAMBERT_WGSL: string = lambertSource;
 
 const SLOTS = 512;
@@ -45,6 +47,11 @@ export interface TerrainOptions {
   /** Layout of bindings that `lightingWgsl` declares in group 2. */
   lightingLayout?: GPUBindGroupLayout;
   lightingBindGroup?: GPUBindGroup;
+  /**
+   * Waves, in group 3. `lightingWgsl` must then define shade_water() and
+   * `lightingLayout` be given.
+   */
+  ocean?: OceanSurface;
 }
 
 /** How far a tile's detail may leave its parent's height range. */
@@ -59,6 +66,7 @@ export class Terrain {
   private readonly pipeline: GPURenderPipeline;
   private readonly bindGroup: GPUBindGroup;
   private lightingBindGroup: GPUBindGroup | undefined;
+  private readonly ocean: OceanSurface | undefined;
   private readonly indices: GPUBuffer;
   private readonly instances: GPUBuffer;
   private readonly instanceData = new ArrayBuffer(MAX_INSTANCES * INSTANCE * 4);
@@ -115,7 +123,9 @@ export class Terrain {
       .replace("${RADIUS}", `${PLANET.radius}.0`)
       .replace("${QUADS}", `${TILE_QUADS}u`)
       .replace("${TEXELS}", String(TILE_TEXELS));
-    const module = device.createShaderModule({ code: `${FRAME_WGSL}\n${lightingWgsl}\n${code}` });
+    this.ocean = options.ocean;
+    const water = this.ocean ? `${this.ocean.wgsl}\n${wavesSource}` : stillSource;
+    const module = device.createShaderModule({ code: `${FRAME_WGSL}\n${lightingWgsl}\n${water}\n${code}` });
 
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
@@ -131,6 +141,7 @@ export class Terrain {
     const groups = [frameLayout, layout];
     if (options.lightingLayout) groups.push(options.lightingLayout);
     this.lightingBindGroup = options.lightingBindGroup;
+    if (this.ocean) groups.push(this.ocean.layout);
     this.pipeline = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: groups }),
       vertex: { module, entryPoint: "vs" },
@@ -159,8 +170,9 @@ export class Terrain {
       ],
     });
 
-    this.indices = device.createBuffer({ size: INDEX_COUNT * 2, usage: GPUBufferUsage.INDEX, mappedAtCreation: true });
-    const index = new Uint16Array(this.indices.getMappedRange());
+    // Not mappedAtCreation: WebKit loses index data written that way and skips the draw.
+    this.indices = device.createBuffer({ size: INDEX_COUNT * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    const index = new Uint16Array(INDEX_COUNT);
     let n = 0;
     for (let y = 0; y < GRID - 1; y++) {
       for (let x = 0; x < GRID - 1; x++) {
@@ -169,7 +181,7 @@ export class Terrain {
         index[n++] = b; index[n++] = d; index[n++] = c;
       }
     }
-    this.indices.unmap();
+    device.queue.writeBuffer(this.indices, 0, index);
 
     this.bounds = new BoundsReader(device, view(this.textures.height), TILES_PER_FRAME, (slot, key, min, max) => {
       if (this.cache.keyOf(slot) !== key) return;
@@ -194,6 +206,7 @@ export class Terrain {
     this.requestCount = 0;
     this.produced = 0;
     this.camera.set(view, aspect);
+    this.camera.waveHeight = this.ocean?.maxHeight ?? 0;
     for (let c = 0; c < 3; c++) {
       const metres = Math.floor(view.surfacePos[c]);
       this.detailCell[c] = metres;
@@ -230,6 +243,7 @@ export class Terrain {
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(1, this.bindGroup);
     if (this.lightingBindGroup) pass.setBindGroup(2, this.lightingBindGroup);
+    if (this.ocean) pass.setBindGroup(3, this.ocean.bindGroup);
     pass.setIndexBuffer(this.indices, "uint16");
     pass.drawIndexed(INDEX_COUNT, this.drawn);
   }

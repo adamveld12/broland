@@ -1,4 +1,6 @@
-// `Frame`, `frame` and shade_surface() are prepended by the Terrain class.
+// `Frame`, `frame` and shade_surface() are prepended by the Terrain class, which
+// appends still.wgsl or waves.wgsl for water_displace(), water_shade() and
+// WATER_BED_DEPTH.
 
 struct Tile {
   // xyz: corner at sea level relative to the camera, w: norm of the cube point. Order 00 10 01 11.
@@ -36,22 +38,25 @@ struct Varyings {
   // raw height (negative under water), morph factor
   @location(3) heightMorph: vec2f,
   @location(4) @interpolate(flat) ids: vec4u,
+  // The mesh without waves or terrain height, camera to sea level.
+  @location(5) sea: vec3f,
 }
 
 fn load_height(v: vec2i, slot: u32) -> vec2f {
   return textureLoad(heightTex, v + 2, slot, 0).rg;
 }
 
-@vertex
-fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
-  let t = tiles[instance];
-  // The outermost ring of the grid repeats the edge vertices, lowered, as a skirt.
-  let ring = vec2i(i32(vertex % (QUADS + 3u)), i32(vertex / (QUADS + 3u))) - 1;
-  let g = clamp(ring, vec2i(0), vec2i(i32(QUADS)));
-  let skirt = select(0.0, t.params.z, any(ring != g));
-  let f = vec2f(g) / f32(QUADS);
+struct SpherePoint {
+  base: vec3f,
+  // Interpolated corner verticals; `position` of height h is base + m * ((h + sag) / k).
+  m: vec3f,
+  k: f32,
+  sag: f32,
+}
 
-  // Proland's spherical deformation.
+// Proland's spherical deformation.
+fn sphere_point(instance: u32, f: vec2f) -> SpherePoint {
+  let t = tiles[instance];
   var a = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y)
     * vec4f(t.corner[0].w, t.corner[1].w, t.corner[2].w, t.corner[3].w);
   a /= a.x + a.y + a.z + a.w;
@@ -70,10 +75,21 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
     }
   }
   let k = sqrt(1.0 - e);
-  let sag = R * e / (1.0 + k);
+  return SpherePoint(base, m, k, R * e / (1.0 + k));
+}
+
+@vertex
+fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
+  let t = tiles[instance];
+  // The outermost ring of the grid repeats the edge vertices, lowered, as a skirt.
+  let ring = vec2i(i32(vertex % (QUADS + 3u)), i32(vertex / (QUADS + 3u))) - 1;
+  let g = clamp(ring, vec2i(0), vec2i(i32(QUADS)));
+  let skirt = select(0.0, t.params.z, any(ring != g));
+  let f = vec2f(g) / f32(QUADS);
+  let at = sphere_point(instance, f);
 
   // The same distance the CPU uses to split, so morph is 1 wherever the parent takes over.
-  let dist = length(base + m * ((t.params.w + sag) / k));
+  let dist = length(at.base + at.m * ((t.params.w + at.sag) / at.k));
   let fade = t.normal[0].w;
   var morph = max(clamp((dist - t.params.x) / (t.params.y - t.params.x), 0.0, 1.0), min(fade, 1.0));
 
@@ -82,32 +98,48 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let step = vec2i(odd.x, -odd.y);
   let slot = t.ids.x;
   var own: vec2f;
-  var parent: f32;
+  // Raw heights of the two parent vertices this one lies between.
+  var ends: vec2f;
   if (fade > 1.5) {
     // A stand-in: this child's vertices on the parent's mesh.
     let v = vec2i(t.ids.zw * QUADS) + g;
-    let a = load_height((v - step) / 2, slot).r;
-    let b = load_height((v + step) / 2, slot).r;
-    own = vec2f(0.5 * (a + b));
-    parent = 0.5 * (max(a, 0.0) + max(b, 0.0));
+    ends = vec2f(load_height((v - step) / 2, slot).r, load_height((v + step) / 2, slot).r);
+    own = vec2f(0.5 * (ends.x + ends.y));
     morph = 1.0;
   } else {
     own = load_height(g, slot);
-    parent = 0.5 * (max(load_height(g - step, slot).g, 0.0) + max(load_height(g + step, slot).g, 0.0));
+    ends = vec2f(load_height(g - step, slot).g, load_height(g + step, slot).g);
   }
+  let parent = 0.5 * (max(ends.x, 0.0) + max(ends.y, 0.0));
+  let raw = mix(own.r, own.g, morph);
   // The parent's chord lies this far under the sphere between its vertices.
   let edge = t.corner[1].xyz - t.corner[0].xyz;
   let chordSag = f32(odd.x + odd.y) * dot(edge, edge) * 4.0 / (f32(QUADS * QUADS) * 8.0 * R);
   let h = mix(max(own.r, 0.0), parent, morph) - morph * chordSag - skirt;
 
-  let position = base + m * ((h + sag) / k);
+  // Waves are not linear between vertices, so a morphing odd vertex blends its
+  // own wave with those of its two parent vertices, each evaluated exactly as
+  // the coarser neighbour evaluates it.
+  let between = select(0.0, morph, any(odd != vec2i(0)));
+  let weights = vec3f(1.0 - between, 0.5 * between, 0.5 * between);
+  let heights = vec3f(select(raw, own.r, between > 0.0), ends);
+  var wave = vec3f(0.0);
+  for (var i = 0; i < 3; i++) {
+    if (weights[i] <= 0.0 || heights[i] >= 0.0) { continue; }
+    let to = array<f32, 3>(0.0, -1.0, 1.0)[i];
+    let p = sphere_point(instance, f + to * vec2f(step) / f32(QUADS));
+    wave += weights[i] * water_displace(p.base + p.m * (p.sag / p.k), p.m / p.k, -heights[i]);
+  }
+
+  let position = at.base + at.m * ((h + at.sag) / at.k) + wave;
   var out: Varyings;
   out.position = frame.viewProj * vec4f(position, 1.0);
   out.offset = position;
-  out.vertical = m / k;
+  out.vertical = at.m / at.k;
   out.grid = vec2f(g);
-  out.heightMorph = vec2f(mix(own.r, own.g, morph), morph);
+  out.heightMorph = vec2f(raw, morph);
   out.ids = t.ids;
+  out.sea = at.base + at.m * ((at.sag - morph * chordSag) / at.k);
   return out;
 }
 
@@ -206,9 +238,11 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, offset: vec3f, footpr
   return Ground(color, normalize(normal - gradient));
 }
 
-@fragment
-fn fs(in: Varyings) -> @location(0) vec4f {
-  let footprint = length(fwidth(in.offset));
+// Water depth over which the edge of the water fades in, in metres.
+const SHORE_DEPTH = 0.2;
+
+// The terrain itself, dry or under water.
+fn ground_color(in: Varyings, footprint: f32, heightWidth: f32) -> vec3f {
   let uv = (in.grid + 2.5) / TEXELS;
   let parentUv = (vec2f(in.ids.zw) * f32(QUADS / 2u) + in.grid * 0.5 + 2.5) / TEXELS;
   let morph = in.heightMorph.y;
@@ -222,15 +256,27 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     textureSampleLevel(normalTex, linearClamp, parentUv, in.ids.y, 0.0).xyz,
     morph,
   ));
-  if (in.heightMorph.x < 0.0) {
-    let depth = -in.heightMorph.x;
-    albedo = vec4f(mix(vec3f(0.06, 0.22, 0.22), vec3f(0.004, 0.018, 0.05), 1.0 - exp(-depth / 60.0)), 0.08);
-    normal = normalize(in.vertical);
-  } else {
-    let slope = 1.0 - dot(normal, normalize(in.vertical));
-    let ground = ground_detail(albedo.rgb, normal, slope, in.offset, footprint);
-    albedo = vec4f(ground.albedo, albedo.a);
-    normal = ground.normal;
+  let slope = 1.0 - dot(normal, normalize(in.vertical));
+  let ground = ground_detail(albedo.rgb, normal, slope, in.offset, footprint);
+  // Sand stays dark and a little glossy just above the water. The band fades
+  // where it is thinner than a pixel.
+  let h = in.heightMorph.x;
+  let wet = (1.0 - smoothstep(0.08, 0.35, h)) * min(1.0, 0.35 / max(heightWidth, 1e-6));
+  let roughness = mix(albedo.a, 0.4, select(0.0, wet, h > 0.0));
+  return shade_surface(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset);
+}
+
+@fragment
+fn fs(in: Varyings) -> @location(0) vec4f {
+  let footprint = length(fwidth(in.offset));
+  let h = in.heightMorph.x;
+  let heightWidth = fwidth(h);
+  // The shore is cut per pixel from the interpolated height.
+  let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
+  var color = vec3f(0.0);
+  if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth); }
+  if (water > 0.0) {
+    color = mix(color, water_shade(in.sea, in.offset, normalize(in.vertical), max(-h, 0.0), color), water);
   }
-  return vec4f(shade_surface(albedo.rgb, albedo.a, normal, in.offset), 1.0);
+  return vec4f(color, 1.0);
 }

@@ -38,10 +38,10 @@ function tangent(to: Vec3, up: Vec3, out: MVec3): MVec3 {
 /**
  * Writes into `out` the unit direction to fly forward from `pos` while following
  * `target`, and returns the distance left to travel. `point` is the sun's centre
- * or the start; everything is in the surface frame.
+ * or the start; everything is in the surface frame. No water is higher than `sea`.
  */
-export function route(field: HeightField, target: Target, point: Vec3, pos: Vec3, out: MVec3): number {
-  if (target === "start") return routeToStart(field, point, pos, out);
+export function route(field: HeightField, target: Target, point: Vec3, pos: Vec3, out: MVec3, sea: number): number {
+  if (target === "start") return routeToStart(field, point, pos, out, sea);
   const r = length(pos);
   normalize(pos, u);
   if (target === "planet") {
@@ -69,7 +69,7 @@ export function route(field: HeightField, target: Target, point: Vec3, pos: Vec3
  * shrinks with the ground distance, so a long way round is flown high and fast,
  * and terrain in the way is climbed over.
  */
-function routeToStart(field: HeightField, start: Vec3, pos: Vec3, out: MVec3): number {
+function routeToStart(field: HeightField, start: Vec3, pos: Vec3, out: MVec3, sea: number): number {
   const r = length(pos);
   normalize(pos, u);
   normalize(start, s);
@@ -83,19 +83,19 @@ function routeToStart(field: HeightField, start: Vec3, pos: Vec3, out: MVec3): n
   tangent(goal, u, along);
   const half = angle / 2;
   addScaled(scale(u, Math.cos(half), ahead), along, Math.sin(half), ahead);
-  const ground = Math.max(groundRadius(field, u), groundRadius(field, ahead));
+  const ground = Math.max(groundRadius(field, u, sea), groundRadius(field, ahead, sea));
   const height = HOVER + Math.min(PLANET.radius, half * PLANET.radius * GLIDE);
   normalize(addScaled(scale(u, ground + height - r, out), along, half * r, out), out);
 
   const arc = angle * PLANET.radius;
-  const altitude = r - groundRadius(field, u);
+  const altitude = r - groundRadius(field, u, sea);
   if (altitude < CLEAR) {
     // The climb angle that clears everything sampled, keeping less margin near either end.
     let required = altitude < Math.min(30, arc * 0.2) ? Math.PI / 3 : -Math.PI / 2;
     for (let d = FIRST_SAMPLE; d < Math.min(arc, SAMPLE_RANGE); d *= SAMPLE_GROWTH) {
       const a = d / PLANET.radius;
       addScaled(scale(u, Math.cos(a), ahead), along, Math.sin(a), ahead);
-      const height = groundRadius(field, ahead) + Math.min(50, 0.2 * d, 1 + 0.2 * (arc - d));
+      const height = groundRadius(field, ahead, sea) + Math.min(50, 0.2 * d, 1 + 0.2 * (arc - d));
       required = Math.max(required, Math.atan2(height * Math.cos(a) - r, height * Math.sin(a)));
     }
     if (required > Math.asin(Math.max(-1, Math.min(1, dot(out, u))))) {

@@ -60,6 +60,8 @@ export class Camera {
   private scale = 1;
   /** Changes must be gradual: morph distances follow it. */
   split = MAX_SPLIT;
+  /** How far water may be displaced from sea level. */
+  waveHeight = 0;
 
   set(view: ViewState, aspect: number): void {
     [this.x, this.y, this.z] = view.surfacePos;
@@ -144,10 +146,12 @@ export class Camera {
     return Math.sqrt(this.altitude * this.altitude + groundRadius * this.radius * chord2);
   }
 
-  /** Horizon and frustum test of a tile whose surface lies between heights lo and hi. */
+  /** Horizon and frustum test of a tile whose ground lies between heights lo and hi. */
   visible(dirs: Float64Array, chord2: number, lo: number, hi: number): boolean {
-    lo = Math.max(lo, 0);
-    hi = Math.max(hi, 0);
+    // Water is drawn at sea level, moved by waves in any direction.
+    const waves = lo < 0 ? this.waveHeight : 0;
+    lo = lo < 0 ? -waves : lo;
+    hi = Math.max(hi, waves);
     const angle = 2 * Math.asin(Math.min(1, Math.sqrt(chord2) / 2));
     if (angle > Math.acos(Math.min(1, OCCLUDER / this.radius)) + Math.acos(OCCLUDER / (R + hi))) return false;
 
@@ -165,7 +169,7 @@ export class Camera {
         r2 = Math.max(r2, (dirs[c] * r - ox) ** 2 + (dirs[c + 1] * r - oy) ** 2 + (dirs[c + 2] * r - oz) ** 2);
       }
     }
-    const radius = Math.sqrt(r2);
+    const radius = Math.sqrt(r2) + waves;
 
     const sx = ox - this.x, sy = oy - this.y, sz = oz - this.z;
     const b = this.basis;

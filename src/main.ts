@@ -1,6 +1,7 @@
 import { PLANET, type EngineStats } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
+import { Ocean } from "./ocean/index.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
 import { AdaptiveResolution, createDevice, GpuTimer, Hud, showFatal, TimeControl } from "./shell/index.ts";
@@ -18,12 +19,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
 
   const uniforms = new FrameUniforms(device);
   const targets = new SceneTargets(device);
-  const navigator = new Navigator(canvas, new CpuHeightField(PLANET.seed), (dir, height) => {
+  const heightField = new CpuHeightField(PLANET.seed);
+  const navigator = new Navigator(canvas, heightField, (dir, height) => {
     const { temperature, moisture } = climateAt(dir, height);
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
   const sky = new Sky(device, uniforms.layout, format);
+  const ocean = new Ocean(device, heightField);
   const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed), uniforms.layout, sky.lightingWgsl, {
+    ocean,
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });
@@ -57,11 +61,14 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       Math.max(1, Math.round(canvas.height * renderScale)),
     );
 
+    navigator.setWater(ocean.heightAtCamera, ocean.maxHeight);
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
     uniforms.write(view, targets.width, targets.height);
 
     const encoder = device.createCommandEncoder();
     timer.begin(encoder);
+    // Waves keep real time: at the planet's time scales they would only flicker.
+    ocean.update(view, timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1), encoder);
     terrain.update(view, encoder, targets.width / targets.height);
     plants.update(view, targets.width / targets.height);
     sky.prepare(encoder, uniforms.bindGroup, view);
@@ -98,7 +105,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.stats.gpuBytes + ocean.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale);
     requestAnimationFrame(frame);

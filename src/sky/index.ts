@@ -12,6 +12,8 @@ import postSrc from "./post.wgsl" with { type: "text" };
 const UNIFORM_FLOATS = 24;
 /** Matches sky_VIEW_SIZE. */
 const VIEW_SIZE = [192, 108] as const;
+/** Matches sky_SURFACE_SIZE. */
+const SURFACE_SIZE = 32;
 /** Above this altitude the sky-view table is unused; matches sky_MARCH_FULL. */
 const VIEW_TABLE_CEILING = 70_000;
 const BLOOM_LEVELS = 5;
@@ -69,7 +71,8 @@ export class Sky {
     const transmittance = this.table("sky transmittance", 256, 64);
     const multi = this.table("sky multiple scattering", 32, 32);
     const irradiance = this.table("sky irradiance", 64, 16);
-    this.computeTables(transmittance, multi, irradiance);
+    const surfaceSky = device.createTexture({ label: "sky at sea level", size: [SURFACE_SIZE, SURFACE_SIZE, SURFACE_SIZE], dimension: "3d", format: HDR_FORMAT, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView();
+    this.computeTables(transmittance, multi, irradiance, surfaceSky);
 
     const stages = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     const uniformEntry: GPUBindGroupLayoutEntry = { binding: 0, visibility: stages, buffer: {} };
@@ -82,10 +85,11 @@ export class Sky {
     this.viewTable = device.createTexture({ label: "sky view", size: [vw, vh], format: HDR_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }).createView();
 
     const shared = [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: this.sampler }, { binding: 2, resource: transmittance }];
-    this.lightingLayout = device.createBindGroupLayout({ label: "sky lighting", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3), lutEntry(4)] });
+    const surfaceEntry: GPUBindGroupLayoutEntry = { binding: 4, visibility: stages, texture: { viewDimension: "3d" } };
+    this.lightingLayout = device.createBindGroupLayout({ label: "sky lighting", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3), surfaceEntry] });
     this.lightingBindGroup = device.createBindGroup({
       layout: this.lightingLayout,
-      entries: [...shared, { binding: 3, resource: irradiance }, { binding: 4, resource: this.viewTable }],
+      entries: [...shared, { binding: 3, resource: irradiance }, { binding: 4, resource: surfaceSky }],
     });
     // The sky's own passes render into the view table, so their group must not hold it.
     const commonLayout = device.createBindGroupLayout({ label: "sky common", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });
@@ -206,7 +210,7 @@ ${postSrc}` });
     return this.device.createTexture({ label, size: [width, height], format: HDR_FORMAT, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView();
   }
 
-  private computeTables(transmittance: GPUTextureView, multi: GPUTextureView, irradiance: GPUTextureView): void {
+  private computeTables(transmittance: GPUTextureView, multi: GPUTextureView, irradiance: GPUTextureView, surfaceSky: GPUTextureView): void {
     const device = this.device;
     const module = device.createShaderModule({ label: "sky tables", code: `${commonSrc}\n${marchSrc}\n${lutSrc}` });
     const encoder = device.createCommandEncoder();
@@ -222,6 +226,15 @@ ${postSrc}` });
     run("sky_computeTransmittance", 256, 64, [], transmittance);
     run("sky_computeMulti", 32, 32, sampled, multi);
     run("sky_computeIrradiance", 64, 16, [...sampled, { binding: 2, resource: multi }], irradiance);
+    const surface = device.createComputePipeline({ label: "sky_computeSurfaceSky", layout: "auto", compute: { module, entryPoint: "sky_computeSurfaceSky" } });
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(surface);
+    pass.setBindGroup(0, device.createBindGroup({
+      layout: surface.getBindGroupLayout(0),
+      entries: [...sampled, { binding: 2, resource: multi }, { binding: 4, resource: surfaceSky }],
+    }));
+    pass.dispatchWorkgroups(SURFACE_SIZE / 4, SURFACE_SIZE / 4, SURFACE_SIZE / 4);
+    pass.end();
     device.queue.submit([encoder.finish()]);
   }
 

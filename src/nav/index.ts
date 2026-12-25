@@ -10,6 +10,7 @@ import {
   type MQuat, type MVec3,
 } from "./math";
 import { findSpawn, type SpawnFilter } from "./spawn";
+import { Water } from "./water";
 
 export * from "./math";
 export * from "./frames";
@@ -26,6 +27,18 @@ const EYE_HEIGHT = 1.8;
 const WALK_SPEED = 5;
 const SPRINT_SPEED = 10;
 const WALK_ACCEL_TIME = 0.1;
+/** Water deeper than this is swum; the lower bound to stand up again keeps the edge from flickering. */
+const SWIM_DEPTH = 1.2;
+const STAND_DEPTH = 1.1;
+const SWIM_SPEED = 2;
+const SWIM_SPRINT_SPEED = 3.5;
+/** Share of walking speed lost in water SWIM_DEPTH deep. */
+const WADE_DRAG = 0.6;
+/** Width over which the eye passes from standing on the seabed to floating. */
+const FLOAT_BLEND = 0.2;
+/** Flight speeds between which clearance goes from the wave at the camera to the highest possible wave. */
+const WAVE_BOUND_FROM = 10;
+const WAVE_BOUND_FULL = 50;
 const GRAVITY = 9.81;
 const JUMP_SPEED = 4.5;
 const WALK_TOGGLE_HEIGHT = 50;
@@ -59,6 +72,10 @@ export class Navigator {
   private readonly orient: MQuat = [0, 0, 0, 1];
   private walking = true;
   private grounded = true;
+  private swim = false;
+  /** Water depth under a walking player, 0 on land. */
+  private depth = 0;
+  private readonly water = new Water();
   private followed: Target | null = null;
   private followAge = 0;
   private followMouse = 0;
@@ -102,6 +119,7 @@ export class Navigator {
       altitudeSea: null,
       altitudeGround: null,
       walking: this.walking,
+      swimming: false,
     };
     this.publish();
   }
@@ -109,6 +127,16 @@ export class Navigator {
   /** The same object, and the same arrays in it, are rewritten by every `update`. */
   get view(): ViewState {
     return this.state;
+  }
+
+  get swimming(): boolean {
+    return this.swim;
+  }
+
+  /** Call once per frame before `update`: the wave height at the camera and the largest possible wave. */
+  setWater(waveHeight: number, maxWave: number): void {
+    this.water.level = waveHeight;
+    this.water.max = maxWave;
   }
 
   /** What the view is locked on to, if anything. */
@@ -120,6 +148,7 @@ export class Navigator {
     const dt = Math.min(Math.max(dtReal, 0), MAX_DT);
     const t0 = this.time;
     const t1 = t0 + dt * timeScale;
+    this.water.step(dt);
 
     if (this.input.takeToggle()) this.toggleWalk();
     this.selectTarget(dt);
@@ -164,7 +193,7 @@ export class Navigator {
 
   private altitudeGround(): number {
     const rel = convertPosition(this.pos, this.frame, "surface", this.time, this.c);
-    return length(rel) - groundRadius(this.field, rel);
+    return length(rel) - groundRadius(this.field, rel, this.water.mean);
   }
 
   private turn(axis: MVec3, angle: number): void {
@@ -291,7 +320,7 @@ export class Navigator {
     const { frame, heading } = this;
     const here = convertPosition(this.pos, frame, "surface", this.time, this.c);
     const point = followed === "sun" ? convertPosition(ORIGIN, "system", "surface", this.time, this.goal) : this.start;
-    const remaining = route(this.field, followed, point, here, heading);
+    const remaining = route(this.field, followed, point, here, heading, this.water.max);
     if (frame !== "surface") rotate(surfaceRotation(this.time, this.q), heading, heading);
     const free = Math.max(FOLLOW_MIN_SPEED * Math.min(1, this.input.multiplier), speed);
     const forward = thrust > 0 ? Math.min(free, Math.max(0, remaining) * throttle) : -free;
@@ -304,7 +333,10 @@ export class Navigator {
     // Both ends relative to the planet at their own times, so its motion is swept too.
     const from = frame === "surface" ? prevPos : convertPosition(convertPosition(prevPos, frame, "planet", t0, a), "planet", "surface", t1, a);
     const to = convertPosition(pos, frame, "surface", t1, b);
-    if (sweepPlanet(this.field, from, to, c)) {
+    // The wave height is local and late, so fast flight keeps above any wave instead.
+    const fast = Math.max(0, Math.min(1, (length(this.vel) - WAVE_BOUND_FROM) / (WAVE_BOUND_FULL - WAVE_BOUND_FROM)));
+    const sea = this.water.level + (this.water.max - this.water.level) * fast;
+    if (sweepPlanet(this.field, from, to, c, sea)) {
       convertPosition(c, "surface", frame, t1, pos);
       normalize(c, c);
       if (frame !== "surface") rotate(surfaceRotation(t1, this.q), c, c);
@@ -330,6 +362,7 @@ export class Navigator {
   private toggleWalk(): void {
     if (this.walking) {
       this.walking = false;
+      this.swim = false;
       return;
     }
     if (this.frame !== "surface" || this.altitudeGround() >= WALK_TOGGLE_HEIGHT) return;
@@ -347,10 +380,15 @@ export class Navigator {
     const side = cross(flat, up, this.c);
     scale(flat, input.axis("KeyW", "KeyS"), target);
     addScaled(target, side, input.axis("KeyD", "KeyA"), target);
-    scale(normalize(target, target), input.boost ? SPRINT_SPEED : WALK_SPEED, target);
+    const wade = Math.min(1, this.depth / SWIM_DEPTH);
+    const drag = this.grounded ? WADE_DRAG * wade * wade * (3 - 2 * wade) : 0;
+    const pace = this.swim
+      ? input.boost ? SWIM_SPRINT_SPEED : SWIM_SPEED
+      : (input.boost ? SPRINT_SPEED : WALK_SPEED) * (1 - drag);
+    scale(normalize(target, target), pace, target);
     addScaled(horizontal, sub(target, horizontal, this.b), 1 - Math.exp(-dt / WALK_ACCEL_TIME), horizontal);
 
-    if (this.grounded && input.down("Space")) {
+    if (this.grounded && !this.swim && input.down("Space")) {
       vertical = JUMP_SPEED;
       this.grounded = false;
     }
@@ -360,17 +398,24 @@ export class Navigator {
     const radius = length(pos) + vertical * dt;
     addScaled(pos, horizontal, dt, pos);
     const dir = normalize(pos, this.b);
-    const floor = groundRadius(this.field, dir) + EYE_HEIGHT;
+    const terrain = this.field.heightAt(dir);
+    this.depth = Math.max(0, -terrain);
+    // Stand on the ground or float, whichever holds the eye higher, without a corner between them.
+    const standing = terrain + EYE_HEIGHT;
+    const afloat = this.water.eye;
+    const overlap = Math.max(0, FLOAT_BLEND - Math.abs(standing - afloat));
+    const floor = PLANET.radius + Math.max(standing, afloat) + (overlap * overlap) / (4 * FLOAT_BLEND);
     // Follow the ground downhill unless it drops away faster than a steep slope.
     const reach = this.grounded ? length(horizontal) * dt * 1.5 + 0.2 : 0;
     let r = radius;
-    this.grounded = vertical <= 0 && radius - reach <= floor;
+    this.grounded = vertical <= 0 && (this.swim || radius - reach <= floor);
     if (this.grounded) {
       r = floor;
       vertical = 0;
-    } else if (r < floor - EYE_HEIGHT + CLEARANCE) {
-      r = floor - EYE_HEIGHT + CLEARANCE;
+    } else {
+      r = Math.max(r, PLANET.radius + Math.max(terrain + CLEARANCE, afloat));
     }
+    this.swim = this.grounded && this.depth > (this.swim ? STAND_DEPTH : SWIM_DEPTH);
     scale(dir, r, pos);
 
     // Carry the view and velocity around the planet's curve.
@@ -417,7 +462,8 @@ export class Navigator {
     state.frame = frame;
     state.speed = length(this.vel);
     state.altitudeSea = inside ? radius - PLANET.radius : null;
-    state.altitudeGround = inside ? radius - groundRadius(this.field, this.surfacePos) : null;
+    state.altitudeGround = inside ? radius - groundRadius(this.field, this.surfacePos, this.water.mean) : null;
     state.walking = this.walking;
+    state.swimming = this.swimming;
   }
 }

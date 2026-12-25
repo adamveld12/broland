@@ -1,4 +1,4 @@
-/** Swept collision against the terrain (or sea) and the sun. */
+/** Swept collision against the terrain (or water) and the sun. */
 import { PLANET, SUN, type HeightField, type Vec3 } from "../contracts";
 import { addScaled, copy, dot, length, normalize, scale, sub, type MVec3 } from "./math";
 
@@ -15,17 +15,17 @@ const probe: MVec3 = [0, 0, 0];
 const rest: MVec3 = [0, 0, 0];
 const up: MVec3 = [0, 0, 0];
 
-/** Distance from the planet centre to the terrain or sea below `p` (surface frame). */
-export function groundRadius(field: HeightField, p: Vec3): number {
-  return PLANET.radius + Math.max(field.heightAt(normalize(p, unit)), 0);
+/** Distance from the planet centre to the terrain or water below `p` (surface frame); `sea` is the water's height. */
+export function groundRadius(field: HeightField, p: Vec3, sea = 0): number {
+  return PLANET.radius + Math.max(field.heightAt(normalize(p, unit)), sea);
 }
 
-function clearance(field: HeightField, p: Vec3): number {
-  return length(p) - groundRadius(field, p) - CLEARANCE;
+function clearance(field: HeightField, p: Vec3, sea: number): number {
+  return length(p) - groundRadius(field, p, sea) - CLEARANCE;
 }
 
-function lift(field: HeightField, p: MVec3): void {
-  const min = groundRadius(field, p) + CLEARANCE;
+function lift(field: HeightField, p: MVec3, sea: number): void {
+  const min = groundRadius(field, p, sea) + CLEARANCE;
   const r = length(p);
   if (r < min) scale(p, min / r, p);
 }
@@ -34,10 +34,10 @@ function lift(field: HeightField, p: MVec3): void {
  * Moves from `from` towards `to` (surface frame). Writes the reachable position
  * into `out` and returns true when the ground was in the way.
  */
-export function sweepPlanet(field: HeightField, from: Vec3, to: Vec3, out: MVec3): boolean {
+export function sweepPlanet(field: HeightField, from: Vec3, to: Vec3, out: MVec3, sea = 0): boolean {
   copy(from, start);
-  let hit = clearance(field, start) < -EPSILON;
-  if (hit) lift(field, start);
+  let hit = clearance(field, start, sea) < -EPSILON;
+  if (hit) lift(field, start, sea);
   sub(to, start, delta);
   const len = length(delta);
   const b = dot(start, delta);
@@ -52,15 +52,15 @@ export function sweepPlanet(field: HeightField, from: Vec3, to: Vec3, out: MVec3
     return hit;
   }
 
-  let gap = clearance(field, addScaled(start, delta, s, probe));
+  let gap = clearance(field, addScaled(start, delta, s, probe), sea);
   let blocked = false;
   for (let i = 0; s < 1; i++) {
     let next = Math.min(1, s + Math.max(gap * 0.5, 0.5) / len);
-    const nextGap = clearance(field, addScaled(start, delta, next, probe));
+    const nextGap = clearance(field, addScaled(start, delta, next, probe), sea);
     if (nextGap < -EPSILON) {
       for (let j = 0; j < 40; j++) {
         const mid = (s + next) / 2;
-        if (clearance(field, addScaled(start, delta, mid, probe)) < -EPSILON) next = mid;
+        if (clearance(field, addScaled(start, delta, mid, probe), sea) < -EPSILON) next = mid;
         else s = mid;
       }
       blocked = true;
@@ -86,7 +86,7 @@ export function sweepPlanet(field: HeightField, from: Vec3, to: Vec3, out: MVec3
   addScaled(rest, up, -dot(rest, up), rest);
   const slide = length(rest);
   addScaled(out, rest, slide > MAX_SLIDE ? MAX_SLIDE / slide : 1, out);
-  lift(field, out);
+  lift(field, out, sea);
   return true;
 }
 

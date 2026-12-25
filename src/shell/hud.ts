@@ -165,7 +165,7 @@ export class Hud {
     const ground = view.altitudeGround;
     showRow(r.ground, ground !== null && ground < 10_000);
     if (ground !== null) setText(r.ground.value, distanceText(ground));
-    setText(r.mode.value, view.walking ? "Walking" : "Flying");
+    setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");
     setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);
 
     if (!this.debugPanel.hidden) this.updateDebug(stats);

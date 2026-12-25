@@ -56,6 +56,8 @@ export interface ViewState {
   readonly altitudeSea: number | null;
   readonly altitudeGround: number | null;
   readonly walking: boolean;
+  /** Afloat in walk mode. */
+  readonly swimming: boolean;
 }
 
 /** CPU terrain. Must match the GPU height producer; used by collision. */
@@ -122,6 +124,42 @@ export const DEPTH_FORMAT: GPUTextureFormat = "depth32float";
  * }
  */
 export const FRAME_UNIFORM_SIZE = 176;
+
+/**
+ * Ocean. Water is part of the terrain mesh: where terrain is below 0 the
+ * terrain shader draws sea level plus waves. Each wavelength is drawn as
+ * geometry near the camera, as normals further out, and as slope variance (a
+ * wider reflection) once it is smaller than a pixel. Nothing may be dropped
+ * without its variance being added back, or brightness changes with distance.
+ *
+ * `OceanSurface.wgsl` declares its bindings in group 3 and prefixes every
+ * global name with `ocean_`. `offset` is camera to sea level point, in metres,
+ * surface axes. `depth` is the water depth, positive, in metres; waves shrink
+ * to nothing at the shoreline.
+ *
+ * // Vertex stage. Depends only on its arguments, so tiles meet without cracks.
+ * fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f
+ *
+ * struct ocean_Surface {
+ *   normal: vec3f,    // surface axes, unit length
+ *   variance: f32,    // mean square slope that the normal does not resolve
+ *   foam: f32,        // 0 to 1
+ * }
+ * // Fragment stage. `footprint` is the pixel size on the water, in metres.
+ * fn ocean_surface(offset: vec3f, vertical: vec3f, footprint: f32, depth: f32) -> ocean_Surface
+ *
+ * Sky's lightingWgsl also defines:
+ * fn shade_water(normal: vec3f, vertical: vec3f, variance: f32, foam: f32, depth: f32, offset: vec3f) -> vec3f
+ */
+export interface OceanSurface {
+  readonly wgsl: string;
+  readonly layout: GPUBindGroupLayout;
+  readonly bindGroup: GPUBindGroup;
+  /** Wave height at the camera above sea level, a few frames old. 0 over land or high up. */
+  readonly heightAtCamera: number;
+  /** No wave rises or falls further than this from sea level, in metres. */
+  readonly maxHeight: number;
+}
 
 export interface FrameTargets {
   readonly encoder: GPUCommandEncoder;

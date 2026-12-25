@@ -48,6 +48,11 @@ fn sky_sunTransmittance(h: f32, muS: f32) -> vec3f {
   return visible * textureSampleLevel(sky_transmittance, sky_sampler, sky_transmittanceUv(alt, max(muS, horizon)), 0.0).rgb;
 }
 
+// Sky seen from sea level, as the water reflects it: texels over (half-angle sine
+// of the azimuth from the sun, root of the view zenith cosine, signed root of
+// the sun's), dense at the sun, the horizon and at sunset.
+const sky_SURFACE_SIZE = vec3f(32.0, 32.0, 32.0);
+
 // (muS, altitude) mapping of the multiple-scattering and irradiance tables.
 fn sky_sunTableUv(h: f32, muS: f32, size: vec2f) -> vec2f {
   let x = vec2f(muS * 0.5 + 0.5, h / sky_HT);
