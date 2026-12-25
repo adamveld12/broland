@@ -1,5 +1,6 @@
 import { AU, LIGHT_SPEED, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
 import { button, element, onKey } from "./dom";
+import { Markers } from "./markers";
 
 const TEXT_INTERVAL_MS = 100;
 const FRAME_SAMPLES = 300;
@@ -23,6 +24,7 @@ const HINTS = [
   ["P", "pause"],
   ["H", "hide interface"],
   ["G", "debug view"],
+  ["N", "markers"],
 ];
 
 interface Row {
@@ -68,6 +70,7 @@ function latLongText([x, y, z]: Vec3): string {
 }
 
 export class Hud {
+  private readonly markers: Markers;
   private readonly readout;
   private readonly debug;
   private readonly debugPanel: HTMLElement;
@@ -117,8 +120,12 @@ export class Hud {
     }
     button(hint, "Got it", () => hint.remove());
 
+    // Last, so that edge arrows stay visible over the panels.
+    this.markers = new Markers(root);
+
     onKey((code) => {
       if (code === "KeyH") root.classList.toggle("ui-hidden");
+      else if (code === "KeyN") this.markers.toggle();
       else if (code === "KeyG") {
         this.debugPanel.hidden = !this.debugPanel.hidden;
         this.lastText = -Infinity;
@@ -133,7 +140,9 @@ export class Hud {
     // Longer gaps are a hidden tab, not a slow frame.
     if (this.lastFrame > 0 && interval < 1000) this.frameMs[this.frameCount++ % FRAME_SAMPLES] = interval;
     this.lastFrame = now;
-    if (now - this.lastText < TEXT_INTERVAL_MS) return;
+    const textDue = now - this.lastText >= TEXT_INTERVAL_MS;
+    this.markers.update(view, textDue);
+    if (!textDue) return;
     this.lastText = now;
 
     const r = this.readout;
