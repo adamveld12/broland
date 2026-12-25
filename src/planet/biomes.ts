@@ -48,6 +48,12 @@ export function smoothstep(a: number, b: number, x: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/** 0 around the start, 1 away from it. */
+export function awayFromHome(dir: Vec3): number {
+  const x = dir[0] - HOME[0], y = dir[1] - HOME[1], z = dir[2] - HOME[2];
+  return smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(x * x + y * y + z * z) * PLANET.radius);
+}
+
 const noises = new Float64Array(CLIMATE_COUNT);
 
 /** Samples the climate noise at `dir` and returns its moisture part. */
@@ -99,8 +105,7 @@ export function biomeAt(
   dir: Vec3, height: number, slope = 0, out = new Float32Array(BIOMES.length), paint?: Float32Array | null,
 ): Float32Array {
   const { temperature: t, moisture: m } = climateAt(dir, height, paint);
-  const hx = dir[0] - HOME[0], hy = dir[1] - HOME[1], hz = dir[2] - HOME[2];
-  const away = smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(hx * hx + hy * hy + hz * hz) * PLANET.radius);
+  const away = awayFromHome(dir);
 
   // High and cold, or very high, or high and steep.
   let alpine = Math.max(smoothstep(1100, 1700, height) * (1 - smoothstep(7, 13, t)), smoothstep(2000, 2700, height));

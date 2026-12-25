@@ -59,6 +59,74 @@ fn land_ridge(n: f32) -> f32 {
   return max(1.0 - abs(2.0 * n), 0.0);
 }
 
+// The sign of a noise, passing through 0 so that slopes turn without a jump.
+fn land_turn(n: f32) -> f32 {
+  return clamp(12.0 * n, -1.0, 1.0);
+}
+
+// The ground's rise per metre at both levels, which gullies run down.
+var<private> land_slope: mat2x3f;
+// Where the vertex lies among its gullies: above 0 on a rib, below in a chute.
+var<private> land_gully: f32;
+
+// Waves of period 1 between -1 and 1, near enough to cosines and the same on the CPU.
+fn land_wave(x: vec4f) -> vec4f {
+  let a = abs(2.0 * fract(x) - 1.0);
+  return a * a * (6.0 - 4.0 * a) - 1.0;
+}
+
+// Depth of a gully per metre between it and the next.
+const GULLY_DEPTH = 0.1;
+
+// Gullies that run down the slope and branch, from 2 km apart to 64 m: stripes
+// across the slope with sharp crests and rounded floors, blended from a random
+// phase at each lattice corner. Each octave adds its own slope, which the next
+// one follows. Flat ground, and so valley floors, stays as it is. `amount` is 1
+// on mountains.
+fn land_carve(p: vec3f, dir: vec3f, amount: vec2f) -> vec2f {
+  var own = land_slope[0];
+  var par = land_slope[1];
+  let depth = GULLY_DEPTH * amount * smoothstep(vec2f(0.08), vec2f(0.5), vec2f(length(own), length(par)));
+  var height = vec2f(0.0);
+  if (depth.x + depth.y <= 0.0) { return height; }
+  for (var e = 11; e >= 6; e--) {
+    let i = DETAIL + 15 - e;
+    let wavelength = tile.octaves[i].wavelength;
+    let fade = land_fade(wavelength);
+    if (fade.x <= 0.0) { break; }
+    var side0 = cross(dir, own);
+    var side1 = cross(dir, par);
+    // Shorter than 1 where the ground is nearly level, or the stripes would
+    // swing round wherever one octave's slope cancels another's.
+    side0 *= inverseSqrt(dot(side0, side0) + 0.04);
+    side1 *= inverseSqrt(dot(side1, side1) + 0.04);
+    let seed = tile.octaves[i].seed ^ (31u * 0x9e3779b1u);
+    let q = tile.octaves[i].frac + p / wavelength;
+    let base = floor(q);
+    let cell = tile.octaves[i].cell + vec3i(base);
+    let f = q - base;
+    let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    var sum = vec4f(0.0); // along and across the wave, at both levels
+    for (var c = 0u; c < 8u; c++) {
+      let o = vec3u(c & 1u, (c >> 1u) & 1u, c >> 2u);
+      let d = f - vec3f(o);
+      let phase = f32(hash(cell + vec3i(o), seed) & 1023u) / 1024.0;
+      let a = phase + dot(d, side0);
+      let b = phase + dot(d, side1);
+      let w = select(1.0 - u, u, o == vec3u(1u));
+      sum += w.x * w.y * w.z * land_wave(vec4f(a, a - 0.25, b, b - 0.25));
+    }
+    let m = 1.0 / max(vec2f(length(sum.xy), length(sum.zw)), vec2f(0.5));
+    let profile = fade * (0.66 - sqrt((1.1 - sum.xz * m) * 0.5));
+    land_gully += select(0.0, profile.x / 6.0, depth.x > 0.0);
+    height += depth * wavelength * profile;
+    let turned = 3.14159265 * fade * depth * sum.yw * m;
+    own -= side0 * turned.x;
+    par -= side1 * turned.y;
+  }
+  return height;
+}
+
 // Hills between valley floors at 0. The floors are the zero lines of two noise
 // fields, which cross and so join up: rivers are routed over this ground, so
 // relief is only ever added above the base, never cut into it, or water would
@@ -230,16 +298,30 @@ fn land_savanna(p: vec3f, mountain: vec2f) -> Form {
 }
 
 // Sharp crests between U-shaped troughs and narrower side valleys, bitten by
-// bowl-shaped cirques under dark headwalls. Marks x: valley floor, y: bare rock.
-fn land_alpine(p: vec3f) -> Form {
+// bowl-shaped cirques under dark headwalls. The ground rises from the valley
+// floors, the zero lines of two noises, to crests where both are equally far.
+// Marks x: valley floor, y: bare rock.
+fn land_alpine(p: vec3f, share: vec2f) -> Form {
   let trough = smoothstep(0.05, 0.22, abs(land_noise(13, 17u, p)));
   if (trough <= 0.0) { return Form(vec2f(0.0), vec4f(1.0, 0.0, 0.0, 0.0) * land_fade(300.0).x); }
-  let side = land_hills(12, 18u, 0.02, p);
+  let i = DETAIL + 15 - 12;
+  let na = noise_slope(i, p, tile.octaves[i].seed ^ (18u * 0x9e3779b1u));
+  let nb = noise_slope(i, p, tile.octaves[i].seed ^ (58u * 0x9e3779b1u));
+  let a = abs(2.0 * na.w);
+  let b = abs(2.0 * nb.w);
+  let low = max(min(a, b) - 0.02, 0.0);
+  let side = 1.6 * low * low / (low + 0.1);
+  let first = saturate(0.5 + 6.0 * (b - a));
+  let rise = trough * 480.0 * (1.6 * low * (low + 0.2) / ((low + 0.1) * (low + 0.1))) * 2.0
+    * (first * land_turn(na.w) * na.xyz + (1.0 - first) * land_turn(nb.w) * nb.xyz);
+  let steep = share * land_fade(2048.0);
+  land_slope[0] += steep.x * rise;
+  land_slope[1] += steep.y * rise;
   let crest = land_ridge(land_noise(10, 18u, p));
   let mass = trough * (480.0 * side * land_fade(2048.0) + 140.0 * crest * crest * side * land_fade(512.0));
   let c = land_cells(11, 19u, p);
   var bowl = 0.0;
-  var rock = smoothstep(0.75, 0.97, side) * smoothstep(0.5, 0.9, crest);
+  var rock = smoothstep(0.35, 0.7, side) * smoothstep(0.5, 0.9, crest);
   if (c.r.x < 0.6) {
     let s = c.d.x * 2048.0 / 500.0;
     bowl = 1.0 - smoothstep(0.45, 1.0, s);
@@ -360,7 +442,7 @@ fn landforms(p: vec3f, dir: vec3f, height: vec2f, w: array<vec2f, 10>, ground: D
       // Rounded hills.
       form.height += temperate * raised * 30.0 * sqrt(land_hills(11, 16u, 0.0, p)) * land_fade(1024.0);
     }
-    if (w[biome_ALPINE].x + w[biome_ALPINE].y > 0.0) { land_add(&form, land_alpine(p), w[biome_ALPINE]); }
+    if (w[biome_ALPINE].x + w[biome_ALPINE].y > 0.0) { land_add(&form, land_alpine(p, w[biome_ALPINE]), w[biome_ALPINE]); }
     if (w[biome_BOREAL].x + w[biome_BOREAL].y > 0.0) { land_add(&form, land_boreal(p, dir, mountain), w[biome_BOREAL]); }
     if (w[biome_TUNDRA].x + w[biome_TUNDRA].y > 0.0) { land_add(&form, land_tundra(p, dir, mountain), w[biome_TUNDRA]); }
   }

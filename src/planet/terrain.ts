@@ -1,9 +1,10 @@
 import { PLANET, type HeightField, type Vec3 } from "../contracts.ts";
 import { CALM, HEIGHT, MOISTURE, TEMPERATURE } from "../paint/channels.ts";
 import type { PaintStore } from "../paint/store.ts";
-import { BIOMES, biomeAt, climateAt, climateOctaves, paintedShare, smoothstep } from "./biomes.ts";
+import { awayFromHome, BIOMES, biomeAt, climateAt, climateOctaves, paintedShare, smoothstep } from "./biomes.ts";
 import { Landforms } from "./landforms.ts";
-import { hash, makeOctave, sample, type Octave } from "./noise.ts";
+import { addPaintedSlope } from "./paint-grid.ts";
+import { hash, makeOctave, sample, sampleSlope, type Octave } from "./noise.ts";
 
 // Slot order is mirrored by the index constants in terrain.wgsl.
 const WARP = 0; // two layers of three components
@@ -12,6 +13,8 @@ const CONTINENT_COUNT = 7;
 const MASK = 13; // mountain A, mountain B, hills
 const RIDGE = 16;
 const RIDGE_COUNT = 7;
+/** Ridge octaves whose slope the gullies follow; finer ones would twist them. */
+const RIDGE_SLOPED = 6;
 const DETAIL = 23;
 const DETAIL_COUNT = 15;
 const CLIMATE = 38;
@@ -90,6 +93,9 @@ export class CpuHeightField implements HeightField {
   private readonly landforms: Landforms;
   private readonly weights = new Float32Array(BIOMES.length);
   private readonly natural = new Float32Array(BIOMES.length);
+  /** The ground's rise per metre, which gullies run down, and one noise's share of it. */
+  private readonly slope = new Float64Array(3);
+  private readonly gradient = new Float64Array(3);
 
   /** `paint` shapes the ground as it does in the tile producer. */
   constructor(seed: number, private readonly features?: GroundFeatures, public paint?: PaintStore) {
@@ -157,11 +163,19 @@ export class CpuHeightField implements HeightField {
     const hillNoise = sample(octaves[MASK + 2], x, y, z);
     const hills = land * smoothstep(-0.1, 0.35, hillNoise);
 
+    const { slope, gradient } = this;
+    slope.fill(0);
     let ridges = 0, weight = 1, amplitude = RIDGE_AMPLITUDE;
     if (mountain > 0) {
       for (let i = 0; i < RIDGE_COUNT; i++, amplitude *= 0.5) {
-        let v = Math.max(1 - Math.abs(2 * sample(octaves[RIDGE + i], x, y, z)), 0);
-        v = v * v * weight;
+        const sloped = i < RIDGE_SLOPED;
+        const n = sloped ? sampleSlope(octaves[RIDGE + i], x, y, z, gradient) : sample(octaves[RIDGE + i], x, y, z);
+        const r = Math.max(1 - Math.abs(2 * n), 0);
+        if (sloped) {
+          const rise = mountain * amplitude * weight * -4 * r * Math.min(Math.max(12 * n, -1), 1);
+          for (let k = 0; k < 3; k++) slope[k] += rise * gradient[k];
+        }
+        const v = r * r * weight;
         ridges += amplitude * v;
         weight = clamp01(v * 1.7);
       }
@@ -194,7 +208,9 @@ export class CpuHeightField implements HeightField {
     let detail = 0, micro = 0, plainDetail = 0, plainMicro = 0;
     for (let i = 0; i < DETAIL_COUNT; i++) {
       const o = octaves[DETAIL + i];
-      const raw = sample(o, x, y, z);
+      const sloped = mount > 0 && o.wavelength > 2048;
+      const raw = sloped ? sampleSlope(o, x, y, z, gradient) : sample(o, x, y, z);
+      if (sloped) for (let k = 0; k < 3; k++) slope[k] += 0.09 * mount * o.wavelength * gradient[k];
       // Broken rock in the high mountains; `weights` ends with alpine.
       const broken = o.wavelength <= 128 ? 0.12 - 0.8 * Math.abs(raw) - raw : 0;
       const scale = o.wavelength * (o.wavelength < 64 ? 0.6 : 1);
@@ -219,10 +235,19 @@ export class CpuHeightField implements HeightField {
     };
     let h = ground(detail, micro);
     if (dressed) h = Math.max(h, Math.min(ground(plainDetail, plainMicro), 3));
+    for (let k = 0; k < 3; k++) slope[k] *= 1 - calm;
     if (landforms) {
-      const formed = this.landforms.shape(h, weights);
+      const formed = this.landforms.shape(h, weights, slope);
       h = formed + (h - formed) * calm;
       this.landforms.fade(1 - calm);
+    }
+    // Mountains are carved, the natural ones away from the start and every painted one.
+    const painted = paint ? smoothstep(150, 1200, off) * (1 - calm) : 0;
+    const dig = Math.max(mountain * awayFromHome(dir) * (1 - calm), painted, weights[BIOMES.length - 1] * (1 - calm));
+    if (dig > 0) {
+      // Only where the ground is raised or lowered: tiles know of no paint beyond them.
+      if (off !== 0) addPaintedSlope(this.paint!, dir, off, smoothstep(0, 50, Math.abs(off)), slope);
+      h = Math.max(h + this.landforms.carve(x, y, z, dir, slope, dig), Math.min(h, 3));
     }
     if (h > 6000) h = 6000 + 3000 * Math.tanh((h - 6000) / 3000);
     return Math.min(Math.max(h, PLANET.minHeight), PLANET.maxHeight);

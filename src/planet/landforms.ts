@@ -1,8 +1,8 @@
 // The landforms of each biome. Mirrors landforms.wgsl, which describes them; the
 // GPU's octave fades are 1 at the CPU's full detail and so are left out here.
-import { PLANET, type Vec3 } from "../contracts.ts";
-import { HOME, HOME_FAR, HOME_NEAR, smoothstep } from "./biomes.ts";
-import { hash, sample, type Octave } from "./noise.ts";
+import type { Vec3 } from "../contracts.ts";
+import { awayFromHome, smoothstep } from "./biomes.ts";
+import { hash, sample, sampleSlope, type Octave } from "./noise.ts";
 
 const [RAINFOREST, SAVANNA, DESERT, SHRUBLAND, STEPPE, TEMPERATE, WETLAND, BOREAL, TUNDRA, ALPINE] =
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
@@ -10,8 +10,18 @@ const [RAINFOREST, SAVANNA, DESERT, SHRUBLAND, STEPPE, TEMPERATE, WETLAND, BOREA
 const ROUGH = [0.7, 0.25, 0.25, 0.9, 0.3, 1, 0.05, 0.35, 0.12, 1];
 /** The index among the octaves of the 32 km detail lattice; each following one halves. */
 const LATTICE = 23;
+/** Depth of a gully per metre between it and the next. */
+const GULLY_DEPTH = 0.1;
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
+/** A wave of period 1 between -1 and 1, near enough to a cosine; as land_wave. */
+const wave = (x: number): number => {
+  // x > -4: truncating is far cheaper than Math.floor here.
+  const a = Math.abs(2 * (x + 4 - ((x + 4) | 0)) - 1);
+  return a * a * (6 - 4 * a) - 1;
+};
+/** The sign of a noise, passing through 0 so that slopes turn without a jump. */
+const turn = (n: number): number => Math.min(Math.max(12 * n, -1), 1);
 const ridge = (n: number): number => Math.max(1 - Math.abs(2 * n), 0);
 // 1 on plains, 0 in mountains.
 const calmness = (mountain: number): number => 1 - smoothstep(0.02, 0.25, mountain);
@@ -42,6 +52,8 @@ export class Landforms {
   private d2 = 0;
   private r1 = 0;
   private r2 = 0;
+  private readonly slopeA = new Float64Array(3);
+  private readonly slopeB = new Float64Array(3);
 
   constructor(private readonly octaves: Octave[]) {}
 
@@ -114,11 +126,13 @@ export class Landforms {
     return 1 + (rough - 1) * calmness(mountain);
   }
 
-  /** The height with the landforms of the biomes on it. */
-  shape(height: number, w: Float32Array): number {
+  /**
+   * The height with the landforms of the biomes on it; adds their slope per
+   * metre to `slope` where gullies follow it.
+   */
+  shape(height: number, w: Float32Array, slope: Float64Array): number {
     const dir = this.dir;
-    const hx = dir[0] - HOME[0], hy = dir[1] - HOME[1], hz = dir[2] - HOME[2];
-    const away = Math.max(this.painted, smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(hx * hx + hy * hy + hz * hz) * PLANET.radius));
+    const away = Math.max(this.painted, awayFromHome(dir));
     const land = smoothstep(3, 40, height);
     // Hills stay low where the base is nearly flat, and water has no way round.
     const raised = smoothstep(20, 200, height);
@@ -137,7 +151,7 @@ export class Landforms {
         relief += w[RAINFOREST] * raised * rise * (120 + 22 * ridge(this.n(9, 15)) + 6 * ridge(this.n(7, 15)));
       }
       if (w[TEMPERATE] > 0 && away > 0) relief += w[TEMPERATE] * away * raised * 30 * Math.sqrt(this.hills(11, 16, 0));
-      if (w[ALPINE] > 0) relief += w[ALPINE] * this.alpine();
+      if (w[ALPINE] > 0) relief += w[ALPINE] * this.alpine(w[ALPINE], slope);
       if (w[BOREAL] > 0) relief += w[BOREAL] * this.boreal(w[BOREAL]);
       if (w[TUNDRA] > 0) relief += w[TUNDRA] * this.tundra(w[TUNDRA]);
     }
@@ -147,6 +161,49 @@ export class Landforms {
       // Painted wetland flattens only low ground, where the natural one lies.
       const wet = w[WETLAND] * (1 - this.painted * smoothstep(60, 140, h));
       h += (this.wetland() - h) * wet * smoothstep(0, 2, h);
+    }
+    return h;
+  }
+
+  /**
+   * The gullies of land_carve, which describes them, at a warped point on ground
+   * that rises by `slope` per metre.
+   */
+  carve(x: number, y: number, z: number, dir: Vec3, slope: Float64Array, amount: number): number {
+    let gx = slope[0], gy = slope[1], gz = slope[2];
+    const depth = GULLY_DEPTH * amount * smoothstep(0.08, 0.5, Math.sqrt(gx * gx + gy * gy + gz * gz));
+    if (depth <= 0) return 0;
+    let h = 0;
+    for (let e = 11; e >= 6; e--) {
+      const o = this.octaves[LATTICE + 15 - e];
+      const seed = o.seed ^ Math.imul(31, 0x9e3779b1);
+      // Across the slope.
+      let sx = dir[1] * gz - dir[2] * gy, sy = dir[2] * gx - dir[0] * gz, sz = dir[0] * gy - dir[1] * gx;
+      const length = 1 / Math.sqrt(sx * sx + sy * sy + sz * sz + 0.04);
+      sx *= length;
+      sy *= length;
+      sz *= length;
+      const k = 1 / o.wavelength;
+      const qx = x * k + o.shift[0], qy = y * k + o.shift[1], qz = z * k + o.shift[2];
+      const ix = Math.floor(qx), iy = Math.floor(qy), iz = Math.floor(qz);
+      const a = qx - ix, b = qy - iy, c = qz - iz;
+      const u = a * a * a * (a * (a * 6 - 15) + 10);
+      const v = b * b * b * (b * (b * 6 - 15) + 10);
+      const w = c * c * c * (c * (c * 6 - 15) + 10);
+      let along = 0, across = 0;
+      for (let i = 0; i < 8; i++) {
+        const cx = i & 1, cy = (i >> 1) & 1, cz = i >> 2;
+        const phase = (hash(ix + cx, iy + cy, iz + cz, seed) & 1023) / 1024 + (a - cx) * sx + (b - cy) * sy + (c - cz) * sz;
+        const weight = (cx ? u : 1 - u) * (cy ? v : 1 - v) * (cz ? w : 1 - w);
+        along += weight * wave(phase);
+        across += weight * wave(phase - 0.25);
+      }
+      const m = 1 / Math.max(Math.sqrt(along * along + across * across), 0.5);
+      h += depth * o.wavelength * (0.66 - Math.sqrt((1.1 - along * m) * 0.5));
+      const turned = Math.PI * depth * across * m;
+      gx -= sx * turned;
+      gy -= sy * turned;
+      gz -= sz * turned;
     }
     return h;
   }
@@ -290,10 +347,20 @@ export class Landforms {
     return dome * (1 + 0.12 * this.n(6, 11)) * calmness(this.mountain);
   }
 
-  private alpine(): number {
+  private alpine(share: number, slope: Float64Array): number {
     const trough = smoothstep(0.05, 0.22, Math.abs(this.n(13, 17)));
     if (trough <= 0) return 0;
-    const side = this.hills(12, 18, 0.02);
+    const o = this.octaves[LATTICE + 15 - 12];
+    const na = sampleSlope(o, this.x, this.y, this.z, this.slopeA, 18);
+    const nb = sampleSlope(o, this.x, this.y, this.z, this.slopeB, 58);
+    const a = Math.abs(2 * na), b = Math.abs(2 * nb);
+    const m = Math.max(Math.min(a, b) - 0.02, 0);
+    const side = (1.6 * m * m) / (m + 0.1);
+    const steep = share * trough * 480 * ((1.6 * m * (m + 0.2)) / ((m + 0.1) * (m + 0.1))) * 2;
+    const first = clamp01(0.5 + 6 * (b - a));
+    for (let k = 0; k < 3; k++) {
+      slope[k] += steep * (first * turn(na) * this.slopeA[k] + (1 - first) * turn(nb) * this.slopeB[k]);
+    }
     const crest = ridge(this.n(10, 18));
     const mass = trough * side * (480 + 140 * crest * crest);
     this.cells(11, 19);

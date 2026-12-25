@@ -29,6 +29,8 @@ const WARP = 0;
 const CONTINENT = 6;
 const MASK = 13;
 const RIDGE = 16;
+// Ridge octaves below this have their slope followed by the gullies.
+const RIDGE_SLOPED = 22;
 const DETAIL = 23;
 const CLIMATE = 38;
 const CLIMATE_END = 45;
@@ -61,6 +63,7 @@ struct Point {
   material: vec4f,   // see Shaped
   growth: f32,       // see Shaped
   paving: f32,       // see Shaped
+  gully: f32,        // see land_gully
   mark: vec4f,       // see Form
   air: vec4f,        // the vertex's Air, kept for shading
   blend: vec2f,      // b of the vertex and of the parent's
@@ -103,6 +106,42 @@ fn noise_seeded(i: i32, local: vec3f, seed: u32) -> f32 {
   let x01 = mix(corner(c + vec3i(0, 0, 1), seed, f - vec3f(0, 0, 1)), corner(c + vec3i(1, 0, 1), seed, f - vec3f(1, 0, 1)), u.x);
   let x11 = mix(corner(c + vec3i(0, 1, 1), seed, f - vec3f(0, 1, 1)), corner(c + vec3i(1, 1, 1), seed, f - vec3f(1, 1, 1)), u.x);
   return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z) * 1.5;
+}
+
+fn corner_slope(p: vec3i, seed: u32, d: vec3f) -> vec4f {
+  let h = hash(p, seed);
+  let g = vec3f(vec3u(h & 1023u, (h >> 10u) & 1023u, (h >> 20u) & 1023u)) / 511.5 - 1.0;
+  return vec4f(g, dot(g, d));
+}
+
+// noise_seeded, with its change per metre in xyz and itself in w.
+fn noise_slope(i: i32, local: vec3f, seed: u32) -> vec4f {
+  let p = tile.octaves[i].frac + local / tile.octaves[i].wavelength;
+  let base = floor(p);
+  let c = tile.octaves[i].cell + vec3i(base);
+  let f = p - base;
+  let u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  let du = 30.0 * f * f * (f - 1.0) * (f - 1.0);
+  let c000 = corner_slope(c, seed, f);
+  let c100 = corner_slope(c + vec3i(1, 0, 0), seed, f - vec3f(1, 0, 0));
+  let c010 = corner_slope(c + vec3i(0, 1, 0), seed, f - vec3f(0, 1, 0));
+  let c110 = corner_slope(c + vec3i(1, 1, 0), seed, f - vec3f(1, 1, 0));
+  let c001 = corner_slope(c + vec3i(0, 0, 1), seed, f - vec3f(0, 0, 1));
+  let c101 = corner_slope(c + vec3i(1, 0, 1), seed, f - vec3f(1, 0, 1));
+  let c011 = corner_slope(c + vec3i(0, 1, 1), seed, f - vec3f(0, 1, 1));
+  let c111 = corner_slope(c + vec3i(1, 1, 1), seed, f - vec3f(1, 1, 1));
+  let x00 = mix(c000, c100, u.x);
+  let x10 = mix(c010, c110, u.x);
+  let x01 = mix(c001, c101, u.x);
+  let x11 = mix(c011, c111, u.x);
+  let y0 = mix(x00, x10, u.y);
+  let y1 = mix(x01, x11, u.y);
+  let mixed = mix(y0, y1, u.z);
+  let along = vec3f(
+    mix(mix(c100.w - c000.w, c110.w - c010.w, u.y), mix(c101.w - c001.w, c111.w - c011.w, u.y), u.z),
+    mix(x10.w - x00.w, x11.w - x01.w, u.z),
+    y1.w - y0.w);
+  return vec4f((mixed.xyz + along * du) / tile.octaves[i].wavelength, mixed.w) * 1.5;
 }
 
 // Direction of a grid vertex minus the centre direction, without cancellation.
@@ -151,6 +190,7 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   let hills = land * smoothstep(-0.1, 0.35, hillNoise);
 
   var ridges = vec2f(0.0);
+  var slope = mat2x3f();
   if (mountain > 0.0) {
     var weight = vec2f(1.0);
     var amplitude = RIDGE_AMPLITUDE;
@@ -158,7 +198,15 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
       let w = octaveWeights(tile.octaves[i].wavelength);
       var v = RIDGE_MEAN;
       if (w.x > 0.0) {
-        v = max(1.0 - abs(2.0 * noise(i, p)), 0.0);
+        if (i < RIDGE_SLOPED) {
+          let n = noise_slope(i, p, tile.octaves[i].seed);
+          v = max(1.0 - abs(2.0 * n.w), 0.0);
+          let rise = mountain * amplitude * w * weight * -4.0 * v * land_turn(n.w);
+          slope[0] += rise.x * n.xyz;
+          slope[1] += rise.y * n.xyz;
+        } else {
+          v = max(1.0 - abs(2.0 * noise(i, p)), 0.0);
+        }
         v *= v;
       }
       let s = mix(vec2f(RIDGE_MEAN), vec2f(v), w) * weight;
@@ -207,7 +255,16 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
     let wavelength = tile.octaves[i].wavelength;
     let w = octaveWeights(wavelength);
     if (w.x <= 0.0) { break; }
-    let n = noise(i, p);
+    var n: f32;
+    if (wavelength > 2048.0 && mount.x + mount.y > 0.0) {
+      let g = noise_slope(i, p, tile.octaves[i].seed);
+      n = g.w;
+      let rise = 0.09 * mount * w * wavelength;
+      slope[0] += rise.x * g.xyz;
+      slope[1] += rise.y * g.xyz;
+    } else {
+      n = noise(i, p);
+    }
     // Broken rock in the high mountains: low creases where the noise changes
     // sign, in place of rounded bumps.
     var shaped = vec2f(n);
@@ -240,12 +297,25 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
     dry = select(dry, dry + (25.0 + (dry - 25.0) * 0.03 - dry) * keep, dry < vec2f(25.0));
     h = max(h, min(dry * (1.0 - paint.calm) + paint.off, vec2f(3.0)));
   }
+  let alongU = normalize(tile.faceU - dir * dot(tile.faceU, dir));
+  let alongV = normalize(tile.faceV - dir * dot(tile.faceV, dir));
+  // Painted slopes count only where the ground is raised or lowered, as on the CPU.
+  let shaped = smoothstep(vec2f(0.0), vec2f(50.0), abs(paint.off));
+  let riseU = paint.riseU * shaped;
+  let riseV = paint.riseV * shaped;
+  land_slope = mat2x3f(slope[0] * (1.0 - paint.calm.x) + alongU * riseU.x + alongV * riseV.x,
+    slope[1] * (1.0 - paint.calm.y) + alongU * riseU.y + alongV * riseV.y);
   let form = landforms(p, dir, h, weights, ground, mount, max(vec2f(away), share), share);
   h = mix(form.height, h, paint.calm);
+  // Mountains are carved, the natural ones away from the start and every painted one.
+  let dig = max(max(mountain * away * (1.0 - paint.calm), smoothstep(vec2f(150.0), vec2f(1200.0), paint.off) * (1.0 - paint.calm)),
+    weights[biome_ALPINE] * (1.0 - paint.calm));
+  land_gully = 0.0;
+  if (dig.x + dig.y > 0.0) { h = max(h + land_carve(p, dir, dig), min(h, vec2f(3.0))); }
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
   h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
   return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0, 0.0,
-    form.mark * (1.0 - paint.calm.x),
+    land_gully, form.mark * (1.0 - paint.calm.x),
     vec4f(air.wet.x, air.warmth.x, air.patches.x, air.breakup), vec2f(0.0), vec2f(0.0));
 }
 
@@ -514,14 +584,12 @@ fn surface(k: Climate, at: Point, slope: f32, lie: f32, aspect: f32, shares: arr
   // Desert rock keeps its strata, and slip faces stay sand.
   let layered = saturate(at.mark.x + at.mark.y) * shares[biome_DESERT].x;
   color = mix(color, rock, max(steep, 0.9 * craggy * (1.0 - shares[biome_RAINFOREST].x)) * (1.0 - layered) * (1.0 - alpine));
-  // High mountains: green valley floors, grey scree fanning out below the
-  // walls, and dark rock on the faces, ridges and headwalls. `slope` is one
-  // less the cosine: 0.05 is 18 degrees, 0.15 is 32.
+  // High mountains: green valley floors, and dark rock on the faces, ridges and
+  // headwalls. `slope` is one less the cosine: 0.13 is 30 degrees, 0.23 is 40.
+  // Coarse tiles flatten slopes, so the faces begin a little below that.
   let floor_ = select(at.mark.x, 0.0, shares[biome_DESERT].x > 0.0) * (1.0 - smoothstep(0.03, 0.08, slope));
   color = mix(color, vec3f(0.06, 0.11, 0.025) * (1.0 + 0.6 * clamp(at.patches.x, -0.5, 0.5)), floor_);
-  let face = max(smoothstep(0.11, 0.19, slope + 0.03 * k.breakup), at.mark.y * (1.0 - shares[biome_DESERT].x)) * alpine;
-  let scree = alpine * smoothstep(0.035, 0.07, slope + 0.02 * at.patches.y) * (1.0 - face) * (1.0 - floor_);
-  color = mix(color, vec3f(0.14, 0.132, 0.118) * (1.0 + 1.4 * clamp(at.patches.y - at.patches.x, -0.6, 0.6)), 0.35 * scree);
+  let face = max(smoothstep(0.12, 0.21, slope + 0.03 * k.breakup), at.mark.y * (1.0 - shares[biome_DESERT].x)) * alpine;
   // Faces show their beds: warped layers by height, each fading out before the
   // tile is too coarse to draw it.
   // Uneven in thickness, and clearer in some places than in others.
@@ -530,13 +598,20 @@ fn surface(k: Climate, at: Point, slope: f32, lie: f32, aspect: f32, shares: arr
   let cliff = mix(vec3f(0.028, 0.026, 0.026), vec3f(0.085, 0.07, 0.058),
     saturate(0.5 + 0.16 * beds * saturate(0.7 - k.breakup) + 0.5 * k.breakup));
   color = mix(color, cliff * (1.0 + 0.4 * clamp(at.patches.x, -0.6, 0.6)), face);
+  // Loose rock rests at about 35 degrees: pale fans and streaks in the chutes
+  // below the steeper, bare rock.
+  let chute = smoothstep(0.0, 0.09, -at.gully * (1.0 + at.patches.y));
+  let repose = smoothstep(0.07, 0.11, slope + 0.02 * at.patches.y) * (1.0 - smoothstep(0.19, 0.26, slope));
+  let scree = chute * repose * (1.0 - floor_) * max(alpine, at.mountain * (1.0 - shares[biome_DESERT].x - shares[biome_RAINFOREST].x));
+  color = mix(color, vec3f(0.19, 0.17, 0.145) * (1.0 + 0.8 * clamp(at.patches.y - at.patches.x, -0.6, 0.6)), 0.8 * scree);
 
   // Steep faces shed snow; crests are windier and colder than the valleys.
   // Tundra thaws in summer where other ground that cold would keep its snow.
   // In high mountains snow lies by height and by the side a slope faces, and the
-  // tint's 32 m noise would break its line into spots.
+  // tint's 32 m noise would break its line into spots. It blows off the ribs and
+  // lies on in the chutes.
   let cold = temperature + 4.0 * k.breakup + 2.0 * tint * (1.0 - 0.7 * alpine) - 3.0 * at.crest + 7.0 * shares[biome_TUNDRA].x
-    - 9.0 * aspect * alpine;
+    - 9.0 * aspect * alpine + 14.0 * at.gully;
   let snowy = (1.0 - smoothstep(mix(-12.0, -11.0, alpine), mix(-5.0, -2.0, alpine), cold + 0.5 * alpine * at.patches.x))
     * (1.0 - smoothstep(0.08, mix(0.3, 0.19, alpine), lie + 0.05 * k.breakup))
     * (1.0 - 0.85 * max(smoothstep(0.11, 0.19, lie + 0.03 * k.breakup), at.mark.y * (1.0 - shares[biome_DESERT].x)) * alpine)

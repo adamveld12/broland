@@ -39,6 +39,8 @@ fn weather(sinLat: f32, height: vec2f, wet: vec2f, warmth: vec2f, patches: vec2f
 struct Paint {
   off: vec2f,
   calm: vec2f,
+  riseU: vec2f,     // rise of `off` per metre along the cube face's two axes
+  riseV: vec2f,
   temperature: vec2f,
   moisture: vec2f,
   trees: vec2f,     // share of the trees' density painted

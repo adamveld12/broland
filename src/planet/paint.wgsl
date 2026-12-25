@@ -1,10 +1,10 @@
 // A tile's painted samples, taken on the CPU for every vertex of the height
-// grid, so that both read the same ones. Nine words per level of detail; see
+// grid, so that both read the same ones. Eleven words per level of detail; see
 // paint-grid.ts.
 
 @group(0) @binding(7) var<storage, read> paint_words: array<u32>;
 
-const paint_WORDS = 9u;
+const paint_WORDS = 11u;
 
 fn paint_at(vertex: u32) -> Paint {
   var paint: Paint;
@@ -24,6 +24,8 @@ fn paint_at(vertex: u32) -> Paint {
       paint.biome[2u * w][k] = c.x;
       paint.biome[2u * w + 1u][k] = c.y;
     }
+    paint.riseU[k] = bitcast<f32>(paint_words[at + 9u]);
+    paint.riseV[k] = bitcast<f32>(paint_words[at + 10u]);
   }
   return paint;
 }
@@ -50,6 +52,8 @@ fn paint_between(vertex: vec2f) -> Paint {
     let weights = select(1.0 - f, f, o == vec2u(1u));
     let weight = weights.x * weights.y;
     let at = paint_at((first.y + o.y) * GRID + first.x + o.x);
+    paint.riseU += weight * at.riseU;
+    paint.riseV += weight * at.riseV;
     paint.temperature += weight * at.temperature;
     paint.moisture += weight * at.moisture;
     paint.trees += weight * at.trees;
