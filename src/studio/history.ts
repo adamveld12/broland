@@ -6,7 +6,6 @@ const LIMIT_BYTES = 256 * 2 ** 20;
 export class History implements EditHistory {
   private readonly done: Edit[] = [];
   private readonly undone: Edit[] = [];
-  private bytes = 0;
 
   /** Called when what can be undone or redone may have changed. */
   constructor(private readonly changed: () => void) {}
@@ -20,11 +19,11 @@ export class History implements EditHistory {
   }
 
   record(edit: Edit): void {
-    for (const dropped of this.undone) this.bytes -= dropped.bytes ?? 0;
     this.undone.length = 0;
     this.done.push(edit);
-    this.bytes += edit.bytes ?? 0;
-    while (this.bytes > LIMIT_BYTES && this.done.length > 0) this.bytes -= this.done.shift()!.bytes ?? 0;
+    // Summed anew: a stroke still grows while its queued work runs, and undo adds to it.
+    let bytes = this.done.reduce((sum, step) => sum + (step.bytes ?? 0), 0);
+    while (bytes > LIMIT_BYTES && this.done.length > 0) bytes -= this.done.shift()!.bytes ?? 0;
     this.changed();
   }
 
@@ -38,7 +37,6 @@ export class History implements EditHistory {
 
   clear(): void {
     this.done.length = this.undone.length = 0;
-    this.bytes = 0;
     this.changed();
   }
 

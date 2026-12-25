@@ -5,9 +5,11 @@
  * sections 4 and 6).
  */
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
+import type { PaintStore } from "../paint/store.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
 import { buildArea, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
 import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
+import { Releveller } from "./relevel.ts";
 import { FINEST, pack, seaPoint, THINNEST } from "./shape.ts";
 import { FeatureCells, type FeatureData } from "./snapshot.ts";
 import type { FeatureId, ResolvedArea, VectorArea, VectorCurve, VectorFeatures, VectorNode, VectorRegion } from "./types.ts";
@@ -64,7 +66,10 @@ interface Bucket {
 
 export class Vectors implements VectorFeatures {
   version = 0;
+  /** The ground without features, painted and as generated. */
   private readonly raw: CpuHeightField;
+  private readonly bare: CpuHeightField;
+  private readonly releveller: Releveller;
   private readonly network: Network;
   private readonly buckets = new Map<number, Bucket>();
   private readonly home = new Map<FeatureId, number>();
@@ -86,9 +91,21 @@ export class Vectors implements VectorFeatures {
   private readonly camera: [number, number, number] = [0, 0, 0];
   private loadRadius = 0;
 
-  constructor(private readonly seed: number) {
-    this.raw = new CpuHeightField(seed);
-    this.network = new Network((dir) => this.raw.heightAt(dir));
+  constructor(private readonly seed: number, private readonly paint: PaintStore) {
+    this.raw = new CpuHeightField(seed, undefined, paint);
+    this.bare = new CpuHeightField(seed);
+    this.network = this.scratch();
+    this.releveller = new Releveller(
+      {
+        network: this.network, buckets: this.buckets, home: this.home, touched: this.touched, removed: this.removed,
+        keyAt: (sphere) => this.keyAt(sphere),
+      },
+      paint, () => this.scratch(),
+      (regions, edited) => {
+        this.changed(regions);
+        if (edited) for (const listener of this.editListeners) listener();
+      },
+    );
     this.worker.addEventListener("message", (event: MessageEvent<Basin>) => {
       this.busy = false;
       this.insert(event.data);
@@ -105,6 +122,9 @@ export class Vectors implements VectorFeatures {
     this.band = BANDS.findLastIndex((b) => altitude >= b.altitude);
     this.coarse = Math.max(0, BANDS.findLastIndex((b) => altitude >= b.altitude * BAND_HYSTERESIS));
     this.thin();
+    this.releveller.work((key) => this.basinDistance(
+      Math.floor(key / (BASINS * BASINS)), key % BASINS, Math.floor((key % (BASINS * BASINS)) / BASINS),
+    ));
     if (!this.busy) this.request();
   }
 
@@ -199,10 +219,12 @@ export class Vectors implements VectorFeatures {
       regions.push(region(a.bounds, 2 * a.bounds[3]));
     }
     if (regions.length > 0) this.changed(regions);
+    this.releveller.load(basin);
   }
 
   private unload(key: number): void {
     this.loaded.delete(key);
+    this.releveller.unload(key);
     const bucket = this.buckets.get(key);
     if (!bucket) return;
     // Far beyond any tile that shows these features, so nothing needs regenerating.
@@ -239,7 +261,7 @@ export class Vectors implements VectorFeatures {
 
   /** A network over the bare terrain, to rebuild saved features in. */
   scratch(): Network {
-    return new Network((dir) => this.raw.heightAt(dir));
+    return new Network((dir) => this.raw.heightAt(dir), (dir, painted) => (this.paint.at(dir) ? this.bare.heightAt(dir) : painted));
   }
 
   /** What was changed by hand. */
@@ -314,6 +336,7 @@ export class Vectors implements VectorFeatures {
       regions.push(region(a.bounds, 2 * a.bounds[3]));
     }
     this.nextId = Math.max(FIRST_USER_ID, edits.next);
+    this.releveller.restore();
     this.changed(regions);
   }
 
@@ -403,9 +426,10 @@ export class Vectors implements VectorFeatures {
     areas.sort((a, b) => a.area.id - b.area.id);
     // Without what packing does not read, which is most of a record.
     return {
-      curves: curves.map(({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth }) =>
-        ({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth })),
-      areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2 }) => ({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2 })),
+      curves: curves.map(({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth, buried }) =>
+        ({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth, buried })),
+      areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried }) =>
+        ({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried })),
     };
   }
 
@@ -464,6 +488,7 @@ export class Vectors implements VectorFeatures {
       this.keep(id);
     }
     // Island edits publish without solving, which must not find these again.
+    this.releveller.edit([...curves.map((c) => c.curve.id), ...this.network.relevelled]);
     this.network.relevelled.clear();
     this.changed(regions);
     for (const listener of this.editListeners) listener();

@@ -199,7 +199,8 @@ export class Terrain {
     device.queue.writeBuffer(this.indices, 0, index);
 
     this.bounds = new BoundsReader(device, view(this.textures.height), TILES_PER_FRAME, (slot, key, min, max) => {
-      if (this.cache.keyOf(slot) !== key) return;
+      // A read of an outdated tile would bring back the range that invalidate widened.
+      if (this.cache.keyOf(slot) !== key || this.staleSince[slot] >= 0) return;
       this.heights[2 * slot] = min;
       this.heights[2 * slot + 1] = max;
     });
@@ -208,11 +209,11 @@ export class Terrain {
 
   /**
    * Marks the resident tiles that features changed within these regions. Each
-   * is regenerated in place when in view, coarse to fine.
+   * is regenerated in place when in view, fine to coarse.
    */
-  invalidate(regions: readonly { centre: Vec3; radius: number; width: number }[]): void {
+  invalidate(regions: readonly { centre: Vec3; radius: number; width: number; reshapes?: boolean }[]): void {
     for (let slot = 0; slot < SLOTS; slot++) {
-      if (this.cache.keyOf(slot) < 0 || this.staleSince[slot] >= 0) continue;
+      if (this.cache.keyOf(slot) < 0) continue;
       const { face, level, x, y } = this.tiles[slot];
       const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
       const side = 2 / 2 ** level;
@@ -228,8 +229,12 @@ export class Terrain {
         // Thinner than the tile can show, even as a tint.
         if (r.width < spacing / THINNEST) continue;
         if (Math.hypot(cx - r.centre[0], cy - r.centre[1], cz - r.centre[2]) * PLANET.radius < reach + r.radius) {
-          this.staleSince[slot] = this.frame;
-          break;
+          if (this.staleSince[slot] < 0) this.staleSince[slot] = this.frame;
+          // Culling must not trust the old height range, or a raised tile is never redone.
+          if (r.reshapes) {
+            this.heights[2 * slot] = PLANET.minHeight;
+            this.heights[2 * slot + 1] = PLANET.maxHeight;
+          }
         }
       }
     }
@@ -280,7 +285,7 @@ export class Terrain {
     this.stats.tilesDrawn = this.drawn;
     this.stats.tilesCached = this.cache.size;
     this.stats.tilesPending = pending;
-    this.stats.gpuBytes = this.fixedBytes + this.bounds.gpuBytes;
+    this.stats.gpuBytes = this.fixedBytes + this.bounds.gpuBytes + (this.producer.gpuBytes ?? 0);
   }
 
   /** The caller binds the Frame uniform to group 0 first. */
@@ -394,9 +399,10 @@ export class Terrain {
   /** Produces the coarsest, then nearest, requests; returns how many remain. */
   private generate(encoder: GPUCommandEncoder): number {
     let pending = this.requestCount;
-    // Longest outdated first, so continuous editing cannot starve any tile, then coarse to fine.
+    // Longest outdated first, so continuous editing cannot starve any tile; then
+    // fine to coarse, as the finest tiles are the ones under the brush.
     const since = this.staleSince;
-    this.stale.sort((a, b) => since[a] - since[b] || this.tiles[a].level - this.tiles[b].level);
+    this.stale.sort((a, b) => since[a] - since[b] || this.tiles[b].level - this.tiles[a].level);
     const redo = Math.min(this.stale.length, pending > 0 ? STALE_PER_FRAME : TILES_PER_FRAME);
     for (let i = 0; i < redo; i++) {
       const slot = this.stale[i];

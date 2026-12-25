@@ -3,6 +3,7 @@
  * that generation and its garbage never delay a frame.
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { PaintStore, type PaintDelta, type PaintRegion } from "../paint/index.ts";
 import { CpuHeightField } from "../planet/index.ts";
 import { FeatureSnapshot, type FeatureData } from "../vector/snapshot.ts";
 import type { VectorRegion } from "../vector/types.ts";
@@ -16,6 +17,7 @@ export type ToWorker =
   | { type: "exclude"; dir: Vec3; trees: number; shrubs: number }
   /** Rivers, lakes and roads around the camera, and where they changed since the last message. */
   | { type: "features"; data: FeatureData; changed: readonly VectorRegion[] }
+  | { type: "paint"; delta: PaintDelta; changed: readonly PaintRegion[] }
   | { type: "taken" };
 
 export type FromWorker =
@@ -153,6 +155,7 @@ const send = (message: FromWorker, transfer: Transferable[] = []): void => postM
 
 const layers = LAYERS.map((spec) => new Layer(spec));
 const features = new FeatureSnapshot();
+const paint = new PaintStore();
 let builder: CellBuilder;
 /** Whether the cell being built replaces a resident one. */
 let rebuilding = false;
@@ -218,9 +221,8 @@ function exclude(dir: Vec3, trees: number, shrubs: number): void {
   }
 }
 
-/** Takes new features and marks the cells that the changes reach. */
-function refeature(data: FeatureData, changed: readonly VectorRegion[]): void {
-  features.load(data);
+/** Marks the cells that changed features or paint reach. */
+function outdate(changed: readonly (VectorRegion | PaintRegion)[]): void {
   const R = PLANET.radius;
   for (const layer of layers) {
     for (const cell of layer.cells.values()) {
@@ -343,8 +345,14 @@ function work(): void {
 }
 
 onmessage = ({ data }: MessageEvent<ToWorker>): void => {
-  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features), features);
-  else if (data.type === "features") refeature(data.data, data.changed);
+  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features, paint), features);
+  else if (data.type === "features") {
+    features.load(data.data);
+    outdate(data.changed);
+  } else if (data.type === "paint") {
+    paint.apply(data.delta);
+    outdate(data.changed);
+  }
   else if (data.type === "view") moveTo(data.pos, data.altitude, data.speed);
   else if (data.type === "exclude") exclude(data.dir, data.trees, data.shrubs);
   else untaken--;

@@ -6,6 +6,7 @@
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
 import { BLOOMS, clearings, groveAt, GROWTH, pickSpecies, spacingOf, standAt, treeCover, treeLimits, lowland } from "../forest/density.ts";
 import { SPECIES, type PlantForm } from "../flora/index.ts";
+import { DENSITY } from "../paint/channels.ts";
 import { biomeAt, BIOMES, climateAt, smoothstep } from "../planet/biomes.ts";
 import type { FeatureCells } from "../vector/snapshot.ts";
 import type { CpuHeightField } from "../planet/terrain.ts";
@@ -241,8 +242,9 @@ export class CellBuilder {
       const dir = this.direction(a / g, b / g);
       const height = this.heights[b * (g + 1) + a];
       const slope = this.slope(a / g, b / g);
-      this.temperature[k] = climateAt(dir, height).temperature;
-      biomeAt(dir, height, slope, this.biomes[k]);
+      const paint = this.heightField.paint?.at(dir);
+      this.temperature[k] = climateAt(dir, height, paint).temperature;
+      biomeAt(dir, height, slope, this.biomes[k], paint);
       this.hollow[k] = this.biomes[k][ALPINE] > 0 ? this.ringHeight(a / g, b / g) - height : 0;
     }
   }
@@ -314,16 +316,21 @@ export class CellBuilder {
     const tree = spec.id === LAYER_TREE;
     const accept = unit(mix(h0, 3));
     const boost = biome === DESERT ? WASH_BOOST : 1;
-    if (accept >= growth[form] * boost + (spec.id === LAYER_GRASS ? weights[WETLAND] : 0)) return;
-
     const dir = this.direction(fx, fy);
+    const paint = this.heightField.paint?.at(dir);
+    // Painted share of this form's density and of the trees', and each times its density.
+    const own = DENSITY + 2 * (LAYER_TREE - spec.id);
+    const painted = paint ? paint[own] : 0, density = growth[form] * (1 - painted) + (paint ? paint[own + 1] : 0);
+    const trees = paint ? paint[DENSITY] : 0, treeShare = paint ? paint[DENSITY + 1] : 0;
+    if (accept >= density * boost + (spec.id === LAYER_GRASS ? weights[WETLAND] : 0)) return;
+
     const any = unit(mix(h0, 11));
     let id = pickSpecies(biome, form, unit(mix(h0, 10)) < growth.grove ? groveAt(dir, form) : any);
     if (id < 0) return;
     if (BLOOMING.has(id)) id = pickSpecies(biome, form, any);
     const temperature = this.lerp(this.temperature, COARSE, fx, fy);
     const slope = this.slope(fx, fy);
-    let chance = growth[form] * clearings(growth.clump, standAt(dir, form))
+    let chance = density * clearings(growth.clump * (1 - painted), standAt(dir, form))
       * Math.min(1, (spec.size / (spec.side * spacingOf(id))) ** 2);
     if (biome === ALPINE) {
       // Gullies and sheltered slopes hold the plants; scree, rock and high ground are nearly bare.
@@ -360,8 +367,8 @@ export class CellBuilder {
       if (THIRSTY.has(id) && wash < 0.3 && water > THIRST_REACH) return;
       chance *= 1 + (WASH_BOOST - 1) * wash;
     }
-    chance *= 1 - 0.97 * weights[DESERT] * smoothstep(0.3, 0.75, sand);
-    const cover = treeCover(dir, weights, height, slope, temperature);
+    chance *= 1 - 0.97 * weights[DESERT] * smoothstep(0.3, 0.75, sand) * (1 - painted);
+    const cover = treeCover(dir, weights, height, slope, temperature, trees, treeShare);
     if (tree) {
       if (accept >= chance * treeLimits(weights, height, slope, temperature)) return;
     } else {

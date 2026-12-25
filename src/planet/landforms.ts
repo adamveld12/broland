@@ -25,6 +25,8 @@ export class Landforms {
   private erg = 0;
   private playa = 0;
   private mountain = 0;
+  /** Share of painted biomes. */
+  private painted = 0;
   /** Share of painted pond water at the last point shaped, as in the GPU's mark. */
   pond = 0;
   /** Loose dune sand and dry wash beds at the last point shaped, for the plants. */
@@ -88,8 +90,9 @@ export class Landforms {
   }
 
   /** The factor on the general relief up to 2 km; call before shape, at the same point. */
-  begin(x: number, y: number, z: number, dir: Vec3, w: Float32Array, mountain: number): number {
+  begin(x: number, y: number, z: number, dir: Vec3, w: Float32Array, mountain: number, painted: number): number {
     this.mountain = mountain;
+    this.painted = painted;
     this.pond = 0;
     this.sand = 0;
     this.wash = 0;
@@ -101,7 +104,8 @@ export class Landforms {
     this.playa = 0;
     if (w[DESERT] > 0) {
       const calm = calmness(mountain);
-      this.erg = smoothstep(-0.05, 0.12, this.n(15, 1) + 0.3 * this.n(13, 1)) * calm;
+      // Painted desert leans towards sand.
+      this.erg = smoothstep(-0.05, 0.12, this.n(15, 1) + 0.3 * this.n(13, 1) + 0.15 * painted) * calm;
       this.playa = smoothstep(0.27, 0.34, this.n(13, 2)) * (1 - this.erg) * calm;
     }
     let rough = 1;
@@ -114,7 +118,7 @@ export class Landforms {
   shape(height: number, w: Float32Array): number {
     const dir = this.dir;
     const hx = dir[0] - HOME[0], hy = dir[1] - HOME[1], hz = dir[2] - HOME[2];
-    const away = smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(hx * hx + hy * hy + hz * hz) * PLANET.radius);
+    const away = Math.max(this.painted, smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(hx * hx + hy * hy + hz * hz) * PLANET.radius));
     const land = smoothstep(3, 40, height);
     // Hills stay low where the base is nearly flat, and water has no way round.
     const raised = smoothstep(20, 200, height);
@@ -139,8 +143,19 @@ export class Landforms {
     }
     // Hollows stay out of the sea: rivers are routed over this ground.
     let h = Math.max(height + land * relief, Math.min(height, 3));
-    if (w[WETLAND] > 0 && h > 0) h += (this.wetland() - h) * w[WETLAND] * smoothstep(0, 2, h);
+    if (w[WETLAND] > 0 && h > 0) {
+      // Painted wetland flattens only low ground, where the natural one lies.
+      const wet = w[WETLAND] * (1 - this.painted * smoothstep(60, 140, h));
+      h += (this.wetland() - h) * wet * smoothstep(0, 2, h);
+    }
     return h;
+  }
+
+  /** Scales the marks of the last point, where painting has levelled its landforms. */
+  fade(share: number): void {
+    this.pond *= share;
+    this.sand *= share;
+    this.wash *= share;
   }
 
   private dune(u: number, tall: number): number {

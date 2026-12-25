@@ -1,5 +1,6 @@
 // Climate and the ten land biomes. Mirrors biomes.wgsl.
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { BIOME, HEIGHT, MOISTURE, TEMPERATURE } from "../paint/channels.ts";
 import { makeOctave, sample, type Octave } from "./noise.ts";
 
 /** The order of the weights. */
@@ -8,6 +9,22 @@ export const BIOMES = [
   "temperateForest", "wetland", "borealForest", "tundra", "alpine",
 ] as const;
 export type Biome = (typeof BIOMES)[number];
+
+/** Sea-level temperature and moisture that a painted biome brings with it. */
+const BIOME_CLIMATE: readonly (readonly [number, number])[] = [
+  [27, 0.85], [25, 0.42], [25, 0.12], [15, 0.42], [9, 0.38], [13, 0.62], [12, 0.8], [2, 0.5], [-9, 0.45], [-2, 0.5],
+];
+
+/** biome_CLIMATE for biomes.wgsl. */
+export const climateTable = (): string =>
+  `const biome_CLIMATE = array<vec2f, 10>(${BIOME_CLIMATE.map(([t, m]) => `vec2f(${t.toFixed(2)}, ${m.toFixed(2)})`).join(", ")});`;
+
+/** The share of the ground painted with any biome. */
+export function paintedShare(paint: Float32Array): number {
+  let share = 0;
+  for (let b = 0; b < BIOMES.length; b++) share += paint[BIOME + b];
+  return share;
+}
 
 export const CLIMATE_COUNT = 7;
 // Climate ignores the planet seed so that climateAt needs none.
@@ -46,18 +63,30 @@ function climateNoise(dir: Vec3): number {
 
 /**
  * Temperature in degrees Celsius and moisture in [0, 1]. +z is the spin axis.
+ * `paint` is the painted sample at `dir`, if any.
  */
-export function climateAt(dir: Vec3, height: number): { temperature: number; moisture: number } {
+export function climateAt(dir: Vec3, height: number, paint?: Float32Array | null): { temperature: number; moisture: number } {
   const wet = climateNoise(dir);
   const sinLat = Math.abs(dir[2]);
   const lat = Math.asin(Math.min(sinLat, 1));
-  const temperature = 29 - 46 * sinLat * sinLat - 0.0065 * Math.max(height, 0) + 5 * noises[1] + 3 * (noises[3] + noises[5]);
+  let temperature = 29 - 46 * sinLat * sinLat - 0.0065 * Math.max(height, 0) + 5 * noises[1] + 3 * (noises[3] + noises[5]);
   // Lowlands collect water; high ground is drier.
-  const moisture = clamp01(
+  let moisture = clamp01(
     0.5 + wet +
       0.2 * (1 - smoothstep(20, 450, height)) - 0.25 * smoothstep(500, 2800, height) -
       0.22 * Math.exp(-(((lat - 0.45) / 0.18) ** 2)) + 0.25 * Math.exp(-((lat / 0.2) ** 2)),
   );
+  if (paint) {
+    let share = 0, warm = 0, damp = 0;
+    for (let b = 0; b < BIOMES.length; b++) {
+      const w = paint[BIOME + b];
+      share += w;
+      warm += w * BIOME_CLIMATE[b][0];
+      damp += w * BIOME_CLIMATE[b][1];
+    }
+    temperature = temperature * (1 - share) + warm - share * 0.0065 * Math.max(height, 0) + paint[TEMPERATURE];
+    moisture = clamp01(moisture * (1 - share) + damp + paint[MOISTURE]);
+  }
   return { temperature, moisture };
 }
 
@@ -66,15 +95,18 @@ export function climateAt(dir: Vec3, height: number): { temperature: number; moi
  * to 1. `height` is metres above sea level and `slope` rise over run. Meaningful
  * on land only.
  */
-export function biomeAt(dir: Vec3, height: number, slope = 0, out = new Float32Array(BIOMES.length)): Float32Array {
-  const { temperature: t, moisture: m } = climateAt(dir, height);
+export function biomeAt(
+  dir: Vec3, height: number, slope = 0, out = new Float32Array(BIOMES.length), paint?: Float32Array | null,
+): Float32Array {
+  const { temperature: t, moisture: m } = climateAt(dir, height, paint);
   const hx = dir[0] - HOME[0], hy = dir[1] - HOME[1], hz = dir[2] - HOME[2];
   const away = smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(hx * hx + hy * hy + hz * hz) * PLANET.radius);
 
   // High and cold, or very high, or high and steep.
   let alpine = Math.max(smoothstep(1100, 1700, height) * (1 - smoothstep(7, 13, t)), smoothstep(2000, 2700, height));
   alpine += (1 - alpine) * smoothstep(0.6, 1, slope) * smoothstep(800, 1400, height);
-  alpine *= away;
+  // Painted mountains turn alpine even where the start keeps the natural ones green.
+  alpine *= paint ? Math.max(away, smoothstep(200, 900, paint[HEIGHT])) : away;
   let rest = 1 - alpine;
   // Low, wet and level, in patches.
   const wetland = rest * away * smoothstep(0.55, 0.65, m) * (1 - smoothstep(60, 140, height)) * smoothstep(-6, -2, t)
@@ -105,5 +137,11 @@ export function biomeAt(dir: Vec3, height: number, slope = 0, out = new Float32A
   out[7] = boreal * away;
   out[8] = tundra * away;
   out[9] = alpine;
+  if (paint) {
+    // A painted biome replaces what grows there; high ground stays alpine.
+    const share = paintedShare(paint);
+    for (let b = 0; b < BIOMES.length; b++) out[b] = out[b] * (1 - share) + (1 - alpine) * paint[BIOME + b];
+    out[9] += alpine * share;
+  }
   return out;
 }

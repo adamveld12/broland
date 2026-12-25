@@ -6,6 +6,7 @@
  */
 import { PLANET, type HeightField, type Vec3, type ViewState } from "../contracts.ts";
 import { normalize, quatConjugate, rotate, scale, type MQuat, type MVec3 } from "../nav/math.ts";
+import type { PaintStore } from "../paint/store.ts";
 import { CpuHeightField } from "../planet/index.ts";
 import type { CanvasTool, EditHistory, ToolPointer } from "../studio/types.ts";
 import type {
@@ -100,6 +101,8 @@ interface Geometry {
   line: Float64Array;
   /** Surface height at each joint of the spline. */
   joints: number[];
+  /** Joints of a river that lie under the land. */
+  under: boolean[];
 }
 
 export interface EditorOptions {
@@ -111,6 +114,7 @@ export interface EditorOptions {
   features: VectorFeatures;
   /** The terrain as shown, with the features in it. */
   heightField: HeightField;
+  paint: PaintStore;
   history: EditHistory;
 }
 
@@ -120,7 +124,7 @@ export class Editor implements CanvasTool, FeatureControls {
   private readonly features: VectorFeatures;
   private readonly field: HeightField;
   /** Terrain without features: dragging against it avoids a carve moving its own control point. */
-  private readonly raw: HeightField = new CpuHeightField(PLANET.seed);
+  private readonly raw: HeightField;
   private readonly canvas: HTMLCanvasElement;
   private readonly ui: HTMLElement;
   private readonly overlay: Overlay;
@@ -167,6 +171,7 @@ export class Editor implements CanvasTool, FeatureControls {
   constructor(options: EditorOptions) {
     this.features = options.features;
     this.field = options.heightField;
+    this.raw = new CpuHeightField(PLANET.seed, undefined, options.paint);
     this.canvas = options.canvas;
     this.ui = options.ui;
     this.overlay = new Overlay(options.device, options.format, options.frameLayout);
@@ -714,19 +719,21 @@ export class Editor implements CanvasTool, FeatureControls {
     });
     const spline = this.spline(item);
     const joints: number[] = [];
+    const under: boolean[] = [];
     for (let j = 0; j < spline.length; j += 3) {
       if ("area" in item) {
         joints.push(item.z);
         continue;
       }
-      let nearest = Infinity, z = 0;
+      let nearest = Infinity, at = 0;
       points.forEach((p, i) => {
         const d = span(p, spline[j]!);
-        if (d < nearest) [nearest, z] = [d, item.z[i]!];
+        if (d < nearest) [nearest, at] = [d, i];
       });
-      joints.push(z);
+      joints.push(item.z[at]!);
+      under.push(item.buried?.[at] === 1);
     }
-    geometry = { line, joints };
+    geometry = { line, joints, under };
     this.geometry.set(item, geometry);
     return geometry;
   }
@@ -794,6 +801,8 @@ export class Editor implements CanvasTool, FeatureControls {
   private build(): void {
     const shown: [ResolvedCurve | ResolvedArea, FeatureKind, FeatureId, number, number][] = [];
     const show = (item: ResolvedCurve | ResolvedArea, kind: FeatureKind, id: FeatureId, color: number): void => {
+      // A lake under the land is out of reach, unless already in hand.
+      if ("area" in item && item.buried && !this.is(this.selected, kind, id)) return;
       const active = this.is(this.selected, kind, id) || this.is(this.hovered, kind, id);
       const size = active ? Infinity : this.screenSize(item);
       if (size >= LINE_MIN_PX) shown.push([item, kind, id, color, size]);
@@ -812,13 +821,20 @@ export class Editor implements CanvasTool, FeatureControls {
     const active = this.is(this.selected, kind, id) ? SELECTED : this.is(this.hovered, kind, id) ? HOVER : null;
     let ax = 0, ay = 0, az = 0;
     let from: [number, number] | null = null;
+    // Where a river runs under the land it is neither drawn nor picked, unless in hand.
+    const buried = "curve" in item && !this.is(this.selected, kind, id) ? item.buried : undefined;
+    let open = false;
     for (let k = 0; k < n + Number(closed); k++) {
+      if (buried?.[k]) {
+        open = false;
+        continue;
+      }
       const i = (k % n) * 3;
       const to = this.project(line[i]!, line[i + 1]!, line[i + 2]!);
       // Points closer than a few pixels add nothing.
-      if (k > 0 && k < n - 1 && from && to && Math.hypot(to[0] - from[0], to[1] - from[1]) < 4) continue;
+      if (open && k < n - 1 && !buried?.[k + 1] && from && to && Math.hypot(to[0] - from[0], to[1] - from[1]) < 4) continue;
       const [bx, by, bz] = this.v;
-      if (k > 0 && (from || to)) {
+      if (open && (from || to)) {
         this.overlay.add(ax, ay, az, bx, by, bz, active === null ? 1.5 : 2.5, Shape.Line, active ?? color);
         if (from && to) this.lines.push({ kind, id, point: null, x: from[0], y: from[1], x2: to[0], y2: to[1] });
       }
@@ -826,13 +842,14 @@ export class Editor implements CanvasTool, FeatureControls {
       ay = by;
       az = bz;
       from = to;
+      open = true;
     }
   }
 
   private buildPoints(item: ResolvedCurve | ResolvedArea, kind: FeatureKind, id: FeatureId, size: number): void {
     const points = this.spline(item);
     const count = points.length;
-    const { joints } = this.geometryOf(item);
+    const { joints, under } = this.geometryOf(item);
     const chosen = this.is(this.selected, kind, id);
     const active = chosen || this.is(this.hovered, kind, id);
 
@@ -840,7 +857,7 @@ export class Editor implements CanvasTool, FeatureControls {
 
     for (let j = 0; j < count; j += 3) {
       const node = kind === "curve" && (j === 0 || j === count - 1);
-      if (!node && !detail) continue;
+      if (!node && (!detail || (!chosen && under[j / 3]))) continue;
       const joint = points[j]!;
       const z = joints[j / 3]! + LIFT;
       const r = PLANET.radius + z;

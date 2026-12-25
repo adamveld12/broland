@@ -68,19 +68,26 @@ fn land_hills(e: i32, salt: u32, floor_: f32, p: vec3f) -> f32 {
 }
 
 // 1 on plains, 0 in mountains, where the plains' landforms have no place.
-fn land_calm(mountain: f32) -> f32 {
-  return 1.0 - smoothstep(0.02, 0.25, mountain);
+// Painted mountains differ between a vertex's level and its parent's.
+fn land_calm(mountain: vec2f) -> vec2f {
+  return 1.0 - smoothstep(vec2f(0.02), vec2f(0.25), mountain);
 }
 
-// x: sand seas, y: salt flats.
-fn desert_ground(p: vec3f, w: f32, mountain: f32) -> vec2f {
-  if (w <= 0.0) { return vec2f(0.0); }
-  let erg = smoothstep(-0.05, 0.12, land_noise(15, 1u, p) + 0.3 * land_noise(13, 1u, p)) * land_calm(mountain);
-  return vec2f(erg, smoothstep(0.27, 0.34, land_noise(13, 2u, p)) * (1.0 - erg) * land_calm(mountain));
+struct Desert {
+  erg: vec2f,   // sand seas
+  playa: vec2f, // salt flats
+}
+
+// Painted desert leans towards sand.
+fn desert_ground(p: vec3f, w: f32, mountain: vec2f, painted: vec2f) -> Desert {
+  if (w <= 0.0) { return Desert(vec2f(0.0), vec2f(0.0)); }
+  let erg = smoothstep(vec2f(-0.05), vec2f(0.12), land_noise(15, 1u, p) + 0.3 * land_noise(13, 1u, p) + 0.15 * painted)
+    * land_calm(mountain);
+  return Desert(erg, smoothstep(0.27, 0.34, land_noise(13, 2u, p)) * (1.0 - erg) * land_calm(mountain));
 }
 
 // The factor on the planet's general hilliness.
-fn land_rough(w: array<vec2f, 10>, playa: f32) -> vec2f {
+fn land_rough(w: array<vec2f, 10>, playa: vec2f) -> vec2f {
   var factor = array<f32, 10>(0.7, 0.25, 0.25, 0.9, 0.3, 1.0, 0.05, 0.35, 0.12, 1.0);
   var rough = vec2f(1.0);
   for (var i = 0; i < 10; i++) {
@@ -149,12 +156,12 @@ fn land_star(p: vec3f, dir: vec3f) -> f32 {
 
 // Sand seas of transverse, crescent and star dunes; mesas and buttes with two
 // cliffs over talus, dry washes, gravel plains and salt flats.
-fn land_desert(p: vec3f, dir: vec3f, ground: vec2f, mountain: f32) -> Form {
+fn land_desert(p: vec3f, dir: vec3f, ground: Desert, mountain: vec2f) -> Form {
   var h = vec2f(0.0);
-  var mark = vec4f(0.0, 0.0, ground.y, 0.0);
-  let erg = ground.x;
-  if (erg > 0.0) {
-    mark.x = erg;
+  var mark = vec4f(0.0, 0.0, ground.playa.x, 0.0);
+  let erg = ground.erg;
+  if (erg.x + erg.y > 0.0) {
+    mark.x = erg.x;
     let fade = land_fade(100.0);
     if (fade.x > 0.0) {
       let kind = land_noise(14, 3u, p);
@@ -189,36 +196,37 @@ fn land_desert(p: vec3f, dir: vec3f, ground: vec2f, mountain: f32) -> Form {
       mark.x *= 1.0 - 0.95 * bare * windward * fade.x;
     }
   }
-  let hard = (1.0 - erg) * (1.0 - ground.y) * land_calm(mountain);
-  if (hard > 0.0) {
+  let hard = (1.0 - erg) * (1.0 - ground.playa) * land_calm(mountain);
+  if (hard.x + hard.y > 0.0) {
     let region = smoothstep(-0.02, 0.12, land_noise(14, 8u, p)) * hard;
-    var rock = 0.0;
-    if (region > 0.0) {
+    var rock = vec2f(0.0);
+    if (region.x + region.y > 0.0) {
       let m = land_noise(11, 9u, p) + 0.35 * land_noise(9, 9u, p);
       rock = region * smoothstep(0.1, 0.24, m);
       let mesa = 14.0 * saturate((m - 0.08) / 0.14) + 42.0 * saturate((m - 0.22) / 0.03)
         + 10.0 * saturate((m - 0.25) / 0.17) + 34.0 * saturate((m - 0.42) / 0.03);
       h += region * mesa * land_fade(200.0);
-      mark.y = rock;
+      mark.y = rock.x;
     }
     let wash = abs(land_noise(11, 10u, p) + 0.3 * land_noise(8, 10u, p));
     let bed = (1.0 - smoothstep(0.02, 0.045, wash)) * hard * (1.0 - rock);
     h -= 4.0 * bed * land_fade(64.0);
-    mark.x += 0.7 * bed;
+    mark.x += 0.7 * bed.x;
   }
   return Form(h, mark);
 }
 
 // Isolated domes of bare rock, up to 215 m high and 1 km across.
-fn land_savanna(p: vec3f, mountain: f32) -> Form {
+fn land_savanna(p: vec3f, mountain: vec2f) -> Form {
   let c = land_cells(11, 11u, p);
   if (c.r.x >= 0.22) { return Form(vec2f(0.0), vec4f(0.0)); }
   let radius = 512.0 * (0.45 + 0.55 * c.r.y);
   let s = c.d.x * 2048.0 / radius;
   if (s >= 1.0) { return Form(vec2f(0.0), vec4f(0.0)); }
   var dome = 0.42 * radius * (1.0 - smoothstep(0.55, 1.0, s)) * (1.0 - 0.3 * s * s);
-  dome *= (1.0 + 0.12 * land_noise(6, 11u, p)) * land_calm(mountain);
-  return Form(dome * land_fade(200.0), vec4f(0.0, smoothstep(3.0, 30.0, dome), 0.0, 0.0));
+  dome *= 1.0 + 0.12 * land_noise(6, 11u, p);
+  let domes = dome * land_calm(mountain);
+  return Form(domes * land_fade(200.0), vec4f(0.0, smoothstep(3.0, 30.0, domes.x), 0.0, 0.0));
 }
 
 // Sharp crests between U-shaped troughs and narrower side valleys, bitten by
@@ -243,7 +251,7 @@ fn land_alpine(p: vec3f) -> Form {
 
 // Drumlins drawn out north to south, about 1000 by 250 m, and lake hollows of
 // all sizes in smoothed bedrock.
-fn land_boreal(p: vec3f, dir: vec3f, mountain: f32) -> Form {
+fn land_boreal(p: vec3f, dir: vec3f, mountain: vec2f) -> Form {
   var h = vec2f(0.0);
   var mark = vec4f(0.0);
   let north = land_north(dir);
@@ -254,22 +262,22 @@ fn land_boreal(p: vec3f, dir: vec3f, mountain: f32) -> Form {
     if (s < 1.0) { h += 30.0 * pow(1.0 - s * s, 2.0) * land_within(c) * land_fade(200.0); }
   }
   let lake = land_cells(10, 21u, p);
-  let level = 1.0 - smoothstep(0.0, 0.3, mountain);
-  if (lake.r.x < 0.8 && level > 0.0) {
+  let level = 1.0 - smoothstep(vec2f(0.0), vec2f(0.3), mountain);
+  if (lake.r.x < 0.8 && level.x + level.y > 0.0) {
     // Drawn out along the ice flow, with bays and headlands.
     let flat_ = land_flat(lake.v, dir);
     let v = flat_ - north * (0.45 * dot(flat_, north));
     let s = length(v) / (35.0 + 215.0 * lake.r.y * lake.r.y) + 1.1 * land_noise(8, 22u, p) + 0.55 * land_noise(6, 22u, p)
       + 4.0 * (1.0 - land_within(lake));
     h -= 5.0 * (1.0 - smoothstep(0.65, 1.05, s)) * level * land_fade(128.0);
-    mark.w = (1.0 - smoothstep(0.72, 0.82, s)) * level * land_fade(64.0).x;
+    mark.w = (1.0 - smoothstep(0.72, 0.82, s)) * level.x * land_fade(64.0).x;
   }
   mark.y = smoothstep(0.12, 0.3, land_noise(9, 23u, p));
   return Form(h, mark);
 }
 
 // Ice-wedge polygons about 16 m across, low mounds and thaw ponds.
-fn land_tundra(p: vec3f, dir: vec3f, mountain: f32) -> Form {
+fn land_tundra(p: vec3f, dir: vec3f, mountain: vec2f) -> Form {
   var h = vec2f(0.0);
   var mark = vec4f(0.0);
   let near = land_fade(5.0);
@@ -290,9 +298,9 @@ fn land_tundra(p: vec3f, dir: vec3f, mountain: f32) -> Form {
       let v = flat_ - north * (0.4 * dot(flat_, north));
       let s = length(v) / (7.0 + 33.0 * c.r.y * c.r.y) + 1.1 * land_noise(5, 26u, p) + 0.55 * land_noise(4, 26u, p)
         + 4.0 * (1.0 - land_within(c));
-      let level = 1.0 - smoothstep(0.0, 0.3, mountain);
+      let level = 1.0 - smoothstep(vec2f(0.0), vec2f(0.3), mountain);
       h -= 1.3 * (1.0 - smoothstep(0.6, 1.1, s)) * level * fade;
-      mark.w = (1.0 - smoothstep(0.7, 0.85, s)) * level * fade.x;
+      mark.w = (1.0 - smoothstep(0.7, 0.85, s)) * level.x * fade.x;
     }
   }
   return Form(h, mark);
@@ -313,8 +321,10 @@ fn land_add(total: ptr<function, Form>, form: Form, share: vec2f) {
   (*total).mark += share.x * form.mark;
 }
 
-// `height` with the landforms of the biomes of weights `w` on it.
-fn landforms(p: vec3f, dir: vec3f, height: vec2f, w: array<vec2f, 10>, ground: vec2f, mountain: f32, away: f32) -> Form {
+// `height` with the landforms of the biomes of weights `w` on it; `painted` is
+// the share of painted biomes.
+fn landforms(p: vec3f, dir: vec3f, height: vec2f, w: array<vec2f, 10>, ground: Desert, mountain: vec2f, away: vec2f,
+  painted: vec2f) -> Form {
   let land = smoothstep(vec2f(3.0), vec2f(40.0), height);
   var form = Form(vec2f(0.0), vec4f(0.0));
   // Hills stay low where the base is nearly flat, and water has no way round.
@@ -356,7 +366,8 @@ fn landforms(p: vec3f, dir: vec3f, height: vec2f, w: array<vec2f, 10>, ground: v
   }
   // Hollows stay out of the sea: rivers are routed over this ground.
   var h = max(height + land * form.height, min(height, vec2f(3.0)));
-  let wetland = w[biome_WETLAND];
+  // Painted wetland flattens only low ground, where the natural one lies.
+  let wetland = w[biome_WETLAND] * (1.0 - painted * smoothstep(vec2f(60.0), vec2f(140.0), h));
   if (wetland.x + wetland.y > 0.0) {
     h += select(vec2f(0.0), (land_wetland(p) - h) * wetland * smoothstep(vec2f(0.0), vec2f(2.0), h), h > vec2f(0.0));
   }

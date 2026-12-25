@@ -1,5 +1,7 @@
 import { PLANET, type HeightField, type Vec3 } from "../contracts.ts";
-import { BIOMES, biomeAt, climateAt, climateOctaves, smoothstep } from "./biomes.ts";
+import { CALM, HEIGHT, MOISTURE, TEMPERATURE } from "../paint/channels.ts";
+import type { PaintStore } from "../paint/store.ts";
+import { BIOMES, biomeAt, climateAt, climateOctaves, paintedShare, smoothstep } from "./biomes.ts";
 import { Landforms } from "./landforms.ts";
 import { hash, makeOctave, sample, type Octave } from "./noise.ts";
 
@@ -87,8 +89,10 @@ export class CpuHeightField implements HeightField {
   private readonly warp = new Float64Array(3);
   private readonly landforms: Landforms;
   private readonly weights = new Float32Array(BIOMES.length);
+  private readonly natural = new Float32Array(BIOMES.length);
 
-  constructor(seed: number, private readonly features?: GroundFeatures) {
+  /** `paint` shapes the ground as it does in the tile producer. */
+  constructor(seed: number, private readonly features?: GroundFeatures, public paint?: PaintStore) {
     this.terrain = terrainFor(seed);
     this.landforms = new Landforms(this.terrain.octaves);
   }
@@ -117,7 +121,7 @@ export class CpuHeightField implements HeightField {
    */
   pondAt(dir: Vec3): number {
     // Cold biomes end where mountains turn alpine, so warm lowlands have none.
-    if (climateAt(dir, 0).temperature >= 18.1) return 0;
+    if (climateAt(dir, 0, this.paint?.at(dir)).temperature >= 18.1) return 0;
     this.bareHeight(dir);
     return Math.min(this.landforms.pond, 1);
   }
@@ -163,32 +167,63 @@ export class CpuHeightField implements HeightField {
       }
     }
 
+    const paint = this.paint?.at(dir) ?? null;
+    const calm = paint ? paint[CALM] : 0, off = paint ? paint[HEIGHT] : 0;
+    const h0 = (base + mountain * ridges) * (1 - calm) + off;
+    // A painted mountain is as rough as a natural one.
+    const mount = paint ? Math.max(mountain * (1 - calm), smoothstep(150, 1200, off)) : mountain;
+    const share = paint ? paintedShare(paint) : 0;
     // Deep under the sea there are no biomes, and none of their cost.
-    const h0 = base + mountain * ridges;
-    const weights = landforms && h0 > -200 ? biomeAt(dir, h0, 0, this.weights) : this.weights.fill(0);
-    const rough = 0.006 + 0.05 * hills + 0.09 * mountain;
+    const weights = landforms && h0 > -200 ? biomeAt(dir, h0, 0, this.weights, paint) : this.weights.fill(0);
+    const rough = 0.006 + 0.05 * hills + 0.09 * mount;
     // Biomes smooth or keep the ground only up to a couple of kilometres: the
     // larger shape of the land, which rivers follow, is the same under all.
-    const smoothing = landforms ? 1 + (this.landforms.begin(x, y, z, dir, weights, mountain) - 1) * smoothstep(-200, -100, h0) : 1;
-    let detail = 0, micro = 0;
+    const fade = smoothstep(-200, -100, h0);
+    // Painted biomes and climate must not sink dry land into the sea, so the
+    // ground is also built as the unpainted biomes would leave it. That comes
+    // first: `begin` leaves the landforms set up for its last call.
+    const dressed = landforms && paint !== null && h0 > -200
+      && (share > 0 || paint[TEMPERATURE] !== 0 || paint[MOISTURE] !== 0);
+    let plain = 1, rock = 0;
+    if (dressed) {
+      const natural = biomeAt(dir, h0, 0, this.natural);
+      plain = 1 + (this.landforms.begin(x, y, z, dir, natural, mount, 0) - 1) * fade;
+      rock = natural[BIOMES.length - 1];
+    }
+    const smoothing = landforms ? 1 + (this.landforms.begin(x, y, z, dir, weights, mount, share) - 1) * fade : 1;
+    let detail = 0, micro = 0, plainDetail = 0, plainMicro = 0;
     for (let i = 0; i < DETAIL_COUNT; i++) {
       const o = octaves[DETAIL + i];
-      let n = sample(o, x, y, z);
+      const raw = sample(o, x, y, z);
       // Broken rock in the high mountains; `weights` ends with alpine.
-      if (o.wavelength <= 128) n += (0.12 - 0.8 * Math.abs(n) - n) * weights[BIOMES.length - 1];
-      const value = o.wavelength * (o.wavelength < 64 ? 0.6 : 1) * n * (o.wavelength <= 2048 ? smoothing : 1);
+      const broken = o.wavelength <= 128 ? 0.12 - 0.8 * Math.abs(raw) - raw : 0;
+      const scale = o.wavelength * (o.wavelength < 64 ? 0.6 : 1);
+      const value = scale * (raw + broken * weights[BIOMES.length - 1]) * (o.wavelength <= 2048 ? smoothing : 1);
       if (o.wavelength > 16) detail += value;
       else micro += value;
+      if (!dressed) continue;
+      const unpainted = scale * (raw + broken * rock) * (o.wavelength <= 2048 ? plain : 1);
+      if (o.wavelength > 16) plainDetail += unpainted;
+      else plainMicro += unpainted;
     }
 
-    let h = base + mountain * ridges + rough * detail + Math.max(rough, 0.08) * micro;
     // Inland hollows are lifted out of the sea except in a few lake districts,
     // so the continents are not peppered with puddles.
-    if (h < 25) {
-      const keep = smoothstep(0.004, 0.05, d) * (1 - smoothstep(0.35, 0.5, hillNoise));
-      h += (25 + (h - 25) * 0.03 - h) * keep;
+    const ground = (detail: number, micro: number): number => {
+      let h = base + mountain * ridges + rough * detail + Math.max(rough, 0.08) * micro;
+      if (h < 25) {
+        const keep = smoothstep(0.004, 0.05, d) * (1 - smoothstep(0.35, 0.5, hillNoise));
+        h += (25 + (h - 25) * 0.03 - h) * keep;
+      }
+      return h * (1 - calm) + off;
+    };
+    let h = ground(detail, micro);
+    if (dressed) h = Math.max(h, Math.min(ground(plainDetail, plainMicro), 3));
+    if (landforms) {
+      const formed = this.landforms.shape(h, weights);
+      h = formed + (h - formed) * calm;
+      this.landforms.fade(1 - calm);
     }
-    if (landforms) h = this.landforms.shape(h, weights);
     if (h > 6000) h = 6000 + 3000 * Math.tanh((h - 6000) / 3000);
     return Math.min(Math.max(h, PLANET.minHeight), PLANET.maxHeight);
   }

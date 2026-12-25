@@ -42,7 +42,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
   const ribs: { p: number[]; z: number; segment: number }[] = [];
   const points = curve.points.map(toMetres);
   const longest = Math.max(20, Math.min(80, r * 4), 40 * error);
-  const kept = simplify(points, curve.z, error);
+  const kept = simplify(points, curve.z, error, curve.buried);
   // Points in a lake that lies below the river there: src/vector does not yet
   // bring every river down to the lakes it crosses.
   const above = points.map((p, i) => {
@@ -140,7 +140,9 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
   const indices = new Uint32Array(((ribs.length - 1) * (columns - 1) + caps.length * CAP_SLICES * (CAP_RINGS.length - 1)) * 6);
   let n = 0;
   for (const end of caps) {
-    const { p, z } = ribs[end];
+    const { p, z, segment } = ribs[end];
+    // Nothing under the land is drawn: its indices stay degenerate.
+    if (curve.buried?.[end === 0 ? segment : curve.z.length - 1]) continue;
     const inward = ribs[end === 0 ? 1 : end - 1].p;
     const out = normalized([p[0] - inward[0], p[1] - inward[1], p[2] - inward[2]]);
     const side = normalized([p[1] * out[2] - p[2] * out[1], p[2] * out[0] - p[0] * out[2], p[0] * out[1] - p[1] * out[0]]);
@@ -160,6 +162,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
     }
   }
   for (let i = 0; i + 1 < ribs.length; i++) {
+    if (curve.buried?.[ribs[i + 1].segment]) continue;
     for (let c = 0; c + 1 < columns; c++) {
       const a = i * columns + c, b = a + 1, d = a + columns, e = d + 1;
       indices.set([a, d, b, b, d, e], n);
@@ -170,7 +173,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
 }
 
 /** Indices of the points to keep so that none lies further than `error` from the line, sideways, or a tenth as far in height. */
-function simplify(points: number[][], z: ArrayLike<number>, error: number): number[] {
+function simplify(points: number[][], z: ArrayLike<number>, error: number, buried?: Uint8Array): number[] {
   const kept = [0];
   let from = 0;
   for (let to = 2; to < points.length; to++) {
@@ -178,7 +181,7 @@ function simplify(points: number[][], z: ArrayLike<number>, error: number): numb
     const ex = b[0] - a[0], ey = b[1] - a[1], ez = b[2] - a[2];
     const square = ex * ex + ey * ey + ez * ez || 1;
     // Only the latest few points are tested again, which bounds the cost of long straights.
-    let fits = to - from <= 24;
+    let fits = to - from <= 24 && (!buried || buried[to] === buried[from]);
     for (let i = from + 1; fits && i < to; i++) {
       const px = points[i][0] - a[0], py = points[i][1] - a[1], pz = points[i][2] - a[2];
       const t = (px * ex + py * ey + pz * ez) / square;

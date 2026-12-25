@@ -295,7 +295,7 @@ export class Rivers {
       const region = { centre: ground, radius };
       this.found = [
         ...this.vectors.curvesNear(region).filter((c) => c.curve.kind === "river"),
-        ...this.vectors.areasNear(region),
+        ...this.vectors.areasNear(region).filter((a) => !a.buried),
       ];
     }
     stale ||= !this.chosenAt || Math.hypot(camera[0] - this.chosenAt[0], camera[1] - this.chosenAt[1], camera[2] - this.chosenAt[2])

@@ -4,6 +4,9 @@ import { PLANET, type EngineStats, type FrameTargets } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
 import { Ocean } from "./ocean/index.ts";
+import { PaintStore, paintSection } from "./paint/index.ts";
+import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
+import { BrushTool } from "./paint/tool.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
 import { AdaptiveResolution, createDevice, GpuTimer, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
@@ -30,26 +33,31 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
 
   const uniforms = new FrameUniforms(device);
   const targets = new SceneTargets(device);
-  const vectors = new Vectors(PLANET.seed);
-  const heightField = new CpuHeightField(PLANET.seed, vectors);
+  const paint = new PaintStore();
+  const vectors = new Vectors(PLANET.seed, paint);
+  const heightField = new CpuHeightField(PLANET.seed, vectors, paint);
   const navigator = new Navigator(canvas, heightField, (dir, height) => {
-    const { temperature, moisture } = climateAt(dir, height);
+    const { temperature, moisture } = climateAt(dir, height, paint.at(dir));
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
-  const cloudField = new Clouds(device, climateAt);
+  const cloudField = new Clouds(device, (dir, height) => climateAt(dir, height, paint.at(dir)));
+  paint.onChange(({ climate }) => {
+    if (climate) cloudField.climateChanged();
+  });
   const shadows = new TreeShadows(device);
   const sky = new Sky(device, uniforms.layout, format, shadows, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const ocean = new Ocean(device, heightField);
-  const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed, vectors), uniforms.layout, sky.lightingWgsl, {
+  const terrain = new Terrain(device, new PlanetProducer(device, PLANET.seed, vectors, paint), uniforms.layout, sky.lightingWgsl, {
     ocean,
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });
   vectors.onChange((regions) => terrain.invalidate(regions));
+  paint.onChange(({ regions }) => terrain.invalidate(regions));
   const rivers = new Rivers(device, vectors, uniforms.layout, lighting);
-  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors);
+  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors, paint);
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   clearView();
@@ -61,10 +69,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   });
   const studio = new Studio({ canvas, ui, navigator });
   const editor = new Editor({
-    device, format, canvas, ui, features: vectors, heightField, history: studio.history, frameLayout: uniforms.layout,
+    device, format, canvas, ui, features: vectors, heightField, paint, history: studio.history, frameLayout: uniforms.layout,
   });
-  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors)], navigator });
+  const brush = new BrushTool({
+    device, format, canvas, ui, paint, heightField, history: studio.history, frameLayout: uniforms.layout,
+  });
+  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint)], navigator });
   studio.add(editor.tab, editor);
+  studio.add(new TerrainTab(brush), brush);
+  studio.add(new BiomesTab(brush), brush);
   studio.add(new SkyTab(navigator));
   studio.add(new WorldTab(world, (load) => studio.replace(load)));
   await world.start();
@@ -129,6 +142,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const output = context.getCurrentTexture().createView();
     sky.composite(frameTargets, targets, output, timer.endWrites, clouds);
     editor.draw(encoder, output, targets.depth, uniforms.bindGroup);
+    brush.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
     timer.collect();

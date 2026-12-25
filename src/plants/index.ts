@@ -5,6 +5,7 @@
  */
 import type { ShadowCascade, ShadowCaster, Vec3, ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
+import type { PaintRegion, PaintStore } from "../paint/index.ts";
 import type { FeatureData } from "../vector/snapshot.ts";
 import type { VectorRegion } from "../vector/types.ts";
 import { CELL_WORDS, Layer } from "./layer.ts";
@@ -60,6 +61,10 @@ export class Plants implements ShadowCaster {
   private featuresAt: Vec3 | null = null;
   private featuresSent = 0;
   private readonly changed: VectorRegion[] = [];
+  /** Paint the worker has not been sent. */
+  private readonly repainted: PaintRegion[] = [];
+  private readonly repaintedTiles = new Set<number>();
+  private paintSent = 0;
   private readonly right: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
   private readonly forward: MVec3 = [0, 0, 0];
@@ -71,8 +76,13 @@ export class Plants implements ShadowCaster {
     private readonly lighting: { wgsl: string; layout: GPUBindGroupLayout; bindGroup: GPUBindGroup },
     casterLayout: GPUBindGroupLayout,
     private readonly features: PlantFeatures,
+    private readonly paint: PaintStore,
   ) {
     features.onChange((regions) => void this.changed.push(...regions));
+    paint.onChange(({ regions, tiles }) => {
+      this.repainted.push(...regions);
+      for (const id of tiles) this.repaintedTiles.add(id);
+    });
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => void this.inbox.push(data);
     this.worker.onerror = (event) => {
       // A worker that cannot load or has crashed stays down; the rest of the app carries on.
@@ -132,6 +142,7 @@ export class Plants implements ShadowCaster {
   /** `aspect` is the viewport's width over height, for culling. Records compute work for this frame's draws. */
   update(view: ViewState, aspect: number, encoder: GPUCommandEncoder): void {
     this.sendFeatures(view);
+    this.sendPaint();
     this.report(view);
     this.receive();
     this.library.update();
@@ -236,6 +247,15 @@ export class Plants implements ShadowCaster {
     this.changed.length = 0;
     this.featuresAt = [x, y, z];
     this.featuresSent = now;
+  }
+
+  private sendPaint(): void {
+    const now = performance.now();
+    if (this.repainted.length === 0 || now - this.paintSent < FEATURE_INTERVAL) return;
+    this.send({ type: "paint", delta: this.paint.delta(this.repaintedTiles), changed: this.repainted });
+    this.repainted.length = 0;
+    this.repaintedTiles.clear();
+    this.paintSent = now;
   }
 
   private report(view: ViewState): void {

@@ -19,6 +19,8 @@ const CREEP: readonly Vec3[] = [[0, 0, 0], [1.6, -1.1, 0.7], [1.8, 1.4, -2.2]];
 const NOISE_SHIFT: Vec3 = [652, -2_620, 0];
 /** Eastward drift at the equator, m/s. */
 const WIND = 15;
+/** Quiet time after a climate change before the weather map is remade. */
+const SETTLE_MS = 700;
 /** Measured from the generated volumes, per mip level. */
 const SHAPE_STATS = { mean: 0.6646, variance: [0.0336, 0.0332, 0.0317, 0.0274, 0.0179, 0.0058, 0.0006, 0] };
 const DETAIL_STATS = { mean: 0.4715, variance: [0.0233, 0.0209, 0.0155, 0.007, 0.0005, 0] };
@@ -107,6 +109,10 @@ export class Clouds implements CloudField {
   /** `time - weatherTime` of the last frame: it changes when the clock is set. */
   private clockOffset = 0;
   private setting = false;
+  /** Remakes the weather map from the climate as it is now. */
+  private readonly paintWeather: () => void;
+  /** When the climate last changed, 0 once the weather shows it. */
+  private changed = 0;
 
   constructor(private readonly device: GPUDevice, climateAt: Climate) {
     const constants: Record<string, string> = {
@@ -141,7 +147,9 @@ export class Clouds implements CloudField {
       mipLevelCount: WEATHER_LEVELS,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
     });
-    this.generate(shape, detail, weather, climateAt);
+    this.generate(shape, detail);
+    this.paintWeather = this.weatherPainter(weather, climateAt);
+    this.paintWeather();
 
     const visibility = GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layout = device.createBindGroupLayout({
@@ -228,7 +236,17 @@ export class Clouds implements CloudField {
       + 2 * PARAMS_FLOATS * 4 + 64 + SHADOW_FLOATS * 4;
   }
 
+  /** The climate was repainted; the weather follows once the changes pause. */
+  climateChanged(): void {
+    this.changed = performance.now();
+  }
+
   update(view: ViewState, encoder: GPUCommandEncoder): void {
+    if (this.changed > 0 && performance.now() - this.changed > SETTLE_MS) {
+      this.changed = 0;
+      this.paintWeather();
+      this.front = this.pending = null;
+    }
     // The wind turns the whole pattern about the spin axis.
     const angle = ((WIND * view.weatherTime) / PLANET.radius) % (2 * Math.PI);
     const c = Math.cos(angle), s = Math.sin(angle);
@@ -323,11 +341,11 @@ export class Clouds implements CloudField {
     this.pending = null;
   }
 
-  private generate(shape: GPUTexture, detail: GPUTexture, weather: GPUTexture, climateAt: Climate): void {
+  private generate(shape: GPUTexture, detail: GPUTexture): void {
     const device = this.device;
     const module = device.createShaderModule({ code: generateSource });
     const pipeline = (entryPoint: string) => device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
-    const fill = pipeline("fill"), shrink = pipeline("shrink"), paint = pipeline("weather"), reduce = pipeline("weather_mip");
+    const fill = pipeline("fill"), shrink = pipeline("shrink");
     const temporary: GPUBuffer[] = [];
     const buffer = (size: number, usage: number) => {
       const made = device.createBuffer({ size, usage });
@@ -368,26 +386,48 @@ export class Clouds implements CloudField {
       }
     });
 
-    const moisture = new Float32Array(6 * MOIST * MOIST);
-    let at = 0;
-    for (let face = 0; face < 6; face++) {
-      for (let y = 0; y < MOIST; y++) {
-        for (let x = 0; x < MOIST; x++) {
-          moisture[at++] = climateAt(cubeDirection(face, ((x + 0.5) / MOIST) * 2 - 1, ((y + 0.5) / MOIST) * 2 - 1), 0).moisture;
-        }
-      }
-    }
-    const moistureBuffer = buffer(moisture.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-    device.queue.writeBuffer(moistureBuffer, 0, moisture);
-
-    const level = (mip: number) => weather.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 });
-    run(paint, group(paint, [[3, { buffer: moistureBuffer }], [4, level(0)]]), WEATHER / 8, WEATHER / 8, 6);
-    for (let mip = 1; mip < WEATHER_LEVELS; mip++) {
-      const groups = Math.ceil((WEATHER >> mip) / 8);
-      run(reduce, group(reduce, [[4, level(mip)], [5, level(mip - 1)]]), groups, groups, 6);
-    }
     device.queue.submit([encoder.finish()]);
     for (const made of temporary) made.destroy();
+  }
+
+  private weatherPainter(weather: GPUTexture, climateAt: Climate): () => void {
+    const device = this.device;
+    const module = device.createShaderModule({ code: generateSource });
+    const pipeline = (entryPoint: string) => device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
+    const paint = pipeline("weather"), reduce = pipeline("weather_mip");
+    const moisture = new Float32Array(6 * MOIST * MOIST);
+    const moistureBuffer = device.createBuffer({ size: moisture.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const level = (mip: number) => weather.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 });
+    const group = (of: GPUComputePipeline, entries: [number, GPUBindingResource][]) => device.createBindGroup({
+      layout: of.getBindGroupLayout(0),
+      entries: entries.map(([binding, resource]) => ({ binding, resource })),
+    });
+    const painting = group(paint, [[3, { buffer: moistureBuffer }], [4, level(0)]]);
+    const reducing = Array.from({ length: WEATHER_LEVELS - 1 }, (_, i) => group(reduce, [[4, level(i + 1)], [5, level(i)]]));
+    return () => {
+      let at = 0;
+      for (let face = 0; face < 6; face++) {
+        for (let y = 0; y < MOIST; y++) {
+          for (let x = 0; x < MOIST; x++) {
+            moisture[at++] = climateAt(cubeDirection(face, ((x + 0.5) / MOIST) * 2 - 1, ((y + 0.5) / MOIST) * 2 - 1), 0).moisture;
+          }
+        }
+      }
+      device.queue.writeBuffer(moistureBuffer, 0, moisture);
+      const encoder = device.createCommandEncoder();
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(paint);
+      pass.setBindGroup(0, painting);
+      pass.dispatchWorkgroups(WEATHER / 8, WEATHER / 8, 6);
+      pass.setPipeline(reduce);
+      reducing.forEach((bindings, i) => {
+        const groups = Math.ceil((WEATHER >> (i + 1)) / 8);
+        pass.setBindGroup(0, bindings);
+        pass.dispatchWorkgroups(groups, groups, 6);
+      });
+      pass.end();
+      device.queue.submit([encoder.finish()]);
+    };
   }
 }
 

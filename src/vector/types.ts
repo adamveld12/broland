@@ -52,6 +52,8 @@ export interface ResolvedCurve {
   readonly z: Float64Array;
   /** Water depth in the middle of the channel; 0 for roads. */
   readonly depth: number;
+  /** Points where a river runs under the land, out of sight; absent if it never does. */
+  readonly buried?: Uint8Array;
   /** Volume flow, m³/s, conserved at junctions; 0 for roads. */
   readonly flow: number;
 }
@@ -61,6 +63,8 @@ export interface ResolvedArea {
   readonly points: readonly Vec3[];
   /** Water surface above sea level; for an island, that of the water around it. */
   readonly z: number;
+  /** A lake that a river draws down under the land. */
+  readonly buried?: boolean;
 }
 
 export interface VectorRegion {

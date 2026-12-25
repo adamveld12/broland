@@ -6,6 +6,8 @@
 const forest_STAND_MEAN = 0.813;
 // Stored where nothing grows, so that filtering does not darken the edges.
 const forest_NO_TINT = vec3f(0.05, 0.09, 0.02);
+// Cover of a stand painted at full density.
+const forest_CLOSED = 0.8;
 
 fn forest_mix(a: u32, b: u32) -> u32 {
   var h = (a ^ (b * 0x9e3779b1u)) * 0x85ebca6bu;
@@ -50,9 +52,10 @@ fn forest_grove(dir: vec3f) -> f32 {
   return f32(forest_mix(id, 23u) >> 8u) / 16777216.0;
 }
 
-// rgb: mean crown tint, a: share of the ground the trees cover.
+// rgb: mean crown tint, a: share of the ground the trees cover. `painted` is
+// the painted share of the trees' density and that share times the density.
 fn forest_cover(dir: vec3f, weights: array<vec2f, 10>, height: f32, slope: f32, temperature: f32,
-  standWeight: f32, groveWeight: f32) -> vec4f {
+  standWeight: f32, groveWeight: f32, painted: vec2f) -> vec4f {
   let wetland = weights[biome_WETLAND].x;
   let limits = smoothstep(2.5 - 2.3 * wetland, 5.0 - 4.3 * wetland, height)
     * (1.0 - smoothstep(0.55, 0.95, slope)) * smoothstep(-7.0, -2.0, temperature)
@@ -77,6 +80,6 @@ fn forest_cover(dir: vec3f, weights: array<vec2f, 10>, height: f32, slope: f32, 
     if (b == biome_ALPINE) { here *= smoothstep(-2.0, 5.0, temperature); }
     sum += weight * here * (1.0 - growth.x + growth.x * (0.12 + 0.88 * stand));
   }
-  if (sum.a <= 0.0) { return vec4f(forest_NO_TINT, 0.0); }
-  return vec4f(sum.rgb / sum.a, min(sum.a, 1.0) * limits);
+  let tint = select(forest_NO_TINT, sum.rgb / sum.a, sum.a > 0.0);
+  return vec4f(tint, (min(sum.a, 1.0) * (1.0 - painted.x) + forest_CLOSED * painted.y) * limits);
 }

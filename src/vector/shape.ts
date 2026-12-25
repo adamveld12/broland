@@ -9,10 +9,10 @@ import { CHUNK, type AreaRecord, type CurveRecord } from "./network.ts";
 import type { VectorArea, VectorCurve } from "./types.ts";
 
 /** The parts of a resolved curve or area that packing needs; records qualify. */
-export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth"> {
+export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried"> {
   readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind">;
 }
-export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1" | "e2"> {
+export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1" | "e2" | "buried"> {
   readonly area: Pick<VectorArea, "id" | "island" | "bankWidth" | "height">;
 }
 
@@ -86,6 +86,7 @@ export function pack(
           const j = Math.min(last, i + stride);
           const m = c.m;
           const mx = (m[3 * i] + m[3 * j]) / 2 - ox, my = (m[3 * i + 1] + m[3 * j + 1]) / 2 - oy, mz = (m[3 * i + 2] + m[3 * j + 2]) / 2 - oz;
+          if (c.buried && (c.buried[i] || c.buried[j])) continue;
           if (Math.hypot(mx, my, mz) > radius + reach + (stride * c.step) / 2 || segments === MAX_SEGMENTS) continue;
           const at = write(m, i, j, c.z[i], c.z[j]);
           out[at + 8] = width / 2;
@@ -102,7 +103,7 @@ export function pack(
     const spacing = spacings[set];
     for (const a of areas) {
       const b = a.bounds;
-      if (b[3] - a.area.bankWidth < spacing || areaCount === MAX_AREAS) continue;
+      if (a.buried || b[3] - a.area.bankWidth < spacing || areaCount === MAX_AREAS) continue;
       if (Math.hypot(b[0] - ox, b[1] - oy, b[2] - oz) > b[3] + radius + (DIAGONAL + 1) * spacing) continue;
       const n = a.m.length / 3;
       // An island's segments may be long already: skip by their length, not by a count.

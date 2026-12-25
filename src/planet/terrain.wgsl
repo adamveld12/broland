@@ -20,6 +20,7 @@ struct Tile {
   spacing: f32,         // nominal metres between vertices
   parentSpacing: f32,
   slot: u32,
+  painted: u32,         // 1 if paint_words holds this tile's samples
   octaves: array<Octave, 45>,
 }
 
@@ -109,7 +110,7 @@ fn octaveWeights(wavelength: f32) -> vec2f {
   return saturate((wavelength / (2.0 * spacing) - 1.0) / 0.3);
 }
 
-fn terrain(delta: vec3f) -> Point {
+fn terrain(delta: vec3f, paint: Paint) -> Point {
   let dir = tile.center / tile.centerLength + delta;
   let local = delta * RADIUS;
   var warp = vec3f(0.0);
@@ -159,18 +160,37 @@ fn terrain(delta: vec3f) -> Point {
 
   let away = away_from_home(dir);
   let h0 = base + mountain * ridges;
+  let raised = h0 * (1.0 - paint.calm) + paint.off;
+  // A painted mountain is as rough as a natural one.
+  let mount = max(mountain * (1.0 - paint.calm), smoothstep(vec2f(150.0), vec2f(1200.0), paint.off));
+  let share = painted_share(paint);
   // Deep under the sea there are no biomes, and none of their cost.
   var air = Air(vec2f(0.0), vec2f(0.0), vec2f(0.0), 0.0);
-  if (max(h0.x, h0.y) > -200.0) { air = climate_air(delta * RADIUS); }
-  let weather = weather(min(abs(dir.z), 1.0), h0, air.wet, air.warmth, air.patches);
-  let weights = biome_weights(weather, h0, 0.0, away);
-  let ground = desert_ground(p, max(weights[biome_DESERT].x, weights[biome_DESERT].y), mountain);
-  let rough = 0.006 + 0.05 * hills + 0.09 * mountain;
+  if (max(raised.x, raised.y) > -200.0) { air = climate_air(delta * RADIUS); }
+  let natural = weather(min(abs(dir.z), 1.0), raised, air.wet, air.warmth, air.patches);
+  let weights = biome_weights(painted_weather(natural, raised, paint), raised, 0.0, away, paint);
+  let ground = desert_ground(p, max(weights[biome_DESERT].x, weights[biome_DESERT].y), mount, share);
+  let rough = 0.006 + 0.05 * hills + 0.09 * mount;
   // Biomes smooth or keep the ground only up to a couple of kilometres: the
   // larger shape of the land, which rivers follow, is the same under all.
-  let softening = mix(vec2f(1.0), land_rough(weights, ground.y), land_calm(mountain) * smoothstep(vec2f(-200.0), vec2f(-100.0), h0));
+  let fade = land_calm(mount) * smoothstep(vec2f(-200.0), vec2f(-100.0), raised);
+  let softening = mix(vec2f(1.0), land_rough(weights, ground.playa), fade);
+  // As in terrain.ts: painted biomes and climate must not sink dry land into the sea.
+  let dressed = max(raised.x, raised.y) > -200.0
+    && any(vec3<bool>(any(share > vec2f(0.0)), any(paint.temperature != vec2f(0.0)), any(paint.moisture != vec2f(0.0))));
+  var plain = vec2f(1.0);
+  var rock = vec2f(0.0);
+  if (dressed) {
+    var unpainted: Paint;
+    let shares = biome_weights(natural, raised, 0.0, away, unpainted);
+    let flats = desert_ground(p, max(shares[biome_DESERT].x, shares[biome_DESERT].y), mount, vec2f(0.0)).playa;
+    plain = mix(vec2f(1.0), land_rough(shares, flats), fade);
+    rock = shares[biome_ALPINE];
+  }
   var detail = vec2f(0.0);
   var micro = vec2f(0.0);
+  var plainDetail = vec2f(0.0);
+  var plainMicro = vec2f(0.0);
   var tint = 0.0;
   var patches = vec3f(0.0);
   for (var i = DETAIL; i < CLIMATE; i++) {
@@ -185,6 +205,13 @@ fn terrain(delta: vec3f) -> Point {
     var value = w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * shaped);
     if (wavelength <= 2048.0) { value *= softening; }
     if (wavelength > 16.0) { detail += value; } else { micro += value; }
+    if (dressed) {
+      var bare = vec2f(n);
+      if (wavelength <= 128.0) { bare = mix(bare, vec2f(0.12 - 0.8 * abs(n)), rock); }
+      var unpainted = w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * bare);
+      if (wavelength <= 2048.0) { unpainted *= plain; }
+      if (wavelength > 16.0) { plainDetail += unpainted; } else { plainMicro += unpainted; }
+    }
     if (wavelength == 512.0 || wavelength == 32.0) { tint += w.x * n; }
     if (wavelength == 16.0) { patches.x += 0.6 * w.x * n; }
     if (wavelength == 8.0) { patches.y += 0.6 * w.x * n; }
@@ -192,14 +219,21 @@ fn terrain(delta: vec3f) -> Point {
     if (wavelength == 2.0) { patches.y += w.x * n; patches.x += 0.4 * w.x * n; patches.z += w.x * n; }
   }
 
-  var h = h0 + rough * detail + max(rough, 0.08) * micro;
   let keep = smoothstep(0.004, 0.05, d) * (1.0 - smoothstep(0.35, 0.5, hillNoise));
+  var h = h0 + rough * detail + max(rough, vec2f(0.08)) * micro;
   h = select(h, h + (25.0 + (h - 25.0) * 0.03 - h) * keep, h < vec2f(25.0));
-  let form = landforms(p, dir, h, weights, ground, mountain, away);
-  h = form.height;
+  h = h * (1.0 - paint.calm) + paint.off;
+  if (dressed) {
+    var dry = h0 + rough * plainDetail + max(rough, vec2f(0.08)) * plainMicro;
+    dry = select(dry, dry + (25.0 + (dry - 25.0) * 0.03 - dry) * keep, dry < vec2f(25.0));
+    h = max(h, min(dry * (1.0 - paint.calm) + paint.off, vec2f(3.0)));
+  }
+  let form = landforms(p, dir, h, weights, ground, mount, max(vec2f(away), share), share);
+  h = mix(form.height, h, paint.calm);
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
   h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
-  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE, tint, patches, mountain, vec4f(0.0), 1.0, form.mark,
+  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0,
+    form.mark * (1.0 - paint.calm.x),
     vec4f(air.wet.x, air.warmth.x, air.patches.x, air.breakup), vec2f(0.0), vec2f(0.0));
 }
 
@@ -208,7 +242,7 @@ fn heights(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= GRID || id.y >= GRID) { return; }
   let vertex = vec2f(id.xy) - 4.0;
   let delta = directionDelta(vertex);
-  var point = terrain(delta);
+  var point = terrain(delta, paint_at(id.y * GRID + id.x));
   if (shape[0] + shape[1] > 0.0) {
     // The parent height gets the same treatment at the parent's spacing, or levels would crack.
     let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing);
@@ -281,11 +315,9 @@ fn climate_air(local: vec3f) -> Air {
 }
 
 // The climate of a texel, from the noise its vertex kept.
-fn climate(dir: vec3f, height: f32, air: vec4f) -> Climate {
-  return Climate(
-    weather(min(abs(dir.z), 1.0), vec2f(height), vec2f(air.x), vec2f(air.y), vec2f(air.z)),
-    air.w,
-  );
+fn climate(dir: vec3f, height: f32, air: vec4f, paint: Paint) -> Climate {
+  let natural = weather(min(abs(dir.z), 1.0), vec2f(height), vec2f(air.x), vec2f(air.y), vec2f(air.z));
+  return Climate(painted_weather(natural, vec2f(height), paint), air.w);
 }
 
 // The ground cover of the temperate forest, and of the start point.
@@ -518,10 +550,11 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let dv = deltaV * (RADIUS + 0.5 * (n + s)) + dir * (n - s);
   let normal = normalize(cross(du, dv));
 
-  let k = climate(dir, here.height, here.air);
+  let paint = paint_at(g.y * GRID + g.x);
+  let k = climate(dir, here.height, here.air, paint);
   let steepness = clamp(dot(normal, dir), 0.1, 1.0);
   let rise = sqrt(max(1.0 - steepness * steepness, 0.0)) / steepness;
-  let shares = biome_weights(k.weather, vec2f(here.height), rise, away_from_home(dir));
+  let shares = biome_weights(k.weather, vec2f(here.height), rise, away_from_home(dir), paint);
   let aspect = dot(normal, land_north(dir)) * select(-1.0, 1.0, dir.z >= 0.0);
   let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir), aspect, shares), here);
 
@@ -529,7 +562,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   textureStore(albedoOut, id.xy, tile.slot, albedo);
 
   var cover = forest_cover(dir, shares, here.height, rise, k.weather.temperature.x,
-    octaveWeights(forest_STAND).x, octaveWeights(forest_GROVE).x);
+    octaveWeights(forest_STAND).x, octaveWeights(forest_GROVE).x, vec2f(paint.trees.x, paint.treeShare.x));
   // Coarse tiles flatten mountains; the crest measure still knows where rock is.
   let craggy = smoothstep(0.25, 0.7, here.crest);
   cover.a *= 1.0 - 0.9 * craggy * (1.0 - octaveWeights(2000.0).x);
@@ -537,7 +570,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   cover.a *= here.growth * (1.0 - saturate(max(max(m.x, m.y), max(m.z, m.w))));
   cover.a *= 1.0 - here.mark.w;
   // As src/plants: hardly anything grows on loose dune sand.
-  cover.a *= 1.0 - 0.97 * shares[biome_DESERT].x * smoothstep(0.3, 0.75, here.mark.x);
+  cover.a *= 1.0 - 0.97 * shares[biome_DESERT].x * smoothstep(0.3, 0.75, here.mark.x) * (1.0 - paint.trees.x);
   // For the detail close up: above or below one half sand or gravel, and
   // cracked ground or litter and moss.
   let desert = shares[biome_DESERT].x;

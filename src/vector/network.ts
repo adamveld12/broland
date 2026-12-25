@@ -25,6 +25,8 @@ const SIDE_REACH = 50;
 /** Metres of bank per metre of cut, which keeps the sides gentler than rock shows on. */
 const BANK_RUN = 3;
 const MAX_BANK = 120;
+/** The deepest valley whose sides stay that gentle; land raised higher than this passes over the water. */
+export const MAX_CUT = MAX_BANK / BANK_RUN;
 /** A river comes down to a lake it would enter too high by this much more slope than its own. */
 const APPROACH_SLOPE = 0.02;
 /** Bounds on how far the underwater side of a hand-made island may reach, metres. */
@@ -171,8 +173,11 @@ export class Network {
   /** Lakes whose surface the last `solve` moved. */
   readonly relevelled = new Set<FeatureId>();
 
-  /** `ground` is the terrain without features. */
-  constructor(private readonly ground: (dir: Vec3) => number) {}
+  /** `ground` is the terrain without features; `bare` gives the same without paint from the painted height. */
+  constructor(
+    private readonly ground: (dir: Vec3) => number,
+    private readonly bare: (dir: Vec3, height: number) => number = (_, height) => height,
+  ) {}
 
   curvesAt(node: FeatureId): CurveRecord[] {
     return [...(this.joined.get(node) ?? [])].map((id) => this.curves.get(id)!);
@@ -207,6 +212,14 @@ export class Network {
 
   /** Refines the spline and samples the terrain under it; `solve` fills in the profile. */
   build(curve: VectorCurve): CurveRecord {
+    const run = this.building(curve);
+    let step = run.next();
+    while (!step.done) step = run.next();
+    return step.value;
+  }
+
+  /** As `build`, pausing every so many samples so that a long curve can spread over frames. */
+  *building(curve: VectorCurve): Generator<void, CurveRecord> {
     const from = this.nodes.get(curve.from)!.position, to = this.nodes.get(curve.to)!.position;
     const control = [from, ...curve.controls, to];
     const step = Math.max(10, Math.min(32, curve.width));
@@ -219,7 +232,11 @@ export class Network {
 
     // Rivers sit a little into the ground so that their banks are mostly terrain.
     const sink = curve.kind === "river" ? 0.8 : 0;
-    const raw = points.map((p) => this.ground(p) - sink);
+    const raw = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      raw[i] = this.ground(points[i]) - sink;
+      if (i % 64 === 63) yield;
+    }
     // Where the land beside a river falls away, the water follows it down rather than standing on a dam.
     if (curve.kind === "river") {
       const side = (curve.width / 2 + 10) / R;
@@ -236,6 +253,7 @@ export class Network {
       for (let i = 0; i < n; i += 3) {
         const low = Math.min(beside(i, 1), beside(i, -1)) + BANK_DROP - sink;
         for (let k = i - 1; k <= i + 1; k++) if (k >= 0 && k < n) raw[k] = Math.min(raw[k], low);
+        if (i % 96 === 93) yield;
       }
     }
     const ground = new Float64Array(n);
@@ -271,6 +289,7 @@ export class Network {
     const side = (width / 2 + SIDE_REACH) / R;
     const cut: number[] = [];
     for (let i = 1; i + 1 < c.points.length; i += 6) {
+      if (c.buried?.[i]) continue;
       const a = c.points[i - 1], b = c.points[i + 1], p = c.points[i];
       const t = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
       const at = (sign: number): number => this.ground(unit(
@@ -289,6 +308,29 @@ export class Network {
     for (let i = 3; i < chunks.length; i += 4) chunks[i] += grow;
     bounds[3] += grow;
     this.curves.set(id, { ...c, curve: { ...c.curve, footprintWidth: wanted }, chunks, bounds });
+  }
+
+  /**
+   * Marks where a solved river runs deeper than a valley reaches: it is under
+   * the land there and comes out again. `natural` is the same river on unpainted
+   * ground, whose own gorges stay open; a hand-made one goes under only where
+   * paint raised the land, and keeps the gorges it was drawn with.
+   */
+  bury(id: FeatureId, natural?: CurveRecord): void {
+    const c = this.curves.get(id)!;
+    if (c.curve.kind !== "river") return;
+    const buried = new Uint8Array(c.z.length);
+    let any = false;
+    for (let i = 0; i < c.z.length; i++) {
+      const allowed = MAX_CUT + (natural ? Math.max(0, natural.ground[i] - natural.z[i]) : 0);
+      if (c.ground[i] - c.z[i] <= allowed) continue;
+      if (!natural) {
+        const height = this.ground(c.points[i]);
+        if (height - this.bare(c.points[i], height) < 1) continue;
+      }
+      any = !!(buried[i] = 1);
+    }
+    this.curves.set(id, { ...c, buried: any ? buried : undefined });
   }
 
   private lakeLevel(p: Vec3): number | null {
@@ -361,6 +403,14 @@ export class Network {
    * arrive above cuts down to the lake's level before the shore.
    */
   solve(dirty: Iterable<FeatureId>): CurveRecord[] {
+    const run = this.solving(dirty);
+    let step = run.next();
+    while (!step.done) step = run.next();
+    return step.value;
+  }
+
+  /** As `solve`, pausing after each curve so that the work can spread over frames. */
+  *solving(dirty: Iterable<FeatureId>): Generator<void, CurveRecord[]> {
     const queue = new Set(dirty);
     const changed = new Map<FeatureId, CurveRecord>();
     const known = new Map<FeatureId, Crossing[]>();
@@ -389,6 +439,14 @@ export class Network {
     }
     for (const a of this.areas.values()) {
       if (a.z < a.shore && a.loweredBy !== undefined && (queue.has(a.loweredBy) || !this.curves.has(a.loweredBy))) setLake(a, a.shore);
+    }
+
+    // Finding the lakes under a curve is most of the cost, so it pauses too.
+    for (const id of queue) {
+      const c = this.curves.get(id);
+      if (c?.curve.kind !== "river") continue;
+      crossed(c);
+      yield;
     }
 
     // A loop in a hand-drawn network would otherwise lower itself for ever.
@@ -493,6 +551,7 @@ export class Network {
       if (river && differs(old.flow, flow)) {
         for (const c of this.curvesAt(to.id)) if (c.curve.from === to.id) queue.add(c.curve.id);
       }
+      yield;
     }
     return [...changed.values()];
   }
@@ -517,8 +576,12 @@ export class Network {
     return bank;
   }
 
-  /** Level of a lake, or for an island of the water around it. */
-  areaLevel(area: VectorArea): number {
+  /**
+   * Level of a lake, or for an island of the water around it. A lake that has a
+   * level without paint, `natural`, rises once most of its shore has; any lake
+   * comes down to shore that paint lowered, so as not to hang in the air.
+   */
+  areaLevel(area: VectorArea, natural?: number): number {
     const probe = buildArea(area, 0);
     const [x, y, z] = probe.bounds;
     if (area.island) {
@@ -535,7 +598,15 @@ export class Network {
       return level ?? this.lakeLevel(unit(x, y, z)) ?? Math.max(0, this.ground(unit(x, y, z)) - 1);
     }
     // A quarter of the shore lies below the surface and is raised into a bank.
-    const shore = probe.points.map((p) => this.ground(p)).sort((a, b) => a - b);
-    return Math.max(0, shore[shore.length >> 2] - 0.5);
+    const shore = probe.points.map((p) => this.ground(p));
+    const change = shore.map((h, i) => h - this.bare(probe.points[i], h));
+    const quartile = (values: number[]): number => [...values].sort((a, b) => a - b)[values.length >> 2];
+    let level = natural === undefined ? quartile(shore) - 0.5 : natural + quartile(change);
+    // No further than the ground was lowered: a shore may have dipped under the level before.
+    const before = natural ?? quartile(shore.map((h, i) => h - change[i])) - 0.5;
+    for (let i = 0; i < shore.length; i++) {
+      if (change[i] < -0.01) level = Math.min(level, Math.max(shore[i] + BANK_DROP, before + change[i]));
+    }
+    return Math.max(0, level);
   }
 }

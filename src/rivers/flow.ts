@@ -235,6 +235,7 @@ export class Flow {
       const depth = inside ? river.source.depth * (1 - (d / river.r) ** 2) : 0;
       if (depth <= out.depth && (out.depth > 0 || d - river.r >= nearest)) continue;
       const { index, t } = river.centre;
+      if (river.source.buried?.[index]) continue;
       out.z = river.source.z[index] + (river.source.z[index + 1] - river.source.z[index]) * t;
       out.depth = Math.max(out.depth, depth);
       nearest = d - river.r;

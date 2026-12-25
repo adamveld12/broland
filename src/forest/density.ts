@@ -165,12 +165,17 @@ const COVER = BIOMES.map((_, b) => new Map(MIXES.tree[b].ids.map((id) => [id, cr
 const MEAN_COVER = BIOMES.map((_, b) => MIXES.tree[b].ids.reduce((sum, id, i) => sum + MIXES.tree[b].shares[i] * COVER[b].get(id)!, 0));
 
 const ALPINE = BIOMES.indexOf("alpine");
+/** Cover of a stand painted at full density. */
+const CLOSED = 0.8;
 
 /**
  * How much of the ground trees cover, 0 to 1. `weights` as from biomeAt, `slope`
- * rise over run, `temperature` in Celsius.
+ * rise over run, `temperature` in Celsius; `painted` and `share` are the painted
+ * share of the trees' density and that share times the density.
  */
-export function treeCover(dir: Vec3, weights: Float32Array, height: number, slope: number, temperature: number): number {
+export function treeCover(
+  dir: Vec3, weights: Float32Array, height: number, slope: number, temperature: number, painted = 0, share = 0,
+): number {
   const stand = standAt(dir, "tree");
   const grove = groveAt(dir, "tree");
   let sum = 0;
@@ -183,7 +188,7 @@ export function treeCover(dir: Vec3, weights: Float32Array, height: number, slop
     if (b === ALPINE) cover *= smoothstep(-2, 5, temperature);
     sum += weights[b] * cover * clearings(growth.clump, stand);
   }
-  return Math.min(sum, 1) * treeLimits(weights, height, slope, temperature);
+  return (Math.min(sum, 1) * (1 - painted) + CLOSED * share) * treeLimits(weights, height, slope, temperature);
 }
 
 /** None under water, on beaches, steep rock, frozen ground or open tundra. */

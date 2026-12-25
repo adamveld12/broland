@@ -3,11 +3,14 @@ import {
   type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
 import { SHAPE_WORDS } from "../vector/shape.ts";
-import { CLIMATE_COUNT } from "./biomes.ts";
+import { CLIMATE_COUNT, climateTable } from "./biomes.ts";
 import biomeShader from "./biomes.wgsl" with { type: "text" };
 import landformShader from "./landforms.wgsl" with { type: "text" };
 import featureShader from "./features.wgsl" with { type: "text" };
 import { densityTables } from "../forest/density.ts";
+import type { PaintStore } from "../paint/store.ts";
+import { fillPaintGrid, PAINT_GRID_BYTES } from "./paint-grid.ts";
+import paintShader from "./paint.wgsl" with { type: "text" };
 import densityShader from "../forest/density.wgsl" with { type: "text" };
 import shader from "./terrain.wgsl" with { type: "text" };
 import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
@@ -23,6 +26,8 @@ const WORKGROUPS = Math.ceil(GRID / 8);
 const WARP_OCTAVES = 6;
 /** Tiles that may be recorded before the queue is submitted. */
 const SHAPE_SLOTS = 16;
+/** As SHAPE_SLOTS, for painted tiles. */
+const PAINT_SLOTS = 16;
 
 /** Vector features that shape tiles. */
 export interface TileFeatures {
@@ -40,23 +45,29 @@ export class PlanetProducer implements TileProducer {
   private readonly uniforms: GPUBuffer;
   private readonly grid: GPUBuffer;
   private readonly stride: number;
-  private readonly bindGroups = new WeakMap<TileTextures, GPUBindGroup>();
+  private bindGroups = new WeakMap<TileTextures, GPUBindGroup>();
   private readonly data = new ArrayBuffer(TILE_BYTES);
   private readonly f32 = new Float32Array(this.data);
   private readonly i32 = new Int32Array(this.data);
   private readonly u32 = new Uint32Array(this.data);
   private readonly warp = new Float64Array(3);
-  private readonly offsets = [0, 0];
+  private readonly offsets = [0, 0, 0];
   private next = 0;
   private readonly shapes: GPUBuffer;
   private readonly shape = new Float32Array(SHAPE_WORDS);
   private readonly shapeStride: number;
   private nextShape = 0;
+  /** Made when something is first painted; until then a stub is bound. */
+  private paintBuffer: GPUBuffer;
+  private paintFloats: Float32Array<ArrayBuffer> | null = null;
+  private paintShorts: Int16Array | null = null;
+  private readonly paintStride: number;
+  private nextPaint = 0;
   /** Centre and sample spacings of the tile being produced. */
   private readonly centre: [number, number, number] = [0, 0, 0];
   private readonly spacings: [number, number] = [0, 0];
 
-  constructor(device: GPUDevice, seed: number, private readonly features: TileFeatures) {
+  constructor(device: GPUDevice, seed: number, private readonly features: TileFeatures, private readonly paint: PaintStore) {
     this.device = device;
     this.terrain = terrainFor(seed);
     const alignment = device.limits.minUniformBufferOffsetAlignment;
@@ -73,6 +84,8 @@ export class PlanetProducer implements TileProducer {
     });
     const storageAlignment = device.limits.minStorageBufferOffsetAlignment;
     this.shapeStride = Math.ceil((SHAPE_WORDS * 4) / storageAlignment) * storageAlignment;
+    this.paintStride = Math.ceil(PAINT_GRID_BYTES / storageAlignment) * storageAlignment;
+    this.paintBuffer = device.createBuffer({ label: "planet tile paint", size: 16, usage: GPUBufferUsage.STORAGE });
     this.shapes = device.createBuffer({
       label: "planet tile features",
       size: this.shapeStride * SHAPE_SLOTS,
@@ -92,17 +105,24 @@ export class PlanetProducer implements TileProducer {
         storage(4, "rgba8snorm"),
         storage(5, "rgba8unorm"),
         { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
+        { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
       ],
     });
-    const module = device.createShaderModule({ label: "planet terrain", code: [biomeShader, densityTables(), densityShader, featureShader, landformShader, shader].join("\n") });
+    const module = device.createShaderModule({ label: "planet terrain", code: [climateTable(), biomeShader, densityTables(), densityShader, featureShader, landformShader, paintShader, shader].join("\n") });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });
     this.shade = device.createComputePipeline({ layout, compute: { module, entryPoint: "shade" } });
   }
 
+  /** Memory the painted tiles' samples take on the GPU. */
+  get gpuBytes(): number {
+    return this.paintBuffer.size;
+  }
+
   produce(encoder: GPUCommandEncoder, tile: TileId, slot: number, out: TileTextures): void {
     this.writeTile(tile, slot);
+    this.writePaint(tile);
     this.offsets[0] = this.next * this.stride;
     this.next = (this.next + 1) % UNIFORM_SLOTS;
     this.device.queue.writeBuffer(this.uniforms, this.offsets[0], this.data);
@@ -144,11 +164,38 @@ export class PlanetProducer implements TileProducer {
           { binding: 4, resource: out.normal.createView({ dimension: "2d-array" }) },
           { binding: 5, resource: out.cover.createView({ dimension: "2d-array" }) },
           { binding: 6, resource: { buffer: this.shapes, size: SHAPE_WORDS * 4 } },
+          { binding: 7, resource: { buffer: this.paintBuffer, size: this.paintFloats ? PAINT_GRID_BYTES : 16 } },
         ],
       });
       this.bindGroups.set(out, group);
     }
     return group;
+  }
+
+  /** Uploads the tile's painted samples, if anything painted reaches it. */
+  private writePaint(tile: TileId): void {
+    this.offsets[2] = 0;
+    this.u32[18] = 0;
+    // The grid reaches four quads beyond the tile; 1.5 covers the diagonal.
+    const angle = (this.spacings[0] * (TILE_QUADS / 2 + 4) * 1.5) / PLANET.radius;
+    const k = 1 / PLANET.radius;
+    if (!this.paint.touches([this.centre[0] * k, this.centre[1] * k, this.centre[2] * k], angle)) return;
+    if (!this.paintFloats) {
+      const data = new ArrayBuffer(PAINT_GRID_BYTES);
+      this.paintFloats = new Float32Array(data);
+      this.paintShorts = new Int16Array(data);
+      this.paintBuffer = this.device.createBuffer({
+        label: "planet tile paint",
+        size: this.paintStride * PAINT_SLOTS,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      });
+      this.bindGroups = new WeakMap();
+    }
+    fillPaintGrid(this.paint, tile, this.paintFloats, this.paintShorts!);
+    this.offsets[2] = this.nextPaint * this.paintStride;
+    this.nextPaint = (this.nextPaint + 1) % PAINT_SLOTS;
+    this.device.queue.writeBuffer(this.paintBuffer, this.offsets[2], this.paintFloats);
+    this.u32[18] = 1;
   }
 
   private writeTile(tile: TileId, slot: number): void {

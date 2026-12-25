@@ -111,6 +111,8 @@ export interface TileTextures {
 /** Records compute work that fills one cache slot. */
 export interface TileProducer {
   produce(encoder: GPUCommandEncoder, tile: TileId, slot: number, out: TileTextures): void;
+  /** Buffers it holds that grow with use. */
+  readonly gpuBytes?: number;
 }
 
 export const HDR_FORMAT: GPUTextureFormat = "rgba16float";

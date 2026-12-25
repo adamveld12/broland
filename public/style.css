@@ -312,6 +312,15 @@ button[aria-selected="true"] {
   border-color: #fff;
 }
 
+.studio-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  border: 1px solid rgb(0 0 0 / 0.5);
+  border-radius: 2px;
+}
+
 .studio-row {
   display: flex;
   justify-content: space-between;

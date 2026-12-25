@@ -35,18 +35,53 @@ fn weather(sinLat: f32, height: vec2f, wet: vec2f, warmth: vec2f, patches: vec2f
   );
 }
 
+// The painted sample at a vertex, at its own level of detail (x) and its parent's (y).
+struct Paint {
+  off: vec2f,
+  calm: vec2f,
+  temperature: vec2f,
+  moisture: vec2f,
+  trees: vec2f,     // share of the trees' density painted
+  treeShare: vec2f, // that share times the density
+  biome: array<vec2f, 10>,
+}
+
+fn painted_share(paint: Paint) -> vec2f {
+  var share = vec2f(0.0);
+  for (var b = 0; b < 10; b++) { share += paint.biome[b]; }
+  return share;
+}
+
+fn painted_weather(k: Weather, height: vec2f, paint: Paint) -> Weather {
+  var share = vec2f(0.0);
+  var warm = vec2f(0.0);
+  var damp = vec2f(0.0);
+  for (var b = 0; b < 10; b++) {
+    let w = paint.biome[b];
+    share += w;
+    warm += w * biome_CLIMATE[b].x;
+    damp += w * biome_CLIMATE[b].y;
+  }
+  return Weather(
+    k.temperature * (1.0 - share) + warm - share * 0.0065 * max(height, vec2f(0.0)) + paint.temperature,
+    saturate(k.moisture * (1.0 - share) + damp + paint.moisture),
+    k.patches,
+  );
+}
+
 // 0 around the start, 1 away from it.
 fn away_from_home(dir: vec3f) -> f32 {
   return smoothstep(25000.0, 45000.0, length(dir - biome_HOME) * 6360000.0);
 }
 
-fn biome_weights(k: Weather, height: vec2f, slope: f32, away: f32) -> array<vec2f, 10> {
+// `k` is the painted weather.
+fn biome_weights(k: Weather, height: vec2f, slope: f32, away: f32, paint: Paint) -> array<vec2f, 10> {
   let t = k.temperature;
   let m = k.moisture;
   var alpine = max(smoothstep(vec2f(1100.0), vec2f(1700.0), height) * (1.0 - smoothstep(vec2f(7.0), vec2f(13.0), t)),
     smoothstep(vec2f(2000.0), vec2f(2700.0), height));
   alpine += (1.0 - alpine) * smoothstep(0.6, 1.0, slope) * smoothstep(vec2f(800.0), vec2f(1400.0), height);
-  alpine *= away;
+  alpine *= max(vec2f(away), smoothstep(vec2f(200.0), vec2f(900.0), paint.off));
   var rest = 1.0 - alpine;
   let wetland = rest * away * smoothstep(vec2f(0.55), vec2f(0.65), m) * (1.0 - smoothstep(vec2f(60.0), vec2f(140.0), height))
     * smoothstep(vec2f(-6.0), vec2f(-2.0), t) * smoothstep(vec2f(-0.12), vec2f(0.08), k.patches)
@@ -66,7 +101,7 @@ fn biome_weights(k: Weather, height: vec2f, slope: f32, away: f32) -> array<vec2
   let shrubland = (mild - forest) * smoothstep(vec2f(9.0), vec2f(12.0), t);
 
   let home = 1.0 - away;
-  return array<vec2f, 10>(
+  var weights = array<vec2f, 10>(
     rainforest * away,
     (hot - rainforest) * away,
     desert * away,
@@ -78,4 +113,8 @@ fn biome_weights(k: Weather, height: vec2f, slope: f32, away: f32) -> array<vec2
     tundra * away,
     alpine,
   );
+  let share = painted_share(paint);
+  for (var b = 0; b < 10; b++) { weights[b] = weights[b] * (1.0 - share) + (1.0 - alpine) * paint.biome[b]; }
+  weights[biome_ALPINE] += alpine * share;
+  return weights;
 }

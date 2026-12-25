@@ -66,6 +66,11 @@ export interface Basin {
   readonly areas: AreaRecord[];
 }
 
+/** The footprint of a procedural river before `slope` widens it. */
+export function basinFootprint(width: number): number {
+  return width + 2 * Math.min(50, Math.max(9, 0.6 * width));
+}
+
 export function basinKey(face: number, x: number, y: number): number {
   return (face * BASINS + y) * BASINS + x;
 }
@@ -485,7 +490,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     }
     const curve = network.build({
       id: id(), kind: "river", from: node(start), to: node(c), controls: openSpline(path),
-      width, footprintWidth: width + 2 * Math.min(50, Math.max(9, 0.6 * width)),
+      width, footprintWidth: basinFootprint(width),
     });
     network.put(curve);
 

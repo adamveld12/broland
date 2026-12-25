@@ -142,7 +142,8 @@ export class Studio {
     canvas.addEventListener("contextmenu", (e) => {
       if (this.editing) e.preventDefault();
     });
-    window.addEventListener("keydown", (e) => this.key(e));
+    // Ahead of the page's other shortcuts, so that a key the tool takes does nothing else.
+    window.addEventListener("keydown", (e) => this.key(e), { capture: true });
   }
 
   private key(e: KeyboardEvent): void {
@@ -161,6 +162,9 @@ export class Studio {
     if (e.repeat || e.altKey) return;
     if (e.code === "KeyV") this.toggle();
     // Enter on a focused button presses it.
-    else if (!(e.code === "Enter" && target.tagName === "BUTTON") && this.tool?.key(e)) e.preventDefault();
+    else if (!(e.code === "Enter" && target.tagName === "BUTTON") && this.tool?.key(e)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
   }
 }
