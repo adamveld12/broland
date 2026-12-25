@@ -3,6 +3,7 @@
 
 struct cloud_Params {
   camQ: vec3f,          // camera in wind coordinates
+  orbit: f32,           // 0 below 20 km of altitude, 1 from orbit
   spin: mat3x3f,        // surface axes to wind coordinates
   matA: mat3x3f,        // camera offset to each noise volume's tile coordinates
   matB: mat3x3f,
@@ -90,9 +91,51 @@ fn cloud_low(offset: vec3f, coverage: f32, footprint: f32) -> f32 {
   return clamp((cloud_soft(x, s) - cloud_soft(x - ramp, s)) / ramp, 0.0, 1.0);
 }
 
+// One sample of the shape volume repeating every `period` metres, about its mean.
+fn cloud_wave(p: vec3f, period: f32, footprint: f32) -> f32 {
+  let lod = clamp(log2(footprint * 128.0 / period), 0.0, 7.0);
+  return (textureSampleLevel(cloud_shape, cloud_sampler, p / period, lod).r - cloud_SHAPE_MEAN) / 0.183;
+}
+
+// Clouds as seen from orbit. The near field's noise repeats every few tens of
+// kilometres, which prints a weave from there, and its mean density over a
+// large footprint is an opaque sheet. This one varies over 20 to 900 km, and
+// sets the column's opacity directly, so that thin cloud stays translucent.
+fn cloud_orbit(q: vec3f, altitude: f32, footprint: f32) -> f32 {
+  // Stretched along the parallels, and each scale displaces the next, which
+  // draws streaks and hides the repeats.
+  let p = q * vec3f(1.0, 1.0, 1.9);
+  let a = cloud_wave(p, 1.9e6, footprint);
+  let b = cloud_wave(p.zxy + a * 6.0e4, 5.3e5, footprint);
+  let c = cloud_wave(p.yzx + b * 3.0e4, 1.45e5, footprint);
+  // Displaced, so that the weather map's smooth outlines turn ragged.
+  let weather = textureSampleLevel(cloud_weather, cloud_sampler, q + vec3f(b, c, a - b) * 2.2e4,
+    max(log2(footprint / cloud_WEATHER_TEXEL), 0.0));
+  var extinction = 0.0;
+
+  let amount = weather.r + 0.1 * a + 0.13 * b + 0.12 * c;
+  // Fraction of the light the column sends back, which is what brightness shows.
+  let white = smoothstep(0.05, 0.85, amount) * clamp(0.86 + 0.18 * b + 0.22 * c, 0.2, 1.0)
+    * smoothstep(0.0, 0.06, weather.r);
+  // Thick cores stand high enough to cover all but the tallest mountains.
+  let top = cloud_FLOOR + 900.0 + 6200.0 * white;
+  if (altitude < top) {
+    extinction = -log(1.0 - min(white, 0.97)) / (top - cloud_FLOOR);
+  }
+
+  if (altitude > cloud_CIRRUS && weather.b > 0.004) {
+    let h = (altitude - cloud_CIRRUS) / (cloud_CEILING - cloud_CIRRUS);
+    let streak = max(1.0 + 0.45 * cloud_wave(p * vec3f(1.0, 1.0, 3.0) + b * 9.0e4, 7.0e5, footprint) + 0.3 * c, 0.0);
+    extinction += weather.b * 4.0 * h * (1.0 - h) * 0.0005 * streak * streak;
+  }
+  return extinction;
+}
+
 fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
   if (altitude <= cloud_FLOOR || altitude >= cloud_CEILING) { return 0.0; }
   let q = cloud_params.camQ + cloud_params.spin * offset;
+  let orbit = cloud_params.orbit;
+  if (orbit >= 1.0) { return cloud_orbit(q, altitude, footprint); }
   let weather = textureSampleLevel(cloud_weather, cloud_sampler, q, max(log2(footprint / cloud_WEATHER_TEXEL), 0.0));
   var extinction = 0.0;
 
@@ -115,6 +158,7 @@ fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
     let streak = textureSampleLevel(cloud_shape, cloud_sampler, (cloud_params.anchorB + cloud_params.matB * offset), lod).r;
     extinction += weather.b * 4.0 * h * (1.0 - h) * 0.0005 * streak * streak / (cloud_SHAPE_MEAN * cloud_SHAPE_MEAN + cloud_variance_a(lod));
   }
+  if (orbit > 0.0) { return mix(extinction, cloud_orbit(q, altitude, footprint), orbit); }
   return extinction;
 }
 
@@ -125,10 +169,14 @@ fn cloud_bound(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
   if (highest <= cloud_FLOOR || lowest >= cloud_CEILING) { return 0.0; }
   let q = cloud_params.camQ + cloud_params.spin * offset;
   // Level 1 upwards hold the maximum coverage in alpha.
-  let lod = max(log2(footprint / cloud_WEATHER_TEXEL), 0.0) + 1.0;
+  // From orbit the weather lookup is displaced by up to about 60 km.
+  let orbit = cloud_params.orbit;
+  let reach = max(footprint, 1.2e5 * step(1e-4, orbit));
+  let lod = max(log2(reach / cloud_WEATHER_TEXEL), 0.0) + 1.0;
   let weather = textureSampleLevel(cloud_weather, cloud_sampler, q, lod);
   var bound = 0.0;
-  if (weather.a > 0.004 && lowest < cloud_top(min(weather.g + 0.2, 1.0))) { bound = 0.028; }
+  let top = select(cloud_top(min(weather.g + 0.2, 1.0)), cloud_CEILING, orbit > 0.0);
+  if (weather.a > 0.004 && lowest < top) { bound = 0.028; }
   if (highest > cloud_CIRRUS && weather.b > 0.002) { bound += 0.002; }
   return bound;
 }

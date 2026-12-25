@@ -6,6 +6,9 @@ const OCTAVE_EXTINCTION = 0.4;
 const OCTAVE_PHASE = 0.5;
 const MAX_STEPS = 96;
 const LIGHT_STEPS = 3;
+// Above this camera altitude clouds are smooth over kilometres, so longer steps
+// do, and a sample's own density stands in for the walk towards the sun.
+const ORBIT_ALTITUDE = 150000.0;
 
 struct Marched {
   @location(0) color: vec4f,
@@ -52,7 +55,7 @@ fn sunDepth(offset: vec3f, altitude: f32, up: vec3f, footprint: f32) -> f32 {
   return depth;
 }
 
-fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32) -> vec3f {
+fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32, extinction: f32) -> vec3f {
   let muS = dot(up, sky_u.sunDir);
   let km = max(altitude, 0.0) * 0.001;
   let sun = sky_SUN_E * sky_sunTransmittance(km, muS);
@@ -61,7 +64,11 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
   var direct = 0.0;
   var depth = 0.0;
   if (max(sun.r, sun.g) > 1e-3) {
-    depth = sunDepth(offset, altitude, up, footprint);
+    if (frame.camAltitude > ORBIT_ALTITUDE) {
+      depth = extinction * 600.0;
+    } else {
+      depth = sunDepth(offset, altitude, up, footprint);
+    }
     var a = 1.0;
     var b = 1.0;
     var c = 1.0;
@@ -83,7 +90,7 @@ fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, en
   let span = end - start;
   // Bounds the step so that a crossing seen from orbit puts several samples in
   // a cloud: with one or none, the jitter decides the pixel.
-  let cap = max(400.0, span / 64.0);
+  let cap = max(select(400.0, 1900.0, frame.camAltitude > ORBIT_ALTITUDE), span / 64.0);
   // The jitter moves the step boundaries, not just the sample inside a step:
   // with fixed boundaries the depth at which a cloud is first hit depends on
   // where its face falls between them, which draws rings under a flat base.
@@ -121,7 +128,7 @@ fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, en
     let through = exp(-min(extinction * dt, 60.0));
     let seen = (*state).transmittance * (1.0 - through);
     let up = normalize(base + offset);
-    (*state).light += seen * radiance(offset, altitude, up, cosSun, footprint);
+    (*state).light += seen * radiance(offset, altitude, up, cosSun, footprint, extinction);
     (*state).weighted += seen * s;
     (*state).weight += seen;
     (*state).transmittance *= through;

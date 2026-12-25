@@ -27,6 +27,9 @@ const MAP = 512;
 const PLANET_ROWS = 256;
 const EXTENT = 40_000;
 const SLICES = 16;
+/** Between these altitudes the clouds pass from their near form to their form seen from orbit. */
+const ORBIT_FROM = 20_000;
+const ORBIT_FULL = 150_000;
 /** Above this the local shadow map is not worth keeping. */
 const LOCAL_ALTITUDE = 60_000;
 /** The map's centre is snapped to this grid, so it returns to the same place. */
@@ -232,9 +235,10 @@ export class Clouds implements CloudField {
     const sun = wind(normalize(view.sunOffset));
 
     writeParams(this.params, camQ, spin, view.time);
-    this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
-
     const radius = Math.hypot(camQ[0], camQ[1], camQ[2]);
+    const t = Math.min(1, Math.max(0, (radius - PLANET.radius - ORBIT_FROM) / (ORBIT_FULL - ORBIT_FROM)));
+    this.params[3] = t * t * (3 - 2 * t);
+    this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
     if (radius - PLANET.radius > LOCAL_ALTITUDE) {
       this.front = this.pending = null;
     } else {
