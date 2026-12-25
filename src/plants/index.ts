@@ -10,7 +10,7 @@ import type { FeatureData } from "../vector/snapshot.ts";
 import type { ChangedRegion, VectorRegion } from "../vector/types.ts";
 import { splitPosition } from "../upload.ts";
 import { CELL_WORDS, HEADER_WORDS, Layer } from "./layer.ts";
-import { Library } from "./library.ts";
+import { Library, MAX_SPECIES } from "./library.ts";
 import { Near, type Scene } from "./near.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, LAYERS } from "./place.ts";
 import { Quads } from "./quads.ts";
@@ -21,7 +21,9 @@ const UPLOADS_PER_FRAME = 6;
 /** Camera movement, metres, before the worker is told. */
 const REPORT_STEP = 3;
 /** The worker's features reach this far, metres: past the farthest cell it may build before the next copy. */
-const FEATURE_RADIUS = 4_000;
+const FEATURE_RADIUS = 5_700;
+/** Trees this near, metres, are there before the plants count as settled; the rest follow. */
+const SETTLE_REACH = 2_000;
 const FEATURE_STEP = 500;
 /** A copy per this many milliseconds at most, while features keep changing. */
 const FEATURE_INTERVAL = 100;
@@ -65,14 +67,18 @@ export class Plants implements ShadowCaster {
   private readonly repainted: ChangedRegion[] = [];
   private readonly repaintedTiles = new Set<number>();
   private paintSent = 0;
-  /** Messages the worker must act on, sent and answered by it having nothing left to build. */
+  /** Messages the worker must act on, sent and reflected in its last reach. */
   private sent = 0;
   private built = 0;
+  /** Metres along the ground to which the worker's cells are there. */
+  private reach = 0;
   /** The placement worker failed. */
   private off = false;
   private readonly right: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
   private readonly forward: MVec3 = [0, 0, 0];
+  /** Per species, the distance of the nearest cell of the layer that has it. */
+  private readonly nearest = new Float64Array(MAX_SPECIES);
   /** One cell, as `Cell` in common.wgsl, and its views. */
   private readonly cellData = new ArrayBuffer(CELL_WORDS * 4);
   private readonly cellInts = new Int32Array(this.cellData);
@@ -136,14 +142,14 @@ export class Plants implements ShadowCaster {
     const { drawing } = this;
     let bytes = this.library.gpuBytes;
     for (const layer of this.layers) bytes += layer.instances.size + layer.cells.buffer.size;
-    if (drawing) bytes += drawing.views.gpuBytes + drawing.near.gpuBytes;
+    if (drawing) bytes += drawing.views.gpuBytes + drawing.near.gpuBytes + drawing.quads.gpuBytes;
     return bytes;
   }
 
   /** The cells and views around the camera are there, or plants are off and none will be. */
   get settled(): boolean {
     if (this.off || this.library.failed) return true;
-    return this.drawing !== null && this.built === this.sent && !this.drawing.views.baking;
+    return this.drawing !== null && this.built === this.sent && this.reach >= SETTLE_REACH && !this.drawing.views.baking;
   }
 
   /** Keeps trees and shrubs out of a circle (metres) around a unit surface direction. */
@@ -168,7 +174,7 @@ export class Plants implements ShadowCaster {
     this.cull(view, tanX, tanY);
     const { drawing } = this;
     if (!drawing) return;
-    drawing.quads.update();
+    drawing.quads.update(encoder, this.reach, right, up, forward, tanX, tanY);
     this.wantViews(drawing);
     drawing.views.update(encoder);
     for (const layer of this.layers) layer.cells.write(layer.headerWords);
@@ -223,16 +229,21 @@ export class Plants implements ShadowCaster {
 
   /** Asks for the views of the species around, nearest first. */
   private wantViews({ views, quads }: Drawing): void {
+    const { nearest } = this;
     for (const i of [LAYER_TREE, LAYER_SHRUB]) {
       const layer = this.layers[i];
       const range = i === LAYER_TREE ? quads.range : layer.spec.range;
+      nearest.fill(Infinity);
       for (let slot = 0; slot < layer.highWater; slot++) {
         const cell = layer.slots[slot];
         if (!cell) continue;
         const x = layer.offsets[3 * slot], y = layer.offsets[3 * slot + 1], z = layer.offsets[3 * slot + 2];
         const distance = Math.sqrt(x * x + y * y + z * z) - cell.radius;
         if (distance > range) continue;
-        for (const id of cell.species) views.want(id, i === LAYER_TREE, distance);
+        for (const id of cell.species) if (distance < nearest[id]) nearest[id] = distance;
+      }
+      for (let id = 0; id < nearest.length; id++) {
+        if (nearest[id] < Infinity) views.want(id, i === LAYER_TREE, nearest[id]);
       }
     }
   }
@@ -290,8 +301,9 @@ export class Plants implements ShadowCaster {
     let uploads = 0;
     while (this.inboxAt < this.inbox.length && uploads < UPLOADS_PER_FRAME) {
       const message = this.inbox[this.inboxAt++];
-      if (message.type === "idle") {
+      if (message.type === "reach") {
         this.built = message.seen;
+        this.reach = message.metres;
         continue;
       }
       if (message.type === "evict") {

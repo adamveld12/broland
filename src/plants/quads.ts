@@ -1,36 +1,47 @@
 /**
- * Distant trees and shrubs, one quad each drawn from baked views, a cell per
- * draw, and the trees' shadows.
+ * Distant trees and shrubs, one quad each drawn from baked views, and the
+ * trees' shadows. Trees are chosen one by one on the GPU, shrubs a cell per draw.
  */
-import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import casterShader from "./caster.wgsl" with { type: "text" };
 import type { Layer } from "./layer.ts";
 import { COMMON_WGSL, type Library } from "./library.ts";
 import { CAST_REACH, type Scene } from "./near.ts";
-import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
+import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, LAYERS, RANK_BUCKETS } from "./place.ts";
 import shader from "./quads.wgsl" with { type: "text" };
+import { Select, SEGMENTS } from "./select.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import treeShader from "./tree.wgsl" with { type: "text" };
 
-/** Trees drawn per frame. Beyond it the range shrinks and the forest shader covers the rest. */
-const MAX_TREES = 100_000;
-const MAX_RANGE = 3_000;
+/**
+ * Trees of the cells in view, counted whole, which is more than are drawn.
+ * Beyond it the range shrinks and the forest shader covers the rest.
+ */
+const MAX_TREES = 420_000;
+const MAX_RANGE = LAYERS[LAYER_TREE].range;
 const MIN_RANGE = 800;
+/** Metres in which the range is chosen. */
+const RANGE_STEP = 100;
+/** Farthest tree shadows from views, metres. */
+const SHADOW_RANGE = 3_000;
 /** The last shadow cascade draws this share of the trees, widened to match. */
 const FAR_SHADOW_SHARE = 0.3;
 
 export class Quads {
   /** Metres to which trees are drawn one by one. */
-  range = MAX_RANGE;
+  range = MIN_RANGE;
   private readonly trees: GPURenderPipeline;
+  private readonly smallTrees: GPURenderPipeline;
   private readonly shrubs: GPURenderPipeline;
   /** Per cascade. */
   private readonly casters: GPURenderPipeline[];
-  /** Visible tree slots, nearest first. */
-  private readonly order: number[] = [];
+  private readonly select: Select;
+  /** Trees of the cells in view by distance. */
+  private readonly rings = new Uint32Array(MAX_RANGE / RANGE_STEP + 1);
 
   constructor(device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
+    this.select = new Select(device, library, layers[LAYER_TREE]);
     const module = device.createShaderModule({
       label: "plant quads",
       code: `${frameShader}\n${scene.lighting.wgsl}\n${COMMON_WGSL}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${shader}`,
@@ -46,16 +57,23 @@ export class Quads {
       const { capacity, thinNear, thinMin } = layers[layer].spec;
       return { CAPACITY: capacity, THIN_NEAR: thinNear, THIN_MIN: thinMin };
     };
-    const [trees, shrubs] = [["tree", LAYER_TREE], ["shrub", LAYER_SHRUB]].map(([name, layer]) => device.createRenderPipeline({
-      label: `${name} quads`,
-      layout,
-      vertex: { module, entryPoint: `${name}_vs`, constants: constants(layer as number), buffers: [instances] },
-      fragment: { module, entryPoint: `${name}_fs`, targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: "triangle-strip", cullMode: "none" },
-      depthStencil,
-    }));
-    this.trees = trees;
-    this.shrubs = shrubs;
+    const listed: GPUVertexBufferLayout = {
+      arrayStride: 4,
+      stepMode: "instance",
+      attributes: [{ shaderLocation: 0, offset: 0, format: "uint32" }],
+    };
+    const pipeline = (name: string, layer: number, buffers: GPUVertexBufferLayout[]): GPURenderPipeline =>
+      device.createRenderPipeline({
+        label: `${name} quads`,
+        layout,
+        vertex: { module, entryPoint: `${name}_vs`, constants: constants(layer), buffers },
+        fragment: { module, entryPoint: `${name}_fs`, targets: [{ format: HDR_FORMAT }] },
+        primitive: { topology: "triangle-strip", cullMode: "none" },
+        depthStencil,
+      });
+    this.trees = pipeline("tree", LAYER_TREE, [listed]);
+    this.smallTrees = pipeline("small", LAYER_TREE, [listed]);
+    this.shrubs = pipeline("shrub", LAYER_SHRUB, [instances]);
 
     const caster = device.createShaderModule({ label: "tree shadows", code: `${COMMON_WGSL}\n${treeShader}\n${casterShader}` });
     const casterLayout = device.createPipelineLayout({ bindGroupLayouts: [scene.casterLayout, scene.groupLayout] });
@@ -71,41 +89,46 @@ export class Quads {
       }));
   }
 
+  get gpuBytes(): number {
+    return this.select.gpuBytes;
+  }
+
   /**
-   * Chooses the trees' range. Call once the cells are placed relative to the
-   * camera, before the cell headers are written.
+   * Chooses the trees' range, at most `reach` metres, to which their cells are
+   * there, and records the choice of trees. Call once the cells are placed
+   * relative to the camera; their headers may be written after.
    */
-  update(): void {
+  update(encoder: GPUCommandEncoder, reach: number, right: Vec3, up: Vec3, forward: Vec3, tanX: number, tanY: number): void {
     const layer = this.layers[LAYER_TREE];
-    const { order } = this;
-    order.length = layer.visibleCount;
-    const distances = layer.near;
-    for (let v = 0; v < layer.visibleCount; v++) order[v] = v;
-    order.sort((a, b) => distances[a] - distances[b]);
-    let total = 0, target = MAX_RANGE;
-    for (let n = 0; n < order.length; n++) {
-      const v = order[n];
-      order[n] = layer.visible[v];
-      total += layer.slots[order[n]]!.ranks[RANK_BUCKETS];
-      if (total > MAX_TREES) {
-        target = Math.max(distances[v], MIN_RANGE);
-        order.length = n + 1;
-        break;
-      }
+    const { rings, select } = this;
+    rings.fill(0);
+    select.clear();
+    for (let v = 0; v < layer.visibleCount; v++) {
+      const slot = layer.visible[v];
+      const trees = layer.slots[slot]!.ranks[RANK_BUCKETS];
+      rings[(layer.near[v] / RANGE_STEP) | 0] += trees;
+      if (layer.near[v] <= this.range) select.add(slot, trees);
+    }
+    let target = Math.min(MAX_RANGE, reach);
+    for (let ring = 0, total = 0; ring < rings.length; ring++) {
+      total += rings[ring];
+      if (total <= MAX_TREES) continue;
+      target = Math.min(target, ring * RANGE_STEP);
+      break;
     }
     // Eased, so that turning the camera does not make far trees jump.
-    this.range += (target - this.range) * 0.03;
+    this.range += (Math.max(target, MIN_RANGE) - this.range) * 0.03;
     layer.headerFloats[3] = this.range;
+    // For a 1080 line picture, whatever the size it is drawn at.
+    select.update(encoder, right, up, forward, tanX, tanY, (2 * tanY) / 1080);
   }
 
   draw(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
-    const trees = this.layers[LAYER_TREE];
     pass.setPipeline(this.trees);
     pass.setBindGroup(1, groups[LAYER_TREE]);
-    pass.setVertexBuffer(0, trees.instances);
-    for (const slot of this.order) {
-      pass.draw(4, trees.slots[slot]!.ranks[RANK_BUCKETS], 0, slot * trees.spec.capacity);
-    }
+    this.select.draw(pass, 0);
+    pass.setPipeline(this.smallTrees);
+    for (let segment = 1; segment < SEGMENTS; segment++) this.select.draw(pass, segment);
 
     const shrubs = this.layers[LAYER_SHRUB];
     const { spec } = shrubs;
@@ -139,7 +162,7 @@ export class Quads {
       const x = offsets[3 * slot], y = offsets[3 * slot + 1], z = offsets[3 * slot + 2];
       const distance = Math.sqrt(x * x + y * y + z * z);
       // The first cascade takes nearer trees from their meshes.
-      if (distance - cell.radius > this.range || (cascade.index === 0 && distance + cell.radius < CAST_REACH)) continue;
+      if (distance - cell.radius > Math.min(this.range, SHADOW_RANGE) || (cascade.index === 0 && distance + cell.radius < CAST_REACH)) continue;
       const reach = 1 + cell.radius / cascade.radius;
       if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) > reach) continue;
       if (Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) > reach) continue;

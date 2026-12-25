@@ -24,10 +24,15 @@ export type ToWorker =
 export type FromWorker =
   | { type: "cell"; layer: number; cell: Cell; data: ArrayBuffer }
   | { type: "evict"; layer: number; slot: number }
-  /** Nothing is left to build after the first `seen` messages, `taken` not counted. */
-  | { type: "idle"; seen: number };
+  /**
+   * After the first `seen` messages, `taken` not counted, every wanted cell
+   * nearer than `metres` along the ground is there; Infinity when none is left.
+   */
+  | { type: "reach"; seen: number; metres: number };
 
 const MAX_ALTITUDE = 5_000;
+/** The reach is reported in steps of this many metres. */
+const REACH_STEP = 100;
 /** Cells the main thread may have waiting before the worker pauses. */
 const MAX_UNTAKEN = 24;
 /** Longest stretch of work before messages are read again. */
@@ -158,8 +163,8 @@ let pos: Vec3 | null = null;
 let untaken = 0;
 let scheduled = false;
 let seen = 0;
-/** Whether the main thread has heard that nothing is left after message `seen`. */
-let told = false;
+/** The reach last reported since message `seen`, or -1. */
+let reported = -1;
 // A message channel yields to the queue without the delay timers are clamped to.
 const channel = new MessageChannel();
 channel.port1.onmessage = work;
@@ -300,8 +305,16 @@ function startNearest(): boolean {
     }
   }
   if (!best) return false;
+  report(distance);
   start(best, best.wanted[best.cursor].key, false);
   return true;
+}
+
+function report(metres: number): void {
+  const step = Math.floor(metres / REACH_STEP) * REACH_STEP;
+  if (step === reported) return;
+  reported = step;
+  send({ type: "reach", seen, metres: step });
 }
 
 function store(layer: Layer, cell: Cell): void {
@@ -327,8 +340,7 @@ function work(): void {
   const deadline = performance.now() + SLICE_MS;
   while (untaken < MAX_UNTAKEN) {
     if (!building && !startStale() && !startNearest()) {
-      if (!told) send({ type: "idle", seen });
-      told = true;
+      report(Infinity);
       return;
     }
     const cell = builder.step();
@@ -346,7 +358,7 @@ function work(): void {
 onmessage = ({ data }: MessageEvent<ToWorker>): void => {
   if (data.type !== "taken") {
     seen++;
-    told = false;
+    reported = -1;
   }
   if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features, paint), features);
   else if (data.type === "features") {

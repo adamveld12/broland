@@ -186,6 +186,9 @@ export class Near {
     const { present, library } = this;
     const { near, middle } = library;
     present.fill(0);
+    // Trees farther than this have no mesh and cast none.
+    let treeReach = CAST_REACH;
+    for (let id = 0; id < middle.length; id++) treeReach = Math.max(treeReach, 1.1 * middle[id]);
     for (let i = 0; i < this.layers.length; i++) {
       const layer = this.layers[i];
       const { spec, offsets } = layer;
@@ -202,6 +205,7 @@ export class Near {
         // Not Math.hypot, which is many times slower and runs here for every cell.
         const distance = Math.sqrt(x * x + y * y + z * z);
         const from = Math.max(distance - cell.radius, 0), to = distance + cell.radius;
+        if (trees && from >= treeReach) continue;
         let used = false;
         for (const id of cell.species) {
           let bits = 0;

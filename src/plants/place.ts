@@ -45,7 +45,7 @@ export const LAYERS: readonly LayerSpec[] = [
   { id: LAYER_SHRUB, size: 64, side: 20, capacity: 400, slots: 320, grid: 0, range: 500, maxSpeed: 80, thinNear: 100, thinMin: 0.2 },
   // side * side / size^2 reaches the density of a closed stand. Trees are never
   // thinned here.
-  { id: LAYER_TREE, size: 200, side: 28, capacity: 784, slots: 1024, grid: 0, range: 3000, maxSpeed: 600, thinNear: 1e9, thinMin: 1 },
+  { id: LAYER_TREE, size: 200, side: 28, capacity: 784, slots: 2688, grid: 0, range: 4700, maxSpeed: 600, thinNear: 1e9, thinMin: 1 },
 ];
 
 const FORMS: readonly PlantForm[] = ["grass", "shrub", "tree"];

@@ -3,6 +3,8 @@
 
 @group(1) @binding(4) var tree_colors: texture_2d_array<f32>;
 @group(1) @binding(5) var shrub_colors: texture_2d_array<f32>;
+// Trees come as instance numbers from select.wgsl.
+@group(1) @binding(8) var<storage, read> instances: array<u32>;
 
 struct Stand {
   tint: f32,    // -0.5 to 0.5
@@ -22,58 +24,82 @@ fn view_albedo(sum: vec4f, mean: vec3f, tint: f32) -> vec3f {
   return select(tinted(linear, tint), linear, linear.r > linear.g);
 }
 
-@vertex
-fn tree_vs(
-  @builtin(vertex_index) corner: u32,
-  @builtin(instance_index) instance: u32,
-  @location(3) place: vec4f, // offset from the cell origin, scale
-  @location(4) look: vec4f,  // yaw, tint and stand density, rank, species
-) -> tree_Varyings {
+struct TreeQuad {
+  plant: Plant,
+  species: u32,
+  look: vec4f, // yaw, tint and stand density, rank, species
+  tree: Stand,
+  varyings: tree_Varyings, // without the light
+}
+
+// The quad of the tree at `instance`, none when it is thinned away.
+fn tree_quad(corner: u32, instance: u32) -> TreeQuad {
+  let w = instance * 5u;
+  // Offset from the cell origin, scale.
+  let place = bitcast<vec4f>(vec4u(instances[w], instances[w + 1u], instances[w + 2u], instances[w + 3u]));
+  let look = unpack4x8unorm(instances[w + 4u]);
   let plant = plant_at(instance, place, look);
-  let cell = cells.list[instance / CAPACITY];
-  let range = cells.range;
   let distance = plant.distance;
   let id = species_of(look);
-  let species = flora.species[id];
   // The farthest trees leave one by one as the forest shader takes over.
-  let keep = 1.0 - smoothstep(0.75 * range, range, distance);
+  let keep = 1.0 - smoothstep(0.75 * cells.range, cells.range, distance);
   let grow = saturate((keep * 1.25 - look.z) * 4.0);
-  let fade = level_change(distance, species.size.w);
-  var out: tree_Varyings;
-  if (fade <= 0.0 || grow <= 0.0 || species.shape.w < 0.0) {
-    out.position = vec4f(0.0, 0.0, -1.0, 1.0);
+  var out = TreeQuad(plant, id, look, stand(look), tree_Varyings());
+  if (grow <= 0.0) {
+    out.varyings.position = vec4f(0.0, 0.0, -1.0, 1.0);
     return out;
   }
-  let tree = stand(look);
-  let size = plant.size * sqrt(grow);
   let row1 = vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y);
-  out = tree_vertex(corner, plant.base, mat3x3f(plant.a, plant.up, plant.b), size, id, frame.sunDir,
+  out.varyings = tree_vertex(corner, plant.base, mat3x3f(plant.a, plant.up, plant.b), plant.size * sqrt(grow), id, frame.sunDir,
     frame.viewProj, 2.0 / (length(row1) * frame.viewport.y));
   // Held still while the tree grows.
-  out.info.y = fract(look.x * 13.7 + look.z * 7.3);
+  out.varyings.info.y = fract(look.x * 13.7 + look.z * 7.3);
   // Depth of the near side of the crown, so that the ground it stands on does not cut it.
-  out.position.z *= distance / max(distance - 0.6 * out.info.z, 0.5 * distance);
+  out.varyings.position.z *= distance / max(distance - 0.6 * out.varyings.info.z, 0.5 * distance);
+  return out;
+}
 
+struct TreeLight {
+  direct: vec3f,
+  dome: vec3f,
+  average: vec3f,
+}
+
+// The light on a crown at the share `height` of its tree, fading toward the far
+// forest's averages with distance.
+fn tree_light(quad: TreeQuad, instance: u32, height: f32) -> TreeLight {
+  let plant = quad.plant;
+  let species = flora.species[quad.species];
+  let radius = quad.varyings.info.z;
+  let size = radius / species.shape.y;
+  let light = sky_lightLifted(plant.base + plant.up * (species.shape.z * size * height), 1.2 * radius);
+  let v = -plant.base / plant.distance;
+  let far = smoothstep(0.0, 0.8, plant.distance / cells.range);
+  let parts = forest_parts(quad.tree.density, species.tint.rgb, vec3f(0.0), 0.0, 1.0,
+    cells.list[instance / CAPACITY].normal.xyz, v, frame.sunDir, light);
+  let glow = 3.14159265 * canopy_glow(light.muS, quad.tree.density / forest_MAX_DENSITY);
+  return TreeLight(light.sun * tree_phase(v, frame.sunDir) * (1.0 - far),
+    (light.dome + sky_NIGHT + glow) * (1.0 - far), tinted(parts.crown, quad.tree.tint) * far);
+}
+
+@vertex
+fn tree_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> tree_Varyings {
+  let quad = tree_quad(corner, instance);
+  var out = quad.varyings;
+  if (out.info.z == 0.0) { return out; }
   // Two heights, so that a neighbour's shadow can end part of the way up.
-  let at = plant.base + plant.up * (species.shape.z * size * select(0.3, 0.85, corner > 1u));
-  let light = sky_lightLifted(at, 1.2 * out.info.z);
-  let v = -plant.base / distance;
-  // Toward the far forest's averages with distance.
-  let far = smoothstep(0.0, 0.8, distance / range);
-  let parts = forest_parts(tree.density, species.tint.rgb, vec3f(0.0), 0.0, 1.0, cell.normal.xyz, v, frame.sunDir, light);
-  let average = tinted(parts.crown, tree.tint) * far;
-  let glow = 3.14159265 * canopy_glow(light.muS, tree.density / forest_MAX_DENSITY);
-  out.color = vec4f(light.sun * tree_phase(v, frame.sunDir) * (1.0 - far), fade);
-  out.extra = vec4f((light.dome + sky_NIGHT + glow) * (1.0 - far), tree.tint);
-  out.layers.z = pack2x16float(average.rg);
-  out.layers.w = pack2x16float(vec2f(average.b, tree.density));
+  let light = tree_light(quad, instance, select(0.3, 0.85, corner > 1u));
+  out.color = vec4f(light.direct, level_change(quad.plant.distance, flora.species[quad.species].size.w));
+  out.extra = vec4f(light.dome, quad.tree.tint);
+  out.layers.z = pack2x16float(light.average.rg);
+  out.layers.w = pack2x16float(vec2f(light.average.b, quad.tree.density));
   return out;
 }
 
 @fragment
 fn tree_fs(in: tree_Varyings) -> @location(0) vec4f {
   let hit = tree_fragment(in);
-  if (!tree_covers(in, hit.alpha) || fade_noise(in.position.xy) >= in.color.w) { discard; }
+  if (!tree_covers(in.position.xy, in.info.y, hit.alpha) || fade_noise(in.position.xy) >= in.color.w) { discard; }
 
   let views = tree_views_of(in.layers.x);
   let slot = in.layers.x >> 18u;
@@ -91,6 +117,73 @@ fn tree_fs(in: tree_Varyings) -> @location(0) vec4f {
   let high = unpack2x16float(in.layers.w);
   let color = tree_shade(albedo, in.color.rgb, in.extra.rgb, hit.path, hit.sky, hit.below, high.y);
   return vec4f(color + vec3f(low, high.x), 1.0);
+}
+
+// A tree a few pixels tall: one view towards the eye and one towards the sun,
+// read once each, and the light worked out once per tree.
+struct SmallVaryings {
+  @builtin(position) position: vec4f,
+  // On the centre plane: the view and the light.
+  @location(0) uv: vec4f,
+  // Depth of the plane point in the view and the light; metres below the top.
+  @location(1) at: vec3f,
+  // xy: change of the light's uv per radius along the view ray; z, w: of the depths.
+  @location(2) @interpolate(flat) along: vec4f,
+  @location(3) @interpolate(flat) direct: vec3f,
+  @location(4) @interpolate(flat) dome: vec4f,    // w: tint
+  @location(5) @interpolate(flat) average: vec4f, // w: trees per square metre around
+  @location(6) @interpolate(flat) info: vec4f,    // as in tree_Varyings
+  @location(7) @interpolate(flat) look: vec3u,    // view, light's view, slot
+}
+
+@vertex
+fn small_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> SmallVaryings {
+  let quad = tree_quad(corner, instance);
+  var full = quad.varyings;
+  var out: SmallVaryings;
+  out.position = full.position;
+  if (full.info.z == 0.0) { return out; }
+  // Each tree takes one of the three nearest views, by their weights, so that
+  // neighbours do not change view together.
+  let choose = fract(quad.look.x * 7.31 + quad.look.z * 3.7);
+  let seen = u32(step(full.viewAt.w, choose)) + u32(step(full.viewAt.w + full.viewStep.w, choose));
+  let lit = u32(step(full.lightAt.w, choose)) + u32(step(full.lightAt.w + full.lightStep.w, choose));
+  var uv = array<vec2f, 6>(full.uvA.xy, full.uvA.zw, full.uvB.xy, full.uvB.zw, full.uvC.xy, full.uvC.zw);
+  var change = array<vec2f, 3>(full.stepB.zw, full.stepC.xy, full.stepC.zw);
+  let shape = flora.species[quad.species].shape;
+  out.uv = vec4f(uv[seen], uv[3u + lit]);
+  out.at = vec3f(full.viewAt[seen], full.lightAt[lit], (shape.z - shape.x) * full.info.z / shape.y - full.offset.w * full.info.z);
+  out.along = vec4f(change[lit], full.viewStep[seen], full.lightStep[lit]);
+  out.info = full.info;
+  out.look = vec3u(tree_views_of(full.layers.x)[seen], tree_views_of(full.layers.y)[lit], full.layers.x >> 18u);
+  // Flat values come from a triangle's first corner: 0 or 1.
+  if (corner < 2u) {
+    let light = tree_light(quad, instance, 0.6);
+    out.direct = light.direct;
+    out.dome = vec4f(light.dome, quad.tree.tint);
+    out.average = vec4f(light.average, quad.tree.density);
+  }
+  return out;
+}
+
+@fragment
+fn small_fs(in: SmallVaryings) -> @location(0) vec4f {
+  let lod = in.info.x;
+  let slot = in.look.z;
+  let seen = tree_fetch(in.uv.xy, in.look.x, slot, lod);
+  if (!tree_covers(in.position.xy, in.info.y, seen.a)) { discard; }
+  // Where the view ray meets the tree, as in tree_march.
+  let t = clamp((2.0 * seen.r - seen.a * (1.0 + in.at.x)) / (in.along.z * seen.a), -1.0, 1.0);
+  let lit = tree_fetch(in.uv.zw + t * in.along.xy, in.look.y, slot, lod);
+  // Where the one view towards the sun misses, half a crown is in the way; a
+  // path of nothing would light that pixel as brightly as the top of the tree.
+  let path = max(lit.a * (in.at.y + t * in.along.w + 1.0) - 2.0 * lit.r + 1.0 - lit.a, 0.0) * in.info.z;
+  let colorLod = max(lod - 1.0, 0.0);
+  let sum = textureSampleLevel(tree_colors, view_sampler, view_uv(in.uv.xy, in.look.x, view_COLOR, colorLod), slot, colorLod);
+  // Barely covered texels have no colour to speak of; the species' mean stands in.
+  let albedo = view_albedo(sum * step(0.2, sum.a), flora.species[u32(in.info.w)].tint.rgb, in.dome.w);
+  let color = tree_shade(albedo, in.direct, in.dome.rgb, path, seen.b / seen.a, max(in.at.z, 0.0), in.average.w);
+  return vec4f(color + in.average.rgb, 1.0);
 }
 
 struct ShrubVaryings {
