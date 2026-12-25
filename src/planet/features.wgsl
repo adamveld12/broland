@@ -10,6 +10,8 @@ const shape_SEGMENTS = 772u; // 4 + 64 areas
 const shape_DIAGONAL = 1.41421356;
 const shape_LAKE_DEPTH = 6.0;
 const shape_LAKE_SHELF = 40.0;
+const shape_ISLAND_RUN = 10.0;
+const shape_ISLAND_FALL = 0.3;
 
 struct Shaped {
   height: f32,
@@ -82,6 +84,7 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
   var level = 0.0;
   var bed = 1e9;
   var island = -1e9;
+  var beach = 0.0;
   var material = vec4f(0.0);
   // Trees thin out around 13 m from water, as src/plants places them, and keep
   // a verge of 4 m along roads; a texel loses the share of it so cleared.
@@ -142,11 +145,17 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
     let surface = shape[at + 3u];
     let bank = shape[at + 7u];
     let sd = shape_area(at, p);
-    if (shape[at + 10u] != 1.0) { cleared = max(cleared, shape_cover(sd, -1e9, 13.0, soft)); }
-    if (shape[at + 10u] == 1.0) {
+    let height = shape[at + 10u];
+    if (height == 0.0) { cleared = max(cleared, shape_cover(sd, -1e9, 13.0, soft)); }
+    if (height > 0.0) {
       if (sd < bank) {
-        let rise = surface + select(-0.3 * sd, min(2.0, -0.2 * sd), sd < 0.0);
-        island = max(island, rise);
+        let q = min(1.0, -sd / (shape_ISLAND_RUN * height));
+        let rise = surface + select(-shape_ISLAND_FALL * sd, height * q * (2.0 - q), sd < 0.0);
+        if (rise > island) {
+          island = rise;
+          // Stones along the shore and under water; the land's own ground inland.
+          beach = shape_ramp(3.0, 6.0 + spacing, -sd);
+        }
       }
       continue;
     }
@@ -173,7 +182,7 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32) -> Shaped {
   if (island > h) {
     h = island;
     material.x = 0.0;
-    material.y = 1.0;
+    material.y = beach;
     b = 1.0;
     cleared = 0.0;
   }

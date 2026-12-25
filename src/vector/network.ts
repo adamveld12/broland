@@ -5,9 +5,13 @@
  * is conserved at junctions and split by cross-section (Yu et al. 2009, 4.1).
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { ISLAND_FALL } from "./shape.ts";
 import type { FeatureId, ResolvedArea, ResolvedCurve, VectorArea, VectorCurve, VectorNode } from "./types.ts";
 
 const R = PLANET.radius;
+/** Longest segment of an outline, metres; an island's grows to keep it at about so many. */
+const AREA_STEP = 24;
+const ISLAND_SEGMENTS = 320;
 /** Segments per bounding sphere of the spatial index. */
 export const CHUNK = 32;
 /** How far the refined polyline may stray from the spline, metres. */
@@ -23,6 +27,9 @@ const BANK_RUN = 3;
 const MAX_BANK = 120;
 /** A river comes down to a lake it would enter too high by this much more slope than its own. */
 const APPROACH_SLOPE = 0.02;
+/** Bounds on how far the underwater side of a hand-made island may reach, metres. */
+const MIN_ISLAND_BANK = 8;
+const MAX_ISLAND_BANK = 6000;
 /** Mean water speed that gives a source its flow, m/s. */
 const SOURCE_SPEED = 0.6;
 
@@ -79,8 +86,8 @@ function offChord2(p: Vec3, a: Vec3, b: Vec3): number {
 }
 
 /** De Casteljau refinement of one cubic; appends every point but the first. */
-function refine(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, step: number, depth: number, out: Vec3[]): void {
-  const flat = (FLATNESS / R) ** 2;
+function refine(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, step: number, depth: number, out: Vec3[], flatness = FLATNESS): void {
+  const flat = (flatness / R) ** 2;
   if (depth >= 16 || (Math.hypot(p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]) * R <= step &&
     offChord2(p1, p0, p3) <= flat && offChord2(p2, p0, p3) <= flat)) {
     out.push(unit(p3[0], p3[1], p3[2]));
@@ -88,8 +95,8 @@ function refine(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, step: number, depth: num
   }
   const a = mid(p0, p1), b = mid(p1, p2), c = mid(p2, p3);
   const d = mid(a, b), e = mid(b, c), f = mid(d, e);
-  refine(p0, a, d, f, step, depth + 1, out);
-  refine(f, e, c, p3, step, depth + 1, out);
+  refine(p0, a, d, f, step, depth + 1, out, flatness);
+  refine(f, e, c, p3, step, depth + 1, out, flatness);
 }
 
 function metres(points: readonly Vec3[]): Float64Array {
@@ -139,7 +146,14 @@ export function insideArea(a: AreaRecord, x: number, y: number, z: number): bool
 export function buildArea(area: VectorArea, z: number): AreaRecord {
   const points: Vec3[] = [];
   const o = area.outline;
-  for (let i = 0; i + 2 < o.length; i += 3) refine(o[i], o[i + 1], o[i + 2], o[(i + 3) % o.length], 24, 0, points);
+  // A large island's shore is refined more coarsely, so that a tile can hold it.
+  let coarse = 1;
+  if (area.island) {
+    let around = 0;
+    for (let i = 0; i < o.length; i += 3) around += Math.hypot(...o[i].map((x, c) => x - o[(i + 3) % o.length][c])) * R;
+    coarse = Math.max(1, around / (ISLAND_SEGMENTS * AREA_STEP));
+  }
+  for (let i = 0; i + 2 < o.length; i += 3) refine(o[i], o[i + 1], o[i + 2], o[(i + 3) % o.length], coarse * AREA_STEP, 0, points, coarse * FLATNESS);
   const m = metres(points);
   const bounds = new Float64Array(4);
   sphere(m, 0, points.length - 1, area.bankWidth, bounds, 0);
@@ -483,7 +497,27 @@ export class Network {
     return [...changed.values()];
   }
 
-  /** Level of a lake, or for an island of the river around it. */
+  /** How far out an island's side must reach to meet the bottom, when it stands at `level`. */
+  islandBank(area: VectorArea, level: number): number {
+    const { points, bounds } = buildArea(area, level);
+    const c = unit(bounds[0], bounds[1], bounds[2]);
+    const every = Math.ceil(points.length / 48);
+    let bank = MIN_ISLAND_BANK;
+    for (let pass = 0; pass < 5; pass++) {
+      let low = level;
+      for (let i = 0; i < points.length; i += every) {
+        const p = points[i];
+        const out = unit(p[0] - c[0], p[1] - c[1], p[2] - c[2]);
+        low = Math.min(low, this.ground(unit(p[0] + (out[0] * bank) / R, p[1] + (out[1] * bank) / R, p[2] + (out[2] * bank) / R)));
+      }
+      const need = Math.min(MAX_ISLAND_BANK, (1.1 * (level - low)) / ISLAND_FALL);
+      if (need <= bank) break;
+      bank = need;
+    }
+    return bank;
+  }
+
+  /** Level of a lake, or for an island of the water around it. */
   areaLevel(area: VectorArea): number {
     const probe = buildArea(area, 0);
     const [x, y, z] = probe.bounds;
@@ -493,10 +527,12 @@ export class Network {
         if (c.curve.kind !== "river" || Math.hypot(c.bounds[0] - x, c.bounds[1] - y, c.bounds[2] - z) > c.bounds[3]) continue;
         for (let i = 0; i < c.z.length; i++) {
           const d = Math.hypot(c.m[3 * i] - x, c.m[3 * i + 1] - y, c.m[3 * i + 2] - z);
-          if (d < best) { best = d; level = c.z[i]; }
+        // Only a river the island stands in: one far off does not set its level.
+        if (d < best && d < c.curve.footprintWidth) { best = d; level = c.z[i]; }
         }
       }
-      return level ?? this.lakeLevel(unit(x, y, z)) ?? this.ground(unit(x, y, z)) - 1;
+      // In the sea the water stands at 0, however deep the bottom lies.
+      return level ?? this.lakeLevel(unit(x, y, z)) ?? Math.max(0, this.ground(unit(x, y, z)) - 1);
     }
     // A quarter of the shore lies below the surface and is raised into a bank.
     const shore = probe.points.map((p) => this.ground(p)).sort((a, b) => a - b);

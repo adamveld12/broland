@@ -23,14 +23,16 @@ export interface ToolPointer {
 
 /** Takes the left mouse button on the canvas while active. At most one tool is active. */
 export interface CanvasTool {
-  readonly id: string;
   start(): void;
   /** Ends any gesture under way and drops hover and drafts. */
   stop(): void;
   down(p: ToolPointer): void;
   move(p: ToolPointer): void;
   up(p: ToolPointer): void;
+  /** Ends the gesture and records what it did; no `up` follows. */
   cancel(): void;
+  /** The world was replaced: forget ids and caches. Called on every tool, while stopped. */
+  reset?(): void;
   /** The pointer left the canvas. */
   leave(): void;
   /** Returns true if it used the key. */

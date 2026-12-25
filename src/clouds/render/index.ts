@@ -47,6 +47,7 @@ export class CloudRenderer implements CloudLayer {
   private readonly prevPos = [0, 0, 0];
   private readonly prevBasis = new Float64Array(9);
   private prevTime = 0;
+  private prevOffset = 0;
 
   constructor(
     private readonly device: GPUDevice,
@@ -161,11 +162,13 @@ export class CloudRenderer implements CloudLayer {
     const prev = this.prevBasis;
     const delta = view.surfacePos.map((v, i) => v - this.prevPos[i]);
     const moved = Math.hypot(delta[0], delta[1], delta[2]);
-    const simDt = Math.abs(view.time - this.prevTime);
+    const simDt = Math.abs(view.weatherTime - this.prevTime);
+    // How far the clock was set, which moves the sun and not the clouds.
+    const set = Math.abs(view.time - view.weatherTime - this.prevOffset);
     const turnedCos = basis[6] * prev[6] + basis[7] * prev[7] + basis[8] * prev[8];
     const altitude = Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
     // A jump, not flight: the history shows somewhere else.
-    const cut = !this.hasHistory || moved > Math.max(2_000, 0.1 * altitude) || turnedCos < 0.5 || simDt > 900;
+    const cut = !this.hasHistory || moved > Math.max(2_000, 0.1 * altitude) || turnedCos < 0.5 || simDt > 900 || set > 900;
 
     const sy = 1 / Math.tan(view.fovY / 2);
     const sx = sy / aspect;
@@ -194,7 +197,8 @@ export class CloudRenderer implements CloudLayer {
 
     prev.set(basis);
     for (let i = 0; i < 3; i++) this.prevPos[i] = view.surfacePos[i];
-    this.prevTime = view.time;
+    this.prevTime = view.weatherTime;
+    this.prevOffset = view.time - view.weatherTime;
   }
 
   private resize(width: number, height: number): Targets {

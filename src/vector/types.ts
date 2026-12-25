@@ -36,8 +36,10 @@ export interface VectorArea {
   readonly id: FeatureId;
   readonly outline: readonly Vec3[];
   readonly island: boolean;
-  /** Width of the bank outside the outline. */
+  /** Width of the bank outside the outline; an island drawn or changed by hand gets what reaches the bottom. */
   readonly bankWidth: number;
+  /** How high an island rises above the water around it, metres. */
+  readonly height?: number;
 }
 
 /** A curve refined to a polyline, with the height profile that the terrain follows. */
@@ -84,7 +86,7 @@ export interface VectorFeatures {
   addCurve(curve: Omit<VectorCurve, "id">): FeatureId;
   updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth">>): void;
   addArea(area: Omit<VectorArea, "id">): FeatureId;
-  updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth">>): void;
+  updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth" | "height">>): void;
   /** Removes a curve or area, and any node that no curve uses afterwards. */
   remove(id: FeatureId): void;
   /** Called after each edit, or when procedural features load, with what changed. Returns an unsubscribe function. */

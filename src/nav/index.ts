@@ -1,11 +1,11 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
-import { LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type Vec3, type ViewState } from "../contracts";
+import { LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
 import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
 import { route, type Target } from "./follow";
 import { convertOrientation, convertPosition, convertVelocity, planetPosition, surfaceRotation } from "./frames";
 import { Input } from "./input";
 import {
-  add, addScaled, copy, cross, dot, length, normalize, quatConjugate, quatFromAxisAngle,
+  add, addScaled, copy, cross, dot, length, normalize, quatConjugate, quatCopy, quatFromAxisAngle,
   quatFromBasis, quatFromUnitVectors, quatMul, quatNormalize, rotate, scale, set, sub,
   type MQuat, type MVec3,
 } from "./math";
@@ -58,6 +58,20 @@ const FOLLOW_MOUSE_LIMIT = 6;
 const FOLLOW_MOUSE_MEMORY = 0.3;
 const TARGETS: readonly Target[] = ["sun", "planet", "start"];
 const ORIGIN: Vec3 = [0, 0, 0];
+const DAY = PLANET.dayLength;
+/** Whole days of the year; the quarter day over counts as the last. */
+const YEAR_DAYS = Math.floor(PLANET.yearLength / DAY);
+const wrap = (x: number, range: number): number => ((x % range) + range) % range;
+
+/** Where the camera is and when, as it is saved. */
+export interface CameraState {
+  readonly frame: FrameId;
+  readonly position: Vec3;
+  readonly orientation: Quat;
+  readonly walking: boolean;
+  readonly time: number;
+  readonly weatherTime: number;
+}
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
@@ -65,6 +79,11 @@ export class Navigator {
   private readonly input: Input;
   private readonly field: HeightField;
   private time = 0;
+  /** Time that has run by, unlike `time` not moved by setting the clock: what the weather has lived through. */
+  private weatherTime = 0;
+  /** Counts the times the clock has been set. */
+  jumps = 0;
+  private readonly sunAt: MVec3 = [0, 0, 0];
   private frame: FrameId = "surface";
   // Camera state in the active frame.
   private readonly pos: MVec3 = [0, 0, 0];
@@ -108,6 +127,7 @@ export class Navigator {
     this.spawn(suitableSpawn);
     this.state = {
       time: 0,
+      weatherTime: 0,
       frame: this.frame,
       surfacePos: this.surfacePos,
       planetPos: this.planetPos,
@@ -153,6 +173,7 @@ export class Navigator {
     const t0 = this.time;
     const t1 = t0 + dt * timeScale;
     this.water.step(dt);
+    this.weatherTime += dt * timeScale;
 
     if (this.input.takeToggle()) this.toggleWalk();
     this.selectTarget(dt);
@@ -180,13 +201,104 @@ export class Navigator {
     }
     this.frame = "surface";
     this.walking = true;
+    this.rest();
+    this.stand(dir);
+    this.publish();
+  }
+
+  /** Local solar time, hours, below the camera; from the system frame, at the start point. */
+  get localTime(): number {
+    const sun = convertPosition(ORIGIN, "system", "surface", this.time, this.sunAt);
+    const p = this.frame === "system" ? this.start : this.surfacePos;
+    return wrap(12 + ((Math.atan2(p[1], p[0]) - Math.atan2(sun[1], sun[0])) * 12) / Math.PI, 24);
+  }
+
+  /** Days since the start of the year, a whole number: the one nearest the local noon, so it holds all day. */
+  get dayOfYear(): number {
+    const noon = this.time + (12 - this.localTime) * (DAY / 24);
+    return Math.min(YEAR_DAYS - 1, Math.floor(wrap(noon + DAY / 2, PLANET.yearLength) / DAY));
+  }
+
+  /** Moves the clock within the current local day. */
+  setLocalTime(hours: number): void {
+    this.setTime(this.time + (hours - this.localTime) * (DAY / 24));
+    this.settle(hours);
+  }
+
+  /** Moves the clock to another day of the year, keeping the local time. */
+  setDayOfYear(day: number): void {
+    const hours = this.localTime;
+    this.setTime(this.time + (Math.floor(day) - this.dayOfYear) * DAY);
+    this.settle(hours);
+    // The orbit has moved the sun by hours, which can end on the day beside.
+    const off = Math.floor(day) - this.dayOfYear;
+    if (off === 0) return;
+    this.setTime(this.time + Math.sign(Math.abs(off) > 1 ? -off : off) * DAY);
+    this.settle(hours);
+  }
+
+  saveState(): CameraState {
+    const { frame, walking, time, weatherTime } = this;
+    return { frame, position: [...this.pos], orientation: [...this.orient], walking, time, weatherTime };
+  }
+
+  /** Throws, changing nothing, if the state is not one `saveState` made. */
+  loadState(state: CameraState): void {
+    const numbers = (a: unknown, n: number): boolean => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
+    if (!state || !["surface", "planet", "system"].includes(state.frame) || !numbers(state.position, 3)
+      || !numbers(state.orientation, 4) || typeof state.walking !== "boolean"
+      || !numbers([state.time, state.weatherTime], 2)) throw new Error("bad camera state");
+    this.frame = state.frame;
+    copy(state.position, this.pos);
+    quatCopy(state.orientation, this.orient);
+    this.walking = state.walking;
+    this.time = state.time;
+    this.weatherTime = state.weatherTime;
+    this.rest();
+    this.publish();
+  }
+
+  /** The first moment, at the start point. */
+  reset(): void {
+    this.time = 0;
+    this.weatherTime = 0;
+    this.goTo(null);
+  }
+
+  /** Takes up what the orbit adds to a change of the clock, a few minutes a day. */
+  private settle(hours: number): void {
+    for (let i = 0; i < 3; i++) this.setTime(this.time + (wrap(hours - this.localTime + 12, 24) - 12) * (DAY / 24));
+  }
+
+  /**
+   * A jump of the clock. On the surface and in the planet frame the camera stays
+   * over the same ground. In the system frame it stays put relative to the line
+   * from the sun to the planet, so that it can end up neither far from the
+   * planet nor inside the sun.
+   */
+  private setTime(time: number): void {
+    const { q, pos, vel, orient } = this;
+    if (this.frame !== "surface") {
+      if (this.frame === "planet") {
+        quatMul(surfaceRotation(time), quatConjugate(surfaceRotation(this.time, q), q), q);
+      } else {
+        quatFromAxisAngle([0, 0, 1], ((time - this.time) / PLANET.yearLength) * 2 * Math.PI, q);
+      }
+      rotate(q, pos, pos);
+      rotate(q, vel, vel);
+      quatMul(q, orient, orient);
+    }
+    this.time = time;
+    this.jumps++;
+    this.publish();
+  }
+
+  private rest(): void {
     this.grounded = true;
     this.swim = false;
     this.depth = 0;
     this.followed = null;
     set(0, 0, 0, this.vel);
-    this.stand(dir);
-    this.publish();
   }
 
   dispose(): void {
@@ -493,6 +605,7 @@ export class Navigator {
     const radius = length(this.surfacePos);
     const inside = radius < PLANET.sphereOfInfluence;
     state.time = time;
+    state.weatherTime = this.weatherTime;
     state.frame = frame;
     state.speed = length(this.vel);
     state.altitudeSea = inside ? radius - PLANET.radius : null;

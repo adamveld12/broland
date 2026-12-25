@@ -1,9 +1,10 @@
-/** Undo and redo of edits, kept in memory as before and after values. */
+/** Vector feature changes as undoable steps, kept as before and after values. */
 import type { Vec3 } from "../contracts.ts";
+import type { Edit } from "../studio/types.ts";
 import type { FeatureId, VectorArea, VectorCurve, VectorFeatures } from "../vector/types.ts";
 
 export type CurveShape = Pick<VectorCurve, "controls" | "width" | "footprintWidth">;
-export type AreaShape = Pick<VectorArea, "outline" | "bankWidth">;
+export type AreaShape = Pick<VectorArea, "outline" | "bankWidth" | "height">;
 
 export type Op =
   | { type: "node"; id: FeatureId; before: Vec3; after: Vec3 }
@@ -12,40 +13,30 @@ export type Op =
   | { type: "addCurve" | "removeCurve"; curve: VectorCurve; start: Vec3; end: Vec3 }
   | { type: "addArea" | "removeArea"; area: VectorArea };
 
-export class History {
-  private readonly done: Op[][] = [];
-  private readonly undone: Op[][] = [];
+export class FeatureEdits {
   /** A feature that is removed and added again gets a new id; this follows the old one to it. */
   private readonly renamed = new Map<FeatureId, FeatureId>();
 
-  constructor(private readonly features: VectorFeatures) {}
+  /** `applied` is called after an undo or redo has changed the features. */
+  constructor(private readonly features: VectorFeatures, private readonly applied: () => void) {}
 
-  get canUndo(): boolean {
-    return this.done.length > 0;
+  /** `ops` have already been applied. */
+  step(ops: Op[]): Edit {
+    return {
+      undo: () => {
+        for (let i = ops.length - 1; i >= 0; i--) this.apply(ops[i]!, false);
+        this.applied();
+      },
+      redo: () => {
+        for (const op of ops) this.apply(op, true);
+        this.applied();
+      },
+    };
   }
 
-  get canRedo(): boolean {
-    return this.undone.length > 0;
-  }
-
-  /** `step` has already been applied. */
-  record(step: Op[]): void {
-    this.done.push(step);
-    this.undone.length = 0;
-  }
-
-  undo(): void {
-    const step = this.done.pop();
-    if (!step) return;
-    for (let i = step.length - 1; i >= 0; i--) this.apply(step[i]!, false);
-    this.undone.push(step);
-  }
-
-  redo(): void {
-    const step = this.undone.pop();
-    if (!step) return;
-    for (const op of step) this.apply(op, true);
-    this.done.push(step);
+  /** For when the features have been replaced, and ids may be used again. */
+  forget(): void {
+    this.renamed.clear();
   }
 
   private resolve(id: FeatureId): FeatureId {

@@ -54,6 +54,11 @@ const SINK_CELLS = 30;
 /** Feature ids per basin. */
 const IDS = 8192;
 
+/** The basin that made a procedural feature. */
+export function basinOf(id: number): number {
+  return Math.floor(id / IDS);
+}
+
 export interface Basin {
   readonly key: number;
   readonly nodes: NodeRecord[];

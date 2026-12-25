@@ -104,6 +104,9 @@ export class Clouds implements CloudField {
   private front: ShadowMap | null = null;
   private pending: ShadowMap | null = null;
   private slice = 0;
+  /** `time - weatherTime` of the last frame: it changes when the clock is set. */
+  private clockOffset = 0;
+  private setting = false;
 
   constructor(private readonly device: GPUDevice, climateAt: Climate) {
     const constants: Record<string, string> = {
@@ -227,14 +230,14 @@ export class Clouds implements CloudField {
 
   update(view: ViewState, encoder: GPUCommandEncoder): void {
     // The wind turns the whole pattern about the spin axis.
-    const angle = ((WIND * view.time) / PLANET.radius) % (2 * Math.PI);
+    const angle = ((WIND * view.weatherTime) / PLANET.radius) % (2 * Math.PI);
     const c = Math.cos(angle), s = Math.sin(angle);
     const spin = [[c, s, 0], [-s, c, 0], [0, 0, 1]] as const;
     const wind = (p: Vec3): Vec3 => [dot(spin[0], p), dot(spin[1], p), p[2]];
     const camQ = wind(view.surfacePos);
     const sun = wind(normalize(view.sunOffset));
 
-    writeParams(this.params, camQ, spin, view.time);
+    writeParams(this.params, camQ, spin, view.weatherTime);
     const radius = Math.hypot(camQ[0], camQ[1], camQ[2]);
     const t = Math.min(1, Math.max(0, (radius - PLANET.radius - ORBIT_FROM) / (ORBIT_FULL - ORBIT_FROM)));
     this.params[3] = t * t * (3 - 2 * t);
@@ -242,7 +245,14 @@ export class Clouds implements CloudField {
     if (radius - PLANET.radius > LOCAL_ALTITUDE) {
       this.front = this.pending = null;
     } else {
-      this.updateShadow(camQ, sun, view.time, encoder);
+      // A set clock moves the sun at once, so the old map is no use. While it keeps
+      // being set, as a slider does, the map follows a slice at a time.
+      const offset = view.time - view.weatherTime;
+      const set = Math.abs(offset - this.clockOffset) > 1;
+      if (set && !this.setting) this.front = this.pending = null;
+      this.setting = set;
+      this.clockOffset = offset;
+      this.updateShadow(camQ, sun, view.weatherTime, encoder);
     }
 
     const d = this.shadowData;

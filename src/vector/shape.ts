@@ -13,14 +13,14 @@ export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bou
   readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind">;
 }
 export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1" | "e2"> {
-  readonly area: Pick<VectorArea, "id" | "island" | "bankWidth">;
+  readonly area: Pick<VectorArea, "id" | "island" | "bankWidth" | "height">;
 }
 
 export const MAX_AREAS = 64;
 export const MAX_SEGMENTS = 2048;
 /**
  * Layout, all numbers: segment count, area count, 2 unused; MAX_AREAS areas of
- * (e1, z, e2, bank, first, count, island, set); then segments of (a, za, b, zb,
+ * (e1, z, e2, bank, first, count, island height or 0 for a lake, set); then segments of (a, za, b, zb,
  * half width, half footprint, depth, road + 2 * set), followed by area edges.
  */
 export const STRIDE = 12;
@@ -38,6 +38,11 @@ export const FINEST = (2 * PLANET.radius) / 2 ** 18 / TILE_QUADS;
 const FINEST_FACE = 2 / 2 ** 18 / TILE_QUADS;
 const LAKE_DEPTH = 6;
 const LAKE_SHELF = 40;
+export const ISLAND_HEIGHT = 2;
+/** Metres along the ground per metre an island rises, on average; the shore is twice as steep. */
+const ISLAND_RUN = 10;
+/** Fall per metre of an island's side below the water. */
+export const ISLAND_FALL = 0.3;
 
 /**
  * Writes the features within `radius` of `centre` (metres on the sea-level
@@ -100,7 +105,9 @@ export function pack(
       if (b[3] - a.area.bankWidth < spacing || areaCount === MAX_AREAS) continue;
       if (Math.hypot(b[0] - ox, b[1] - oy, b[2] - oz) > b[3] + radius + (DIAGONAL + 1) * spacing) continue;
       const n = a.m.length / 3;
-      const stride = Math.max(1, Math.min(n >> 4, Math.floor(spacing / 16)));
+      // An island's segments may be long already: skip by their length, not by a count.
+      const length = a.area.island ? Math.hypot(a.m[3] - a.m[0], a.m[4] - a.m[1], a.m[5] - a.m[2]) : 24;
+      const stride = Math.max(1, Math.min(n >> 4, Math.floor((1.5 * spacing) / Math.max(length, 24))));
       const count = Math.ceil(n / stride);
       if (segments + count > MAX_SEGMENTS) continue;
       const first = segments;
@@ -108,7 +115,7 @@ export function pack(
       const at = 4 + areaCount++ * STRIDE;
       out[at] = a.e1[0]; out[at + 1] = a.e1[1]; out[at + 2] = a.e1[2]; out[at + 3] = a.z;
       out[at + 4] = a.e2[0]; out[at + 5] = a.e2[1]; out[at + 6] = a.e2[2]; out[at + 7] = a.area.bankWidth;
-      out[at + 8] = first; out[at + 9] = count; out[at + 10] = a.area.island ? 1 : 0; out[at + 11] = set;
+      out[at + 8] = first; out[at + 9] = count; out[at + 10] = a.area.island ? Math.max(0.5, a.area.height ?? ISLAND_HEIGHT) : 0; out[at + 11] = set;
     }
   }
   out[0] = curveSegments;
@@ -193,8 +200,12 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
     const at = 4 + i * STRIDE;
     const surface = data[at + 3], bank = data[at + 7];
     const sd = areaDistance(data, at, x, y, z);
-    if (data[at + 10] === 1) {
-      if (sd < bank) island = Math.max(island, surface + (sd < 0 ? Math.min(2, -0.2 * sd) : -0.3 * sd));
+    const height = data[at + 10];
+    if (height > 0) {
+      if (sd >= bank) continue;
+      // A coast, then a rise that eases off towards the height.
+      const q = Math.min(1, -sd / (ISLAND_RUN * height));
+      island = Math.max(island, surface + (sd < 0 ? height * q * (2 - q) : -ISLAND_FALL * sd));
       continue;
     }
     const s = sd - pad;
@@ -276,7 +287,7 @@ export function nearestEdges(data: Float64Array, x: number, y: number, z: number
   for (let i = 0; i < data[1]; i++) {
     const at = 4 + i * STRIDE;
     const sd = areaDistance(data, at, x, y, z);
-    if (data[at + 10] === 1) island = Math.min(island, sd);
+    if (data[at + 10] > 0) island = Math.min(island, sd);
     else water = Math.min(water, sd);
   }
   // An island is a hole in the water around it.

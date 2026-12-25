@@ -2,21 +2,20 @@
  * Editing vector features directly in the 3D view, after section 6 and figure 13
  * of Bruneton and Neyret 2008, "Real-time rendering and editing of vector-based
  * terrains". The features rebuild what an edit changed; this module only picks,
- * edits and draws the control points.
+ * edits and draws the control points. It is the canvas tool of the Features tab.
  */
 import { PLANET, type HeightField, type Vec3, type ViewState } from "../contracts.ts";
-import type { Navigator } from "../nav/index.ts";
 import { normalize, quatConjugate, rotate, scale, type MQuat, type MVec3 } from "../nav/math.ts";
 import { CpuHeightField } from "../planet/index.ts";
-import { onKey } from "../shell/dom.ts";
+import type { CanvasTool, EditHistory, ToolPointer } from "../studio/types.ts";
 import type {
   CurveKind, FeatureId, ResolvedArea, ResolvedCurve, VectorFeatures, VectorRegion,
 } from "../vector/types.ts";
-import { History, type AreaShape, type CurveShape, type Op } from "./history.ts";
+import { FeatureEdits, type AreaShape, type CurveShape, type Op } from "./history.ts";
 import { Overlay, Shape } from "./overlay.ts";
-import { Panel, TOOLS, type PanelState, type Tool } from "./panel.ts";
 import { pickGround } from "./pick.ts";
 import { bezier, jointOf, merge, mirrored, pieceCount, shifted, smooth, span, split, through } from "./spline.ts";
+import { FeaturesTab, TOOLS, type FeatureControls, type FeatureState, type Tool } from "./tab.ts";
 
 /** Grab distances, CSS pixels. */
 const POINT_GRAB = 10;
@@ -112,21 +111,21 @@ export interface EditorOptions {
   features: VectorFeatures;
   /** The terrain as shown, with the features in it. */
   heightField: HeightField;
-  navigator: Navigator;
+  history: EditHistory;
 }
 
-export class Editor {
-  private editing = false;
+export class Editor implements CanvasTool, FeatureControls {
+  readonly tab = new FeaturesTab(this);
+  private active = false;
   private readonly features: VectorFeatures;
   private readonly field: HeightField;
   /** Terrain without features: dragging against it avoids a carve moving its own control point. */
   private readonly raw: HeightField = new CpuHeightField(PLANET.seed);
-  private readonly navigator: Navigator;
   private readonly canvas: HTMLCanvasElement;
   private readonly ui: HTMLElement;
   private readonly overlay: Overlay;
-  private readonly panel: Panel;
-  private readonly history: History;
+  private readonly history: EditHistory;
+  private readonly edits: FeatureEdits;
 
   private tool: Tool = "select";
   private readonly defaults = {
@@ -135,6 +134,9 @@ export class Editor {
     lake: { width: 0, bank: 30 },
     island: { width: 0, bank: 30 },
   };
+  private islandHeight = 2;
+  /** What the tab last showed. */
+  private shown: { tool: Tool; selected: Ref | null; version: number } | null = null;
   private selected: Ref | null = null;
   private hovered: Ref | null = null;
   private drag: Drag | null = null;
@@ -165,28 +167,76 @@ export class Editor {
   constructor(options: EditorOptions) {
     this.features = options.features;
     this.field = options.heightField;
-    this.navigator = options.navigator;
     this.canvas = options.canvas;
     this.ui = options.ui;
     this.overlay = new Overlay(options.device, options.format, options.frameLayout);
-    this.history = new History(options.features);
-    this.panel = new Panel(options.ui, {
-      toggle: () => this.toggle(),
-      tool: (tool) => this.setTool(tool),
-      width: (metres) => this.resizeSelected(metres, null),
-      bankWidth: (metres) => this.resizeSelected(null, metres),
-      remove: (point) => this.delete(point),
-      undo: () => this.undo(),
-      redo: () => this.redo(),
-    });
-    this.listen();
+    this.history = options.history;
+    this.edits = new FeatureEdits(options.features, () => this.validate());
   }
 
-  /** Call once per frame, after the camera has moved. */
+  start(): void {
+    this.active = true;
+  }
+
+  stop(): void {
+    this.endDrag();
+    this.setTool("select");
+    this.selected = this.hovered = null;
+    this.pointer = null;
+    this.points.length = this.lines.length = 0;
+    this.overlay.clear();
+    this.canvas.style.cursor = "";
+    this.active = false;
+  }
+
+  down(p: ToolPointer): void {
+    this.move(p);
+    this.press(p.x, p.y, p.time);
+  }
+
+  move({ x, y, alt }: ToolPointer): void {
+    this.pointer = { x, y };
+    this.alt = alt;
+  }
+
+  up(p: ToolPointer): void {
+    // A whole drag can fit between two frames.
+    this.move(p);
+    if (this.drag) this.moveDrag();
+    this.endDrag();
+  }
+
+  cancel(): void {
+    this.endDrag();
+  }
+
+  leave(): void {
+    if (!this.drag) this.pointer = null;
+  }
+
+  key(e: KeyboardEvent): boolean {
+    const tool = TOOLS.find((t) => t.key === e.code);
+    if (e.code === "Escape") {
+      if (this.draft.length > 0 || this.tool !== "select") this.setTool("select");
+      else this.selected = null;
+    } else if (tool) this.setTool(tool.id);
+    else if (e.code === "Enter") this.finish();
+    else if (e.code === "Delete" || e.code === "Backspace") {
+      if (this.draft.length > 0) this.draft.pop();
+      else this.delete(!e.shiftKey && this.selected?.point != null);
+    } else return false;
+    return true;
+  }
+
+  reset(): void {
+    this.edits.forget();
+    this.shown = null;
+  }
+
+  /** Call once per frame while active, after the camera has moved. */
   update(view: ViewState): void {
     this.view = view;
     this.overlay.clear();
-    if (!this.editing) return;
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
     this.focal = this.height / 2 / Math.tan(view.fovY / 2);
@@ -205,112 +255,29 @@ export class Editor {
     this.points.length = 0;
     this.lines.length = 0;
     if (!this.ui.classList.contains("ui-hidden")) this.build();
-    this.panel.show(this.panelState());
   }
 
   /** Draws over `output`; `depth` is the scene's, used to dim what the terrain hides. */
   draw(encoder: GPUCommandEncoder, output: GPUTextureView, depth: GPUTextureView, frameGroup: GPUBindGroup): void {
-    if (!this.editing) return;
+    if (!this.active) return;
     const { width, height } = this.canvas;
     this.overlay.draw(encoder, output, depth, frameGroup, width, height, width / Math.max(1, this.width));
   }
 
-  private listen(): void {
-    const { canvas } = this;
-    canvas.addEventListener("pointerdown", (e) => {
-      if (!this.editing || e.button !== 0) return;
-      (document.activeElement as HTMLElement | null)?.blur();
-      canvas.setPointerCapture(e.pointerId);
-      this.pointer = { x: e.offsetX, y: e.offsetY };
-      this.alt = e.altKey;
-      this.press(e.offsetX, e.offsetY, e.timeStamp);
-    });
-    canvas.addEventListener("pointermove", (e) => {
-      this.pointer = { x: e.offsetX, y: e.offsetY };
-      this.alt = e.altKey;
-    });
-    canvas.addEventListener("pointerleave", () => {
-      if (!this.drag) this.pointer = null;
-    });
-    canvas.addEventListener("pointerup", (e) => {
-      // A whole drag can fit between two frames.
-      this.pointer = { x: e.offsetX, y: e.offsetY };
-      if (this.drag) this.moveDrag();
-      this.endDrag();
-    });
-    canvas.addEventListener("pointercancel", () => this.endDrag());
-    // The right button turns the view while editing.
-    canvas.addEventListener("contextmenu", (e) => {
-      if (this.editing) e.preventDefault();
-    });
-    onKey((code) => {
-      if (code === "KeyV" && !(document.activeElement instanceof HTMLInputElement)) this.toggle();
-    });
-    window.addEventListener("keydown", (e) => this.key(e));
-  }
-
-  private key(e: KeyboardEvent): void {
-    if (!this.editing) return;
-    if (e.target instanceof HTMLInputElement) {
-      if (e.code === "Enter" || e.code === "Escape") e.target.blur();
-      return;
-    }
-    if (e.metaKey || e.ctrlKey) {
-      if (e.code !== "KeyZ" && e.code !== "KeyY") return;
-      e.preventDefault();
-      if (e.code === "KeyY" || e.shiftKey) this.redo();
-      else this.undo();
-      return;
-    }
-    if (e.repeat || e.altKey) return;
-    const tool = TOOLS.find((t) => t.key === e.code);
-    if (e.code === "Escape") {
-      if (this.draft.length > 0 || this.tool !== "select") this.setTool("select");
-      else this.selected = null;
-    } else if (tool) this.setTool(tool.id);
-    else if (e.code === "Enter" && !(e.target instanceof HTMLButtonElement)) this.finish();
-    else if (e.code === "Delete" || e.code === "Backspace") {
-      e.preventDefault();
-      if (this.draft.length > 0) this.draft.pop();
-      else this.delete(!e.shiftKey && this.selected?.point != null);
-    }
-  }
-
-  private toggle(): void {
-    this.endDrag();
-    this.editing = !this.editing;
-    this.navigator.pointerLook = !this.editing;
-    if (this.editing && document.pointerLockElement === this.canvas) document.exitPointerLock();
-    this.setTool("select");
-    this.selected = this.hovered = null;
-    this.points.length = this.lines.length = 0;
-    this.panel.setEditing(this.editing);
-    this.canvas.style.cursor = "";
-    this.overlay.clear();
-  }
-
-  private setTool(tool: Tool): void {
+  setTool(tool: Tool): void {
     this.tool = tool;
     this.draft = [];
     if (tool !== "select") this.selected = this.hovered = null;
-  }
-
-  private undo(): void {
-    this.endDrag();
-    this.history.undo();
-    this.validate();
-  }
-
-  private redo(): void {
-    this.endDrag();
-    this.history.redo();
-    this.validate();
   }
 
   /** Point indices do not survive a change of shape, and features may be gone. */
   private validate(): void {
     this.gather();
     this.hovered = null;
+    // A draft may hang on a node that the step removed.
+    for (const point of this.draft) {
+      if (point.node !== undefined && !this.features.node(point.node)) delete point.node;
+    }
     if (this.selected) this.selected = this.find(this.selected) ? { ...this.selected, point: null } : null;
   }
 
@@ -397,8 +364,8 @@ export class Editor {
   private member(item: ResolvedCurve | ResolvedArea): Member {
     const points = this.spline(item).slice();
     if ("area" in item) {
-      const { id, outline, bankWidth } = item.area;
-      return { kind: "area", id, points, before: { outline, bankWidth } };
+      const { id, outline, bankWidth, island, height } = item.area;
+      return { kind: "area", id, points, before: { outline, bankWidth, ...(island && { height: height ?? 2 }) } };
     }
     const { id, controls, width, footprintWidth, from, to } = item.curve;
     return { kind: "curve", id, points, before: { controls, width, footprintWidth }, from, to };
@@ -499,7 +466,7 @@ export class Editor {
       const after = this.member(item).before;
       ops.push({ type: member.kind, id: member.id, before: member.before, after } as Op);
     }
-    this.history.record(ops);
+    this.record(...ops);
   }
 
   // Creating, inserting and deleting.
@@ -568,12 +535,13 @@ export class Editor {
         footprintWidth: width + 2 * bank,
       };
       const id = this.features.addCurve(data);
-      this.history.record([{ type: "addCurve", curve: { id, ...data }, start: first.dir, end: last.dir }]);
+      this.record({ type: "addCurve", curve: { id, ...data }, start: first.dir, end: last.dir });
       selected = { kind: "curve", id, point: null };
     } else {
-      const data = { outline: points, island: tool === "island", bankWidth: bank };
+      const island = tool === "island";
+      const data = { outline: points, island, bankWidth: bank, ...(island && { height: this.islandHeight }) };
       const id = this.features.addArea(data);
-      this.history.record([{ type: "addArea", area: { id, ...data } }]);
+      this.record({ type: "addArea", area: { id, ...data } });
       selected = { kind: "area", id, point: null };
     }
     this.setTool("select");
@@ -601,17 +569,17 @@ export class Editor {
   private reshape(member: Member, points: Vec3[]): void {
     this.setPoints(member, points);
     const after = member.kind === "area" ? { outline: points } : { controls: points.slice(1, -1) };
-    this.history.record([{ type: member.kind, id: member.id, before: member.before, after: { ...member.before, ...after } } as Op]);
+    this.record({ type: member.kind, id: member.id, before: member.before, after: { ...member.before, ...after } } as Op);
   }
 
-  private delete(pointOnly: boolean): void {
+  delete(pointOnly: boolean): void {
     this.endDrag();
     this.gather();
     const ref = this.selected;
     const item = ref && this.find(ref);
     if (!item) return;
     if (!pointOnly || ref.point === null) {
-      this.history.record([this.removeFeature(item)]);
+      this.record(this.removeFeature(item));
       this.selected = null;
       return;
     }
@@ -641,11 +609,11 @@ export class Editor {
       };
       const removal = this.removeFeature(item);
       const id = this.features.addCurve(data);
-      this.history.record([removal, { type: "addCurve", curve: { id, ...data }, start, end }]);
+      this.record(removal, { type: "addCurve", curve: { id, ...data }, start, end });
       this.selected = { kind: "curve", id, point: null };
       return;
     } else {
-      this.history.record([this.removeFeature(item)]);
+      this.record(this.removeFeature(item));
       this.selected = null;
       return;
     }
@@ -663,11 +631,13 @@ export class Editor {
     return op;
   }
 
-  private resizeSelected(width: number | null, bank: number | null): void {
+  resize({ width, bankWidth, height }: { width?: number; bankWidth?: number; height?: number }): void {
+    this.shown = null;
     if (this.tool !== "select") {
       const d = this.defaults[this.tool];
       d.width = width ?? d.width;
-      d.bank = bank ?? d.bank;
+      d.bank = bankWidth ?? d.bank;
+      this.islandHeight = height ?? this.islandHeight;
       return;
     }
     this.gather();
@@ -676,39 +646,50 @@ export class Editor {
     const member = this.member(item);
     let after: CurveShape | AreaShape;
     if ("area" in item) {
-      if (bank === null) return;
-      after = { ...(member.before as AreaShape), bankWidth: bank };
-      this.features.updateArea(member.id, { bankWidth: bank });
+      const change = { ...(bankWidth !== undefined && { bankWidth }), ...(height !== undefined && { height }) };
+      after = { ...(member.before as AreaShape), ...change };
+      this.features.updateArea(member.id, change);
     } else {
       const next = width ?? item.curve.width;
-      const sides = bank ?? (item.curve.footprintWidth - item.curve.width) / 2;
+      const sides = bankWidth ?? (item.curve.footprintWidth - item.curve.width) / 2;
       after = { ...(member.before as CurveShape), width: next, footprintWidth: next + 2 * sides };
       this.features.updateCurve(member.id, { width: next, footprintWidth: next + 2 * sides });
     }
-    this.history.record([{ type: member.kind, id: member.id, before: member.before, after } as Op]);
+    this.record({ type: member.kind, id: member.id, before: member.before, after } as Op);
   }
 
-  private panelState(): PanelState {
-    const { tool } = this;
-    const state: PanelState = {
-      tool, type: "Nothing selected", width: null, bankWidth: null, flow: null,
+  private record(...ops: Op[]): void {
+    this.history.record(this.edits.step(ops));
+  }
+
+  takeState(): FeatureState | null {
+    const { tool, selected } = this;
+    const { version } = this.features;
+    const shown = this.shown;
+    if (shown && shown.tool === tool && shown.selected === selected && shown.version === version) return null;
+    this.shown = { tool, selected, version };
+
+    const state: FeatureState = {
+      tool, type: "Nothing selected", width: null, bankWidth: null, height: null, flow: null,
       canDelete: false, canDeletePoint: false,
-      canUndo: this.history.canUndo, canRedo: this.history.canRedo,
     };
     if (tool !== "select") {
       const d = this.defaults[tool];
       state.type = `New ${tool}`;
       if (tool === "river" || tool === "road") state.width = d.width;
-      state.bankWidth = d.bank;
+      // An island's shore follows from its height.
+      if (tool === "island") state.height = this.islandHeight;
+      else state.bankWidth = d.bank;
       return state;
     }
-    const item = this.selected && this.find(this.selected);
+    const item = selected && this.find(selected);
     if (!item) return state;
     state.canDelete = true;
-    state.canDeletePoint = this.selected!.point !== null;
+    state.canDeletePoint = selected.point !== null;
     if ("area" in item) {
       state.type = item.area.island ? "Island" : "Lake";
-      state.bankWidth = item.area.bankWidth;
+      if (item.area.island) state.height = item.area.height ?? 2;
+      else state.bankWidth = item.area.bankWidth;
     } else {
       state.type = item.curve.kind === "river" ? "River" : "Road";
       state.width = item.curve.width;

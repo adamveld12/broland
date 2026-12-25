@@ -1,0 +1,231 @@
+/**
+ * The world being edited: the sections of its planet and the camera, saved as
+ * one document, automatically in the browser and on request as a file.
+ */
+import type { Navigator } from "../nav/index.ts";
+import type { Section, SectionData } from "../studio/types.ts";
+import { decode, encode, type WorldDocument } from "./file.ts";
+import { readSaved, writeSaved } from "./store.ts";
+
+const UNTITLED = "Untitled world";
+/** Quiet after the last change before it is saved, ms. */
+const SAVE_DELAY = 2000;
+/** How often the camera is looked at, ms. */
+const CAMERA_CHECK = 1000;
+const ELSEWHERE = "Another tab of this site has saved since this one loaded. Autosave is off here: export to keep this world, or reload for the other.";
+
+export interface WorldStatus {
+  /** When the world was last autosaved, ms since the epoch. */
+  readonly saved: number | null;
+  /** There are changes not yet saved. */
+  readonly dirty: boolean;
+  readonly error: string | null;
+}
+
+export interface WorldOptions {
+  readonly seed: number;
+  readonly sections: readonly Section[];
+  readonly navigator: Navigator;
+}
+
+export class World {
+  private title = UNTITLED;
+  private saved: number | null = null;
+  private error: string | null = null;
+  /** The revision of the autosave this page last read or wrote. */
+  private revision = 0;
+  /** Set when autosaving would destroy something: another tab's work or an unreadable save. */
+  private blocked = false;
+  /** Counts changes to what the world file holds, against the count last saved. */
+  private changes = 0;
+  private savedChanges = 0;
+  private moved = false;
+  private loading = false;
+  private timer = 0;
+  private pose = "";
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly listeners = new Set<() => void>();
+
+  constructor(private readonly options: WorldOptions) {
+    for (const section of options.sections) {
+      section.onChange(() => {
+        if (!this.loading) this.touch();
+      });
+    }
+  }
+
+  get name(): string {
+    return this.title;
+  }
+
+  set name(name: string) {
+    if (name === this.title) return;
+    this.title = name || UNTITLED;
+    this.touch();
+  }
+
+  get status(): WorldStatus {
+    return { saved: this.saved, dirty: this.changes !== this.savedChanges || this.moved, error: this.error };
+  }
+
+  /** Calls the listener when the name or status changes; returns an unsubscribe function. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  }
+
+  /** Loads the autosaved world and begins saving. Call once, when every section is ready. */
+  async start(): Promise<void> {
+    await this.run(async () => {
+      try {
+        const { world, camera } = await readSaved();
+        if (!world) return;
+        this.revision = world.revision;
+        const document = await decode(world.file);
+        await this.replace(camera?.revision === world.revision ? { ...document, camera: camera.camera } : document);
+        this.saved = world.at;
+      } catch (error) {
+        this.blocked = true;
+        this.error = `The autosaved world could not be loaded and is kept as it is. ${message(error)} Start a new world or import one to replace it.`;
+      }
+    });
+    this.pose = this.cameraPose();
+    setInterval(() => {
+      const pose = this.cameraPose();
+      if (pose === this.pose) return;
+      this.pose = pose;
+      this.moved = true;
+      this.schedule();
+    }, CAMERA_CHECK);
+    addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden" && this.status.dirty) void this.flush();
+    });
+    this.notify();
+  }
+
+  async newWorld(): Promise<void> {
+    await this.run(async () => {
+      await this.load(new Map());
+      this.options.navigator.reset();
+      this.title = UNTITLED;
+      this.adopt();
+    });
+  }
+
+  async export(): Promise<Blob> {
+    return this.run(async () => encode(await this.document()));
+  }
+
+  /** Replaces the world with the file's, or rejects with a message for the user and changes nothing. */
+  async import(file: Blob): Promise<void> {
+    await this.run(async () => {
+      await this.replace(await decode(file));
+      this.adopt();
+    });
+  }
+
+  /** The user chose this world, so it may replace a save that could not be read. */
+  private adopt(): void {
+    if (this.error !== ELSEWHERE) {
+      this.blocked = false;
+      this.error = null;
+    }
+    this.touch();
+  }
+
+  /** One thing at a time, so a save never sees a half-loaded world. */
+  private run<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(task);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+
+  private async document(): Promise<WorldDocument> {
+    const sections = new Map<string, SectionData>();
+    for (const section of this.options.sections) sections.set(section.key, await section.save());
+    return { name: this.title, planets: [{ seed: this.options.seed, sections }], camera: this.options.navigator.saveState() };
+  }
+
+  private async replace({ name, planets: [planet], camera }: WorldDocument): Promise<void> {
+    if (planet.seed !== this.options.seed) throw new Error(`This world is of another planet (seed ${planet.seed}).`);
+    const known = new Set(this.options.sections.map((s) => s.key));
+    const unknown = [...planet.sections.keys()].find((key) => !known.has(key));
+    if (unknown) throw new Error(`This world has a part this build does not know: ${unknown}.`);
+    const { navigator } = this.options;
+    const before = navigator.saveState();
+    const kept = (await this.document()).planets[0].sections;
+    try {
+      navigator.loadState(camera);
+      await this.load(planet.sections);
+    } catch (error) {
+      console.error(error);
+      navigator.loadState(before);
+      await this.load(kept);
+      throw new Error("This world file is damaged or incomplete.");
+    }
+    this.title = name;
+  }
+
+  private async load(sections: ReadonlyMap<string, SectionData>): Promise<void> {
+    this.loading = true;
+    try {
+      for (const section of this.options.sections) await section.load(sections.get(section.key) ?? null);
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  private cameraPose(): string {
+    const { frame, position, orientation, walking } = this.options.navigator.saveState();
+    // Rounded, as standing still rewrites the last digits.
+    return [frame, walking, this.options.navigator.jumps, ...position.map((x) => x.toFixed(2)), ...orientation.map((x) => x.toFixed(4))].join();
+  }
+
+  private touch(): void {
+    this.changes++;
+    this.schedule();
+  }
+
+  /** Saves a while after the first unsaved change; later ones do not put it off. */
+  private schedule(): void {
+    this.timer ||= window.setTimeout(() => void this.flush(), SAVE_DELAY);
+    this.notify();
+  }
+
+  private flush(): Promise<void> {
+    clearTimeout(this.timer);
+    this.timer = 0;
+    return this.run(async () => {
+      const { changes } = this;
+      if (this.blocked || (changes === this.savedChanges && !this.moved)) return;
+      this.moved = false;
+      try {
+        const at = Date.now();
+        // A move alone claims no revision, so an idle page cannot take over from one being edited.
+        const world = changes !== this.savedChanges || this.revision === 0 ? { at, file: await encode(await this.document()) } : undefined;
+        if (await writeSaved(this.revision, this.options.navigator.saveState(), world)) {
+          if (world) this.revision++;
+          this.saved = at;
+          this.savedChanges = changes;
+          this.error = null;
+        } else {
+          this.blocked = true;
+          this.moved = true;
+          this.error = ELSEWHERE;
+        }
+      } catch (error) {
+        this.moved = true;
+        this.error = `Autosave failed; the last good save is kept. ${message(error)}`;
+      }
+      this.notify();
+    });
+  }
+
+  private notify(): void {
+    for (const listener of this.listeners) listener();
+  }
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}

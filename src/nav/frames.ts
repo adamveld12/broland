@@ -32,10 +32,11 @@ export function planetVelocity(time: number, out: MVec3 = [0, 0, 0]): MVec3 {
 }
 
 const spin: MQuat = [0, 0, 0, 1];
+const POLE: Vec3 = [0, 0, 1];
 
 /** Rotation from surface axes to planet (and system) axes. */
 export function surfaceRotation(time: number, out: MQuat = [0, 0, 0, 1]): MQuat {
-  quatFromAxisAngle([0, 0, 1], (time % PLANET.dayLength) * SPIN_RATE, spin);
+  quatFromAxisAngle(POLE, (time % PLANET.dayLength) * SPIN_RATE, spin);
   return quatMul(TILT, spin, out);
 }
 

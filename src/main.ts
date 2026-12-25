@@ -10,9 +10,14 @@ import { AdaptiveResolution, createDevice, GpuTimer, Hud, PlacesMenu, showFatal,
 import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
 import { Editor } from "./editor/index.ts";
+import { Studio } from "./studio/index.ts";
+import { SkyTab } from "./studio/sky.ts";
+import { WorldTab } from "./studio/world.ts";
 import { Rivers } from "./rivers/index.ts";
 import { Terrain } from "./terrain/index.ts";
 import { Vectors } from "./vector/index.ts";
+import { featureSection } from "./vector/section.ts";
+import { World } from "./world/index.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
   const { device, context, format } = await createDevice(canvas);
@@ -54,7 +59,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.goTo(place);
     clearView();
   });
-  const editor = new Editor({ device, format, canvas, ui, features: vectors, heightField, navigator, frameLayout: uniforms.layout });
+  const studio = new Studio({ canvas, ui, navigator });
+  const editor = new Editor({
+    device, format, canvas, ui, features: vectors, heightField, history: studio.history, frameLayout: uniforms.layout,
+  });
+  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors)], navigator });
+  studio.add(editor.tab, editor);
+  studio.add(new SkyTab(navigator));
+  studio.add(new WorldTab(world, (load) => studio.replace(load)));
+  await world.start();
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
 
@@ -80,7 +93,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
     uniforms.write(view, targets.width, targets.height);
     vectors.update(view.surfacePos);
-    editor.update(view);
+    studio.update(view);
 
     const encoder = device.createCommandEncoder();
     timer.begin(encoder);

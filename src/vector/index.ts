@@ -7,7 +7,7 @@
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
 import { buildArea, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
-import { basinKey, BASINS, type Basin } from "./procedural.ts";
+import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
 import { FINEST, pack, seaPoint, THINNEST } from "./shape.ts";
 import { FeatureCells, type FeatureData } from "./snapshot.ts";
 import type { FeatureId, ResolvedArea, VectorArea, VectorCurve, VectorFeatures, VectorNode, VectorRegion } from "./types.ts";
@@ -40,6 +40,17 @@ const BAND_HYSTERESIS = 1.3;
 /** The first id of hand-made features, above every procedural one. */
 const FIRST_USER_ID = 2 ** 40;
 
+/** Every change by hand, resolved: what `Vectors.edits` gives and `restore` takes. */
+export interface Edits {
+  /** The id the next new feature gets. */
+  readonly next: FeatureId;
+  /** Procedural features removed. */
+  readonly removed: readonly FeatureId[];
+  readonly nodes: readonly NodeRecord[];
+  readonly curves: readonly CurveRecord[];
+  readonly areas: readonly AreaRecord[];
+}
+
 /** One square of the spatial index. */
 interface Bucket {
   readonly curves: Set<FeatureId>;
@@ -69,6 +80,9 @@ export class Vectors implements VectorFeatures {
   private nextId = FIRST_USER_ID;
   /** Features removed by hand, which reloading must not bring back. */
   private readonly removed = new Set<FeatureId>();
+  /** Features added or changed since the planet was untouched. */
+  private readonly touched = new Set<FeatureId>();
+  private readonly editListeners = new Set<() => void>();
   private readonly camera: [number, number, number] = [0, 0, 0];
   private loadRadius = 0;
 
@@ -218,6 +232,91 @@ export class Vectors implements VectorFeatures {
     return () => void this.listeners.delete(listener);
   }
 
+  /** Called after each edit by hand, not when features load. */
+  onEdit(listener: () => void): void {
+    this.editListeners.add(listener);
+  }
+
+  /** A network over the bare terrain, to rebuild saved features in. */
+  scratch(): Network {
+    return new Network((dir) => this.raw.heightAt(dir));
+  }
+
+  /** What was changed by hand. */
+  edits(): Edits {
+    const nodes = new Map<FeatureId, NodeRecord>();
+    const curves: CurveRecord[] = [], areas: AreaRecord[] = [];
+    for (const id of [...this.touched].sort((a, b) => a - b)) {
+      const curve = this.network.curves.get(id);
+      if (curve) {
+        curves.push(curve);
+        for (const end of [curve.curve.from, curve.curve.to]) nodes.set(end, this.network.nodes.get(end)!);
+      } else {
+        areas.push(this.network.areas.get(id)!);
+      }
+    }
+    return { next: this.nextId, removed: [...this.removed], nodes: [...nodes.values()], curves, areas };
+  }
+
+  /**
+   * Replaces all changes by hand with these, whether or not the basins around
+   * them have loaded: profiles are taken as saved, so nothing is solved.
+   */
+  restore(edits: Edits): void {
+    const regions: ChangedRegion[] = [];
+    // Forget what was changed; its basins load again as they were.
+    for (const [key, bucket] of this.buckets) {
+      if (!bucket.edited) continue;
+      for (const id of bucket.curves) {
+        const c = this.network.curves.get(id)!;
+        regions.push(region(c.bounds, c.curve.width));
+      }
+      for (const id of bucket.areas) {
+        const a = this.network.areas.get(id)!;
+        regions.push(region(a.bounds, 2 * a.bounds[3]));
+      }
+      this.unload(key);
+    }
+    for (const id of this.removed) this.loaded.delete(basinOf(id));
+    this.removed.clear();
+    this.touched.clear();
+
+    for (const id of [...edits.removed, ...edits.curves.map((c) => c.curve.id), ...edits.areas.map((a) => a.area.id)]) {
+      const home = this.home.get(id);
+      if (home === undefined) continue;
+      const bucket = this.buckets.get(home)!;
+      const curve = this.network.curves.get(id);
+      if (curve) {
+        regions.push(region(curve.bounds, curve.curve.width));
+        this.network.drop(id);
+        bucket.curves.delete(id);
+      } else {
+        const { bounds } = this.network.areas.get(id)!;
+        regions.push(region(bounds, 2 * bounds[3]));
+        this.network.areas.delete(id);
+        bucket.areas.delete(id);
+      }
+      bucket.stale = true;
+      this.home.delete(id);
+    }
+    for (const id of edits.removed) this.removed.add(id);
+    for (const node of edits.nodes) this.network.nodes.set(node.id, { ...node });
+    for (const c of edits.curves) {
+      this.network.put(c);
+      this.file(c.curve.id, c.curve.id < FIRST_USER_ID ? basinOf(c.curve.id) : this.keyAt(c.bounds));
+      this.keep(c.curve.id);
+      regions.push(region(c.bounds, c.curve.width));
+    }
+    for (const a of edits.areas) {
+      this.network.areas.set(a.area.id, a);
+      this.file(a.area.id, a.area.id < FIRST_USER_ID ? basinOf(a.area.id) : this.keyAt(a.bounds));
+      this.keep(a.area.id);
+      regions.push(region(a.bounds, 2 * a.bounds[3]));
+    }
+    this.nextId = Math.max(FIRST_USER_ID, edits.next);
+    this.changed(regions);
+  }
+
   /** Features whose footprint comes within `radius` of a point on the sea-level sphere. */
   private near(centre: Vec3, radius: number, curves: CurveRecord[], areas: AreaRecord[]): void {
     const [x, y, z] = centre;
@@ -306,7 +405,7 @@ export class Vectors implements VectorFeatures {
     return {
       curves: curves.map(({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth }) =>
         ({ curve: { id, width, footprintWidth, kind }, m, z, step, bounds, chunks, depth })),
-      areas: areas.map(({ area: { id, island, bankWidth }, m, z, bounds, e1, e2 }) => ({ area: { id, island, bankWidth }, m, z, bounds, e1, e2 })),
+      areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2 }) => ({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2 })),
     };
   }
 
@@ -343,7 +442,12 @@ export class Vectors implements VectorFeatures {
       dirty.push(curve.id);
     }
     this.publish(this.network.solve(dirty), regions);
-    for (const curve of curves) this.buckets.get(this.home.get(curve.id)!)!.edited = true;
+  }
+
+  /** Records a feature as changed: it is saved, and its basin stays loaded. */
+  private keep(id: FeatureId): void {
+    this.touched.add(id);
+    this.buckets.get(this.home.get(id)!)!.edited = true;
   }
 
   private publish(curves: readonly CurveRecord[], regions: ChangedRegion[]): void {
@@ -351,13 +455,18 @@ export class Vectors implements VectorFeatures {
       let key = this.home.get(c.curve.id);
       if (key === undefined) key = this.keyAt(c.bounds);
       this.file(c.curve.id, key);
+      this.keep(c.curve.id);
       regions.push(region(c.bounds, c.curve.width));
     }
     for (const id of this.network.relevelled) {
       const a = this.network.areas.get(id)!;
       regions.push(region(a.bounds, 2 * a.bounds[3]));
+      this.keep(id);
     }
+    // Island edits publish without solving, which must not find these again.
+    this.network.relevelled.clear();
     this.changed(regions);
+    for (const listener of this.editListeners) listener();
   }
 
   /** The bucket of a new feature. */
@@ -381,17 +490,18 @@ export class Vectors implements VectorFeatures {
     return id;
   }
 
-  updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth">>): void {
+  updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth" | "height">>): void {
     const old = this.network.areas.get(id);
     if (old) this.setArea({ ...old.area, ...change }, [region(old.bounds, 2 * old.bounds[3])]);
   }
 
   private setArea(area: VectorArea, regions: ChangedRegion[]): void {
     this.network.areas.delete(area.id);
-    const record = buildArea(area, this.network.areaLevel(area));
+    const level = this.network.areaLevel(area);
+    const record = buildArea(area.island ? { ...area, bankWidth: this.network.islandBank(area, level) } : area, level);
     this.network.areas.set(area.id, record);
     this.file(area.id, this.home.get(area.id) ?? this.keyAt(record.bounds));
-    this.buckets.get(this.home.get(area.id)!)!.edited = true;
+    this.keep(area.id);
     regions.push(region(record.bounds, 2 * record.bounds[3]));
     // A lake sets the level of the river nodes inside it.
     this.publish(area.island ? [] : this.network.solve(this.curveIdsNear(record.bounds)), regions);
@@ -410,7 +520,8 @@ export class Vectors implements VectorFeatures {
     bucket.edited = true;
     bucket.stale = true;
     this.home.delete(id);
-    this.removed.add(id);
+    this.touched.delete(id);
+    if (id < FIRST_USER_ID) this.removed.add(id);
     const curve = this.network.curves.get(id);
     if (curve) {
       const ends = [curve.curve.from, curve.curve.to];

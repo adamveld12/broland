@@ -47,7 +47,7 @@ export class FrameUniforms {
 
     d[40] = width;
     d[41] = height;
-    d[42] = view.time % 3600;
+    d[42] = view.weatherTime % 3600;
     d[43] = radius - PLANET.radius;
     this.device.queue.writeBuffer(this.buffer, 0, d);
   }

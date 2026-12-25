@@ -25,6 +25,8 @@ export function project(
   fovY: number,
   width: number,
   height: number,
+  /** Width covered at the right, which markers stay out of. */
+  inset: number,
 ): ScreenPoint {
   const qx = orientation[0];
   const qy = orientation[1];
@@ -43,7 +45,7 @@ export function project(
     const focal = height / 2 / Math.tan(fovY / 2);
     out.x = width / 2 + (x / -z) * focal;
     out.y = height / 2 - (y / -z) * focal;
-    out.onScreen = out.x >= 0 && out.x <= width && out.y >= 0 && out.y <= height;
+    out.onScreen = out.x >= 0 && out.x <= width - inset && out.y >= 0 && out.y <= height;
     if (out.onScreen) return out;
   }
   out.onScreen = false;
@@ -52,7 +54,7 @@ export function project(
   const dx = behind ? 0 : x;
   const dy = behind ? 1 : -y;
   out.angle = Math.atan2(dy, dx);
-  const reachX = dx === 0 ? Infinity : (width / 2 - EDGE) / Math.abs(dx);
+  const reachX = dx === 0 ? Infinity : (width / 2 - EDGE - (dx > 0 ? inset : 0)) / Math.abs(dx);
   const reachY = dy === 0 ? Infinity : (height / 2 - (dy > 0 ? EDGE_BOTTOM : EDGE)) / Math.abs(dy);
   const reach = Math.min(reachX, reachY);
   out.x = width / 2 + dx * reach;
@@ -130,6 +132,7 @@ export class Markers {
   private startPos: [number, number, number] | null = null;
   private width = 0;
   private height = 0;
+  private inset = 0;
 
   constructor(root: HTMLElement) {
     this.layer = element(root, "div", "markers");
@@ -142,6 +145,8 @@ export class Markers {
       this.width = entry.contentRect.width;
       this.height = entry.contentRect.height;
     }).observe(root);
+    // Takes the docked panel's width from the style sheet.
+    new ResizeObserver(([entry]) => (this.inset = entry.contentRect.width)).observe(element(root, "div", "markers-inset"));
   }
 
   toggle(): void {
@@ -181,7 +186,7 @@ export class Markers {
 
   private place(marker: Marker, view: ViewState, x: number, y: number, z: number): void {
     marker.distance = Math.hypot(x, y, z);
-    project(marker.point, x, y, z, view.orientation, view.fovY, this.width, this.height);
+    project(marker.point, x, y, z, view.orientation, view.fovY, this.width, this.height, this.inset);
   }
 
   private discWidth(radius: number, distance: number, fovY: number): number {
@@ -197,7 +202,7 @@ export class Markers {
       if (!marker.visible) continue;
       const { x, y } = marker.point;
       const above = y + 14 + LABEL_HEIGHT > this.height - 60;
-      marker.labelX = Math.max(half + 4, Math.min(this.width - half - 4, x)) - half;
+      marker.labelX = Math.max(half + 4, Math.min(this.width - this.inset - half - 4, x)) - half;
       marker.labelY = above ? y - 14 - LABEL_HEIGHT : y + 14;
       // A move can create a new clash with an earlier label, so look once per earlier marker.
       for (let pass = 0; pass < i; pass++) {

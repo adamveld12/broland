@@ -15,13 +15,24 @@ export function button(parent: HTMLElement, label: string, onClick: () => void):
   const node = element(parent, "button", "", label);
   node.type = "button";
   // A clicked button must not keep focus, or Space (fly up) would press it again.
-  node.addEventListener("mousedown", (event) => event.preventDefault());
+  node.addEventListener("mousedown", (event) => {
+    event.preventDefault();
+    // Text being entered takes effect before the button acts on it.
+    const active = node.ownerDocument.activeElement as HTMLElement | null;
+    if (isTyping(active)) active!.blur();
+  });
   node.addEventListener("click", onClick);
   return node;
 }
 
+/** Whether key presses aimed here are text being entered. */
+export function isTyping(target: EventTarget | null): boolean {
+  const node = target as HTMLInputElement | null;
+  return node?.tagName === "TEXTAREA" || node?.tagName === "SELECT" || (node?.tagName === "INPUT" && (node.type === "text" || node.type === "number"));
+}
+
 export function onKey(handler: (code: string) => void): void {
   window.addEventListener("keydown", (event) => {
-    if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey) handler(event.code);
+    if (!event.repeat && !event.ctrlKey && !event.metaKey && !event.altKey && !isTyping(event.target)) handler(event.code);
   });
 }

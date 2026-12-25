@@ -39,6 +39,8 @@ export const LIGHT_SPEED = 299_792_458;
 export interface ViewState {
   /** Simulation time in seconds. */
   readonly time: number;
+  /** Seconds that have run by: `time` without the jumps of setting the clock. */
+  readonly weatherTime: number;
   readonly frame: FrameId;
   /** Camera position in each frame. */
   readonly surfacePos: Vec3;
