@@ -2,15 +2,26 @@ import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type Fra
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
+import cloudSkySrc from "./cloudsky.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import lightingSrc from "./lighting.wgsl" with { type: "text" };
 import lutSrc from "./luts.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
 import postSrc from "./post.wgsl" with { type: "text" };
 import probeSrc from "./probe.wgsl" with { type: "text" };
+import skyMapSrc from "./skymap.wgsl" with { type: "text" };
 
-/** vec3 + f32, vec3 + f32, mat3x3f, f32, padded to 16. */
-const UNIFORM_FLOATS = 24;
+/** vec3 + f32, vec3 + f32, mat3x3f, f32 padded to 16, vec3 + f32, vec3 + f32. */
+const UNIFORM_FLOATS = 32;
+/** Matches sky_MAP_SIZE and sky_STRIP_SIZE. */
+const MAP_SIZE = 512;
+const STRIP_SIZE: [number, number] = [96, 64];
+/** Above this altitude the water no longer reads the sky map; see shade_water. */
+const MAP_CEILING = 10_000;
+/** The sky map is rebuilt after the sun turns this far (cosine), the camera moves this far (metres), or this much time passes. */
+const MAP_SUN_STEP = Math.cos(0.003);
+const MAP_CAMERA_STEP = 100;
+const MAP_AGE_MS = 1000;
 /** Matches sky_VIEW_SIZE. */
 const VIEW_SIZE = [192, 108] as const;
 /** Matches sky_SURFACE_SIZE. */
@@ -45,6 +56,18 @@ interface Targets {
   tonemapPipeline: GPURenderPipeline;
 }
 
+interface MapStep {
+  target: GPUTextureView;
+  pipeline: GPURenderPipeline;
+  group: GPUBindGroup;
+}
+
+/** The sky at sea level that the water reflects, and the passes that build it with its mips. */
+interface SkyMap {
+  view: GPUTextureView;
+  steps: MapStep[];
+}
+
 /** Reads back the sunlight at the camera, one request at a time. */
 interface Probe {
   pipeline: GPUComputePipeline;
@@ -64,6 +87,11 @@ export class Sky {
   private readonly data = new Float32Array(UNIFORM_FLOATS);
   private readonly sampler: GPUSampler;
   private readonly viewTable: GPUTextureView;
+  private readonly skyMap: SkyMap;
+  /** What the sky map was built from. */
+  private readonly mapSun: MVec3 = [0, 0, 0];
+  private readonly mapCamera: MVec3 = [0, 0, 0];
+  private mapBuilt = -Infinity;
   private readonly commonGroup: GPUBindGroup;
   private readonly emptyGroup: GPUBindGroup;
   private readonly viewPipeline: GPURenderPipeline;
@@ -93,7 +121,7 @@ export class Sky {
 
   constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, trees: TreeShadowMap, shadow?: CloudField["shadow"]) {
     this.device = device;
-    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${lightingSrc}`;
+    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${cloudSkySrc}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const transmittance = this.table("sky transmittance", 256, 64);
@@ -116,6 +144,8 @@ export class Sky {
     const surfaceEntry: GPUBindGroupLayoutEntry = { binding: 4, visibility: stages, texture: { viewDimension: "3d" } };
     const cloudMap = shadow?.map ?? device.createTexture({ label: "sky no cloud shadow", size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
     const cloudParams = shadow?.params ?? device.createBuffer({ label: "sky no cloud shadow", size: 16, usage: GPUBufferUsage.UNIFORM });
+    this.skyMap = this.createSkyMap(shadow?.wgsl ?? NO_SHADOW_WGSL, [...shared, { binding: 3, resource: multi }],
+      [{ binding: 4, resource: irradiance }, { binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }]);
     // Compute too: the cloud march lights itself with these bindings.
     this.lightingLayout = device.createBindGroupLayout({
       label: "sky lighting",
@@ -124,6 +154,7 @@ export class Sky {
         { binding: 7, visibility: stages, texture: { sampleType: "depth" as const, viewDimension: "2d-array" as const } },
         { binding: 8, visibility: stages, sampler: { type: "comparison" as const } },
         { ...uniformEntry, binding: 9 },
+        lutEntry(10), { ...samplerEntry, binding: 11 },
       ].map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE })),
     });
     this.lightingBindGroup = device.createBindGroup({
@@ -132,7 +163,9 @@ export class Sky {
         { binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } },
         { binding: 7, resource: trees.map },
         { binding: 8, resource: device.createSampler({ compare: "greater-equal", magFilter: "linear", minFilter: "linear" }) },
-        { binding: 9, resource: { buffer: trees.params } }],
+        { binding: 9, resource: { buffer: trees.params } },
+        { binding: 10, resource: this.skyMap.view },
+        { binding: 11, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16 }) }],
     });
     this.probe = shadow ? this.createProbe(frameLayout, shadow) : null;
     // The sky's own passes render into the view table, so their group must not hold it.
@@ -185,8 +218,11 @@ ${postSrc}` });
   prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState): void {
     this.readProbe();
     this.writeUniforms(view);
-    if (this.probe?.state === "idle") this.recordProbe(this.probe, encoder, frameBindGroup);
     const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
+    const rebuild = altitude < MAP_CEILING && this.frameSkyMap(view, altitude);
+    this.device.queue.writeBuffer(this.uniforms, 0, this.data);
+    if (rebuild) this.drawSkyMap(encoder);
+    if (this.probe?.state === "idle") this.recordProbe(this.probe, encoder, frameBindGroup);
     if (altitude >= VIEW_TABLE_CEILING) return;
     const pass = this.pass(encoder, this.viewTable);
     pass.setPipeline(this.viewPipeline);
@@ -259,6 +295,70 @@ ${postSrc}` });
     for (let i = levels - 2; i >= 0; i--) this.fullscreen(encoder, own.bloomViews[i], this.upPipeline, own.up[i], "load");
     // Last pass recorded, so the caller's GPU timer covers the whole composite.
     this.fullscreen(encoder, output, own.tonemapPipeline, own.tonemap, "clear", timestampWrites);
+  }
+
+  private createSkyMap(shadowWgsl: string, common: GPUBindGroupEntry[], lit: GPUBindGroupEntry[]): SkyMap {
+    const device = this.device;
+    const module = device.createShaderModule({ label: "sky map", code: `${commonSrc}\n${marchSrc}\n${shadowWgsl}\n${cloudSkySrc}\n${skyMapSrc}` });
+    const pipeline = (entryPoint: string): GPURenderPipeline => device.createRenderPipeline({
+      label: entryPoint,
+      layout: "auto",
+      vertex: { module, entryPoint: "sky_fullscreen" },
+      fragment: { module, entryPoint, targets: [{ format: HDR_FORMAT }] },
+    });
+    const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    const mipLevelCount = Math.log2(MAP_SIZE) + 1;
+    const map = device.createTexture({ label: "sky map", size: [MAP_SIZE, MAP_SIZE], format: HDR_FORMAT, usage, mipLevelCount });
+    const strip = device.createTexture({ label: "sky map strip", size: STRIP_SIZE, format: HDR_FORMAT, usage }).createView();
+    const levels = Array.from({ length: mipLevelCount }, (_, i) => map.createView({ baseMipLevel: i, mipLevelCount: 1 }));
+    const step = (target: GPUTextureView, p: GPURenderPipeline, entries: GPUBindGroupEntry[]): MapStep =>
+      ({ target, pipeline: p, group: device.createBindGroup({ layout: p.getBindGroupLayout(0), entries }) });
+    const mip = pipeline("sky_mapMip");
+    return {
+      view: map.createView(),
+      steps: [
+        step(strip, pipeline("sky_mapStrip"), common),
+        step(levels[0], pipeline("sky_map"), [...common.slice(0, 3), ...lit, { binding: 7, resource: strip }]),
+        ...levels.slice(1).map((target, i) => step(target, mip, [{ binding: 1, resource: this.sampler }, { binding: 8, resource: levels[i] }])),
+      ],
+    };
+  }
+
+  /** Writes the sky map's uniforms when it is out of date, and says whether it was. */
+  private frameSkyMap(view: ViewState, altitude: number): boolean {
+    const data = this.data;
+    const p = view.surfacePos;
+    const last = this.mapSun;
+    const at = this.mapCamera;
+    const now = performance.now();
+    if (now - this.mapBuilt < MAP_AGE_MS
+      && data[0] * last[0] + data[1] * last[1] + data[2] * last[2] > MAP_SUN_STEP
+      && Math.hypot(p[0] - at[0], p[1] - at[1], p[2] - at[2]) < MAP_CAMERA_STEP) return false;
+    this.mapBuilt = now;
+    for (let i = 0; i < 3; i++) {
+      last[i] = data[i];
+      at[i] = p[i];
+    }
+    const radius = Math.hypot(p[0], p[1], p[2]) || 1;
+    const ux = p[0] / radius, uy = p[1] / radius, uz = p[2] / radius;
+    // The last x axis, levelled: any tangent will do, as long as it does not jump.
+    const along = data[24] * ux + data[25] * uy + data[26] * uz;
+    let x = data[24] - ux * along, y = data[25] - uy * along, z = data[26] - uz * along;
+    if (Math.hypot(x, y, z) < 0.1) [x, y, z] = Math.abs(ux) < 0.9 ? [1 - ux * ux, -ux * uy, -ux * uz] : [-uy * ux, 1 - uy * uy, -uy * uz];
+    const length = Math.hypot(x, y, z);
+    data[24] = x / length;
+    data[25] = y / length;
+    data[26] = z / length;
+    data[27] = data[0] * ux + data[1] * uy + data[2] * uz;
+    data[28] = ux;
+    data[29] = uy;
+    data[30] = uz;
+    data[31] = altitude;
+    return true;
+  }
+
+  private drawSkyMap(encoder: GPUCommandEncoder): void {
+    for (const { target, pipeline, group } of this.skyMap.steps) this.fullscreen(encoder, target, pipeline, group);
   }
 
   private createProbe(frameLayout: GPUBindGroupLayout, shadow: CloudField["shadow"]): Probe {
@@ -437,7 +537,6 @@ ${postSrc}` });
     surfaceRotation(view.time, rotation);
     for (let i = 0; i < 3; i++) data.set(rotate(rotation, AXES[i], column), 8 + i * 4);
     data[20] = this.adapt(view, data[0], data[1], data[2], alpha);
-    this.device.queue.writeBuffer(this.uniforms, 0, data);
   }
 
   /** Exposure from where the camera and sun are; no image readback. */

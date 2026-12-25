@@ -2,15 +2,18 @@ import { PLANET, type HeightField, type OceanSurface, type Vec3, type ViewState 
 import heightSource from "./height.wgsl" with { type: "text" };
 import mipsSource from "./mips.wgsl" with { type: "text" };
 import simulateSource from "./simulate.wgsl" with { type: "text" };
-import { buildSpectrum, N, PATCHES } from "./spectrum.ts";
+import { buildSpectrum, GRIDS, N, type Spectrum } from "./spectrum.ts";
 import surfaceSource from "./surface.wgsl" with { type: "text" };
+import variancesSource from "./variances.wgsl" with { type: "text" };
 
-const CASCADES = PATCHES.length;
+const LAYERS = 5;
 const LEVELS = Math.log2(N) + 1;
-/** Seconds after which the motion repeats. */
-const PERIOD = 1000;
-const FOAM_SECONDS = 1.2;
-const MAX_HEIGHT = 3;
+/** Side of the table of filtered slope variances. */
+const VARIANCES = 10;
+/** Seconds after which the shore wash repeats. */
+const WASH_PERIOD = 1000;
+/** No wave holding a visible share of the sea's slope or height is longer than this, metres. */
+const LONGEST_WAVE = 60;
 const PARAMS_BYTES = 112;
 const READBACKS = 3;
 /** Above this the camera cannot be riding the waves. */
@@ -20,13 +23,9 @@ export class Ocean implements OceanSurface {
   readonly wgsl = `const ocean_N = ${N};\n${surfaceSource}`;
   readonly layout: GPUBindGroupLayout;
   readonly bindGroup: GPUBindGroup;
-  readonly maxHeight = MAX_HEIGHT;
+  readonly maxHeight: number;
   readonly gpuBytes: number;
   heightAtCamera = 0;
-  /** Significant wave height of the sea state, metres. */
-  readonly significantHeight: number;
-  /** Mean square slope of the whole spectrum in deep water. */
-  readonly slopeVariance: number;
 
   private readonly params = new Float32Array(PARAMS_BYTES / 4);
   private readonly paramsBuffer: GPUBuffer;
@@ -42,72 +41,73 @@ export class Ocean implements OceanSurface {
   private riding = false;
 
   // Pattern frame, in 64-bit: the camera's vertical, the pattern x axis carried along its path,
-  // and the pattern coordinate under the camera in patches, per cascade.
+  // and the pattern coordinate under the camera, in sides of each grid.
   private up: [number, number, number] | null = null;
   private axis: [number, number, number] = [0, 0, 0];
-  private readonly anchors = PATCHES.map(() => [0, 0]);
-  private time = 0;
+  private readonly anchors = GRIDS.map(() => [0, 0]);
+  private washTime = 0;
+  /** Simulation seconds not yet applied to the waves. */
+  private elapsed = 0;
   private filled = false;
 
   /** With `field`, the height at the camera shrinks in shallow water as the drawn waves do. */
   constructor(private readonly device: GPUDevice, private readonly field?: HeightField) {
     const spectrum = buildSpectrum();
-    this.significantHeight = 4 * Math.sqrt(spectrum.heightVariance);
-    this.slopeVariance = spectrum.slopeVariance.reduce((a, b) => a + b, spectrum.tail);
-    PATCHES.forEach((patch, c) => this.params.set([0, 0, patch, spectrum.slopeVariance[c]], 8 + 4 * c));
-    this.params.set([spectrum.tail, MAX_HEIGHT, 1, 0], 24);
+    // A field this size holds crests of about five deviations.
+    this.maxHeight = 6 * spectrum.heightDeviation;
+    GRIDS.forEach((side, g) => this.params.set([0, 0, side, spectrum.slopeShare[g]], 8 + 4 * g));
+    this.params[24] = this.maxHeight;
 
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage });
     this.paramsBuffer = buffer(PARAMS_BYTES, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
     const amplitudes = buffer(spectrum.amplitudes.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     device.queue.writeBuffer(amplitudes, 0, spectrum.amplitudes);
-    const fields = buffer(CASCADES * N * N * 32, GPUBufferUsage.STORAGE);
-    const foam = buffer(N * N * 4, GPUBufferUsage.STORAGE);
+    const phases = buffer(N * N * 16, GPUBufferUsage.STORAGE);
+    const fields = buffer(LAYERS * N * N * 16, GPUBufferUsage.STORAGE);
 
-    const textures = [0, 1].map(() => device.createTexture({
-      size: [N, N, CASCADES],
+    const waves = device.createTexture({
+      size: [N, N, LAYERS],
       format: "rgba16float",
       mipLevelCount: LEVELS,
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-    }));
-    const level = (texture: GPUTexture, mip: number) =>
-      texture.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 });
+    });
+    const level = (mip: number) => waves.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 });
+    const variances = this.filterSlopes(spectrum, amplitudes);
 
     const all = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: all, buffer: { type: "uniform" } },
         { binding: 1, visibility: all, texture: { viewDimension: "2d-array" } },
-        { binding: 2, visibility: all, texture: { viewDimension: "2d-array" } },
+        { binding: 2, visibility: all, texture: { viewDimension: "3d" } },
         { binding: 3, visibility: all, sampler: {} },
+        { binding: 4, visibility: all, sampler: {} },
       ],
     });
     this.bindGroup = device.createBindGroup({
       layout: this.layout,
       entries: [
         { binding: 0, resource: { buffer: this.paramsBuffer } },
-        { binding: 1, resource: textures[0].createView({ dimension: "2d-array" }) },
-        { binding: 2, resource: textures[1].createView({ dimension: "2d-array" }) },
+        { binding: 1, resource: waves.createView({ dimension: "2d-array" }) },
+        { binding: 2, resource: variances.createView() },
         {
           binding: 3,
           resource: device.createSampler({
             addressModeU: "repeat", addressModeV: "repeat",
-            magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4,
+            magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16,
           }),
         },
+        { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
       ],
     });
 
     const simulateModule = device.createShaderModule({
-      code: simulateSource
-        .replaceAll("${N}", `${N}`)
-        .replaceAll("${N2}", `${2 * N}`)
-        .replaceAll("${PERIOD}", `${PERIOD}`),
+      code: simulateSource.replaceAll("${N}", `${N}`).replaceAll("${N2}", `${2 * N}`),
     });
-    const pass = (entryPoint: string, bindings: [number, GPUBindingResource][], constants?: Record<string, number>) => {
+    const pass = (entryPoint: string, bindings: [number, GPUBindingResource][]) => {
       const pipeline = device.createComputePipeline({
         layout: "auto",
-        compute: { module: simulateModule, entryPoint, constants },
+        compute: { module: simulateModule, entryPoint },
       });
       const group = device.createBindGroup({
         layout: pipeline.getBindGroupLayout(0),
@@ -115,16 +115,13 @@ export class Ocean implements OceanSurface {
       });
       return { pipeline, group };
     };
-    const uniform: [number, GPUBindingResource] = [0, { buffer: this.paramsBuffer }];
-    const data: [number, GPUBindingResource] = [2, { buffer: fields }];
+    const data: [number, GPUBindingResource] = [3, { buffer: fields }];
     this.simulate = {
-      spectrum: pass("spectrum", [uniform, [1, { buffer: amplitudes }], data]),
-      rows: pass("fft", [data], { columns: 0 }),
-      columns: pass("fft", [data], { columns: 1 }),
-      assemble: pass("assemble", [
-        uniform, data, [3, { buffer: foam }],
-        [4, level(textures[0], 0)], [5, level(textures[1], 0)],
+      spectrum: pass("spectrum", [
+        [0, { buffer: this.paramsBuffer }], [1, { buffer: amplitudes }], [2, { buffer: phases }], data,
       ]),
+      rows: pass("rows", [data]),
+      columns: pass("columns", [data, [4, level(0)]]),
     };
 
     const mipPipeline = device.createComputePipeline({
@@ -135,10 +132,7 @@ export class Ocean implements OceanSurface {
       pipeline: mipPipeline,
       groups: Array.from({ length: LEVELS - 1 }, (_, mip) => device.createBindGroup({
         layout: mipPipeline.getBindGroupLayout(0),
-        entries: [
-          level(textures[0], mip), level(textures[1], mip),
-          level(textures[0], mip + 1), level(textures[1], mip + 1),
-        ].map((resource, binding) => ({ binding, resource })),
+        entries: [level(mip), level(mip + 1)].map((resource, binding) => ({ binding, resource })),
       })),
     };
 
@@ -168,28 +162,65 @@ export class Ocean implements OceanSurface {
     };
 
     const texels = (4 ** LEVELS - 1) / 3;
-    this.gpuBytes = spectrum.amplitudes.byteLength + fields.size + foam.size + 2 * texels * CASCADES * 8
+    this.gpuBytes = amplitudes.size + phases.size + fields.size + texels * LAYERS * 8 + VARIANCES ** 3 * 8
       + PARAMS_BYTES + 16 + 4 + READBACKS * 4;
+  }
+
+  /** The table of slope variances left once a pixel has filtered the waves, computed once. */
+  private filterSlopes(spectrum: Spectrum, amplitudes: GPUBuffer): GPUTexture {
+    const device = this.device;
+    const table = device.createTexture({
+      size: [VARIANCES, VARIANCES, VARIANCES],
+      dimension: "3d",
+      format: "rgba16float",
+      usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
+    });
+    const uniform = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(uniform, 0, new Float32Array([...GRIDS, spectrum.slopeVarianceDelta, 0, 0, 0]));
+    const pipeline = device.createComputePipeline({
+      layout: "auto",
+      compute: {
+        module: device.createShaderModule({
+          code: variancesSource.replace("${N}", `${N}`).replace("${SIZE}", `${VARIANCES}`),
+        }),
+      },
+    });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: [{ buffer: uniform }, { buffer: amplitudes }, table.createView()]
+        .map((resource, binding) => ({ binding, resource })),
+    }));
+    pass.dispatchWorkgroups(VARIANCES, VARIANCES, VARIANCES);
+    pass.end();
+    device.queue.submit([encoder.finish()]);
+    return table;
   }
 
   update(view: ViewState, dt: number, encoder: GPUCommandEncoder): void {
     this.collect();
     const up = this.follow(view.surfacePos);
-    this.time = (this.time + dt) % PERIOD;
+    this.washTime = (this.washTime + dt) % WASH_PERIOD;
+    this.elapsed += dt;
 
-    // The longest waves disappear once a pixel is a twelfth of the largest patch, taking a screen
-    // to be at most 2000 pixels tall.
+    // No wave is resolved once a pixel spans half of the longest, taking a screen to be at most
+    // 2000 pixels tall.
     const altitude = view.altitudeSea ?? Infinity;
-    const active = (altitude * view.fovY) / 2000 < PATCHES[0] / 12;
-    const p = this.params;
-    p[3] = active ? 1 : 0;
-    p[7] = this.time;
-    this.anchors.forEach((anchor, c) => p.set(anchor, 8 + 4 * c));
-    p[26] = Math.exp(-dt / FOAM_SECONDS);
-    this.device.queue.writeBuffer(this.paramsBuffer, 0, p);
-
+    const active = (altitude * view.fovY) / 2000 < LONGEST_WAVE / 2;
     const run = active && (dt > 0 || !this.filled);
     this.filled = active;
+
+    const p = this.params;
+    p[3] = active ? 1 : 0;
+    p[7] = this.washTime;
+    this.anchors.forEach((anchor, g) => p.set(anchor, 8 + 4 * g));
+    if (run) {
+      p[25] = this.elapsed;
+      this.elapsed = 0;
+    }
+    this.device.queue.writeBuffer(this.paramsBuffer, 0, p);
 
     let depth = 0;
     if (active && altitude < RIDE_ALTITUDE) {
@@ -204,21 +235,20 @@ export class Ocean implements OceanSurface {
 
     const pass = encoder.beginComputePass();
     if (run) {
-      const { spectrum, rows, columns, assemble } = this.simulate;
+      const { spectrum, rows, columns } = this.simulate;
       const dispatch = (stage: typeof spectrum, x: number, y: number, z: number) => {
         pass.setPipeline(stage.pipeline);
         pass.setBindGroup(0, stage.group);
         pass.dispatchWorkgroups(x, y, z);
       };
-      dispatch(spectrum, N / 8, N / 8, CASCADES);
-      dispatch(rows, N, CASCADES, 1);
-      dispatch(columns, N, CASCADES, 1);
-      dispatch(assemble, N / 8, N / 8, CASCADES);
+      dispatch(spectrum, N / 8, N / 8, 1);
+      dispatch(rows, N, LAYERS, 1);
+      dispatch(columns, N, LAYERS, 1);
       pass.setPipeline(this.mips.pipeline);
       this.mips.groups.forEach((group, mip) => {
         const size = Math.ceil((N >> (mip + 1)) / 8);
         pass.setBindGroup(0, group);
-        pass.dispatchWorkgroups(size, size, CASCADES);
+        pass.dispatchWorkgroups(size, size, LAYERS);
       });
     }
     if (readback) {
@@ -285,9 +315,9 @@ export class Ocean implements OceanSurface {
       const z = [middle[1] * x[2] - middle[2] * x[1], middle[2] * x[0] - middle[0] * x[2], middle[0] * x[1] - middle[1] * x[0]];
       const dx = (step[0] * x[0] + step[1] * x[1] + step[2] * x[2]) * scale;
       const dz = (step[0] * z[0] + step[1] * z[1] + step[2] * z[2]) * scale;
-      this.anchors.forEach((anchor, c) => {
-        const x = anchor[0] + dx / PATCHES[c];
-        const z = anchor[1] + dz / PATCHES[c];
+      this.anchors.forEach((anchor, g) => {
+        const x = anchor[0] + dx / GRIDS[g];
+        const z = anchor[1] + dz / GRIDS[g];
         anchor[0] = x - Math.floor(x);
         anchor[1] = z - Math.floor(z);
       });

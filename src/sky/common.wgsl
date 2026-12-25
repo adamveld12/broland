@@ -17,6 +17,12 @@ struct sky_Uniforms {
   sunDist: f32,
   toInertial: mat3x3f,
   exposure: f32,
+  // The water's sky map as last built: its x axis and vertical, the cosine of
+  // the sun from that vertical and the camera's altitude in metres.
+  mapX: vec3f,
+  mapMuS: f32,
+  mapUp: vec3f,
+  mapAltitude: f32,
 }
 
 // Bruneton's (altitude, zenith cosine) mapping, written in terms of altitude so
@@ -48,7 +54,8 @@ fn sky_sunTransmittance(h: f32, muS: f32) -> vec3f {
   return visible * textureSampleLevel(sky_transmittance, sky_sampler, sky_transmittanceUv(alt, max(muS, horizon)), 0.0).rgb;
 }
 
-// Sky seen from sea level, as the water reflects it: texels over (half-angle sine
+// Sky seen from sea level for any sun, which the water reflects where its sky
+// map does not apply: texels over (half-angle sine
 // of the azimuth from the sun, root of the view zenith cosine, signed root of
 // the sun's), dense at the sun, the horizon and at sunset.
 const sky_SURFACE_SIZE = vec3f(32.0, 32.0, 32.0);

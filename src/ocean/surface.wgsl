@@ -1,33 +1,33 @@
 // `ocean_N` is prepended by the Ocean class. Contract: see OceanSurface in contracts.ts.
-// The filtering of slopes into variance follows Bruneton, Neyret and Holzschuch 2010.
+// Wave displacement, slopes and slope variance follow ocean.glsl of Bruneton,
+// Neyret and Holzschuch 2010 (see LICENSE).
 
 struct ocean_Params {
-  // xyz: pattern x axis in surface axes, w: 0 when no wave is resolved
+  // xyz: pattern x axis (the wind) in surface axes, w: 0 when no wave is resolved
   e1: vec4f,
-  // xyz: pattern z axis, w: wave time
+  // xyz: pattern y axis, w: time of the shore wash
   e2: vec4f,
-  // xy: pattern coordinate under the camera in patches, z: patch side, w: mean square slope
-  cascade: array<vec4f, 4>,
-  // x: slope variance of unrepresented ripples, y: height bound, z: foam decay this frame
+  // xy: pattern coordinate under the camera in grids, z: grid side, w: share of slope variance
+  grid: array<vec4f, 4>,
+  // x: height bound, y: seconds since the last simulation
   more: vec4f,
 }
 
 @group(3) @binding(0) var<uniform> ocean_params: ocean_Params;
-// xyz: displacement along pattern x, up, pattern z
-@group(3) @binding(1) var ocean_displacement: texture_2d_array<f32>;
-// xy: slope, z: squared slope, w: foam
-@group(3) @binding(2) var ocean_slopes: texture_2d_array<f32>;
-@group(3) @binding(3) var ocean_sampler: sampler;
+// Layers as written by simulate.wgsl.
+@group(3) @binding(1) var ocean_waves: texture_2d_array<f32>;
+// xy: filtered slope variance along and across the wind
+@group(3) @binding(2) var ocean_slopeVariance: texture_3d<f32>;
+@group(3) @binding(3) var ocean_repeat: sampler;
+@group(3) @binding(4) var ocean_clamp: sampler;
 
 const ocean_TAU = 6.283185307;
-// Inverse of the mean of ocean_lace.
-const ocean_LACE_GAIN = 2.2;
-// Typical wavelength of each cascade, for shallow water.
-const ocean_WAVELENGTH = array<f32, 4>(60.0, 8.0, 1.0, 0.15);
+// Typical wavelength in each grid, for shallow water.
+const ocean_WAVELENGTH = array<f32, 4>(60.0, 20.0, 1.0, 0.15);
 
 struct ocean_Basis {
   x: vec3f,
-  z: vec3f,
+  y: vec3f,
 }
 
 fn ocean_basis(vertical: vec3f) -> ocean_Basis {
@@ -36,21 +36,51 @@ fn ocean_basis(vertical: vec3f) -> ocean_Basis {
   return ocean_Basis(x, cross(vertical, x));
 }
 
-fn ocean_uv(offset: vec3f, cascade: i32) -> vec2f {
-  let c = ocean_params.cascade[cascade];
-  let p = vec2f(dot(offset, ocean_params.e1.xyz), dot(offset, ocean_params.e2.xyz));
-  return c.xy + p / c.z + 0.5 / f32(ocean_N);
+fn ocean_plane(v: vec3f) -> vec2f {
+  return vec2f(dot(v, ocean_params.e1.xyz), dot(v, ocean_params.e2.xyz));
 }
 
-// Wave height kept at this depth: nothing at the shoreline, and the full swell only in deep water,
-// since shallow bays are sheltered from it.
-fn ocean_shallow(cascade: i32, depth: f32) -> f32 {
+fn ocean_uv(offset: vec3f, grid: i32) -> vec2f {
+  let g = ocean_params.grid[grid];
+  return g.xy + ocean_plane(offset) / g.z;
+}
+
+// Wave height kept at this depth: nothing at the shoreline, and the longest waves in full only in
+// deep water, since shallow bays are sheltered from them.
+fn ocean_shallow(grid: i32, depth: f32) -> f32 {
   let open = smoothstep(1.0, 45.0, depth);
   var shelter = 1.0;
-  if (cascade == 0) { shelter = mix(0.2, 1.0, open); }
-  if (cascade == 1) { shelter = mix(0.55, 1.0, open); }
+  if (grid == 0) { shelter = mix(0.2, 1.0, open); }
+  if (grid == 1) { shelter = mix(0.55, 1.0, open); }
   // Metal's tanh gives NaN for large arguments, and deep water is thousands of wavelengths.
-  return shelter * tanh(clamp(ocean_TAU * depth / ocean_WAVELENGTH[cascade], 0.0, 10.0));
+  return shelter * tanh(clamp(ocean_TAU * depth / ocean_WAVELENGTH[grid], 0.0, 10.0));
+}
+
+fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f {
+  // The spacing of the terrain's vertices; it must depend on the arguments only.
+  let spacing = max(0.75, distance * 0.01);
+  let top = log2(f32(ocean_N));
+  var d = vec3f(0.0);
+  for (var g = 0; g < 4; g++) {
+    // The reference samples with gradients twice the vertex spacing. The last mip is the mean, zero.
+    let lod = max(log2(2.0 * spacing * f32(ocean_N) / ocean_params.grid[g].z), 0.0);
+    let weight = ocean_shallow(g, depth) * ocean_params.e1.w;
+    if (lod >= top || weight <= 0.0) { continue; }
+    let uv = ocean_uv(offset, g);
+    let height = textureSampleLevel(ocean_waves, ocean_repeat, uv, 0, lod)[g];
+    let chop = textureSampleLevel(ocean_waves, ocean_repeat, uv, 3 + g / 2, lod);
+    d += weight * vec3f(select(chop.xy, chop.zw, g % 2 == 1), height);
+  }
+  let basis = ocean_basis(vertical);
+  let bound = ocean_params.more.x;
+  return basis.x * d.x + basis.y * d.y + vertical * clamp(d.z, -bound, bound);
+}
+
+struct ocean_Surface {
+  normal: vec3f,
+  wind: vec3f,
+  variance: vec2f,
+  foam: f32,
 }
 
 fn ocean_hash(cell: vec2i) -> f32 {
@@ -61,7 +91,7 @@ fn ocean_hash(cell: vec2i) -> f32 {
   return f32(h >> 8u) / 16777216.0;
 }
 
-// Value noise that repeats every `period` cells, so that it wraps with its patch.
+// Value noise that repeats every `period` cells, so that it wraps with its grid.
 fn ocean_noise(p: vec2f, period: vec2i) -> f32 {
   let low = floor(p);
   let t = p - low;
@@ -71,8 +101,8 @@ fn ocean_noise(p: vec2f, period: vec2i) -> f32 {
   return mix(mix(ocean_hash(a), ocean_hash(vec2i(b.x, a.y)), u.x), mix(ocean_hash(vec2i(a.x, b.y)), ocean_hash(b), u.x), u.y);
 }
 
-// Torn lace in [0, 1], longer across the wind than along it. `uv` is in patches of the whitecap
-// cascade; the integer axes (3, 2) lie along the wind and keep the noise periodic.
+// Torn lace in [0, 1], longer across the wind than along it. The integer axes (3, 2) lie along the
+// wind and keep the noise periodic in `uv`.
 fn ocean_lace(uv: vec2f) -> f32 {
   let w = fract(uv);
   let q = vec2f(3.0 * w.x + 2.0 * w.y, 3.0 * w.y - 2.0 * w.x);
@@ -82,90 +112,46 @@ fn ocean_lace(uv: vec2f) -> f32 {
   return smoothstep(0.45, 1.05, 0.55 * ridge + 0.65 * broad);
 }
 
-fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f {
-  let spacing = max(0.75, distance * 0.01);
-  // Only the two long cascades are wider than two vertex spacings anywhere.
-  let fade = vec2f(1.0 - smoothstep(10.0, 24.0, spacing), 1.0 - smoothstep(1.4, 4.0, spacing)) * ocean_params.e1.w;
-  var d = vec3f(0.0);
-  for (var c = 0; c < 2; c++) {
-    let weight = fade[c] * ocean_shallow(c, depth);
-    if (weight > 0.0) {
-      let lod = max(log2(spacing * f32(ocean_N) / ocean_params.cascade[c].z), 0.0);
-      d += weight * textureSampleLevel(ocean_displacement, ocean_sampler, ocean_uv(offset, c), c, lod).xyz;
-    }
-  }
-  let basis = ocean_basis(vertical);
-  let bound = ocean_params.more.y;
-  return basis.x * d.x + vertical * clamp(d.y, -bound, bound) + basis.z * d.z;
-}
-
-struct ocean_Surface {
-  normal: vec3f,
-  variance: f32,
-  foam: f32,
-}
-
-fn ocean_surface(offset: vec3f, vertical: vec3f, footprint: f32, depth: f32) -> ocean_Surface {
+fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f32) -> ocean_Surface {
+  let ux = ocean_plane(dx);
+  let uy = ocean_plane(dy);
   var slope = vec2f(0.0);
-  var variance = ocean_params.more.x;
-  var whitecaps = 0.0;
-  // Slopes of the long waves, where whitecaps gather, and of the two shortest, which tear the wash.
-  var gust = 0.0;
+  // Slopes of the two finest grids, which tear the shore wash.
   var grain = 0.0;
-  let top = log2(f32(ocean_N));
-  // The footprint is the long side of the pixel on the water; at grazing angles the side across
-  // the view is much narrower.
-  let squash = clamp(abs(dot(offset, vertical)) / max(length(offset), 1e-3), 0.25, 1.0);
-  let toward = vec2f(dot(offset, ocean_params.e1.xyz), dot(offset, ocean_params.e2.xyz));
-  let along = toward * inverseSqrt(max(dot(toward, toward), 1e-6));
-  let major = along * footprint;
-  let minor = vec2f(-along.y, along.x) * footprint * squash;
-  let mean = footprint * sqrt(squash);
-  for (var c = 0; c < 4; c++) {
-    let cascade = ocean_params.cascade[c];
-    let shallow = ocean_shallow(c, depth);
-    // Before a patch shrinks to a few dozen pixels its repeats would show: keep only its variance.
-    let weight = (1.0 - smoothstep(cascade.z / 160.0, cascade.z / 50.0, mean)) * ocean_params.e1.w;
-    var unresolved = cascade.w;
-    let lod = max(log2(footprint * squash * f32(ocean_N) / cascade.z), 0.0);
-    let widen = exp2(max(top - lod, 0.0) * (1.0 - weight)) / cascade.z;
-    let uv = ocean_uv(offset, c);
-    let texel = textureSampleGrad(ocean_slopes, ocean_sampler, uv, c, major * widen, minor * widen);
-    if (weight > 0.0) {
-      slope += weight * shallow * texel.xy;
-      unresolved = mix(cascade.w, max(texel.z - dot(texel.xy, texel.xy), 0.0), weight * weight);
-      if (c == 0) { gust = weight * texel.x; }
-      if (c >= 2) { grain += weight * texel.x; }
+  // Share of the slope variance that the depth leaves.
+  var kept = 0.0;
+  for (var g = 0; g < 4; g++) {
+    let grid = ocean_params.grid[g];
+    let shallow = ocean_shallow(g, depth);
+    kept += grid.w * shallow * shallow;
+    if (ocean_params.e1.w > 0.0) {
+      let texel = textureSampleGrad(ocean_waves, ocean_repeat, ocean_uv(offset, g), 1 + g / 2, ux / grid.z, uy / grid.z);
+      let s = shallow * select(texel.xy, texel.zw, g % 2 == 1);
+      slope += s;
+      if (g >= 2) { grain += s.x; }
     }
-    // Only the middle waves are the size of whitecaps.
-    if (c == 1) {
-      // Spots blur with the mips and then thin into the patch's mean, over a wide range.
-      let far = smoothstep(0.35, 2.4, mean);
-      let cover = textureSampleGrad(ocean_slopes, ocean_sampler, uv, c, major / cascade.z, minor / cascade.z).w;
-      let meanCover = textureSampleLevel(ocean_slopes, ocean_sampler, uv, c, top).w;
-      // Close up the smooth cover is torn into lace of the same mean.
-      let torn = 1.0 - smoothstep(0.15, 0.9, mean);
-      var lace = 1.0;
-      if (torn > 0.0 && cover > 0.0) { lace = mix(1.0, ocean_lace(uv) * ocean_LACE_GAIN, torn); }
-      whitecaps = mix(cover * lace, meanCover, far);
-    }
-    variance += shallow * shallow * unresolved;
   }
-  var foam = whitecaps * clamp(1.0 + 7.0 * gust, 0.3, 1.7) * mix(0.1, 1.0, smoothstep(3.0, 45.0, depth));
 
+  let a = dot(ux, ux);
+  let b = dot(ux, uy);
+  let c = dot(uy, uy);
+  let at = vec3f(pow(a / 10.0, 0.25), 0.5 + 0.5 * b * inverseSqrt(max(a * c, 1e-20)), pow(c / 10.0, 0.25));
+  let variance = max(kept * textureSampleLevel(ocean_slopeVariance, ocean_clamp, at, 0.0).xy, vec2f(2e-5));
+
+  var foam = 0.0;
   if (depth < 1.2) {
     // The wash runs up and draws back, out of step along the shore.
     let uv = ocean_uv(offset, 1);
-    let phase = ocean_TAU * (fract(ocean_params.e2.w * 0.17) + ocean_noise(fract(uv) * 12.0, vec2i(12)));
+    let phase = ocean_TAU * (fract(ocean_params.e2.w * 0.17) + ocean_noise(fract(uv) * 30.0, vec2i(30)));
     let reach = 0.45 + 0.3 * sin(phase);
-    let detail = 1.0 - smoothstep(0.2, 1.2, mean);
-    let torn = mix(0.55, ocean_lace(uv * 3.0) * 1.8 + 3.0 * grain, detail);
+    let detail = 1.0 - smoothstep(0.2, 1.2, sqrt(length(cross(dx, dy))));
+    let torn = mix(0.55, ocean_lace(uv * 8.0) * 1.8 + 3.0 * grain, detail);
     let front = smoothstep(reach - 0.25, reach, depth) * (1.0 - smoothstep(reach, reach + 0.12, depth));
     let behind = 0.3 * (1.0 - smoothstep(0.0, reach, depth));
-    foam += max(front + behind, 0.0) * max(torn, 0.0);
+    foam = clamp(max(front + behind, 0.0) * max(torn, 0.0), 0.0, 1.0);
   }
 
   let basis = ocean_basis(vertical);
-  let normal = normalize(vertical - basis.x * slope.x - basis.z * slope.y);
-  return ocean_Surface(normal, variance, clamp(foam, 0.0, 1.0));
+  let normal = normalize(vertical - basis.x * slope.x - basis.y * slope.y);
+  return ocean_Surface(normal, basis.x, variance, foam);
 }

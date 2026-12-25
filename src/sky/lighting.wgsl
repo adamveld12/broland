@@ -8,6 +8,8 @@
 @group(2) @binding(7) var sky_treeMap: texture_depth_2d_array;
 @group(2) @binding(8) var sky_treeSampler: sampler_comparison;
 @group(2) @binding(9) var<uniform> sky_trees: shadow_Params;
+@group(2) @binding(10) var sky_skyMap: texture_2d<f32>;
+@group(2) @binding(11) var sky_skyMapSampler: sampler;
 
 const sky_NIGHT = vec3f(0.1, 0.14, 0.23);
 // Stands in for the light that bounces between terrain and foliage.
@@ -15,17 +17,14 @@ const sky_AMBIENT = 1.8;
 const sky_GROUND = vec3f(0.22, 0.22, 0.14);
 
 // Water, after Bruneton, Neyret and Holzschuch 2010, "Real-time Realistic Ocean
-// Lighting using Seamless Transitions from Geometry to BRDF": Gaussian slopes of
-// variance s2 per axis.
+// Lighting using Seamless Transitions from Geometry to BRDF", following
+// ocean.glsl of their demo (licence in ../ocean/LICENSE): Gaussian slopes of
+// variance s2 along the axes tx and ty of the surface.
 
 // Upwelling irradiance reflectance of deep and of shallow water.
-const sky_DEEP = vec3f(0.004, 0.022, 0.05);
+const sky_SEA = vec3f(10.0, 40.0, 120.0) / 255.0 * 0.1;
 const sky_SHALLOW = vec3f(0.03, 0.13, 0.12);
-// Extra light through the thin crest of a wave that has the sun behind it.
-const sky_BACKLIT = vec3f(0.004, 0.05, 0.045);
 const sky_FOAM = 0.55;
-// Matches CLOUDS.base.
-const sky_CLOUD_BASE = 1200.0;
 
 // Sunlight that still arrives in full cloud shadow, scattered down through the cloud.
 const sky_SHADE = 0.08;
@@ -36,30 +35,71 @@ fn sky_cloudLight(clearSun: vec3f, muS: f32, shadow: f32) -> vec3f {
   return clearSun * (0.1 * max(muS, 0.0) * (1.0 - shadow));
 }
 
+// Assumes x > 0.
 fn sky_erfc(x: f32) -> f32 {
-  return 2.0 * exp(-x * x) / (2.319 * x + sqrt(4.0 + 1.52 * x * x));
+  return 2.0 * exp(-min(x * x, 80.0)) / (2.319 * x + sqrt(4.0 + 1.52 * x * x));
 }
 
 // Smith shadowing of a direction at cosine c from the mean surface.
 fn sky_lambda(c: f32, s2: f32) -> f32 {
-  let v = c / sqrt(max(1.0 - c * c, 1e-6) * 2.0 * s2);
-  return max(0.0, (exp(-v * v) - v * sqrt(sky_PI) * sky_erfc(v)) / (2.0 * v * sqrt(sky_PI)));
+  let v = c / sqrt(max(1.0 - c * c, 1e-6) * (2.0 * s2));
+  return max(0.0, (exp(-min(v * v, 80.0)) - v * sqrt(sky_PI) * sky_erfc(v)) / (2.0 * v * sqrt(sky_PI)));
 }
 
 // Radiance of the sun glitter per unit of sun irradiance.
-fn sky_glitter(l: vec3f, v: vec3f, n: vec3f, s2: f32) -> f32 {
-  let half = normalize(l + v);
-  let zH = max(dot(half, n), 0.05);
-  let zL = max(dot(l, n), 0.01);
-  let zV = max(dot(v, n), 0.01);
-  let zH2 = zH * zH;
-  let p = exp(-0.5 * (1.0 - zH2) / (zH2 * s2)) / (2.0 * sky_PI * s2);
-  let fresnel = 0.02 + 0.98 * pow(clamp(1.0 - dot(v, half), 0.0, 1.0), 5.0);
-  return fresnel * p / ((1.0 + sky_lambda(zL, s2) + sky_lambda(zV, s2)) * zV * zH2 * zH2 * 4.0);
+fn sky_reflectedSun(l: vec3f, v: vec3f, n: vec3f, tx: vec3f, ty: vec3f, s2: vec2f) -> f32 {
+  let h = normalize(l + v);
+  let zL = dot(l, n);
+  let zV = dot(v, n);
+  let zH = dot(h, n);
+  let zH2 = max(zH * zH, 1e-6);
+  let hx = dot(h, tx);
+  let hy = dot(h, ty);
+  let p = exp(-min(0.5 * (hx * hx / s2.x + hy * hy / s2.y) / zH2, 80.0)) / (2.0 * sky_PI * sqrt(s2.x * s2.y));
+
+  // The original takes 1 / (1 + atan^2) for the squared cosine of the azimuth.
+  let tanV = atan2(dot(v, ty), dot(v, tx) + 1e-9);
+  let cosV2 = 1.0 / (1.0 + tanV * tanV);
+  let sV2 = s2.x * cosV2 + s2.y * (1.0 - cosV2);
+  let tanL = atan2(dot(l, ty), dot(l, tx) + 1e-9);
+  let cosL2 = 1.0 / (1.0 + tanL * tanL);
+  let sL2 = s2.x * cosL2 + s2.y * (1.0 - cosL2);
+
+  let fresnel = 0.02 + 0.98 * pow(clamp(1.0 - dot(v, h), 0.0, 1.0), 5.0);
+  let cL = max(zL, 0.01);
+  let cV = max(zV, 0.01);
+  return fresnel * p / ((1.0 + sky_lambda(cL, sL2) + sky_lambda(cV, sV2)) * cV * zH2 * zH2 * 4.0);
+}
+
+// v in wind space (x downwind, z up); cosV is its cosine from the normal.
+fn sky_meanFresnel(v: vec3f, cosV: f32, s2: vec2f) -> f32 {
+  let t = v.xy * v.xy / max(1.0 - v.z * v.z, 1e-6);
+  let sigma = sqrt(dot(t, s2));
+  return pow(clamp(1.0 - cosV, 1e-6, 1.0), 5.0 * exp(-2.69 * sigma)) / (1.0 + 22.7 * pow(sigma, 1.5));
+}
+
+// Stereographic sky map coordinates of v reflected by the facet of slope zeta.
+// All vectors in the map's space, z up.
+fn sky_mapPoint(zeta: vec2f, v: vec3f, n: vec3f, tx: vec3f, ty: vec3f) -> vec2f {
+  let f = normalize(vec3f(-zeta, 1.0));
+  let facet = f.x * tx + f.y * ty + f.z * n;
+  let r = 2.0 * dot(facet, v) * facet - v;
+  return r.xy / max(1.0 + r.z, 1e-3);
+}
+
+// Sky radiance over the directions the slopes reflect to, by anisotropic
+// filtering of the sky map.
+fn sky_meanSkyRadiance(v: vec3f, n: vec3f, tx: vec3f, ty: vec3f, s2: vec2f) -> vec3f {
+  const eps = 0.001;
+  const scale = 0.5 / 1.1;
+  let u0 = sky_mapPoint(vec2f(0.0), v, n, tx, ty);
+  let dux = 2.0 * (sky_mapPoint(vec2f(eps, 0.0), v, n, tx, ty) - u0) / eps * sqrt(s2.x);
+  let duy = 2.0 * (sky_mapPoint(vec2f(0.0, eps), v, n, tx, ty) - u0) / eps * sqrt(s2.y);
+  return textureSampleGrad(sky_skyMap, sky_skyMapSampler, u0 * scale + 0.5, dux * scale, duy * scale).rgb;
 }
 
 // Sky radiance over reflected directions around dir, spread in elevation by the
-// slopes. Directions below the horizon are bent up.
+// slopes, for any sun angle. Directions below the horizon are bent up.
 fn sky_reflection(dir: vec3f, up: vec3f, muS: f32, sigma: f32) -> vec3f {
   let mu = dot(dir, up);
   let spread = 2.0 * sigma;
@@ -80,55 +120,51 @@ fn sky_reflection(dir: vec3f, up: vec3f, muS: f32, sigma: f32) -> vec3f {
     + textureSampleLevel(sky_surface, sky_sampler, vec3f(at.x, y, at.z), 0.0).rgb);
 }
 
-// Outgoing radiance of water at camera + offset (metres). variance is the mean
-// square slope the normal does not resolve; depth tints only the water's own
-// light, the seabed is the caller's.
-fn shade_water(normal: vec3f, vertical: vec3f, variance: f32, foam: f32, depth: f32, offset: vec3f) -> vec3f {
-  let dist = length(offset);
-  let v = -offset / dist;
+// Outgoing radiance of water at camera + offset (metres). wind is the unit slope
+// x axis; variance is the slope variance along and across it that the normal does
+// not resolve; depth tints only the water's own light, the seabed is the caller's.
+fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foam: f32, depth: f32, offset: vec3f) -> vec3f {
+  let v = -normalize(offset);
   let l = sky_u.sunDir;
   var n = normalize(normal);
-  // A facet seen from behind is hidden; show the one mirrored about the view.
-  let back = dot(n, v);
-  if (back < 0.0) { n -= 2.0 * back * v; }
+  // Backfacing normals are reflected about the view.
+  if (dot(v, n) < 0.0) { n = reflect(n, v); }
 
-  // The sun's disc bounds the lobe from below.
-  let s2 = max(0.5 * variance + 0.25 * sky_SUN_ALPHA * sky_SUN_ALPHA, 2e-5);
-  let sigma = sqrt(s2);
-  let muS = dot(vertical, l);
-  let shadow = cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, offset, 0.0);
-  let trees = shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset);
-  let clearSun = sky_SUN_E * sky_sunTransmittance(0.0, muS);
-  let sun = clearSun * (mix(sky_SHADE, 1.0, shadow) * trees);
-  let clearSkyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.0, muS, vec2f(64.0, 16.0)), 0.0).rgb;
-  let skyE = clearSkyE + sky_cloudLight(clearSun, muS, shadow);
+  let side = cross(vertical, wind);
+  let ty = normalize(side * dot(n, vertical) - vertical * dot(n, side));
+  let tx = cross(ty, n);
+  let s2 = max(variance, vec2f(2e-5));
+  let fresnel = 0.02 + 0.98 * sky_meanFresnel(vec3f(dot(v, wind), dot(v, side), dot(v, vertical)), dot(v, n), s2);
+  let light = sky_lightAt(offset);
+  let muS = light.muS;
 
-  let nv = clamp(dot(n, v), 0.0, 1.0);
-  let fresnel = 0.02 + 0.98 * pow(max(1.0 - nv, 1e-4), 5.0 * exp(-2.69 * sigma)) / (1.0 + 22.7 * pow(sigma, 1.5));
-  // Starlight and airglow, which the sky table lacks.
-  let mirror = reflect(-v, n);
-  var reflected = sky_reflection(mirror, vertical, muS, sigma) + sky_NIGHT * 0.06;
-  // Cloud where the reflected ray meets the cloud base, read from the shadow map.
-  let rise = dot(mirror, vertical);
-  let lift = max(rise, 0.06);
-  let hit = offset + (mirror + vertical * (lift - rise)) * (sky_CLOUD_BASE / lift);
-  // Thick cloud still passes some light, so full cover is reached early.
-  let cover = min(1.25 * (1.0 - cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, hit, sky_CLOUD_BASE)), 1.0);
-  let grey = (clearSun * (0.1 * max(muS, 0.0)) + clearSkyE + sky_NIGHT * 0.06) / sky_PI;
-  reflected = mix(reflected, grey, cover);
+  // The sky map holds near the sun angle it was built for; higher up and toward
+  // other sun angles the table for any sun takes over.
+  let near = (1.0 - smoothstep(3000.0, 10000.0, frame.camAltitude)) * (1.0 - smoothstep(0.01, 0.05, abs(muS - sky_u.mapMuS)));
+  var reflected = vec3f(0.0);
+  if (near > 0.0) {
+    let x = normalize(sky_u.mapX - vertical * dot(sky_u.mapX, vertical));
+    let toMap = mat3x3f(x, cross(vertical, x), vertical);
+    reflected = near * sky_meanSkyRadiance(v * toMap, n * toMap, tx * toMap, ty * toMap, s2);
+  }
+  if (near < 1.0) {
+    let mirror = reflect(-v, n);
+    let table = sky_reflection(mirror, vertical, muS, sqrt(0.5 * (s2.x + s2.y)));
+    let cover = sky_cloudCover(sky_cloudMap, sky_sampler, sky_cloud, offset, vertical, mirror);
+    reflected += (1.0 - near) * mix(table, sky_cloudRadiance(light.clearSun, muS, light.skyE), cover);
+  }
+  // Starlight and airglow, which the sky tables lack.
+  reflected += sky_NIGHT * 0.06;
 
-  let light = sun * max(muS, 0.0) + skyE + sky_NIGHT;
-  var body = mix(sky_DEEP, sky_SHALLOW, exp(-max(depth, 0.0) / 6.0)) * light / sky_PI;
-  let facing = max(dot(n - vertical * dot(n, vertical), v), 0.0);
-  let toSun = max(-dot(v, l), 0.0);
-  body += sky_BACKLIT * sun * (facing * toSun * toSun * (1.0 - smoothstep(40.0, 250.0, dist)) / sky_PI);
-  // The water's own colour comes from the sky above it, grey under cloud.
-  body = mix(body, vec3f(dot(body, vec3f(0.2126, 0.7152, 0.0722))), 0.5 * cover);
+  // Deep water is lit by the sky alone, dimmed in shadow; the shallows also by the sun.
+  let deep = sky_SEA * (light.skyE * mix(0.5, 1.0, light.shadow) + sky_NIGHT);
+  let shallow = sky_SHALLOW * (light.sun * max(muS, 0.0) + light.skyE + sky_cloudLight(light.clearSun, muS, light.shadow) + sky_NIGHT);
+  let body = mix(deep, shallow, exp(-max(depth, 0.0) / 6.0)) / sky_PI;
 
-  // The glitter is the sun's disc, so like the disc it is dimmed twice.
-  var color = mix(body, reflected, fresnel) + min(clearSun * sky_glitter(l, v, n, s2), vec3f(2000.0)) * (shadow * shadow * trees);
+  let glitter = min(light.sun * sky_reflectedSun(l, v, n, tx, ty, s2), vec3f(2000.0));
+  var color = mix(body, reflected, fresnel) + glitter;
   if (foam > 0.0) {
-    let white = sky_FOAM / sky_PI * (sun * max(dot(n, l), 0.0) * step(0.0, muS) + sky_AMBIENT * skyE + sky_NIGHT);
+    let white = sky_FOAM / sky_PI * (light.sun * max(dot(n, l), 0.0) * step(0.0, muS) + light.dome + sky_NIGHT);
     color = mix(color, white, min(foam, 1.0));
   }
   return color;

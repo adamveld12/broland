@@ -131,11 +131,12 @@ export const DEPTH_FORMAT: GPUTextureFormat = "depth32float";
 export const FRAME_UNIFORM_SIZE = 176;
 
 /**
- * Ocean. Water is part of the terrain mesh: where terrain is below 0 the
- * terrain shader draws sea level plus waves. Each wavelength is drawn as
- * geometry near the camera, as normals further out, and as slope variance (a
- * wider reflection) once it is smaller than a pixel. Nothing may be dropped
- * without its variance being added back, or brightness changes with distance.
+ * Ocean, after Bruneton, Neyret and Holzschuch 2010, "Real-time Realistic Ocean
+ * Lighting using Seamless Transitions from Geometry to BRDF". Water is part of
+ * the terrain mesh: where terrain is below 0 the terrain shader draws sea level
+ * plus waves. Each wavelength is drawn as geometry near the camera, as normals
+ * further out, and as slope variance (a wider reflection) once it is smaller
+ * than a pixel.
  *
  * `OceanSurface.wgsl` declares its bindings in group 3 and prefixes every
  * global name with `ocean_`. `offset` is camera to sea level point, in metres,
@@ -147,14 +148,16 @@ export const FRAME_UNIFORM_SIZE = 176;
  *
  * struct ocean_Surface {
  *   normal: vec3f,    // surface axes, unit length
- *   variance: f32,    // mean square slope that the normal does not resolve
+ *   wind: vec3f,      // unit pattern x axis, perpendicular to vertical
+ *   variance: vec2f,  // slope variance the normal does not resolve, along and across the wind
  *   foam: f32,        // 0 to 1
  * }
- * // Fragment stage. `footprint` is the pixel size on the water, in metres.
- * fn ocean_surface(offset: vec3f, vertical: vec3f, footprint: f32, depth: f32) -> ocean_Surface
+ * // Fragment stage. `dx`, `dy` are the screen derivatives of `offset`, taken by
+ * // the caller in uniform control flow.
+ * fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f32) -> ocean_Surface
  *
  * Sky's lightingWgsl also defines:
- * fn shade_water(normal: vec3f, vertical: vec3f, variance: f32, foam: f32, depth: f32, offset: vec3f) -> vec3f
+ * fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foam: f32, depth: f32, offset: vec3f) -> vec3f
  */
 export interface OceanSurface {
   readonly wgsl: string;

@@ -281,12 +281,14 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let footprint = length(fwidth(in.offset));
   let h = in.heightMorph.x;
   let heightWidth = fwidth(h);
+  let seaDx = dpdx(in.sea);
+  let seaDy = dpdy(in.sea);
   // The shore is cut per pixel from the interpolated height.
   let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
   var color = vec3f(0.0);
   if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth); }
   if (water > 0.0) {
-    color = mix(color, water_shade(in.sea, in.offset, normalize(in.vertical), max(-h, 0.0), color), water);
+    color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, normalize(in.vertical), max(-h, 0.0), color), water);
   }
   return vec4f(color, 1.0);
 }

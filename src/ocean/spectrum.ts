@@ -1,127 +1,116 @@
 /**
- * Initial wave amplitudes: the unified wind-sea spectrum of Elfouhaily et al. 1997 (as used by
- * Bruneton, Neyret and Holzschuch 2010) plus a narrow swell, split into one wavenumber band per
- * cascade so that no energy is counted twice.
+ * Wave spectrum, initial amplitudes and slope variance totals, ported from
+ * Main.cpp of Bruneton, Neyret and Holzschuch 2010 (see LICENSE). The spectrum
+ * is that of Elfouhaily et al. 1997, "A unified directional spectrum for long
+ * and short wind-driven waves". The wind blows along x.
  */
-export const N = 128;
-/** Patch sides in metres, in non-simple ratios so that repeats do not line up. */
-export const PATCHES = [1201, 157, 23, 3.1];
-/** Highest wavenumber index a cascade holds; its band ends where the next one starts. */
-const TOP = 56;
+export const N = 256;
+/** Sides of the four grids, metres. */
+export const GRIDS = [5488, 392, 28, 2];
 
-const G = 9.81;
-const KM = 370;
+const WIND = 5; // m/s, 10 m above the surface
+const OMEGA = 0.84; // inverse wave age
+const A = 1;
 const CM = 0.23;
-const WIND = 8;
-const INVERSE_WAVE_AGE = 0.84;
-const WIND_ANGLE = 0.6;
-const SWELL_ANGLE = WIND_ANGLE + 0.9;
-const SWELL_K = (2 * Math.PI) / 140;
-const SWELL_HEIGHT = 0.4;
+const KM = 370;
 
-/** Long and short wave curvature spectra, and the upwind-crosswind spreading ratio. */
-function windSea(k: number): { curvature: number; spread: number } {
-  const phase = (x: number) => Math.sqrt((G / x) * (1 + (x / KM) ** 2));
-  const c = phase(k);
-  const kp = G * (INVERSE_WAVE_AGE / WIND) ** 2;
-  const cp = phase(kp);
-  const z0 = 3.7e-5 * (WIND ** 2 / G) * (WIND / cp) ** 0.9;
-  const friction = (0.41 * WIND) / Math.log(10 / z0);
+const sqr = (x: number) => x * x;
+const omega = (k: number) => Math.sqrt(9.81 * k * (1 + sqr(k / KM)));
 
-  const pm = Math.exp(-1.25 * (kp / k) ** 2);
-  const sigma = 0.08 * (1 + 4 / INVERSE_WAVE_AGE ** 3);
-  const peak = 1.7 ** Math.exp(-((Math.sqrt(k / kp) - 1) ** 2) / (2 * sigma ** 2));
-  const long = pm * peak * Math.exp(-(INVERSE_WAVE_AGE / Math.sqrt(10)) * (Math.sqrt(k / kp) - 1));
-  const low = 0.5 * 0.006 * Math.sqrt(INVERSE_WAVE_AGE) * (cp / c) * long;
+/** Directional spectrum, or with `omni` the one integrated over all directions. kx, ky in rad/m. */
+export function spectrum(kx: number, ky: number, omni = false): number {
+  const U10 = WIND;
+  const k = Math.sqrt(kx * kx + ky * ky);
+  const c = omega(k) / k;
 
-  const am = 0.01 * (1 + (friction < CM ? 1 : 3) * Math.log(friction / CM));
-  const high = 0.5 * am * (CM / c) * Math.exp(-0.25 * (k / KM - 1) ** 2) * pm;
+  const kp = 9.81 * sqr(OMEGA / U10);
+  const cp = omega(kp) / kp;
 
-  const spread = Math.tanh(Math.log(2) / 4 + 4 * (c / cp) ** 2.5 + 0.13 * (friction / CM) * (CM / c) ** 2.5);
-  return { curvature: low + high, spread };
+  const z0 = ((3.7e-5 * sqr(U10)) / 9.81) * Math.pow(U10 / cp, 0.9);
+  const uStar = (0.41 * U10) / Math.log(10 / z0);
+
+  const Lpm = Math.exp((-5 / 4) * sqr(kp / k));
+  const gamma = OMEGA < 1 ? 1.7 : 1.7 + 6 * Math.log(OMEGA);
+  const sigma = 0.08 * (1 + 4 / Math.pow(OMEGA, 3));
+  const Gamma = Math.exp((-1 / (2 * sqr(sigma))) * sqr(Math.sqrt(k / kp) - 1));
+  const Jp = Math.pow(gamma, Gamma);
+  const Fp = Lpm * Jp * Math.exp((-OMEGA / Math.sqrt(10)) * (Math.sqrt(k / kp) - 1));
+  const alphap = 0.006 * Math.sqrt(OMEGA);
+  let Bl = ((0.5 * alphap * cp) / c) * Fp;
+
+  const alpham = 0.01 * (uStar < CM ? 1 + Math.log(uStar / CM) : 1 + 3 * Math.log(uStar / CM));
+  const Fm = Math.exp(-0.25 * sqr(k / KM - 1));
+  let Bh = ((0.5 * alpham * CM) / c) * Fm * Lpm;
+
+  if (omni) return (A * (Bl + Bh)) / (k * sqr(k));
+
+  const a0 = Math.log(2) / 4;
+  const am = (0.13 * uStar) / CM;
+  const Delta = Math.tanh(a0 + 4 * Math.pow(c / cp, 2.5) + am * Math.pow(CM / c, 2.5));
+  const phi = Math.atan2(ky, kx);
+
+  if (kx < 0) return 0;
+  Bl *= 2;
+  Bh *= 2;
+
+  return (A * (Bl + Bh) * (1 + Delta * Math.cos(2 * phi))) / (2 * Math.PI * sqr(sqr(k)));
 }
 
 export interface Spectrum {
-  /** Per texel: h0(k) and conj(h0(-k)), cascade after cascade. */
+  /** Per texel, h0(k) of grid 1, 2, 3 and 4 as complex numbers. */
   readonly amplitudes: Float32Array<ArrayBuffer>;
-  /** Mean square slope held by each cascade. */
-  readonly slopeVariance: number[];
-  /** Mean square slope of the ripples too short for any cascade. */
-  readonly tail: number;
-  /** Variance of the surface height, in m². */
-  readonly heightVariance: number;
+  /** Added to each filtered slope variance, for the waves no grid holds. */
+  readonly slopeVarianceDelta: number;
+  /** Share of the whole slope variance carried by each grid; the finest also carries the rest. */
+  readonly slopeShare: number[];
+  /** Standard deviation of the surface height, metres. */
+  readonly heightDeviation: number;
 }
 
 export function buildSpectrum(): Spectrum {
-  const amplitudes = new Float32Array(PATCHES.length * N * N * 4);
-  const slopeVariance: number[] = [];
+  const amplitudes = new Float32Array(N * N * 8);
+  const slopes = [0, 0, 0, 0];
   let heightVariance = 0;
-  let seed = 1;
+  let seed = 1234;
   const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 2 ** 32;
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed >> 7) / (1 << 24);
   };
+  // Each grid starts where the one before it runs out of frequencies.
+  const kMin = GRIDS.map((_, g) => (g === 0 ? Math.PI / GRIDS[0] : (Math.PI * N) / GRIDS[g - 1]));
 
-  // The swell is only a few modes wide, so it is normalised to its height on the grid.
-  const swell = new Map<number, number>();
-  const dk0 = (2 * Math.PI) / PATCHES[0];
-  let swellSum = 0;
-  for (let z = -TOP; z <= TOP; z++) {
-    for (let x = -TOP; x <= TOP; x++) {
-      const k = Math.hypot(x, z) * dk0;
-      const angle = Math.atan2(z, x) - SWELL_ANGLE;
-      const off = Math.atan2(Math.sin(angle), Math.cos(angle));
-      const weight = Math.exp(-0.5 * (((k - SWELL_K) / (0.12 * SWELL_K)) ** 2 + (off / 0.15) ** 2));
-      if (weight < 1e-3) continue;
-      swell.set(((z + N) % N) * N + ((x + N) % N), weight);
-      swellSum += weight;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const i = x >= N / 2 ? x - N : x;
+      const j = y >= N / 2 ? y - N : y;
+      for (let g = 0; g < 4; g++) {
+        const dk = (2 * Math.PI) / GRIDS[g];
+        const kx = i * dk;
+        const ky = j * dk;
+        if (Math.abs(kx) < kMin[g] && Math.abs(ky) < kMin[g]) continue;
+        const h = Math.sqrt(spectrum(kx, ky) / 2) * dk;
+        const phi = random() * 2 * Math.PI;
+        const at = (x + y * N) * 8 + 2 * g;
+        amplitudes[at] = h * Math.cos(phi);
+        amplitudes[at + 1] = h * Math.sin(phi);
+        slopes[g] += (kx * kx + ky * ky) * h * h * 2;
+        heightVariance += h * h * 2;
+      }
     }
   }
 
-  let lower = 0;
-  PATCHES.forEach((patch, cascade) => {
-    const dk = (2 * Math.PI) / patch;
-    const upper = TOP * dk;
-    const variance = new Float64Array(N * N);
-    let slopes = 0;
-    for (let row = 0; row < N; row++) {
-      for (let column = 0; column < N; column++) {
-        const kx = (column < N / 2 ? column : column - N) * dk;
-        const kz = (row < N / 2 ? row : row - N) * dk;
-        const k = Math.hypot(kx, kz);
-        if (k === 0 || k <= lower || k > upper) continue;
-        const i = row * N + column;
-        const phi = Math.atan2(kz, kx) - WIND_ANGLE;
-        if (Math.cos(phi) > 0) {
-          const { curvature, spread } = windSea(k);
-          // Half-plane form of the directional spectrum (their equation 67).
-          variance[i] = (curvature * (1 + spread * Math.cos(2 * phi)) * dk * dk) / (Math.PI * k ** 4);
-        }
-        if (cascade === 0) variance[i] += ((SWELL_HEIGHT / 4) ** 2 * (swell.get(i) ?? 0)) / swellSum;
-        heightVariance += variance[i];
-        slopes += variance[i] * k * k;
-      }
-    }
-    const base = cascade * N * N * 4;
-    for (let i = 0; i < N * N; i++) {
-      // Fixed modulus and random phase: the variance of the sum is then exact.
-      const modulus = Math.sqrt(variance[i] / 2);
-      const phase = 2 * Math.PI * random();
-      const re = modulus * Math.cos(phase);
-      const im = modulus * Math.sin(phase);
-      const mirror = ((N - Math.floor(i / N)) % N) * N + ((N - (i % N)) % N);
-      amplitudes[base + i * 4] = re;
-      amplitudes[base + i * 4 + 1] = im;
-      amplitudes[base + mirror * 4 + 2] = re;
-      amplitudes[base + mirror * 4 + 3] = -im;
-    }
-    slopeVariance.push(slopes);
-    lower = upper;
-  });
+  let theoretic = 0;
+  for (let k = 5e-3; k < 1e3; k *= 1.001) theoretic += k * k * spectrum(k, 0, true) * (k * 1.001 - k);
+  const total = slopes.reduce((a, b) => a + b);
+  const slopeVarianceDelta = 0.5 * (theoretic - total);
+  // The delta is added along and across the wind.
+  slopes[3] += 2 * slopeVarianceDelta;
+  const whole = total + 2 * slopeVarianceDelta;
 
-  let tail = 0;
-  const step = 1.02;
-  for (let k = lower; k < 2e4; k *= step) tail += windSea(k * Math.sqrt(step)).curvature * Math.log(step);
-
-  return { amplitudes, slopeVariance, tail, heightVariance };
+  return {
+    amplitudes,
+    slopeVarianceDelta,
+    slopeShare: slopes.map((s) => s / whole),
+    heightDeviation: Math.sqrt(heightVariance),
+  };
 }
