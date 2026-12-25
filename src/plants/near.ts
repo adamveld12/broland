@@ -5,9 +5,10 @@
  */
 import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
+import { Mirror } from "../upload.ts";
 import commonShader from "./common.wgsl" with { type: "text" };
 import cullShader from "./cull.wgsl" with { type: "text" };
-import { CELL_WORDS, type Layer } from "./layer.ts";
+import type { Layer } from "./layer.ts";
 import { MAX_SPECIES, type Library, type Loaded } from "./library.ts";
 import meshShader from "./meshes.wgsl" with { type: "text" };
 import { LAYER_GRASS, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
@@ -38,9 +39,9 @@ export class Near {
   private readonly bins: GPUBuffer;
   private readonly args: GPUBuffer;
   private readonly counts: GPUBuffer;
-  private readonly camera: GPUBuffer;
+  private readonly camera: Mirror;
   private readonly cameraData = new Float32Array(12);
-  private readonly jobs: GPUBuffer[];
+  private readonly jobs: Mirror[];
   private readonly jobData: Uint32Array<ArrayBuffer>[];
   private readonly jobCount: number[] = [];
   private readonly jobSize: number[] = [];
@@ -54,13 +55,13 @@ export class Near {
   private readonly meshPipelines: GPURenderPipeline[];
   private readonly castPipeline: GPURenderPipeline;
 
-  constructor(private readonly device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
+  constructor(device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
     const buffer = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
     this.list = buffer("plant lists", LIST_CAPACITY * 4, GPUBufferUsage.STORAGE);
     this.bases = buffer("plant list starts", BINS * 4, GPUBufferUsage.STORAGE);
     this.args = buffer("plant draws", BINS * 20, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
     this.counts = buffer("plant counts", BINS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
-    this.camera = buffer("plant culling", 48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST);
+    this.camera = new Mirror(device, buffer("plant culling", 48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST));
     this.bins = buffer("plant draw bins", BINS * 4, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
     device.queue.writeBuffer(this.bins, 0, Uint32Array.from({ length: BINS }, (_, i) => i));
     const args = new Uint32Array(BINS * 5);
@@ -72,7 +73,8 @@ export class Near {
     });
     device.queue.writeBuffer(this.args, 0, args);
     this.jobData = layers.map((layer) => new Uint32Array(layer.spec.slots * 2));
-    this.jobs = this.jobData.map((data) => buffer("plant cull jobs", data.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST));
+    this.jobs = this.jobData.map((data) =>
+      new Mirror(device, buffer("plant cull jobs", data.byteLength, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST)));
 
     const compute = GPUShaderStage.COMPUTE;
     const entry = (binding: number, type: GPUBufferBindingType): GPUBindGroupLayoutEntry => ({ binding, visibility: compute, buffer: { type } });
@@ -84,11 +86,12 @@ export class Near {
     });
     this.shared = device.createBindGroup({
       layout: sharedLayout,
-      entries: [this.camera, this.counts, this.list, this.bases, this.args].map((b, binding) => ({ binding, resource: { buffer: b } })),
+      entries: [this.camera.buffer, this.counts, this.list, this.bases, this.args].map((b, binding) => ({ binding, resource: { buffer: b } })),
     });
     this.cullGroups = layers.map((layer, i) => device.createBindGroup({
       layout: cullLayout,
-      entries: [layer.cellBuffer, library.table, layer.instances, this.jobs[i]].map((b, binding) => ({ binding, resource: { buffer: b } })),
+      entries: [layer.cells.buffer, library.table, layer.instances, this.jobs[i].buffer]
+        .map((b, binding) => ({ binding, resource: { buffer: b } })),
     }));
 
     const constants = layers.map(({ spec }) => ({ CAPACITY: spec.capacity, THIN_NEAR: spec.thinNear, THIN_MIN: spec.thinMin }));
@@ -140,24 +143,24 @@ export class Near {
 
   get gpuBytes(): number {
     let bytes = this.list.size + this.bases.size + this.args.size + this.counts.size + this.bins.size;
-    for (const jobs of this.jobs) bytes += jobs.size;
+    for (const jobs of this.jobs) bytes += jobs.buffer.size;
     return bytes;
   }
 
   /**
-   * Sorts the instances of the cells in reach. The layers' cells must already be
-   * placed relative to the camera.
+   * Sorts the instances of the cells in reach. The layers' offsets from the
+   * camera must already be current.
    */
   update(encoder: GPUCommandEncoder, right: Vec3, up: Vec3, forward: Vec3, tanX: number, tanY: number): void {
     this.collect();
-    const { cameraData, device } = this;
+    const { cameraData } = this;
     cameraData.set(right, 0);
     cameraData[3] = tanX;
     cameraData.set(up, 4);
     cameraData[7] = tanY;
     cameraData.set(forward, 8);
     cameraData[11] = CAST_REACH;
-    device.queue.writeBuffer(this.camera, 0, cameraData);
+    this.camera.write(new Uint32Array(cameraData.buffer));
 
     encoder.clearBuffer(this.counts);
     const pass = encoder.beginComputePass({ label: "plant culling" });
@@ -186,7 +189,7 @@ export class Near {
     this.drawn = 0;
     for (let i = 0; i < this.layers.length; i++) {
       const layer = this.layers[i];
-      const { spec, cellData } = layer;
+      const { spec, offsets } = layer;
       const trees = i === LAYER_TREE;
       const data = this.jobData[i];
       let jobs = 0, size = 0;
@@ -196,8 +199,7 @@ export class Near {
         const slot = trees ? n : layer.visible[n];
         const cell = layer.slots[slot];
         if (!cell) continue;
-        const at = slot * CELL_WORDS;
-        const x = cellData[at], y = cellData[at + 1], z = cellData[at + 2];
+        const x = offsets[3 * slot], y = offsets[3 * slot + 1], z = offsets[3 * slot + 2];
         // Not Math.hypot, which is many times slower and runs here for every cell.
         const distance = Math.sqrt(x * x + y * y + z * z);
         const from = Math.max(distance - cell.radius, 0), to = distance + cell.radius;
@@ -223,7 +225,7 @@ export class Near {
       }
       this.jobCount[i] = jobs;
       this.jobSize[i] = size;
-      if (jobs > 0) this.device.queue.writeBuffer(this.jobs[i], 0, data, 0, jobs * 2);
+      this.jobs[i].write(data, jobs * 2);
     }
   }
 

@@ -44,8 +44,8 @@ fn tree_vs(
   @location(4) look: vec4f,  // yaw, tint and stand density, rank, species
 ) -> tree_Varyings {
   let plant = plant_at(instance, place, look);
-  let cell = cells[instance / CAPACITY];
-  let range = cell.origin.w;
+  let cell = cells.list[instance / CAPACITY];
+  let range = cells.range;
   let distance = plant.distance;
   let id = species_of(look);
   let species = flora.species[id];

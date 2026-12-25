@@ -2,15 +2,17 @@
 // appends still.wgsl or waves.wgsl for water_displace(), water_shade() and
 // WATER_BED_DEPTH.
 
+struct Corner {
+  // At sea level, surface axes: whole metres and the rest.
+  whole: vec3i,
+  norm: f32, // of the cube point
+  fraction: vec3f,
+}
+
 struct Tile {
-  // xyz: corner at sea level relative to the camera, w: norm of the cube point. Order 00 10 01 11.
-  corner: array<vec4f, 4>,
-  // normal[0].w: minimum morph while fading in; 2 marks a stand-in that reads its parent's tile.
-  normal: array<vec4f, 4>,
-  // morph start, morph end, skirt depth, camera ground height
-  params: vec4f,
-  // slot, parent slot, quadrant x, quadrant y
-  ids: vec4u,
+  corner: array<Corner, 4>, // order 00 10 01 11
+  level: u32,
+  quadrant: vec2u,
 }
 
 @group(1) @binding(0) var<storage, read> tiles: array<Tile>;
@@ -25,9 +27,19 @@ struct Detail {
   fraction: vec3f,
   // Metres to which trees are drawn one by one.
   treeRange: f32,
+  // Height of the ground under the camera.
+  ground: f32,
+  // Per level: morph start, morph end, skirt depth.
+  levels: array<vec4f, ${LEVELS}>,
 }
 @group(1) @binding(5) var<uniform> detail: Detail;
 @group(1) @binding(6) var coverTex: texture_2d_array<f32>;
+// Per instance: record in `tiles` (12 bits), parent slot (9), fade (5): frames
+// of fading left, or 31 for a stand-in that reads its parent's tile. A record's
+// index over 5 is its slot.
+@group(1) @binding(7) var<storage, read> draws: array<u32>;
+
+const FADE_FRAMES = 15.0;
 
 const R = ${RADIUS};
 const QUADS = ${QUADS};
@@ -49,6 +61,25 @@ fn load_height(v: vec2i, slot: u32) -> vec2f {
   return textureLoad(heightTex, v + 2, slot, 0).rg;
 }
 
+// A tile's corners relative to the camera and their verticals.
+struct Patch {
+  corner: array<vec3f, 4>,
+  normal: array<vec3f, 4>,
+  norm: vec4f,
+}
+
+fn patch_of(record: u32) -> Patch {
+  var out: Patch;
+  for (var i = 0; i < 4; i++) {
+    let c = tiles[record].corner[i];
+    // Whole metres apart first, which is exact.
+    out.corner[i] = vec3f(c.whole - detail.cell) + (c.fraction - detail.fraction);
+    out.normal[i] = (vec3f(c.whole) + c.fraction) / R;
+    out.norm[i] = c.norm;
+  }
+  return out;
+}
+
 struct SpherePoint {
   base: vec3f,
   // Interpolated corner verticals; `position` of height h is base + m * ((h + sag) / k).
@@ -58,22 +89,22 @@ struct SpherePoint {
 }
 
 // Proland's spherical deformation.
-fn sphere_point(instance: u32, f: vec2f) -> SpherePoint {
-  let t = tiles[instance];
-  var a = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y)
-    * vec4f(t.corner[0].w, t.corner[1].w, t.corner[2].w, t.corner[3].w);
+fn sphere_point(t: Patch, f: vec2f) -> SpherePoint {
+  var a = vec4f((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y) * t.norm;
   a /= a.x + a.y + a.z + a.w;
   var base = vec3f(0.0);
   var m = vec3f(0.0);
+  var corner = t.corner;
+  var normal = t.normal;
   for (var i = 0; i < 4; i++) {
-    base += a[i] * t.corner[i].xyz;
-    m += a[i] * t.normal[i].xyz;
+    base += a[i] * corner[i];
+    m += a[i] * normal[i];
   }
   // 1 - |m| from corner differences: subtracting |m| from 1 in f32 would be wrong by 0.4 m.
   var e = 0.0;
   for (var i = 0; i < 3; i++) {
     for (var j = i + 1; j < 4; j++) {
-      let d = (t.corner[i].xyz - t.corner[j].xyz) / R;
+      let d = (corner[i] - corner[j]) / R;
       e += a[i] * a[j] * dot(d, d);
     }
   }
@@ -83,29 +114,35 @@ fn sphere_point(instance: u32, f: vec2f) -> SpherePoint {
 
 @vertex
 fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
-  let t = tiles[instance];
+  let draw = draws[instance];
+  let record = draw & 4095u;
+  let quadrant = tiles[record].quadrant;
+  let level = detail.levels[tiles[record].level];
+  let t = patch_of(record);
   // The outermost ring of the grid repeats the edge vertices, lowered, as a skirt.
   let ring = vec2i(i32(vertex % (QUADS + 3u)), i32(vertex / (QUADS + 3u))) - 1;
   let g = clamp(ring, vec2i(0), vec2i(i32(QUADS)));
-  let skirt = select(0.0, t.params.z, any(ring != g));
+  let skirt = select(0.0, level.z, any(ring != g));
   let f = vec2f(g) / f32(QUADS);
-  let at = sphere_point(instance, f);
+  let at = sphere_point(t, f);
 
   // The same distance the CPU uses to split, so morph is 1 wherever the parent takes over.
-  let dist = length(at.base + at.m * ((t.params.w + at.sag) / at.k));
-  let fade = t.normal[0].w;
-  var morph = max(clamp((dist - t.params.x) / (t.params.y - t.params.x), 0.0, 1.0), min(fade, 1.0));
+  let dist = length(at.base + at.m * ((detail.ground + at.sag) / at.k));
+  let standIn = (draw >> 21u) == 31u;
+  // The least morph while the tile fades in.
+  let fade = f32(draw >> 21u) / FADE_FRAMES;
+  var morph = max(clamp((dist - level.x) / (level.y - level.x), 0.0, 1.0), min(fade, 1.0));
 
   // The parent mesh: its vertices are the even ones, its quads split along (1,0)-(0,1).
   let odd = g & vec2i(1);
   let step = vec2i(odd.x, -odd.y);
-  let slot = t.ids.x;
+  let slot = record / 5u;
   var own: vec2f;
   // Raw heights of the two parent vertices this one lies between.
   var ends: vec2f;
-  if (fade > 1.5) {
+  if (standIn) {
     // A stand-in: this child's vertices on the parent's mesh.
-    let v = vec2i(t.ids.zw * QUADS) + g;
+    let v = vec2i(quadrant * QUADS) + g;
     ends = vec2f(load_height((v - step) / 2, slot).r, load_height((v + step) / 2, slot).r);
     own = vec2f(0.5 * (ends.x + ends.y));
     morph = 1.0;
@@ -116,7 +153,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   let parent = 0.5 * (max(ends.x, 0.0) + max(ends.y, 0.0));
   let raw = mix(own.r, own.g, morph);
   // The parent's chord lies this far under the sphere between its vertices.
-  let edge = t.corner[1].xyz - t.corner[0].xyz;
+  let edge = t.corner[1] - t.corner[0];
   let chordSag = f32(odd.x + odd.y) * dot(edge, edge) * 4.0 / (f32(QUADS * QUADS) * 8.0 * R);
   let h = mix(max(own.r, 0.0), parent, morph) - morph * chordSag - skirt;
 
@@ -130,7 +167,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   for (var i = 0; i < 3; i++) {
     if (weights[i] <= 0.0 || heights[i] >= 0.0) { continue; }
     let to = array<f32, 3>(0.0, -1.0, 1.0)[i];
-    let p = sphere_point(instance, f + to * vec2f(step) / f32(QUADS));
+    let p = sphere_point(t, f + to * vec2f(step) / f32(QUADS));
     wave += weights[i] * water_displace(p.base + p.m * (p.sag / p.k), p.m / p.k, -heights[i]);
   }
 
@@ -141,7 +178,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.vertical = at.m / at.k;
   out.grid = vec2f(g);
   out.heightMorph = vec2f(raw, morph);
-  out.ids = t.ids;
+  out.ids = vec4u(slot, (draw >> 12u) & 511u, quadrant);
   out.sea = at.base + at.m * ((at.sag - morph * chordSag) / at.k);
   return out;
 }

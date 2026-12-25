@@ -1,5 +1,6 @@
 // River and lake surfaces, with waves from the sprites of Yu, Neyret, Bruneton
-// and Holzschuch 2009, section 5.2 (algorithm 3). Sky's lighting is prepended.
+// and Holzschuch 2009, section 5.2 (algorithm 3). Sky's lighting and
+// sprites.wgsl are prepended.
 
 struct Frame {
   viewProj: mat4x4f,
@@ -14,28 +15,6 @@ struct Frame {
 }
 @group(0) @binding(0) var<uniform> frame: Frame;
 
-struct Sprite {
-  screen: vec2f,
-  weight: f32,
-  u: f32,
-  // Camera-relative.
-  position: vec3f,
-  v: f32,
-}
-
-struct Params {
-  // Sprite radius in pixels, cell size in pixels, cells per row, cells per id list.
-  radius: f32,
-  cell: f32,
-  columns: u32,
-  perCell: u32,
-  // Tile side and mean square slope of each wave layer.
-  tiles: vec2f,
-  variance: vec2f,
-  // Metres the ripples of still water have drifted.
-  drift: f32,
-}
-
 @group(1) @binding(0) var<uniform> params: Params;
 @group(1) @binding(1) var<storage, read> sprites: array<Sprite>;
 @group(1) @binding(2) var<storage, read> cells: array<u32>;
@@ -46,8 +25,9 @@ struct Params {
 const EXTINCTION = 0.75;
 
 struct Vertex {
-  // Camera-relative origin of this mesh; w breaks depth ties between meshes.
-  @location(0) origin: vec4f,
+  // Origin of this mesh: whole metres and the rest; w breaks depth ties between meshes.
+  @location(0) whole: vec3i,
+  @location(5) fraction: vec4f,
   @location(1) centre: vec3f,
   @location(2) across: vec3f,
   // side (share of the half width), reach under the bank, half width, depth
@@ -55,7 +35,7 @@ struct Vertex {
   // flow speed, white water
   @location(4) flow: vec2f,
   // Where the mesh's origin lies on the still-water pattern, metres, and its cube face.
-  @location(5) anchor: vec3f,
+  @location(6) anchor: vec3f,
 }
 
 struct Varyings {
@@ -76,7 +56,8 @@ const FACE_V = array<vec3f, 6>(vec3f(0, 0, 1), vec3f(0, 1, 0), vec3f(1, 0, 0), v
 
 @vertex
 fn vs(in: Vertex) -> Varyings {
-  var p = in.origin.xyz + in.centre;
+  // Whole metres apart first, which is exact.
+  var p = vec3f(in.whole - params.eye) + (in.fraction.xyz - params.eyeFraction) + in.centre;
   let dist = length(p);
   let focal = length(vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y));
   let pixel = 2.0 * dist / (focal * frame.viewport.y);
@@ -95,7 +76,7 @@ fn vs(in: Vertex) -> Varyings {
   var out: Varyings;
   // Where meshes overlap, the deeper one wins the depth test, so each pixel has
   // the union of their channels and only one surface.
-  out.position = frame.viewProj * vec4f(p * (1.0 - pull - 1e-4 * in.shape.w + in.origin.w), 1.0);
+  out.position = frame.viewProj * vec4f(p * (1.0 - pull - 1e-4 * in.shape.w + in.fraction.w), 1.0);
   out.offset = p;
   out.water = vec4f(in.shape.w, 1.0 / widen, in.flow);
   let base = frame.camUp * frame.camRadius;
@@ -126,7 +107,7 @@ fn sprite_waves(fragment: vec2f, offset: vec3f, a: vec3f, b: vec3f, ddx: vec3f, 
   for (var i = 0u; i < params.perCell; i++) {
     let id = cells[base + i];
     if (id == 0u) { break; }
-    let sprite = sprites[id - 1u];
+    let sprite = sprites[~id];
     // Equation 4, falling to 0 at the rim.
     let w = (1.0 - length(fragment - sprite.screen) / params.radius) * sprite.weight;
     if (w <= 0.0) { continue; }

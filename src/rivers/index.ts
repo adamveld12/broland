@@ -4,18 +4,21 @@
  */
 import { DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate } from "../nav/math.ts";
+import { Mirror, splitPosition } from "../upload.ts";
 import type { ResolvedArea, ResolvedCurve, VectorFeatures } from "../vector/types.ts";
 import { Flow, toMetres } from "./flow.ts";
 import { lakeMesh, riverMesh, VERTEX, type MeshData } from "./mesh.ts";
-import { MAX_SPRITES, Particles, PER_CELL, SPRITE } from "./particles.ts";
+import { Particles, PER_CELL } from "./particles.ts";
 import source from "./rivers.wgsl" with { type: "text" };
+import { SpriteGrid } from "./sprites.ts";
+import spriteSource from "./sprites.wgsl" with { type: "text" };
 import { WAVE_LAYERS, WaveTextures } from "./waves.ts";
 
 const MAX_MESHES = 1024;
 /** Metres after which the still-water pattern of rivers.wgsl repeats exactly. */
 const PERIOD = 550;
-/** Floats per mesh instance: camera-relative origin and depth rank, pattern anchor. */
-const INSTANCE = 8;
+/** Words per mesh instance: origin in whole metres and the rest with the depth rank, pattern anchor. */
+const INSTANCE = 12;
 /** Drift of the ripples on still water, m/s. */
 const DRIFT = 0.1;
 /** Milliseconds of mesh building per frame. */
@@ -34,8 +37,6 @@ const FLOW_BUDGET = 1;
 const FLOW_RADIUS = 3_000;
 /** Above this altitude no water is drawn or kept. */
 const CEILING = 100_000;
-/** Indirection cells: enough for 4096 x 2304 at the smallest sprite. */
-const MAX_CELLS = 1 << 16;
 
 type Feature = ResolvedCurve | ResolvedArea;
 
@@ -51,8 +52,8 @@ interface Mesh {
   readonly vertices: GPUBuffer;
   readonly indices: GPUBuffer;
   readonly count: number;
-  /** Its origin on the still-water pattern, and the cube face whose axes that uses. */
-  readonly anchor: readonly number[];
+  /** Its place in the instance buffer. */
+  readonly slot: number;
   /** How far off the outline may be, metres. */
   readonly detail: number;
   /** A feature it shares water with has changed. */
@@ -71,13 +72,14 @@ export class Rivers {
   private readonly pipeline: GPURenderPipeline;
   private readonly bindGroup: GPUBindGroup;
   private readonly waves: WaveTextures;
-  private readonly params: GPUBuffer;
-  private readonly paramData = new ArrayBuffer(48);
-  private readonly spriteBuffer: GPUBuffer;
-  private readonly cellBuffer: GPUBuffer;
+  private readonly params: Mirror;
+  private readonly paramData = new ArrayBuffer(128);
+  private readonly grid: SpriteGrid;
+  /** Written once per mesh: where it stands. */
   private readonly instances: GPUBuffer;
-  private readonly instanceData = new Float32Array(MAX_MESHES * INSTANCE);
-  private readonly particles = new Particles();
+  private readonly instanceData = new ArrayBuffer(INSTANCE * 4);
+  private readonly freeSlots = Array.from({ length: MAX_MESHES }, (_, i) => i);
+  private readonly particles: Particles;
 
   /** By feature id. */
   private readonly meshes = new Map<number, Mesh>();
@@ -110,16 +112,19 @@ export class Rivers {
     private readonly lighting: Lighting,
   ) {
     this.waves = new WaveTextures(device);
-    this.params = device.createBuffer({ size: this.paramData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    const storage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST;
-    this.spriteBuffer = device.createBuffer({ size: MAX_SPRITES * SPRITE * 4, usage: storage });
-    this.cellBuffer = device.createBuffer({ size: MAX_CELLS * PER_CELL * 4, usage: storage });
-    this.instances = device.createBuffer({ size: this.instanceData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.params = new Mirror(device, device.createBuffer({
+      label: "river params",
+      size: this.paramData.byteLength,
+      usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+    }));
+    this.grid = new SpriteGrid(device, this.params.buffer);
+    this.particles = new Particles(this.grid.sources);
+    this.instances = device.createBuffer({ size: MAX_MESHES * INSTANCE * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
 
     const F = GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: F, buffer: {} },
+        { binding: 0, visibility: GPUShaderStage.VERTEX | F, buffer: {} },
         { binding: 1, visibility: F, buffer: { type: "read-only-storage" } },
         { binding: 2, visibility: F, buffer: { type: "read-only-storage" } },
         { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
@@ -129,15 +134,15 @@ export class Rivers {
     this.bindGroup = device.createBindGroup({
       layout,
       entries: [
-        { binding: 0, resource: { buffer: this.params } },
-        { binding: 1, resource: { buffer: this.spriteBuffer } },
-        { binding: 2, resource: { buffer: this.cellBuffer } },
+        { binding: 0, resource: { buffer: this.params.buffer } },
+        { binding: 1, resource: { buffer: this.grid.sprites } },
+        { binding: 2, resource: { buffer: this.grid.cells } },
         { binding: 3, resource: this.waves.view },
         { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4, addressModeU: "repeat", addressModeV: "repeat" }) },
       ],
     });
 
-    const module = device.createShaderModule({ label: "rivers", code: `${lighting.wgsl}\n${source}` });
+    const module = device.createShaderModule({ label: "rivers", code: `${lighting.wgsl}\n${spriteSource}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const descriptor: GPURenderPipelineDescriptor = {
       label: "rivers",
@@ -149,7 +154,11 @@ export class Rivers {
           {
             arrayStride: INSTANCE * 4,
             stepMode: "instance",
-            attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }, { shaderLocation: 5, offset: 16, format: "float32x3" }],
+            attributes: [
+              { shaderLocation: 0, offset: 0, format: "sint32x3" },
+              { shaderLocation: 5, offset: 16, format: "float32x4" },
+              { shaderLocation: 6, offset: 32, format: "float32x3" },
+            ],
           },
           {
             arrayStride: VERTEX * 4,
@@ -177,7 +186,7 @@ export class Rivers {
   }
 
   get gpuBytes(): number {
-    return this.spriteBuffer.size + this.cellBuffer.size + this.instances.size + this.gpuMeshBytes;
+    return this.grid.gpuBytes + this.instances.size + this.gpuMeshBytes;
   }
 
   /**
@@ -201,7 +210,6 @@ export class Rivers {
     const forward = rotate(view.orientation, [0, 0, -1], [0, 0, 0]);
     const tan = Math.tan(view.fovY / 2);
     const cone = Math.atan(tan * Math.hypot(1, width / height));
-    const data = this.instanceData;
     for (const mesh of this.meshes.values()) {
       const x = mesh.origin[0] - camera[0], y = mesh.origin[1] - camera[1], z = mesh.origin[2] - camera[2];
       const d = Math.hypot(x, y, z);
@@ -209,19 +217,12 @@ export class Rivers {
         const angle = Math.acos(Math.max(-1, Math.min(1, (x * forward[0] + y * forward[1] + z * forward[2]) / d)));
         if (angle > cone + Math.asin(mesh.radius / d)) continue;
       }
-      const i = this.drawn.push(mesh) - 1;
-      const o = i * INSTANCE;
-      data[o] = x;
-      data[o + 1] = y;
-      data[o + 2] = z;
-      data[o + 3] = (i % 16) * 2e-6;
-      data.set(mesh.anchor, o + 4);
+      this.drawn.push(mesh);
     }
     if (this.drawn.length === 0) {
       this.particles.clear();
       return;
     }
-    this.device.queue.writeBuffer(this.instances, 0, data, 0, this.drawn.length * INSTANCE);
 
     const high = (view.altitudeGround ?? altitude) > SPRITE_CEILING;
     if (!high) this.gatherFlow(camera);
@@ -237,6 +238,8 @@ export class Rivers {
     const particles = this.particles;
     const floats = new Float32Array(this.paramData);
     const uints = new Uint32Array(this.paramData);
+    const ints = new Int32Array(this.paramData);
+    const { right, focal } = particles;
     floats[0] = particles.radius;
     floats[1] = particles.radius / 2;
     uints[2] = particles.columns;
@@ -245,9 +248,18 @@ export class Rivers {
     this.waveTime += dt;
     // Wrapped where the turned ripples repeat, five tiles, so that no jump shows.
     floats[8] = (this.waveTime * DRIFT) % (5 * WAVE_LAYERS[0].tile);
-    this.device.queue.writeBuffer(this.params, 0, this.paramData);
-    if (particles.count > 0) this.device.queue.writeBuffer(this.spriteBuffer, 0, particles.sprites, 0, particles.count * SPRITE);
-    this.device.queue.writeBuffer(this.cellBuffer, 0, particles.cells, 0, Math.min(particles.cells.length, MAX_CELLS * PER_CELL));
+    floats[9] = particles.clock;
+    floats[10] = this.fadeTime;
+    uints[11] = particles.count;
+    splitPosition(ints, floats, 12, camera[0], camera[1], camera[2]);
+    floats[15] = focal;
+    floats[19] = width;
+    floats.set(right, 20);
+    floats[23] = height;
+    floats.set(particles.up, 24);
+    floats.set(particles.forward, 28);
+    this.params.write(uints);
+    this.grid.update(encoder, particles.order, particles.count, particles.columns * particles.rows);
 
     this.waves.update(encoder, this.waveTime);
   }
@@ -264,7 +276,7 @@ export class Rivers {
         const mesh = this.drawn[i];
         pass.setVertexBuffer(1, mesh.vertices);
         pass.setIndexBuffer(mesh.indices, "uint32");
-        pass.drawIndexed(mesh.count, 1, 0, 0, i);
+        pass.drawIndexed(mesh.count, 1, 0, 0, mesh.slot);
       }
     }
   }
@@ -424,10 +436,17 @@ export class Rivers {
       this.gpuMeshBytes += out.size;
       return out;
     };
+    const slot = this.freeSlots.pop()!;
+    const floats = new Float32Array(this.instanceData);
+    splitPosition(new Int32Array(this.instanceData), floats, 0, data.origin[0], data.origin[1], data.origin[2]);
+    // Breaks depth ties between meshes.
+    floats[7] = (slot % 16) * 2e-6;
+    floats.set(patternAnchor(data.origin), 8);
+    this.device.queue.writeBuffer(this.instances, slot * INSTANCE * 4, this.instanceData);
     return {
       feature,
       origin: data.origin,
-      anchor: patternAnchor(data.origin),
+      slot,
       radius: data.radius,
       vertices: buffer(data.vertices, GPUBufferUsage.VERTEX),
       indices: buffer(data.indices, GPUBufferUsage.INDEX),
@@ -441,6 +460,7 @@ export class Rivers {
     this.gpuMeshBytes -= mesh.vertices.size + mesh.indices.size;
     mesh.vertices.destroy();
     mesh.indices.destroy();
+    this.freeSlots.push(mesh.slot);
     this.meshes.delete(id);
   }
 

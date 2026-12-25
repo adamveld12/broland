@@ -8,7 +8,8 @@ import { rotate, type MVec3 } from "../nav/math.ts";
 import type { PaintRegion, PaintStore } from "../paint/index.ts";
 import type { FeatureData } from "../vector/snapshot.ts";
 import type { VectorRegion } from "../vector/types.ts";
-import { CELL_WORDS, Layer } from "./layer.ts";
+import { splitPosition } from "../upload.ts";
+import { CELL_WORDS, HEADER_WORDS, Layer } from "./layer.ts";
 import { Library } from "./library.ts";
 import { Near, type Scene } from "./near.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, LAYERS } from "./place.ts";
@@ -68,6 +69,8 @@ export class Plants implements ShadowCaster {
   private readonly right: MVec3 = [0, 0, 0];
   private readonly up: MVec3 = [0, 0, 0];
   private readonly forward: MVec3 = [0, 0, 0];
+  /** One cell, as `Cell` in common.wgsl. */
+  private readonly cellData = new ArrayBuffer(CELL_WORDS * 4);
 
   constructor(
     private readonly device: GPUDevice,
@@ -125,7 +128,7 @@ export class Plants implements ShadowCaster {
   get stats(): { drawn: number; pending: number; gpuBytes: number } {
     const { drawing } = this;
     let gpuBytes = this.library.gpuBytes;
-    for (const layer of this.layers) gpuBytes += layer.instances.size + layer.cellBuffer.size;
+    for (const layer of this.layers) gpuBytes += layer.instances.size + layer.cells.buffer.size;
     if (drawing) gpuBytes += drawing.views.gpuBytes + drawing.near.gpuBytes;
     return {
       drawn: drawing ? drawing.near.drawn + drawing.quads.drawn : 0,
@@ -159,9 +162,7 @@ export class Plants implements ShadowCaster {
     drawing.quads.update();
     this.wantViews(drawing);
     drawing.views.update(encoder);
-    for (const layer of this.layers) {
-      if (layer.highWater > 0) this.device.queue.writeBuffer(layer.cellBuffer, 0, layer.cellData, 0, layer.highWater * CELL_WORDS);
-    }
+    for (const layer of this.layers) layer.cells.write(new Uint32Array(layer.header));
     drawing.near.update(encoder, right, up, forward, tanX, tanY);
   }
 
@@ -195,7 +196,7 @@ export class Plants implements ShadowCaster {
     const groups = layers.map((layer) => device.createBindGroup({
       layout: scene.groupLayout,
       entries: [
-        { binding: 0, resource: { buffer: layer.cellBuffer } },
+        { binding: 0, resource: { buffer: layer.cells.buffer } },
         { binding: 1, resource: { buffer: library.table } },
         { binding: 2, resource: views.treeDepth.texture.createView({ dimension: "2d-array" }) },
         { binding: 3, resource: smooth },
@@ -219,8 +220,7 @@ export class Plants implements ShadowCaster {
       for (let slot = 0; slot < layer.highWater; slot++) {
         const cell = layer.slots[slot];
         if (!cell) continue;
-        const at = slot * CELL_WORDS;
-        const x = layer.cellData[at], y = layer.cellData[at + 1], z = layer.cellData[at + 2];
+        const x = layer.offsets[3 * slot], y = layer.offsets[3 * slot + 1], z = layer.offsets[3 * slot + 2];
         const distance = Math.sqrt(x * x + y * y + z * z) - cell.radius;
         if (distance > range) continue;
         for (const id of cell.species) views.want(id, i === LAYER_TREE, distance);
@@ -292,11 +292,13 @@ export class Plants implements ShadowCaster {
       layer.highWater = Math.max(layer.highWater, cell.slot + 1);
       this.device.queue.writeBuffer(layer.instances, cell.slot * layer.spec.capacity * INSTANCE_STRIDE, data);
       const up = Math.sqrt(cell.ox * cell.ox + cell.oy * cell.oy + cell.oz * cell.oz);
-      const at = cell.slot * CELL_WORDS + 4;
-      layer.cellData[at] = cell.ox / up;
-      layer.cellData[at + 1] = cell.oy / up;
-      layer.cellData[at + 2] = cell.oz / up;
-      layer.cellData.set(cell.normal, at + 4);
+      const floats = new Float32Array(this.cellData);
+      splitPosition(new Int32Array(this.cellData), floats, 0, cell.ox, cell.oy, cell.oz);
+      floats[8] = cell.ox / up;
+      floats[9] = cell.oy / up;
+      floats[10] = cell.oz / up;
+      floats.set(cell.normal, 12);
+      layer.cells.write(new Uint32Array(this.cellData), CELL_WORDS, HEADER_WORDS + cell.slot * CELL_WORDS);
       this.send(TAKEN);
       uploads++;
     }
@@ -310,17 +312,17 @@ export class Plants implements ShadowCaster {
     const [px, py, pz] = view.surfacePos;
 
     for (const layer of this.layers) {
+      splitPosition(new Int32Array(layer.header), new Float32Array(layer.header), 0, px, py, pz);
       let visible = 0;
       for (let slot = 0; slot < layer.highWater; slot++) {
         const cell = layer.slots[slot];
         if (!cell) continue;
         const x = cell.ox - px, y = cell.oy - py, z = cell.oz - pz;
         const r = cell.radius;
-        const at = slot * CELL_WORDS;
         // Cells out of view still cast shadows into it.
-        layer.cellData[at] = x;
-        layer.cellData[at + 1] = y;
-        layer.cellData[at + 2] = z;
+        layer.offsets[3 * slot] = x;
+        layer.offsets[3 * slot + 1] = y;
+        layer.offsets[3 * slot + 2] = z;
         const distance = Math.sqrt(x * x + y * y + z * z);
         if (distance - r > layer.spec.range) continue;
         const depth = x * forward[0] + y * forward[1] + z * forward[2];

@@ -2,9 +2,19 @@
 // drawing and shadows.
 
 struct Cell {
-  origin: vec4f, // camera-relative; w: metres to which trees are drawn
+  // Origin in surface axes: whole metres and the rest.
+  whole: vec3i,
+  fraction: vec3f,
   up: vec4f,
   normal: vec4f, // of the ground
+}
+
+struct Cells {
+  // Camera position, split as the origins are.
+  eye: vec3i,
+  range: f32, // metres to which trees are drawn
+  eyeFraction: vec3f,
+  list: array<Cell>,
 }
 
 struct Species {
@@ -23,7 +33,7 @@ struct Flora {
   extents: array<vec4f, 1008>,
 }
 
-@group(1) @binding(0) var<storage, read> cells: array<Cell>;
+@group(1) @binding(0) var<storage, read> cells: Cells;
 @group(1) @binding(1) var<uniform> flora: Flora;
 
 override CAPACITY: u32;
@@ -46,8 +56,10 @@ struct Plant {
 }
 
 fn plant_at(instance: u32, place: vec4f, look: vec4f) -> Plant {
-  let cell = cells[instance / CAPACITY];
-  let base = cell.origin.xyz + place.xyz;
+  let cell = cells.list[instance / CAPACITY];
+  // Whole metres apart first, which is exact.
+  let origin = vec3f(cell.whole - cells.eye) + (cell.fraction - cells.eyeFraction);
+  let base = origin + place.xyz;
   let distance = length(base);
   let keep = clamp(THIN_NEAR / distance, THIN_MIN, 1.0);
   let grow = saturate((keep * 1.25 - look.z) / (keep * 0.25));

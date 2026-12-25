@@ -8,15 +8,16 @@
  */
 import { PLANET, type ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
+import { splitPosition, type Mirror } from "../upload.ts";
 import type { Flow } from "./flow.ts";
 
 /** T of equations 6 and 7, seconds. */
-const FADE = 0.6;
+export const FADE = 0.6;
 /** Sprites per indirection cell; cells are half a Poisson radius wide. */
 export const PER_CELL = 12;
-/** Floats per sprite: screen 2, weight, u, camera-relative position 3, v. */
-export const SPRITE = 8;
 export const MAX_SPRITES = 4096;
+/** Words per particle's GPU copy; matches `Source` in bin.wgsl. */
+export const SOURCE = 16;
 /** Velocity and inside tests are refreshed for one particle in this many each frame. */
 const REFRESH = 32;
 /** Each old particle looks for a hole beside it once in this many frames. */
@@ -35,6 +36,10 @@ interface Particle {
   inside: boolean;
   active: boolean;
   dead: boolean;
+  /** Number of its copy on the GPU, -1 without one. */
+  source: number;
+  /** The copy is out of date. */
+  changed: boolean;
   born: number;
   stopped: number;
   /** Which frames this particle is refreshed in; its index in the list shifts. */
@@ -49,13 +54,23 @@ interface Particle {
 }
 
 export class Particles {
-  readonly sprites = new Float32Array(MAX_SPRITES * SPRITE);
-  cells = new Uint32Array(PER_CELL);
+  /** The GPU copies of the drawn particles, oldest first. */
+  readonly order = new Uint16Array(MAX_SPRITES);
   columns = 1;
   rows = 1;
   /** Poisson radius and sprite radius, pixels. */
   radius = 32;
   count = 0;
+  /** Seconds the water has flowed: what moves the GPU copies between uploads. */
+  clock = 0;
+
+  /** Unused GPU copies, the first `freeCount`. */
+  private readonly free = Uint16Array.from({ length: MAX_SPRITES }, (_, i) => i);
+  private freeCount = MAX_SPRITES;
+  private readonly record = new ArrayBuffer(SOURCE * 4);
+  private readonly recordInts = new Int32Array(this.record);
+  private readonly recordFloats = new Float32Array(this.record);
+  private readonly recordWords = new Uint32Array(this.record);
 
   private list: Particle[] = [];
   private frame = 0;
@@ -63,26 +78,27 @@ export class Particles {
   private spawned = 0;
   /** Camera of this frame. */
   private readonly eye: MVec3 = [0, 0, 0];
-  private readonly right: MVec3 = [1, 0, 0];
-  private readonly up: MVec3 = [0, 1, 0];
-  private readonly forward: MVec3 = [0, 0, -1];
-  private focal = 1;
+  readonly right: MVec3 = [1, 0, 0];
+  readonly up: MVec3 = [0, 1, 0];
+  readonly forward: MVec3 = [0, 0, -1];
+  /** Pixels. */
+  focal = 1;
   private width = 1;
   private height = 1;
   /** Active particles by screen cell of side d, as linked lists. */
   private head = new Int32Array(0);
   private readonly next = new Int32Array(MAX_SPRITES * 2);
   private readonly members: Particle[] = [];
-  /** Ids in each indirection cell. */
-  private used = new Uint8Array(0);
   private readonly covered = new Float64Array(128);
   private gridColumns = 0;
   private gridRows = 0;
 
+  constructor(private readonly sources: Mirror) {}
+
   clear(): void {
+    for (const q of this.list) this.release(q);
     this.list.length = 0;
     this.count = 0;
-    this.cells.fill(0);
   }
 
   /** `dt` moves the water and is 0 while paused; fades follow `now`, in seconds. */
@@ -97,6 +113,7 @@ export class Particles {
     rotate(view.orientation, [0, 0, -1], this.forward);
     for (let i = 0; i < 3; i++) this.eye[i] = view.surfacePos[i];
     this.frame++;
+    this.clock += dt;
 
     this.advect(flow, dt);
     this.thin();
@@ -116,8 +133,12 @@ export class Particles {
         p[0] += q.v[0] * dt;
         p[1] += q.v[1] * dt;
         p[2] += q.v[2] * dt;
-        if (!this.project(q)) continue;
+        if (!this.project(q)) {
+          this.release(q);
+          continue;
+        }
         if (refresh) {
+          q.changed = true;
           const water = flow.sample(p[0], p[1], p[2]);
           if (water.depth > 0) {
             // Straight steps drift off the sphere.
@@ -131,13 +152,19 @@ export class Particles {
             this.stop(q);
           }
         }
-        if (!q.active && this.now - q.stopped >= FADE) continue;
+        if (!q.active && this.now - q.stopped >= FADE) {
+          this.release(q);
+          continue;
+        }
       } else {
         if (!q.active) continue;
         // The view may have turned water under a particle that sits on the screen.
         if ((q.turn + this.frame) % REFRESH === 0 && this.cast(q.x, q.y, flow)) continue;
       }
-      if (q.x < -margin || q.y < -margin || q.x > this.width + margin || q.y > this.height + margin) continue;
+      if (q.x < -margin || q.y < -margin || q.x > this.width + margin || q.y > this.height + margin) {
+        this.release(q);
+        continue;
+      }
       list[kept++] = q;
     }
     list.length = kept;
@@ -160,6 +187,13 @@ export class Particles {
     if (!q.active) return;
     q.active = false;
     q.stopped = this.now;
+    q.changed = true;
+  }
+
+  private release(q: Particle): void {
+    if (q.source < 0) return;
+    this.free[this.freeCount++] = q.source;
+    q.source = -1;
   }
 
   /** Steps 4 and 5 of algorithm 2. Older particles win. */
@@ -298,7 +332,7 @@ export class Particles {
 
   private spawn(x: number, y: number, flow: Flow): Particle {
     const q: Particle = this.cast(x, y, flow) ?? {
-      x, y, inside: false, active: true, dead: false, born: this.now, stopped: 0, turn: this.spawned++,
+      x, y, inside: false, active: true, dead: false, source: -1, changed: false, born: this.now, stopped: 0, turn: this.spawned++,
       p: NOWHERE, z: 0, v: NOWHERE, u: 0, w: 0,
     };
     this.list.push(q);
@@ -335,7 +369,7 @@ export class Particles {
         if (water.depth <= 0) return null;
         const k = PLANET.radius / Math.hypot(px, py, pz);
         const q: Particle = {
-          x, y, inside: true, active: true, dead: false, born: this.now, stopped: 0, turn: this.spawned++,
+          x, y, inside: true, active: true, dead: false, source: -1, changed: true, born: this.now, stopped: 0, turn: this.spawned++,
           p: Float64Array.of(px * k, py * k, pz * k), z: water.z, v: new Float64Array(3), u: Math.random(), w: Math.random(),
         };
         flow.velocity(q.p[0], q.p[1], q.p[2], q.v);
@@ -352,48 +386,33 @@ export class Particles {
     return null;
   }
 
-  /** Sprite buffer and the screen-space indirection grid (section 5.2). */
+  /** Lists the particles to draw and uploads those whose motion changed. */
   private write(): void {
     const cell = this.radius / 2;
     this.columns = Math.ceil(this.width / cell);
     this.rows = Math.ceil(this.height / cell);
-    const size = this.columns * this.rows * PER_CELL;
-    if (this.cells.length !== size) {
-      this.cells = new Uint32Array(size);
-      this.used = new Uint8Array(size / PER_CELL);
-    } else {
-      this.cells.fill(0);
-      this.used.fill(0);
-    }
-    const { sprites, cells, used, eye, radius: r } = this;
     let n = 0;
     for (const q of this.list) {
       if (!q.inside) continue;
-      // Equations 5 to 7.
-      let weight = Math.min(((q.active ? this.now : q.stopped) - q.born) / FADE, 1);
-      if (!q.active) weight *= Math.max(q.stopped - this.now + FADE, 0) / FADE;
-      const k = 1 + q.z / PLANET.radius;
-      const o = n * SPRITE;
-      sprites[o] = q.x;
-      sprites[o + 1] = q.y;
-      sprites[o + 2] = weight;
-      sprites[o + 3] = q.u;
-      sprites[o + 4] = q.p[0] * k - eye[0];
-      sprites[o + 5] = q.p[1] * k - eye[1];
-      sprites[o + 6] = q.p[2] * k - eye[2];
-      sprites[o + 7] = q.w;
-      n++;
-      const left = Math.max(0, Math.floor((q.x - r) / cell)), right = Math.min(this.columns - 1, Math.floor((q.x + r) / cell));
-      const top = Math.max(0, Math.floor((q.y - r) / cell)), bottom = Math.min(this.rows - 1, Math.floor((q.y + r) / cell));
-      for (let j = top; j <= bottom; j++) {
-        for (let i = left; i <= right; i++) {
-          // Cells the disk does not reach would waste their few places.
-          const nx = Math.max(i * cell - q.x, 0, q.x - (i + 1) * cell), ny = Math.max(j * cell - q.y, 0, q.y - (j + 1) * cell);
-          if (nx * nx + ny * ny >= r * r) continue;
-          const at = j * this.columns + i;
-          if (used[at] < PER_CELL) cells[at * PER_CELL + used[at]++] = n;
-        }
+      if (q.source < 0) {
+        q.source = this.free[--this.freeCount];
+        q.changed = true;
       }
+      this.order[n++] = q.source;
+      if (!q.changed) continue;
+      q.changed = false;
+      const f = this.recordFloats;
+      splitPosition(this.recordInts, f, 0, q.p[0], q.p[1], q.p[2]);
+      f[3] = q.born;
+      f[7] = q.z;
+      f[8] = q.v[0];
+      f[9] = q.v[1];
+      f[10] = q.v[2];
+      f[11] = this.clock;
+      f[12] = q.u;
+      f[13] = q.w;
+      f[14] = q.active ? -1 : q.stopped;
+      this.sources.write(this.recordWords, SOURCE, q.source * SOURCE);
     }
     this.count = n;
   }

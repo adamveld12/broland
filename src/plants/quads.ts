@@ -6,7 +6,7 @@ import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import casterShader from "./caster.wgsl" with { type: "text" };
 import commonShader from "./common.wgsl" with { type: "text" };
-import { CELL_WORDS, type Layer } from "./layer.ts";
+import type { Layer } from "./layer.ts";
 import type { Library } from "./library.ts";
 import { CAST_REACH, type Scene } from "./near.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
@@ -75,7 +75,7 @@ export class Quads {
 
   /**
    * Chooses the trees' range. Call once the cells are placed relative to the
-   * camera, before the cell buffers are written.
+   * camera, before the cell headers are written.
    */
   update(): void {
     const layer = this.layers[LAYER_TREE];
@@ -97,7 +97,7 @@ export class Quads {
     }
     // Eased, so that turning the camera does not make far trees jump.
     this.range += (target - this.range) * 0.03;
-    for (let slot = 0; slot < layer.highWater; slot++) layer.cellData[slot * CELL_WORDS + 3] = this.range;
+    new Float32Array(layer.header)[3] = this.range;
   }
 
   draw(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
@@ -132,7 +132,7 @@ export class Quads {
 
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade, groups: readonly GPUBindGroup[]): void {
     const layer = this.layers[LAYER_TREE];
-    const { spec, cellData } = layer;
+    const { spec, offsets } = layer;
     const m = cascade.viewProj;
     const bucket = cascade.index === 2 ? Math.round(FAR_SHADOW_SHARE * RANK_BUCKETS) : RANK_BUCKETS;
     pass.setPipeline(this.casters[cascade.index]);
@@ -142,8 +142,7 @@ export class Quads {
     for (let slot = 0; slot < layer.highWater; slot++) {
       const cell = layer.slots[slot];
       if (!cell || cell.ranks[bucket] === 0) continue;
-      const at = slot * CELL_WORDS;
-      const x = cellData[at], y = cellData[at + 1], z = cellData[at + 2];
+      const x = offsets[3 * slot], y = offsets[3 * slot + 1], z = offsets[3 * slot + 2];
       const distance = Math.sqrt(x * x + y * y + z * z);
       // The first cascade takes nearer trees from their meshes.
       if (distance - cell.radius > this.range || (cascade.index === 0 && distance + cell.radius < CAST_REACH)) continue;

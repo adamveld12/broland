@@ -3,6 +3,7 @@ import {
   type OceanSurface, type TileId, type TileProducer, type TileTextures, type Vec3, type ViewState,
 } from "../contracts.ts";
 import { FOREST_WGSL } from "../forest/index.ts";
+import { Mirror, splitPosition } from "../upload.ts";
 import { THINNEST } from "../vector/shape.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
@@ -23,14 +24,18 @@ const ROOTS = 6;
 /** Vertices per side of the grid including the skirt ring. */
 const GRID = TILE_QUADS + 3;
 const INDEX_COUNT = (GRID - 1) * (GRID - 1) * 6;
-/** Words per instance; matches `Tile` in terrain.wgsl. */
-const INSTANCE = 40;
+/** Words per record; matches `Tile` in terrain.wgsl. */
+const RECORD = 36;
+/** Per slot, the record of its tile and of the four children that may stand in for theirs. */
+const RECORDS = SLOTS * 5;
 /** A split adds at most four instances; the slack covers the splits already under way. */
 const MAX_INSTANCES = SLOTS + 64;
+/** In a draw entry, the fade of a stand-in; below it, frames of fading left. */
+const STAND_IN = 31;
+/** Words of `Detail` in terrain.wgsl before its per-level values, four words each. */
+const LEVELS_AT = 12;
 /** Frames a late tile takes to grow out of its parent: 0.25 s at 60 fps. */
 const FADE_FRAMES = 15;
-/** Marks a child drawn from its parent's data while its own is missing. */
-const STAND_IN = 2;
 const MAX_REQUESTS = SLOTS * 4;
 
 const FRAME_WGSL = `struct Frame {
@@ -72,13 +77,22 @@ export class Terrain {
   private lightingBindGroup: GPUBindGroup | undefined;
   private readonly ocean: OceanSurface | undefined;
   private readonly indices: GPUBuffer;
-  private readonly instances: GPUBuffer;
-  private readonly instanceData = new ArrayBuffer(MAX_INSTANCES * INSTANCE * 4);
-  /** Integer metres of the camera position, then the remainder, for ground-fixed detail. */
-  private readonly detailData = new ArrayBuffer(32);
-  private readonly detailCell = new Int32Array(this.detailData, 0, 4);
-  private readonly detailFraction = new Float32Array(this.detailData, 16, 4);
-  private readonly detail: GPUBuffer;
+  /** What a tile's geometry needs, written when it is first drawn. */
+  private readonly records: GPUBuffer;
+  private readonly recordKeys = new Float64Array(RECORDS).fill(-1);
+  private readonly recordData = new ArrayBuffer(RECORD * 4);
+  private readonly recordInts = new Int32Array(this.recordData);
+  private readonly recordFloats = new Float32Array(this.recordData);
+  private readonly recordWords = new Uint32Array(this.recordData);
+  /** The tiles to draw: record, parent slot and fade. */
+  private readonly list: Mirror;
+  private readonly listData = new Uint32Array(MAX_INSTANCES);
+  /** The camera position, split, and the values that follow it: `Detail` in terrain.wgsl. */
+  private readonly detailData = new ArrayBuffer((LEVELS_AT + 4 * (MAX_LEVEL + 1)) * 4);
+  private readonly detailCell = new Int32Array(this.detailData);
+  private readonly detailFloats = new Float32Array(this.detailData);
+  private readonly detailWords = new Uint32Array(this.detailData);
+  private readonly detail: Mirror;
   /** Frame each slot was first in view; fades count from it. */
   private readonly born = new Float64Array(SLOTS);
   /** Address of the tile in each slot. */
@@ -89,8 +103,6 @@ export class Terrain {
   private readonly stale: number[] = [];
   /** Fades are off until the first view has loaded. */
   private loaded = false;
-  private readonly floats = new Float32Array(this.instanceData);
-  private readonly uints = new Uint32Array(this.instanceData);
 
   private readonly cache = new SlotCache(SLOTS);
   /** Min and max height per slot; inherited from the parent until read back. */
@@ -135,7 +147,8 @@ export class Terrain {
     const code = terrainSource
       .replace("${RADIUS}", `${PLANET.radius}.0`)
       .replace("${QUADS}", `${TILE_QUADS}u`)
-      .replace("${TEXELS}", String(TILE_TEXELS));
+      .replace("${TEXELS}", String(TILE_TEXELS))
+      .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
     const water = this.ocean ? `${this.ocean.wgsl}\n${wavesSource}` : stillSource;
     const module = device.createShaderModule({ code: `${FRAME_WGSL}\n${lightingWgsl}\n${water}\n${FOREST_WGSL}\n${code}` });
@@ -148,8 +161,9 @@ export class Terrain {
         { binding: 2, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 4, visibility: F, sampler: {} },
-        { binding: 5, visibility: F, buffer: { type: "uniform" } },
+        { binding: 5, visibility: V | F, buffer: { type: "uniform" } },
         { binding: 6, visibility: F, texture: { viewDimension: "2d-array" } },
+        { binding: 7, visibility: V, buffer: { type: "read-only-storage" } },
       ],
     });
     const groups = [frameLayout, layout];
@@ -164,24 +178,32 @@ export class Terrain {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
     });
 
-    this.instances = device.createBuffer({
-      size: this.instanceData.byteLength,
+    this.records = device.createBuffer({
+      label: "terrain tiles",
+      size: RECORDS * RECORD * 4,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
-    this.detail = device.createBuffer({
+    this.list = new Mirror(device, device.createBuffer({
+      label: "terrain draw list",
+      size: this.listData.byteLength,
+      usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+    }));
+    this.detail = new Mirror(device, device.createBuffer({
+      label: "terrain camera",
       size: this.detailData.byteLength,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
-    });
+    }));
     this.bindGroup = device.createBindGroup({
       layout,
       entries: [
-        { binding: 0, resource: { buffer: this.instances } },
+        { binding: 0, resource: { buffer: this.records } },
         { binding: 1, resource: view(this.textures.height) },
         { binding: 2, resource: view(this.textures.albedo) },
         { binding: 3, resource: view(this.textures.normal) },
         { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
-        { binding: 5, resource: { buffer: this.detail } },
+        { binding: 5, resource: { buffer: this.detail.buffer } },
         { binding: 6, resource: view(this.textures.cover) },
+        { binding: 7, resource: { buffer: this.list.buffer } },
       ],
     });
 
@@ -204,7 +226,8 @@ export class Terrain {
       this.heights[2 * slot] = min;
       this.heights[2 * slot + 1] = max;
     });
-    this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4 + 4) + this.instances.size + this.indices.size + this.detail.size;
+    this.fixedBytes = TILE_TEXELS * TILE_TEXELS * SLOTS * (8 + 4 + 4 + 4) + this.records.size + this.list.buffer.size
+      + this.indices.size + this.detail.buffer.size;
   }
 
   /**
@@ -249,7 +272,6 @@ export class Terrain {
    * encoder must be submitted before the next update. `aspect` is width / height.
    */
   update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number): void {
-    this.detailFraction[3] = treeRange;
     this.bounds.collect();
     this.frame++;
     this.drawn = 0;
@@ -258,12 +280,6 @@ export class Terrain {
     this.stale.length = 0;
     this.camera.set(view, aspect);
     this.camera.waveHeight = this.ocean?.maxHeight ?? 0;
-    for (let c = 0; c < 3; c++) {
-      const metres = Math.floor(view.surfacePos[c]);
-      this.detailCell[c] = metres;
-      this.detailFraction[c] = view.surfacePos[c] - metres;
-    }
-    this.device.queue.writeBuffer(this.detail, 0, this.detailData);
 
     if (this.cache.get(tileKey(0, 0, 0, 0)) < 0) {
       for (let face = 0; face < ROOTS; face++) this.produce(encoder, face, 0, 0, 0, -1);
@@ -272,6 +288,8 @@ export class Terrain {
       const slot = this.cache.get(tileKey(face, 0, 0, 0));
       this.visit(face, 0, 0, 0, slot, slot);
     }
+    // Before the split factor moves: the tiles were chosen with this one.
+    this.writeCamera(view.surfacePos, treeRange);
     // Demand above capacity would leave the finest tiles, the ones underfoot, missing.
     const demand = this.cache.used + this.requestCount;
     // Every morph ring moves with the factor, so faster steps than these show as pulsing bands.
@@ -281,7 +299,7 @@ export class Terrain {
     const pending = this.generate(encoder);
     this.bounds.record(encoder, this.producedSlots, this.producedKeys, this.produced);
 
-    if (this.drawn > 0) this.device.queue.writeBuffer(this.instances, 0, this.instanceData, 0, this.drawn * INSTANCE * 4);
+    this.list.write(this.listData, this.drawn);
     this.stats.tilesDrawn = this.drawn;
     this.stats.tilesCached = this.cache.size;
     this.stats.tilesPending = pending;
@@ -307,7 +325,7 @@ export class Terrain {
     this.cache.touch(slot, this.frame);
     if (this.staleSince[slot] >= 0) this.stale.push(slot);
     if (this.born[slot] === -1) this.born[slot] = this.loaded ? this.frame : -Infinity;
-    const fade = Math.max(0, 1 - (this.frame - this.born[slot]) / FADE_FRAMES);
+    const fade = Math.max(0, FADE_FRAMES - (this.frame - this.born[slot]));
 
     if (level < MAX_LEVEL && this.drawn < SLOTS) {
       const distance = this.camera.distance(chord2);
@@ -321,8 +339,7 @@ export class Terrain {
             if (childSlot >= 0) {
               this.visit(face, level + 1, cx, cy, childSlot, slot);
             } else if (standIns & (1 << child)) {
-              this.corners.set(face, level + 1, cx, cy);
-              this.emit(level + 1, cx, cy, slot, slot, STAND_IN);
+              this.emit(face, level + 1, cx, cy, slot * 5 + 1 + child, slot, STAND_IN);
             }
           }
           return;
@@ -330,7 +347,7 @@ export class Terrain {
       }
     }
     // Recursing into the children left this level's corner scratch intact.
-    this.emit(level, x, y, slot, parentSlot, fade);
+    this.emit(face, level, x, y, slot * 5, parentSlot, fade);
   }
 
   /**
@@ -368,32 +385,39 @@ export class Terrain {
     return resident ? missing : -1;
   }
 
-  private emit(level: number, x: number, y: number, slot: number, parentSlot: number, fade: number): void {
-    const o = this.drawn++ * INSTANCE;
-    const f = this.floats;
+  private emit(face: number, level: number, x: number, y: number, record: number, parentSlot: number, fade: number): void {
+    this.listData[this.drawn++] = record | (parentSlot << 12) | (fade << 21);
+    const key = tileKey(face, level, x, y);
+    if (this.recordKeys[record] === key) return;
+    this.recordKeys[record] = key;
+    this.corners.set(face, level, x, y);
     const dirs = this.corners.dirs[level];
     const norms = this.corners.norms[level];
-    const { x: px, y: py, z: pz, ground } = this.camera;
+    const R = PLANET.radius;
     for (let c = 0; c < 4; c++) {
-      const dx = dirs[3 * c], dy = dirs[3 * c + 1], dz = dirs[3 * c + 2];
-      f[o + 4 * c] = dx * PLANET.radius - px;
-      f[o + 4 * c + 1] = dy * PLANET.radius - py;
-      f[o + 4 * c + 2] = dz * PLANET.radius - pz;
-      f[o + 4 * c + 3] = norms[c];
-      f[o + 16 + 4 * c] = dx;
-      f[o + 17 + 4 * c] = dy;
-      f[o + 18 + 4 * c] = dz;
+      splitPosition(this.recordInts, this.recordFloats, 8 * c, dirs[3 * c] * R, dirs[3 * c + 1] * R, dirs[3 * c + 2] * R);
+      this.recordFloats[8 * c + 3] = norms[c];
     }
-    f[o + 19] = fade;
-    f[o + 32] = this.camera.morphStart(level);
-    f[o + 33] = this.camera.morphEnd(level);
-    f[o + 34] = Math.min(tileSize(level) * 0.05, 5_000);
-    f[o + 35] = ground;
-    this.uints[o + 36] = slot;
-    this.uints[o + 37] = parentSlot;
+    this.recordWords[32] = level;
     // A root has no parent and never morphs; quadrant is unused there.
-    this.uints[o + 38] = x & 1;
-    this.uints[o + 39] = y & 1;
+    this.recordWords[34] = x & 1;
+    this.recordWords[35] = y & 1;
+    this.device.queue.writeBuffer(this.records, record * RECORD * 4, this.recordData);
+  }
+
+  /** The camera position and, per level, the morph range and skirt depth. */
+  private writeCamera(position: Vec3, treeRange: number): void {
+    const f = this.detailFloats;
+    splitPosition(this.detailCell, f, 0, position[0], position[1], position[2]);
+    f[7] = treeRange;
+    f[8] = this.camera.ground;
+    for (let level = 0; level <= MAX_LEVEL; level++) {
+      const at = LEVELS_AT + 4 * level;
+      f[at] = this.camera.morphStart(level);
+      f[at + 1] = this.camera.morphEnd(level);
+      f[at + 2] = Math.min(tileSize(level) * 0.05, 5_000);
+    }
+    this.detail.write(this.detailWords);
   }
 
   /** Produces the coarsest, then nearest, requests; returns how many remain. */
