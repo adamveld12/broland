@@ -1,0 +1,380 @@
+import { AU, HDR_FORMAT, PLANET, SUN, type FrameTargets, type Vec3, type ViewState } from "../contracts.ts";
+import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
+import commonSrc from "./common.wgsl" with { type: "text" };
+import lightingSrc from "./lighting.wgsl" with { type: "text" };
+import lutSrc from "./luts.wgsl" with { type: "text" };
+import marchSrc from "./march.wgsl" with { type: "text" };
+import postSrc from "./post.wgsl" with { type: "text" };
+
+/** vec3 + f32, vec3 + f32, mat3x3f, f32, padded to 16. */
+const UNIFORM_FLOATS = 24;
+const VIEW_SIZE = [192, 108] as const;
+/** Above this altitude the sky-view table is unused; matches sky_MARCH_FULL. */
+const VIEW_TABLE_CEILING = 70_000;
+const BLOOM_LEVELS = 5;
+
+interface Targets {
+  width: number;
+  height: number;
+  color: GPUTexture;
+  colorView: GPUTextureView;
+  apLight: GPUTexture;
+  apLightView: GPUTextureView;
+  apTrans: GPUTexture;
+  apTransView: GPUTextureView;
+  bloom: GPUTexture;
+  bloomViews: GPUTextureView[];
+  down: GPUBindGroup[];
+  up: GPUBindGroup[];
+  tonemap: GPUBindGroup;
+  tonemapPipeline: GPURenderPipeline;
+}
+
+export class Sky {
+  readonly lightingWgsl = `${commonSrc}\n${lightingSrc}`;
+  readonly lightingLayout: GPUBindGroupLayout;
+  readonly lightingBindGroup: GPUBindGroup;
+
+  private readonly device: GPUDevice;
+  private readonly uniforms: GPUBuffer;
+  private readonly data = new Float32Array(UNIFORM_FLOATS);
+  private readonly sampler: GPUSampler;
+  private readonly viewTable: GPUTextureView;
+  private readonly commonGroup: GPUBindGroup;
+  private readonly emptyGroup: GPUBindGroup;
+  private readonly viewPipeline: GPURenderPipeline;
+  private readonly aerialPipeline: GPURenderPipeline;
+  private readonly compositePipeline: GPURenderPipeline;
+  private readonly downPipeline: GPURenderPipeline;
+  private readonly upPipeline: GPURenderPipeline;
+  private readonly tonemapPipelines: GPURenderPipeline[] = [];
+  private readonly postLayout: GPUBindGroupLayout;
+  private readonly aerialLayout: GPUBindGroupLayout;
+  private readonly compositeLayout: GPUBindGroupLayout;
+  private targets: Targets | null = null;
+  private sceneColor: GPUTextureView | null = null;
+  private sceneDepth: GPUTextureView | null = null;
+  private aerialGroup: GPUBindGroup | null = null;
+  private compositeGroup: GPUBindGroup | null = null;
+  private logExposure = 0;
+  private lastPrepare = -1;
+
+  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat) {
+    this.device = device;
+    this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    // Identity until the first prepare supplies both frames.
+    this.data[8] = this.data[13] = this.data[18] = 1;
+
+    const transmittance = this.table("sky transmittance", 256, 64);
+    const multi = this.table("sky multiple scattering", 32, 32);
+    const irradiance = this.table("sky irradiance", 64, 16);
+    this.computeTables(transmittance, multi, irradiance);
+
+    const stages = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
+    const uniformEntry: GPUBindGroupLayoutEntry = { binding: 0, visibility: stages, buffer: {} };
+    const samplerEntry: GPUBindGroupLayoutEntry = { binding: 1, visibility: stages, sampler: {} };
+    const textureEntry = (binding: number, sampleType: GPUTextureSampleType = "float"): GPUBindGroupLayoutEntry =>
+      ({ binding, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType } });
+    const lutEntry = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: stages, texture: {} });
+
+    this.lightingLayout = device.createBindGroupLayout({ label: "sky lighting", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });
+    const shared = [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: this.sampler }];
+    this.lightingBindGroup = device.createBindGroup({
+      layout: this.lightingLayout,
+      entries: [...shared, { binding: 2, resource: transmittance }, { binding: 3, resource: irradiance }],
+    });
+    this.commonGroup = device.createBindGroup({
+      layout: this.lightingLayout,
+      entries: [...shared, { binding: 2, resource: transmittance }, { binding: 3, resource: multi }],
+    });
+
+    const [vw, vh] = VIEW_SIZE;
+    this.viewTable = device.createTexture({ label: "sky view", size: [vw, vh], format: HDR_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }).createView();
+
+    this.aerialLayout = device.createBindGroupLayout({ entries: [textureEntry(1), textureEntry(2, "depth")] });
+    this.compositeLayout = device.createBindGroupLayout({
+      entries: [textureEntry(0), textureEntry(1), textureEntry(2, "depth"), textureEntry(3), textureEntry(4)],
+    });
+    const noneLayout = device.createBindGroupLayout({ entries: [] });
+
+    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${commonSrc}\n${marchSrc}\n${atmosphereSrc}` });
+    const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, targets: number): GPURenderPipeline =>
+      device.createRenderPipeline({
+        label: entryPoint,
+        layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.lightingLayout, group2] }),
+        vertex: { module: atmosphere, entryPoint: "sky_fullscreen" },
+        fragment: { module: atmosphere, entryPoint, targets: Array.from({ length: targets }, () => ({ format: HDR_FORMAT })) },
+      });
+    this.viewPipeline = atmospherePipeline("sky_viewTable", noneLayout, 1);
+    this.emptyGroup = device.createBindGroup({ layout: noneLayout, entries: [] });
+    this.aerialPipeline = atmospherePipeline("sky_aerialHalf", this.aerialLayout, 2);
+    this.compositePipeline = atmospherePipeline("sky_composite", this.compositeLayout, 1);
+
+    this.postLayout = device.createBindGroupLayout({ entries: [uniformEntry, samplerEntry, textureEntry(2), textureEntry(3)] });
+    const post = device.createShaderModule({ label: "sky post", code: `${commonSrc}
+${postSrc}` });
+    const postPipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [this.postLayout] });
+    const postPipeline = (entryPoint: string, format: GPUTextureFormat, constants?: Record<string, number>, blend?: GPUBlendState): GPURenderPipeline =>
+      device.createRenderPipeline({
+        label: entryPoint,
+        layout: postPipelineLayout,
+        vertex: { module: post, entryPoint: "sky_fullscreen" },
+        fragment: { module: post, entryPoint, constants, targets: [{ format, blend }] },
+      });
+    const add: GPUBlendComponent = { srcFactor: "one", dstFactor: "one" };
+    this.downPipeline = postPipeline("sky_down", HDR_FORMAT);
+    this.upPipeline = postPipeline("sky_up", HDR_FORMAT, undefined, { color: add, alpha: add });
+    const encode = outputFormat.endsWith("-srgb") ? 0 : 1;
+    for (let levels = 1; levels <= BLOOM_LEVELS; levels++) {
+      this.tonemapPipelines.push(postPipeline("sky_tonemap", outputFormat, { sky_ENCODE: encode, sky_LEVELS: levels }));
+    }
+  }
+
+  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState): void {
+    this.writeUniforms(view);
+    const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
+    if (altitude >= VIEW_TABLE_CEILING) return;
+    const pass = this.pass(encoder, this.viewTable);
+    pass.setPipeline(this.viewPipeline);
+    pass.setBindGroup(0, frameBindGroup);
+    pass.setBindGroup(1, this.commonGroup);
+    pass.setBindGroup(2, this.emptyGroup);
+    pass.draw(3);
+    pass.end();
+  }
+
+  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites): void {
+    const { encoder, frameBindGroup } = targets;
+    const own = this.resize(targets.width, targets.height);
+    if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || !this.aerialGroup) {
+      this.sceneColor = scene.color;
+      this.sceneDepth = scene.depth;
+      this.aerialGroup = this.device.createBindGroup({
+        layout: this.aerialLayout,
+        entries: [{ binding: 1, resource: scene.color }, { binding: 2, resource: scene.depth }],
+      });
+      this.compositeGroup = this.device.createBindGroup({
+        layout: this.compositeLayout,
+        entries: [
+          { binding: 0, resource: this.viewTable },
+          { binding: 1, resource: scene.color },
+          { binding: 2, resource: scene.depth },
+          { binding: 3, resource: own.apLightView },
+          { binding: 4, resource: own.apTransView },
+        ],
+      });
+    }
+
+    const aerial = this.pass(encoder, own.apLightView, own.apTransView);
+    aerial.setPipeline(this.aerialPipeline);
+    aerial.setBindGroup(0, frameBindGroup);
+    aerial.setBindGroup(1, this.commonGroup);
+    aerial.setBindGroup(2, this.aerialGroup);
+    aerial.draw(3);
+    aerial.end();
+
+    const sky = this.pass(encoder, own.colorView);
+    sky.setPipeline(this.compositePipeline);
+    sky.setBindGroup(0, frameBindGroup);
+    sky.setBindGroup(1, this.commonGroup);
+    sky.setBindGroup(2, this.compositeGroup!);
+    sky.draw(3);
+    sky.end();
+
+    const levels = own.bloomViews.length;
+    for (let i = 0; i < levels; i++) this.fullscreen(encoder, own.bloomViews[i], this.downPipeline, own.down[i]);
+    for (let i = levels - 2; i >= 0; i--) this.fullscreen(encoder, own.bloomViews[i], this.upPipeline, own.up[i], "load");
+    // Last pass recorded, so the caller's GPU timer covers the whole composite.
+    this.fullscreen(encoder, output, own.tonemapPipeline, own.tonemap, "clear", timestampWrites);
+  }
+
+  private pass(encoder: GPUCommandEncoder, view: GPUTextureView, second?: GPUTextureView, loadOp: GPULoadOp = "clear", timestampWrites?: GPURenderPassTimestampWrites): GPURenderPassEncoder {
+    const colorAttachments: GPURenderPassColorAttachment[] = [{ view, loadOp, storeOp: "store" }];
+    if (second) colorAttachments.push({ view: second, loadOp, storeOp: "store" });
+    return encoder.beginRenderPass({ colorAttachments, timestampWrites });
+  }
+
+  private fullscreen(encoder: GPUCommandEncoder, view: GPUTextureView, pipeline: GPURenderPipeline, group: GPUBindGroup, loadOp?: GPULoadOp, timestampWrites?: GPURenderPassTimestampWrites): void {
+    const pass = this.pass(encoder, view, undefined, loadOp, timestampWrites);
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.draw(3);
+    pass.end();
+  }
+
+  private table(label: string, width: number, height: number): GPUTextureView {
+    return this.device.createTexture({ label, size: [width, height], format: HDR_FORMAT, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView();
+  }
+
+  private computeTables(transmittance: GPUTextureView, multi: GPUTextureView, irradiance: GPUTextureView): void {
+    const device = this.device;
+    const module = device.createShaderModule({ label: "sky tables", code: `${commonSrc}\n${marchSrc}\n${lutSrc}` });
+    const encoder = device.createCommandEncoder();
+    const run = (entryPoint: string, width: number, height: number, inputs: GPUBindGroupEntry[], out: GPUTextureView): void => {
+      const pipeline = device.createComputePipeline({ label: entryPoint, layout: "auto", compute: { module, entryPoint } });
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [...inputs, { binding: 3, resource: out }] }));
+      pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
+      pass.end();
+    };
+    const sampled = [{ binding: 0, resource: this.sampler }, { binding: 1, resource: transmittance }];
+    run("sky_computeTransmittance", 256, 64, [], transmittance);
+    run("sky_computeMulti", 32, 32, sampled, multi);
+    run("sky_computeIrradiance", 64, 16, [...sampled, { binding: 2, resource: multi }], irradiance);
+    device.queue.submit([encoder.finish()]);
+  }
+
+  private resize(width: number, height: number): Targets {
+    const old = this.targets;
+    if (old && old.width === width && old.height === height) return old;
+    if (old) for (const texture of [old.color, old.apLight, old.apTrans, old.bloom]) texture.destroy();
+    this.aerialGroup = null;
+
+    const device = this.device;
+    const usage = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING;
+    const make = (label: string, w: number, h: number, mipLevelCount = 1): GPUTexture =>
+      device.createTexture({ label, size: [w, h], format: HDR_FORMAT, usage, mipLevelCount });
+    const hw = Math.ceil(width / 2);
+    const hh = Math.ceil(height / 2);
+    const levels = Math.min(BLOOM_LEVELS, Math.floor(Math.log2(Math.max(1, Math.min(hw, hh)))) + 1);
+    const color = make("sky hdr", width, height);
+    const apLight = make("sky aerial light", hw, hh);
+    const apTrans = make("sky aerial transmittance", hw, hh);
+    const bloom = make("sky bloom", hw, hh, levels);
+    const colorView = color.createView();
+    const bloomViews = Array.from({ length: levels }, (_, i) => bloom.createView({ baseMipLevel: i, mipLevelCount: 1 }));
+    // Binding 3 is read only by tone mapping; elsewhere it must not alias the target.
+    const group = (source: GPUTextureView, second: GPUTextureView): GPUBindGroup =>
+      device.createBindGroup({
+        layout: this.postLayout,
+        entries: [
+          { binding: 0, resource: { buffer: this.uniforms } },
+          { binding: 1, resource: this.sampler },
+          { binding: 2, resource: source },
+          { binding: 3, resource: second },
+        ],
+      });
+
+    return (this.targets = {
+      width,
+      height,
+      color,
+      colorView,
+      apLight,
+      apLightView: apLight.createView(),
+      apTrans,
+      apTransView: apTrans.createView(),
+      bloom,
+      bloomViews,
+      down: bloomViews.map((_, i) => group(i === 0 ? colorView : bloomViews[i - 1], colorView)),
+      up: bloomViews.slice(1).map((source) => group(source, colorView)),
+      tonemap: group(colorView, bloomViews[0]),
+      tonemapPipeline: this.tonemapPipelines[levels - 1],
+    });
+  }
+
+  private writeUniforms(view: ViewState): void {
+    const data = this.data;
+    const { surfacePos: s, sunOffset: o } = view;
+    const sunDistance = Math.hypot(o[0], o[1], o[2]) || AU;
+    const px = o[0] + s[0], py = o[1] + s[1], pz = o[2] + s[2];
+    const planetSun = Math.hypot(px, py, pz) || 1;
+    data[0] = px / planetSun;
+    data[1] = py / planetSun;
+    data[2] = pz / planetSun;
+    const alpha = Math.asin(Math.min(1, SUN.radius / sunDistance));
+    data[3] = alpha;
+    data[4] = o[0] / sunDistance;
+    data[5] = o[1] / sunDistance;
+    data[6] = o[2] / sunDistance;
+    data[7] = sunDistance;
+    writeRotation(data, view);
+    data[20] = this.adapt(view, data[0], data[1], data[2], alpha);
+    this.device.queue.writeBuffer(this.uniforms, 0, data);
+  }
+
+  /** Exposure from where the camera and sun are; no image readback. */
+  private adapt(view: ViewState, sx: number, sy: number, sz: number, alpha: number): number {
+    const p = view.surfacePos;
+    const radius = Math.hypot(p[0], p[1], p[2]) || 1;
+    const altitude = radius - PLANET.radius;
+    const muSun = (p[0] * sx + p[1] * sy + p[2] * sz) / radius;
+    const day = smoothstep(-0.18, 0.2, muSun);
+    const ground = mix(Math.log(10), Math.log(0.5), day);
+    // From space the lit planet and sun dominate; lift only on the close night side.
+    const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / PLANET.radius));
+    const space = mix(Math.log(0.55), Math.log(4), nightSide);
+    let target = mix(ground, space, smoothstep(20_000, 300_000, altitude));
+
+    const [x, y, z, w] = view.orientation;
+    const o = view.sunOffset;
+    const facing = -(2 * (x * z + w * y) * o[0] + 2 * (y * z - w * x) * o[1] + (1 - 2 * (x * x + y * y)) * o[2]) / (Math.hypot(o[0], o[1], o[2]) || 1);
+    const off = Math.acos(Math.max(-1, Math.min(1, facing)));
+    const inView = 1 - smoothstep(0, view.fovY, off - alpha);
+    target = mix(target, Math.log(0.0007), smoothstep(0.03, 0.3, alpha) * inView);
+
+    const now = performance.now();
+    const dt = (now - this.lastPrepare) / 1000;
+    this.logExposure = this.lastPrepare < 0 ? target : mix(this.logExposure, target, 1 - Math.exp(-dt * 2.5));
+    this.lastPrepare = now;
+    return Math.exp(this.logExposure);
+  }
+}
+
+function mix(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+function smoothstep(a: number, b: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+}
+
+const basisA = new Float64Array(9);
+const basisB = new Float64Array(9);
+
+/**
+ * Orthonormal basis from two directions. False when they are too close to
+ * parallel to fix an orientation.
+ */
+function basis(out: Float64Array, a: Vec3, bx: number, by: number, bz: number): boolean {
+  const al = Math.hypot(a[0], a[1], a[2]);
+  const x0 = a[0] / al, x1 = a[1] / al, x2 = a[2] / al;
+  const bl = Math.hypot(bx, by, bz);
+  let y0 = (x1 * bz - x2 * by) / bl, y1 = (x2 * bx - x0 * bz) / bl, y2 = (x0 * by - x1 * bx) / bl;
+  const yl = Math.hypot(y0, y1, y2);
+  if (!(yl > 1e-7)) return false;
+  y0 /= yl;
+  y1 /= yl;
+  y2 /= yl;
+  out[0] = x0;
+  out[1] = x1;
+  out[2] = x2;
+  out[3] = y0;
+  out[4] = y1;
+  out[5] = y2;
+  out[6] = x1 * y2 - x2 * y1;
+  out[7] = x2 * y0 - x0 * y2;
+  out[8] = x0 * y1 - x1 * y0;
+  return true;
+}
+
+/**
+ * Surface-to-inertial rotation for the star field, recovered from the camera
+ * position and sun direction known in both. Writes a mat3x3f at float 8; keeps
+ * the previous one when the two are parallel.
+ */
+function writeRotation(data: Float32Array, view: ViewState): void {
+  const o = view.sunOffset;
+  const s = view.systemPos;
+  if (!basis(basisA, view.surfacePos, o[0], o[1], o[2])) return;
+  if (!basis(basisB, view.planetPos, -s[0], -s[1], -s[2])) return;
+  for (let column = 0; column < 3; column++) {
+    for (let row = 0; row < 3; row++) {
+      data[8 + column * 4 + row] =
+        basisB[row] * basisA[column] + basisB[3 + row] * basisA[3 + column] + basisB[6 + row] * basisA[6 + column];
+    }
+  }
+}

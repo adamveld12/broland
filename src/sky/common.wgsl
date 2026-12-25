@@ -1,0 +1,49 @@
+// Distances in the atmosphere code are kilometres.
+const sky_RG = 6360.0;
+const sky_HT = 100.0;
+const sky_RT = sky_RG + sky_HT;
+const sky_PI = 3.14159265359;
+const sky_SUN_E = 10.0;
+// Angular radius of the sun seen from the planet.
+const sky_SUN_ALPHA = 0.00465;
+
+struct sky_Uniforms {
+  // Planet to sun. Differs from frame.sunDir away from the planet.
+  sunDir: vec3f,
+  sunAlpha: f32,
+  // Camera to sun.
+  sunView: vec3f,
+  sunDist: f32,
+  toInertial: mat3x3f,
+  exposure: f32,
+}
+
+// Bruneton's (altitude, zenith cosine) mapping, written in terms of altitude so
+// that no large radii are subtracted.
+fn sky_transmittanceUv(h: f32, mu: f32) -> vec2f {
+  let alt = clamp(h, 0.0, sky_HT);
+  let r = sky_RG + alt;
+  let H = sqrt(sky_HT * (2.0 * sky_RG + sky_HT));
+  let rho = sqrt(alt * (2.0 * sky_RG + alt));
+  let top = (sky_HT - alt) * (2.0 * sky_RG + sky_HT + alt);
+  let disc = sqrt(max(r * r * mu * mu + top, 0.0));
+  var d = disc - r * mu;
+  if (mu > 0.0) { d = top / max(r * mu + disc, 1e-6); }
+  let dmin = sky_HT - alt;
+  let x = clamp((d - dmin) / max(rho + H - dmin, 1e-6), 0.0, 1.0);
+  return (vec2f(x, rho / H) * vec2f(255.0, 63.0) + 0.5) / vec2f(256.0, 64.0);
+}
+
+// Transmittance towards the sun, including the planet's own shadow.
+fn sky_sunTransmittance(h: f32, muS: f32) -> vec3f {
+  let alt = max(h, 0.0);
+  let horizon = -sqrt(alt * (2.0 * sky_RG + alt)) / (sky_RG + alt);
+  let visible = smoothstep(-sky_SUN_ALPHA, sky_SUN_ALPHA, muS - horizon);
+  return visible * textureSampleLevel(sky_transmittance, sky_sampler, sky_transmittanceUv(alt, max(muS, horizon)), 0.0).rgb;
+}
+
+// (muS, altitude) mapping of the multiple-scattering and irradiance tables.
+fn sky_sunTableUv(h: f32, muS: f32, size: vec2f) -> vec2f {
+  let x = vec2f(muS * 0.5 + 0.5, h / sky_HT);
+  return (clamp(x, vec2f(0.0), vec2f(1.0)) * (size - 1.0) + 0.5) / size;
+}
