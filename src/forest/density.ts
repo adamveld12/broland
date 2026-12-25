@@ -226,10 +226,10 @@ export function densityTables(): string {
   return [
     `const forest_STAND = ${float(STAND.tree)};`,
     `const forest_GROVE = ${float(GROVE.tree)};`,
-    `var<private> forest_growth = ${list("vec2f", growth)};`,
-    `var<private> forest_means = ${list("vec4f", means)};`,
-    `var<private> forest_first = ${list("u32", first.map((n) => `${n}u`))};`,
-    `var<private> forest_upTo = ${list("f32", upTo)};`,
-    `var<private> forest_species = ${list("vec4f", species)};`,
+    `const forest_growth = ${list("vec2f", growth)};`,
+    `const forest_means = ${list("vec4f", means)};`,
+    `const forest_first = ${list("u32", first.map((n) => `${n}u`))};`,
+    `const forest_upTo = ${list("f32", upTo)};`,
+    `const forest_species = ${list("vec4f", species)};`,
   ].join("\n");
 }

@@ -49,6 +49,37 @@ const TEXELS = 69u;
 const SPLIT = 3.0;
 const FINE_TEXELS = 197u;
 const FINE_GRID = 199u;
+// Rows of the height grid the detail grid interpolates between, from row 2.
+const ROWS = 70u;
+// Vertices per wavelength from which the detail grid interpolates a term from
+// the vertices instead of evaluating it at each sample.
+const HOLD = 8.0;
+
+// The slowly varying terms at a vertex, for the detail grid.
+struct Held {
+  warp: vec4f,   // warp from the centre's; w: continent
+  mask: vec4f,   // the two mountain noises and the hills'; w: ridges
+  slope: vec4f,  // rise per metre of ridges and large detail; w: large detail
+  air: vec4f,    // wet, warmth, patches, breakup of the large climate noise
+  misc: vec4f,   // xy: the desert's noises; z: tint; w: large detail unpainted
+  mark: vec4f,   // of the large landforms, see Form
+  rise: vec4f,   // slope the large landforms add; w: their height
+}
+
+var<private> held: Held;
+// Set for the detail pass. A constant of the pipeline, or the branches it
+// guards would change how the mesh's heights round.
+override FROM_VERTICES = false;
+
+fn holds(wavelength: f32) -> bool {
+  return wavelength >= HOLD * tile.spacing;
+}
+
+// Whether `held` came from the vertices, so that its terms are not evaluated.
+// Tiles too coarse to hold even the finest ridges evaluate everything.
+fn holding() -> bool {
+  return FROM_VERTICES && holds(2048.0);
+}
 
 // Sample spacings of the level being evaluated and of its parent.
 var<private> spacings: vec2f;
@@ -76,6 +107,9 @@ struct Point {
 @group(0) @binding(3) var albedoOut: texture_storage_2d_array<rgba8unorm, write>;
 @group(0) @binding(4) var normalOut: texture_storage_2d_array<rgba8snorm, write>;
 @group(0) @binding(5) var coverOut: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(8) var<storage, read_write> kept: array<Held>;
+// `kept` interpolated along u: FINE_GRID samples by ROWS vertex rows.
+@group(0) @binding(9) var<storage, read_write> spread: array<Held>;
 
 fn hash(p: vec3i, seed: u32) -> u32 {
   let q = bitcast<vec3u>(p);
@@ -162,19 +196,24 @@ fn octaveWeights(wavelength: f32) -> vec2f {
 fn terrain(delta: vec3f, paint: Paint) -> Point {
   let dir = tile.center / tile.centerLength + delta;
   let local = delta * RADIUS;
-  var warp = vec3f(0.0);
-  for (var layer = 0; layer < 2; layer++) {
-    let i = WARP + layer * 3;
-    warp += WARP_AMPLITUDE[layer] * vec3f(noise(i, local), noise(i + 1, local), noise(i + 2, local));
+  if (!holding()) {
+    var warp = vec3f(0.0);
+    for (var layer = 0; layer < 2; layer++) {
+      let i = WARP + layer * 3;
+      warp += WARP_AMPLITUDE[layer] * vec3f(noise(i, local), noise(i + 1, local), noise(i + 2, local));
+    }
+    let warped = local + (warp - tile.centerWarp);
+    var sum = 0.0;
+    var gain = 1.0;
+    for (var i = CONTINENT; i < MASK; i++) {
+      sum += gain * noise(i, warped);
+      gain *= 0.6;
+    }
+    held.warp = vec4f(warp - tile.centerWarp, sum);
+    held.mask = vec4f(noise(MASK, warped), noise(MASK + 1, warped), noise(MASK + 2, warped), 0.0);
   }
-  let p = local + (warp - tile.centerWarp);
-
-  var c = 0.0;
-  var gain = 1.0;
-  for (var i = CONTINENT; i < MASK; i++) {
-    c += gain * noise(i, p);
-    gain *= 0.6;
-  }
+  let p = local + held.warp.xyz;
+  let c = held.warp.w;
   let d = c - tile.sea;
   let land = smoothstep(-0.02, 0.08, d);
   var base: f32;
@@ -184,14 +223,17 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
     base = -150.0 * saturate(-d * 20.0) - 3800.0 * smoothstep(0.02, 0.55, -d) + 1500.0 * d;
   }
   let mountain = smoothstep(0.0, 0.3, d)
-    * smoothstep(0.45, 1.0, 1.0 - abs(2.2 * noise(MASK, p)))
-    * smoothstep(-0.25, 0.25, noise(MASK + 1, p));
-  let hillNoise = noise(MASK + 2, p);
+    * smoothstep(0.45, 1.0, 1.0 - abs(2.2 * held.mask.x))
+    * smoothstep(-0.25, 0.25, held.mask.y);
+  let hillNoise = held.mask.z;
   let hills = land * smoothstep(-0.1, 0.35, hillNoise);
 
   var ridges = vec2f(0.0);
   var slope = mat2x3f();
-  if (mountain > 0.0) {
+  if (holding()) {
+    ridges = vec2f(held.mask.w);
+    slope = mat2x3f(held.slope.xyz, held.slope.xyz);
+  } else if (mountain > 0.0) {
     var weight = vec2f(1.0);
     var amplitude = RIDGE_AMPLITUDE;
     for (var i = RIDGE; i < DETAIL; i++) {
@@ -216,6 +258,8 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
     }
   }
 
+  if (!holding()) { held.mask.w = ridges.x; }
+
   let away = away_from_home(dir);
   let h0 = base + mountain * ridges;
   let raised = h0 * (1.0 - paint.calm) + paint.off;
@@ -225,9 +269,12 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   // Deep under the sea there are no biomes, and none of their cost.
   var air = Air(vec2f(0.0), vec2f(0.0), vec2f(0.0), 0.0);
   if (max(raised.x, raised.y) > -200.0) { air = climate_air(delta * RADIUS); }
+  if (!holding()) {
+    held.misc = vec4f(land_noise(15, 1u, p) + 0.3 * land_noise(13, 1u, p), land_noise(13, 2u, p), 0.0, 0.0);
+  }
   let natural = weather(min(abs(dir.z), 1.0), raised, air.wet, air.warmth, air.patches);
   let weights = biome_weights(painted_weather(natural, raised, paint), raised, 0.0, away, paint);
-  let ground = desert_ground(p, max(weights[biome_DESERT].x, weights[biome_DESERT].y), mount, share);
+  let ground = desert_ground(held.misc.xy, max(weights[biome_DESERT].x, weights[biome_DESERT].y), mount, share);
   let rough = 0.006 + 0.05 * hills + 0.09 * mount;
   // Biomes smooth or keep the ground only up to a couple of kilometres: the
   // larger shape of the land, which rivers follow, is the same under all.
@@ -241,7 +288,7 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   if (dressed) {
     var unpainted: Paint;
     let shares = biome_weights(natural, raised, 0.0, away, unpainted);
-    let flats = desert_ground(p, max(shares[biome_DESERT].x, shares[biome_DESERT].y), mount, vec2f(0.0)).playa;
+    let flats = desert_ground(held.misc.xy, max(shares[biome_DESERT].x, shares[biome_DESERT].y), mount, vec2f(0.0)).playa;
     plain = mix(vec2f(1.0), land_rough(shares, flats), fade);
     rock = shares[biome_ALPINE];
   }
@@ -251,10 +298,22 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   var plainMicro = vec2f(0.0);
   var tint = 0.0;
   var patches = vec3f(0.0);
+  if (holding()) {
+    detail = vec2f(held.slope.w);
+    plainDetail = vec2f(held.misc.w);
+    tint = held.misc.z;
+  }
+  // The sums after the last held octave: detail, unpainted detail and tint.
+  // The held octaves are the longest, so they come first. Snapshots of the
+  // sums, not sums of their own, leave the mesh's arithmetic as it was.
+  var large = vec3f(0.0);
   for (var i = DETAIL; i < CLIMATE; i++) {
     let wavelength = tile.octaves[i].wavelength;
     let w = octaveWeights(wavelength);
     if (w.x <= 0.0) { break; }
+    // Colour patches sharpen the finest octaves, which stay at the samples.
+    let keep = wavelength > 16.0 && holds(wavelength);
+    if (keep && holding()) { continue; }
     var n: f32;
     if (wavelength > 2048.0 && mount.x + mount.y > 0.0) {
       let g = noise_slope(i, p, tile.octaves[i].seed);
@@ -280,6 +339,7 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
       if (wavelength > 16.0) { plainDetail += unpainted; } else { plainMicro += unpainted; }
     }
     if (wavelength == 512.0 || wavelength == 32.0) { tint += w.x * n; }
+    if (keep) { large = vec3f(detail.x, select(detail.x, plainDetail.x, dressed), tint); }
     // Thresholds sharpen colour patches, so they need twice the samples of relief.
     let seen = octaveWeights(0.5 * wavelength).x;
     if (wavelength == 16.0) { patches.x += 0.6 * seen * n; }
@@ -288,13 +348,19 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
     if (wavelength == 2.0) { patches.y += seen * n; patches.x += 0.4 * seen * n; patches.z += seen * n; }
   }
 
-  let keep = smoothstep(0.004, 0.05, d) * (1.0 - smoothstep(0.35, 0.5, hillNoise));
+  if (!holding()) {
+    held.slope = vec4f(slope[0], large.x);
+    held.misc.z = large.z;
+    held.misc.w = large.y;
+  }
+
+  let flattened = smoothstep(0.004, 0.05, d) * (1.0 - smoothstep(0.35, 0.5, hillNoise));
   var h = h0 + rough * detail + max(rough, vec2f(0.08)) * micro;
-  h = select(h, h + (25.0 + (h - 25.0) * 0.03 - h) * keep, h < vec2f(25.0));
+  h = select(h, h + (25.0 + (h - 25.0) * 0.03 - h) * flattened, h < vec2f(25.0));
   h = h * (1.0 - paint.calm) + paint.off;
   if (dressed) {
     var dry = h0 + rough * plainDetail + max(rough, vec2f(0.08)) * plainMicro;
-    dry = select(dry, dry + (25.0 + (dry - 25.0) * 0.03 - dry) * keep, dry < vec2f(25.0));
+    dry = select(dry, dry + (25.0 + (dry - 25.0) * 0.03 - dry) * flattened, dry < vec2f(25.0));
     h = max(h, min(dry * (1.0 - paint.calm) + paint.off, vec2f(3.0)));
   }
   let alongU = normalize(tile.faceU - dir * dot(tile.faceU, dir));
@@ -306,6 +372,10 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   land_slope = mat2x3f(slope[0] * (1.0 - paint.calm.x) + alongU * riseU.x + alongV * riseV.x,
     slope[1] * (1.0 - paint.calm.y) + alongU * riseU.y + alongV * riseV.y);
   let form = landforms(p, dir, h, weights, ground, mount, max(vec2f(away), share), share);
+  if (!holding()) {
+    held.mark = land_large.mark;
+    held.rise.w = land_large.height.x;
+  }
   h = mix(form.height, h, paint.calm);
   // Mountains are carved, the natural ones away from the start and every painted one.
   let dig = max(max(mountain * away * (1.0 - paint.calm), smoothstep(vec2f(150.0), vec2f(1200.0), paint.off) * (1.0 - paint.calm)),
@@ -326,6 +396,7 @@ fn heights(@builtin(global_invocation_id) id: vec3u) {
   let vertex = vec2f(id.xy) - 4.0;
   let delta = directionDelta(vertex);
   var point = terrain(delta, paint_at(id.y * GRID + id.x));
+  kept[id.y * GRID + id.x] = held;
   if (shape[0] + shape[1] > 0.0) {
     // The parent height gets the same treatment at the parent's spacing, or levels would crack.
     let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing, tile.spacing);
@@ -389,7 +460,31 @@ fn mesh(@builtin(global_invocation_id) id: vec3u) {
   textureStore(heightOut, id.xy, tile.slot, vec4f(height, parent, 0.0, 0.0));
 }
 
-// Every octave and landform the detail grid can hold, for shading; the features
+// Cubic between b and c, weights from paint_cubic.
+fn held_cubic(a: Held, b: Held, c: Held, d: Held, w: vec4f) -> Held {
+  return Held(
+    mat4x4f(a.warp, b.warp, c.warp, d.warp) * w,
+    mat4x4f(a.mask, b.mask, c.mask, d.mask) * w,
+    mat4x4f(a.slope, b.slope, c.slope, d.slope) * w,
+    mat4x4f(a.air, b.air, c.air, d.air) * w,
+    mat4x4f(a.misc, b.misc, c.misc, d.misc) * w,
+    mat4x4f(a.mark, b.mark, c.mark, d.mark) * w,
+    mat4x4f(a.rise, b.rise, c.rise, d.rise) * w,
+  );
+}
+
+// The first half of the interpolation of `kept`, along u: sample x of the detail
+// grid lies (x % 3) / SPLIT past column x / 3 + 3 of the height grid.
+@compute @workgroup_size(8, 8)
+fn spreading(@builtin(global_invocation_id) id: vec3u) {
+  if (id.x >= FINE_GRID || id.y >= ROWS) { return; }
+  let at = (id.y + 2u) * GRID + id.x / 3u + 2u;
+  spread[id.y * FINE_GRID + id.x] = held_cubic(kept[at], kept[at + 1u], kept[at + 2u], kept[at + 3u],
+    paint_cubic(f32(id.x % 3u) / SPLIT));
+}
+
+// Every octave and landform the detail grid can hold, for shading: the slow
+// ones interpolated from the vertices, the rest evaluated here. The features
 // shape it as they shape the mesh, and tint it with their edges this much finer.
 @compute @workgroup_size(8, 8)
 fn detail(@builtin(global_invocation_id) id: vec3u) {
@@ -397,6 +492,11 @@ fn detail(@builtin(global_invocation_id) id: vec3u) {
   spacings = vec2f(tile.spacing / SPLIT);
   let vertex = (vec2f(id.xy) - 3.0) / SPLIT;
   let delta = directionDelta(vertex);
+  if (holding()) {
+    let at = id.y / 3u * FINE_GRID + id.x;
+    held = held_cubic(spread[at], spread[at + FINE_GRID], spread[at + 2u * FINE_GRID], spread[at + 3u * FINE_GRID],
+      paint_cubic(f32(id.y % 3u) / SPLIT));
+  }
   var point = terrain(delta, paint_between(vertex));
   if (shape[0] + shape[1] > 0.0) {
     let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing, spacings.x);
@@ -425,16 +525,35 @@ const CLIMATE_GAIN = array<f32, 7>(0.7, 0.45, 0.36, 0.3, 0.22, 0.15, 0.1);
 
 fn climate_air(local: vec3f) -> Air {
   var n = array<vec2f, 7>();
+  var large = array<f32, 7>();
   var wet = vec2f(0.0);
+  var largeWet = 0.0;
   for (var i = CLIMATE; i < CLIMATE_END; i++) {
-    let w = octaveWeights(tile.octaves[i].wavelength);
-    if (w.x <= 0.0) { continue; }
+    let wavelength = tile.octaves[i].wavelength;
+    let w = octaveWeights(wavelength);
+    let keep = holds(wavelength);
+    if (w.x <= 0.0 || (keep && holding())) { continue; }
     let k = i - CLIMATE;
     n[k] = w * noise(i, local);
     wet += CLIMATE_GAIN[k] * n[k];
+    // The held octaves come first.
+    if (keep) {
+      large[k] = n[k].x;
+      largeWet = wet.x;
+    }
   }
-  return Air(wet, 5.0 * n[1] + 3.0 * (n[3] + n[5]), n[2] + n[4],
+  var air = Air(wet, 5.0 * n[1] + 3.0 * (n[3] + n[5]), n[2] + n[4],
     n[2].x + 0.8 * n[3].x + 0.6 * n[4].x + 0.5 * n[5].x + 0.4 * n[6].x);
+  if (holding()) {
+    air.wet += held.air.x;
+    air.warmth += held.air.y;
+    air.patches += held.air.z;
+    air.breakup += held.air.w;
+  } else {
+    held.air = vec4f(largeWet, 5.0 * large[1] + 3.0 * (large[3] + large[5]), large[2] + large[4],
+      large[2] + 0.8 * large[3] + 0.6 * large[4] + 0.5 * large[5] + 0.4 * large[6]);
+  }
+  return air;
 }
 
 // The climate of a texel, from the noise its vertex kept.

@@ -146,12 +146,12 @@ struct Desert {
   playa: vec2f, // salt flats
 }
 
-// Painted desert leans towards sand.
-fn desert_ground(p: vec3f, w: f32, mountain: vec2f, painted: vec2f) -> Desert {
+// Painted desert leans towards sand. `n` holds the noises of the sand seas and
+// of the salt flats.
+fn desert_ground(n: vec2f, w: f32, mountain: vec2f, painted: vec2f) -> Desert {
   if (w <= 0.0) { return Desert(vec2f(0.0), vec2f(0.0)); }
-  let erg = smoothstep(vec2f(-0.05), vec2f(0.12), land_noise(15, 1u, p) + 0.3 * land_noise(13, 1u, p) + 0.15 * painted)
-    * land_calm(mountain);
-  return Desert(erg, smoothstep(0.27, 0.34, land_noise(13, 2u, p)) * (1.0 - erg) * land_calm(mountain));
+  let erg = smoothstep(vec2f(-0.05), vec2f(0.12), n.x + 0.15 * painted) * land_calm(mountain);
+  return Desert(erg, smoothstep(0.27, 0.34, n.y) * (1.0 - erg) * land_calm(mountain));
 }
 
 // The factor on the planet's general hilliness.
@@ -317,6 +317,8 @@ fn land_alpine(p: vec3f, share: vec2f) -> Form {
   let steep = share * land_fade(2048.0);
   land_slope[0] += steep.x * rise;
   land_slope[1] += steep.y * rise;
+  // Kept without the share, which the mesh's arithmetic must not depend on.
+  if (!holding() && holds(LAND_ALPINE)) { held.rise = vec4f(rise, held.rise.w); }
   let crest = land_ridge(land_noise(10, 18u, p));
   let mass = trough * (480.0 * side * land_fade(2048.0) + 140.0 * crest * crest * side * land_fade(512.0));
   let c = land_cells(11, 19u, p);
@@ -398,9 +400,46 @@ fn land_wetland(p: vec3f) -> vec2f {
   return level - 2.0 * max(channel, pool) * land_fade(32.0);
 }
 
-fn land_add(total: ptr<function, Form>, form: Form, share: vec2f) {
+// The finest feature of each biome's landforms, metres: where the vertices hold
+// it (see HOLD), the detail grid takes the biome's landforms from them.
+const LAND_DESERT = 64.0;
+const LAND_SAVANNA = 64.0;
+const LAND_STEPPE = 1024.0;
+const LAND_SHRUBLAND = 64.0;
+const LAND_RAINFOREST = 64.0;
+const LAND_TEMPERATE = 1024.0;
+const LAND_ALPINE = 300.0;
+const LAND_BOREAL = 64.0;
+const LAND_TUNDRA = 16.0;
+
+// The part of landforms() that the vertices hold for the detail grid.
+var<private> land_large: Form;
+
+// Whether a biome of weights `w` has landforms left to evaluate here.
+fn land_wanted(w: vec2f, finest: f32) -> bool {
+  return w.x + w.y > 0.0 && !(holds(finest) && holding());
+}
+
+// Adds to `land_large` what a biome added to `total` since `before`, if the
+// vertices hold it. A difference leaves the mesh's arithmetic as it was.
+fn land_keep(total: Form, before: Form, finest: f32) {
+  if (holds(finest)) {
+    land_large.height += total.height - before.height;
+    land_large.mark += total.mark - before.mark;
+  }
+}
+
+fn land_add(total: ptr<function, Form>, form: Form, share: vec2f, finest: f32) {
+  let before = *total;
   (*total).height += share * form.height;
   (*total).mark += share.x * form.mark;
+  land_keep(*total, before, finest);
+}
+
+fn land_raise(total: ptr<function, Form>, rise: vec2f, finest: f32) {
+  let before = *total;
+  (*total).height += rise;
+  land_keep(*total, before, finest);
 }
 
 // `height` with the landforms of the biomes of weights `w` on it; `painted` is
@@ -412,39 +451,56 @@ fn landforms(p: vec3f, dir: vec3f, height: vec2f, w: array<vec2f, 10>, ground: D
   // Hills stay low where the base is nearly flat, and water has no way round.
   let raised = smoothstep(vec2f(20.0), vec2f(200.0), height);
   if (land.x + land.y > 0.0) {
-    if (w[biome_DESERT].x + w[biome_DESERT].y > 0.0) { land_add(&form, land_desert(p, dir, ground, mountain), w[biome_DESERT]); }
-    if (w[biome_SAVANNA].x + w[biome_SAVANNA].y > 0.0) { land_add(&form, land_savanna(p, mountain), w[biome_SAVANNA]); }
+    if (holding()) {
+      form = Form(vec2f(held.rise.w), held.mark);
+      let steep = w[biome_ALPINE] * land_fade(2048.0);
+      land_slope[0] += steep.x * held.rise.xyz;
+      land_slope[1] += steep.y * held.rise.xyz;
+    }
+    if (land_wanted(w[biome_DESERT], LAND_DESERT)) {
+      land_add(&form, land_desert(p, dir, ground, mountain), w[biome_DESERT], LAND_DESERT);
+    }
+    if (land_wanted(w[biome_SAVANNA], LAND_SAVANNA)) {
+      land_add(&form, land_savanna(p, mountain), w[biome_SAVANNA], LAND_SAVANNA);
+    }
     let steppe = w[biome_STEPPE];
-    if (steppe.x + steppe.y > 0.0) {
+    if (land_wanted(steppe, LAND_STEPPE)) {
       // Long rolling hills and shallow valleys.
       let rise = land_hills(13, 11u, 0.0, p);
-      form.height += steppe * raised * rise * (45.0 * land_fade(4096.0) + 14.0 * land_noise(10, 12u, p) * land_fade(1024.0));
+      land_raise(&form, steppe * raised * rise * (45.0 * land_fade(4096.0) + 14.0 * land_noise(10, 12u, p) * land_fade(1024.0)),
+        LAND_STEPPE);
     }
     let shrubland = w[biome_SHRUBLAND];
-    if (shrubland.x + shrubland.y > 0.0) {
+    if (land_wanted(shrubland, LAND_SHRUBLAND)) {
       // Rugged hills with gullies.
       let rise = land_hills(11, 13u, 0.03, p);
       let gully = abs(land_noise(8, 14u, p) + 0.3 * land_noise(6, 14u, p));
-      form.height += shrubland * raised * rise * (55.0 * land_fade(1024.0)
+      land_raise(&form, shrubland * raised * rise * (55.0 * land_fade(1024.0)
         + 24.0 * land_ridge(land_noise(9, 13u, p)) * land_fade(256.0)
-        - 7.0 * (1.0 - smoothstep(0.0, 0.08, gully)) * land_fade(64.0));
+        - 7.0 * (1.0 - smoothstep(0.0, 0.08, gully)) * land_fade(64.0)), LAND_SHRUBLAND);
     }
     let rainforest = w[biome_RAINFOREST];
-    if (rainforest.x + rainforest.y > 0.0) {
+    if (land_wanted(rainforest, LAND_RAINFOREST)) {
       // Steep, closely cut ridges.
       let rise = land_hills(12, 15u, 0.12, p);
-      form.height += rainforest * raised * rise * (120.0 * land_fade(1024.0)
+      land_raise(&form, rainforest * raised * rise * (120.0 * land_fade(1024.0)
         + 22.0 * land_ridge(land_noise(9, 15u, p)) * land_fade(256.0)
-        + 6.0 * land_ridge(land_noise(7, 15u, p)) * land_fade(64.0));
+        + 6.0 * land_ridge(land_noise(7, 15u, p)) * land_fade(64.0)), LAND_RAINFOREST);
     }
     let temperate = w[biome_TEMPERATE] * away;
-    if (temperate.x + temperate.y > 0.0) {
+    if (land_wanted(temperate, LAND_TEMPERATE)) {
       // Rounded hills.
-      form.height += temperate * raised * 30.0 * sqrt(land_hills(11, 16u, 0.0, p)) * land_fade(1024.0);
+      land_raise(&form, temperate * raised * 30.0 * sqrt(land_hills(11, 16u, 0.0, p)) * land_fade(1024.0), LAND_TEMPERATE);
     }
-    if (w[biome_ALPINE].x + w[biome_ALPINE].y > 0.0) { land_add(&form, land_alpine(p, w[biome_ALPINE]), w[biome_ALPINE]); }
-    if (w[biome_BOREAL].x + w[biome_BOREAL].y > 0.0) { land_add(&form, land_boreal(p, dir, mountain), w[biome_BOREAL]); }
-    if (w[biome_TUNDRA].x + w[biome_TUNDRA].y > 0.0) { land_add(&form, land_tundra(p, dir, mountain), w[biome_TUNDRA]); }
+    if (land_wanted(w[biome_ALPINE], LAND_ALPINE)) {
+      land_add(&form, land_alpine(p, w[biome_ALPINE]), w[biome_ALPINE], LAND_ALPINE);
+    }
+    if (land_wanted(w[biome_BOREAL], LAND_BOREAL)) {
+      land_add(&form, land_boreal(p, dir, mountain), w[biome_BOREAL], LAND_BOREAL);
+    }
+    if (land_wanted(w[biome_TUNDRA], LAND_TUNDRA)) {
+      land_add(&form, land_tundra(p, dir, mountain), w[biome_TUNDRA], LAND_TUNDRA);
+    }
   }
   // Hollows stay out of the sea: rivers are routed over this ground.
   var h = max(height + land * form.height, min(height, vec2f(3.0)));

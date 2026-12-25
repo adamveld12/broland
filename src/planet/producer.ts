@@ -25,6 +25,9 @@ const GRID = TILE_TEXELS + 4;
 const FINE_GRID = TILE_FINE_TEXELS + 2;
 /** Bytes of `struct Point` in terrain.wgsl. */
 const POINT_BYTES = 112;
+/** Bytes of `struct Held` there, and the vertex rows of its `spread` buffer. */
+const HELD_BYTES = 112;
+const ROWS = 70;
 // The warp octaves are sampled at the unwarped centre.
 const WARP_OCTAVES = 6;
 /** Tiles that may be recorded before the queue is submitted. */
@@ -32,11 +35,10 @@ const SHAPE_SLOTS = 16;
 /** As SHAPE_SLOTS, for painted tiles. */
 const PAINT_SLOTS = 16;
 
-/** Runs a pipeline of 8 x 8 workgroups over `side` x `side` invocations. */
-function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, side: number): void {
-  const groups = Math.ceil(side / 8);
+/** Runs a pipeline of 8 x 8 workgroups over `width` x `height` invocations. */
+function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, width: number, height = width): void {
   pass.setPipeline(pipeline);
-  pass.dispatchWorkgroups(groups, groups);
+  pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
 }
 
 /** Vector features that shape tiles. */
@@ -52,10 +54,13 @@ export class PlanetProducer implements TileProducer {
   private readonly heights: GPUComputePipeline;
   private readonly smoothing: GPUComputePipeline;
   private readonly mesh: GPUComputePipeline;
+  private readonly spreading: GPUComputePipeline;
   private readonly detail: GPUComputePipeline;
   private readonly shade: GPUComputePipeline;
   private readonly uniforms: GPUBuffer;
   private readonly grid: GPUBuffer;
+  private readonly kept: GPUBuffer;
+  private readonly spread: GPUBuffer;
   private readonly stride: number;
   private bindGroups = new WeakMap<TileTextures, GPUBindGroup>();
   private readonly data = new ArrayBuffer(TILE_BYTES);
@@ -94,6 +99,8 @@ export class PlanetProducer implements TileProducer {
       size: FINE_GRID * FINE_GRID * POINT_BYTES,
       usage: GPUBufferUsage.STORAGE,
     });
+    this.kept = device.createBuffer({ label: "planet tile held terms", size: GRID * GRID * HELD_BYTES, usage: GPUBufferUsage.STORAGE });
+    this.spread = device.createBuffer({ label: "planet tile spread terms", size: FINE_GRID * ROWS * HELD_BYTES, usage: GPUBufferUsage.STORAGE });
     const storageAlignment = device.limits.minStorageBufferOffsetAlignment;
     this.shapeStride = Math.ceil((SHAPE_WORDS * 4) / storageAlignment) * storageAlignment;
     this.paintStride = Math.ceil(PAINT_GRID_BYTES / storageAlignment) * storageAlignment;
@@ -118,6 +125,8 @@ export class PlanetProducer implements TileProducer {
         storage(5, "rgba8unorm"),
         { binding: 6, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
         { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
+        { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
       ],
     });
     const module = device.createShaderModule({ label: "planet terrain", code: [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, featureShader, landformShader, paintShader, shader].join("\n") });
@@ -125,7 +134,8 @@ export class PlanetProducer implements TileProducer {
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });
     this.mesh = device.createComputePipeline({ layout, compute: { module, entryPoint: "mesh" } });
-    this.detail = device.createComputePipeline({ layout, compute: { module, entryPoint: "detail" } });
+    this.spreading = device.createComputePipeline({ layout, compute: { module, entryPoint: "spreading" } });
+    this.detail = device.createComputePipeline({ layout, compute: { module, entryPoint: "detail", constants: { FROM_VERTICES: 1 } } });
     this.shade = device.createComputePipeline({ layout, compute: { module, entryPoint: "shade" } });
   }
 
@@ -157,6 +167,7 @@ export class PlanetProducer implements TileProducer {
     dispatch(pass, this.heights, GRID);
     if (!bare) dispatch(pass, this.smoothing, GRID);
     dispatch(pass, this.mesh, TILE_TEXELS);
+    dispatch(pass, this.spreading, FINE_GRID, ROWS);
     dispatch(pass, this.detail, FINE_GRID);
     dispatch(pass, this.shade, TILE_FINE_TEXELS);
     pass.end();
@@ -176,6 +187,8 @@ export class PlanetProducer implements TileProducer {
           { binding: 5, resource: out.cover.createView({ dimension: "2d-array" }) },
           { binding: 6, resource: { buffer: this.shapes, size: SHAPE_WORDS * 4 } },
           { binding: 7, resource: { buffer: this.paintBuffer, size: this.paintFloats ? PAINT_GRID_BYTES : 16 } },
+          { binding: 8, resource: { buffer: this.kept } },
+          { binding: 9, resource: { buffer: this.spread } },
         ],
       });
       this.bindGroups.set(out, group);
