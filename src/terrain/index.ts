@@ -205,7 +205,8 @@ export class Terrain {
    * Selects the tiles to draw and records generation of missing ones. The
    * encoder must be submitted before the next update. `aspect` is width / height.
    */
-  update(view: ViewState, encoder: GPUCommandEncoder, aspect: number): void {
+  update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number): void {
+    this.detailFraction[3] = treeRange;
     this.bounds.collect();
     this.frame++;
     this.drawn = 0;

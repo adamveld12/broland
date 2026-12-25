@@ -21,8 +21,6 @@ override OUT_AT: f32;
 override OUT_WIDTH: f32;
 override IMPOSTOR: bool;
 override PIVOT: f32;
-// Metres the shadow lookup moves towards the sun, per unit of width.
-override LIFT: f32;
 
 struct Varyings {
   @builtin(position) position: vec4f,
@@ -31,8 +29,8 @@ struct Varyings {
   @location(2) color: vec3f,
   // Dither thresholds: a pixel survives between out and in.
   @location(3) @interpolate(flat) fade: vec2f,
-  // Share of the sky in sight, and the shadow lookup's lift.
-  @location(4) shade: vec2f,
+  // Share of the sky in sight.
+  @location(4) open: f32,
 }
 
 @vertex
@@ -99,12 +97,12 @@ fn vs(
   out.normal = n;
   out.color = albedo;
   out.fade = vec2f(fadeOut, fadeIn);
-  out.shade = vec2f(sky_standOpenness(density, depth), LIFT * plant.wide);
+  out.open = sky_standOpenness(density, depth);
   return out;
 }
 
 fn light(in: Varyings) -> vec4f {
-  return vec4f(shade_occluded(in.color, 0.92, normalize(in.normal), in.offset, in.shade.x, in.shade.y), 1.0);
+  return vec4f(shade_occluded(in.color, 0.92, normalize(in.normal), in.offset, in.open, 0.0), 1.0);
 }
 
 @fragment

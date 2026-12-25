@@ -1,8 +1,9 @@
 // Where an instance stands and how large it is, shared by drawing and shadows.
 
 struct Cell {
-  origin: vec4f, // camera-relative
+  origin: vec4f, // camera-relative; w: metres to which trees are drawn
   up: vec4f,
+  normal: vec4f, // of the ground
 }
 
 @group(1) @binding(0) var<storage, read> cells: array<Cell>;

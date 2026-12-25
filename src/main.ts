@@ -40,7 +40,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   });
   const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout);
   // Keep the first view clear of trees and shrubs.
-  plants.exclude(normalize(navigator.view.surfacePos), 6, 2);
+  plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   const hud = new Hud(ui);
   const timeControl = new TimeControl(ui);
   const resolution = new AdaptiveResolution();
@@ -72,8 +72,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     timer.begin(encoder);
     // Waves keep real time: at the planet's time scales they would only flicker.
     ocean.update(view, timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1), encoder);
-    terrain.update(view, encoder, targets.width / targets.height);
     plants.update(view, targets.width / targets.height);
+    terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, plants);
     cloudField.update(view, encoder);
     sky.prepare(encoder, uniforms.bindGroup, view);

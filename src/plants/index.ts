@@ -1,53 +1,29 @@
 import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
-import casterShader from "./caster.wgsl" with { type: "text" };
 import commonShader from "./common.wgsl" with { type: "text" };
+import { CELL_WORDS, Layer } from "./layer.ts";
 import { buildMeshes, LAYER_TREE, VERTEX_STRIDE, type Mesh } from "./meshes.ts";
-import { INSTANCE_STRIDE, LAYERS, RANK_BUCKETS, type Cell, type LayerSpec } from "./place.ts";
+import { INSTANCE_STRIDE, LAYERS, RANK_BUCKETS } from "./place.ts";
 import shader from "./plants.wgsl" with { type: "text" };
+import { TreeLayer } from "./trees.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 
 const UPLOADS_PER_FRAME = 6;
 /** Camera movement, metres, before the worker is told. */
 const REPORT_STEP = 3;
 const TAKEN: ToWorker = { type: "taken" };
-/** Words per cell in the storage buffer; matches `Cell` in plants.wgsl. */
-const CELL_WORDS = 8;
 /** Height above the root that impostors turn about, per layer. */
-const PIVOT = [0.15, 0.5, 6];
+const PIVOT = [0.15, 0.5];
 const CAMERA_RIGHT: Vec3 = [1, 0, 0];
 const CAMERA_UP: Vec3 = [0, 1, 0];
 const CAMERA_FORWARD: Vec3 = [0, 0, -1];
 
-class Layer {
-  readonly instances: GPUBuffer;
-  readonly cellBuffer: GPUBuffer;
-  readonly cellData: Float32Array<ArrayBuffer>;
+/** How one of the mesh layers, grass or shrubs, is drawn. */
+interface Meshed {
+  readonly layer: Layer;
   readonly group: GPUBindGroup;
   /** Per level of detail: the dithering pipeline, then the solid one. */
-  readonly pipelines: GPURenderPipeline[] = [];
-  readonly slots: (Cell | null)[];
-  /** Slots that pass the frustum this frame, with their distance range. */
-  readonly visible: Int32Array;
-  readonly near: Float64Array;
-  readonly far: Float64Array;
-  visibleCount = 0;
-  highWater = 0;
-
-  constructor(device: GPUDevice, readonly spec: LayerSpec, layout: GPUBindGroupLayout) {
-    this.instances = device.createBuffer({
-      label: "plant instances",
-      size: spec.slots * spec.capacity * INSTANCE_STRIDE,
-      usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST,
-    });
-    this.cellData = new Float32Array(spec.slots * CELL_WORDS);
-    this.cellBuffer = device.createBuffer({ label: "plant cells", size: this.cellData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.group = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.cellBuffer } }] });
-    this.slots = new Array<Cell | null>(spec.slots).fill(null);
-    this.visible = new Int32Array(spec.slots);
-    this.near = new Float64Array(spec.slots);
-    this.far = new Float64Array(spec.slots);
-  }
+  readonly pipelines: GPURenderPipeline[];
 }
 
 const VERTEX_BUFFERS: GPUVertexBufferLayout[] = [
@@ -71,11 +47,11 @@ const VERTEX_BUFFERS: GPUVertexBufferLayout[] = [
 
 export class Plants implements ShadowCaster {
   private readonly layers: Layer[];
-  private readonly casters: Mesh[];
-  private readonly casterPipeline: GPURenderPipeline;
+  private readonly meshed: Meshed[];
+  private readonly trees: TreeLayer;
   private readonly vertices: GPUBuffer;
   private readonly indices: GPUBuffer;
-  private readonly meshes: Mesh[][][];
+  private readonly meshes: Mesh[][];
   private readonly worker = new Worker(PLANTS_WORKER_URL, { type: "module" });
   /** Messages from the worker not yet applied. */
   private readonly inbox: FromWorker[] = [];
@@ -105,36 +81,25 @@ export class Plants implements ShadowCaster {
       console.error(`Plants are off: ${PLANTS_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
     this.send({ type: "init", seed });
-    const { vertices, indices, meshes, casters } = buildMeshes(device);
+    const { vertices, indices, meshes } = buildMeshes(device);
     this.vertices = vertices;
     this.indices = indices;
     this.meshes = meshes;
-    this.casters = casters;
 
     const cellLayout = device.createBindGroupLayout({
       entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }],
     });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, cellLayout, lighting.layout] });
     const module = device.createShaderModule({ label: "plants", code: `${lighting.wgsl}\n${commonShader}\n${shader}` });
-    const caster = device.createShaderModule({ label: "plant shadows", code: `${commonShader}\n${casterShader}` });
-    const trees = LAYERS[LAYER_TREE];
-    this.casterPipeline = device.createRenderPipeline({
-      label: "plant shadows",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [casterLayout, cellLayout] }),
-      vertex: {
-        module: caster,
-        entryPoint: "vs",
-        constants: { CAPACITY: trees.capacity, THIN_NEAR: trees.thinNear, THIN_MIN: trees.thinMin },
-        buffers: VERTEX_BUFFERS,
-      },
-      primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-    });
-    this.layers = LAYERS.map((spec) => {
-      const layer = new Layer(device, spec, cellLayout);
+    this.layers = LAYERS.map((spec) => new Layer(device, spec));
+    this.trees = new TreeLayer(device, seed, this.layers[LAYER_TREE], frameLayout, lighting, casterLayout);
+    this.meshed = this.layers.filter((layer) => layer.spec.id !== LAYER_TREE).map((layer) => {
+      const { spec } = layer;
+      const group = device.createBindGroup({ layout: cellLayout, entries: [{ binding: 0, resource: { buffer: layer.cellBuffer } }] });
+      const pipelines: GPURenderPipeline[] = [];
       for (let variant = 0; variant < 6; variant++) {
         const lod = variant >> 1;
-        layer.pipelines.push(device.createRenderPipeline({
+        pipelines.push(device.createRenderPipeline({
           label: `plants ${spec.id} ${lod}`,
           layout,
           vertex: {
@@ -151,8 +116,6 @@ export class Plants implements ShadowCaster {
               THIN_MIN: spec.thinMin,
               IMPOSTOR: lod === 2 ? 1 : 0,
               PIVOT: PIVOT[spec.id],
-              // Only trees cast, so only they must look past their own caster.
-              LIFT: spec.id !== LAYER_TREE ? 0 : lod === 2 ? 2.6 : 0.5,
             },
             buffers: VERTEX_BUFFERS,
           },
@@ -161,12 +124,17 @@ export class Plants implements ShadowCaster {
           depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
         }));
       }
-      return layer;
+      return { layer, group, pipelines };
     });
   }
 
+  /** Metres to which trees are drawn one by one. */
+  get treeRange(): number {
+    return this.trees.range;
+  }
+
   get stats(): { drawn: number; pending: number; gpuBytes: number } {
-    let gpuBytes = this.vertices.size + this.indices.size;
+    let gpuBytes = this.vertices.size + this.indices.size + this.trees.gpuBytes;
     for (const layer of this.layers) gpuBytes += layer.instances.size + layer.cellBuffer.size;
     return { drawn: this.drawnCount, pending: this.pending + this.inbox.length - this.inboxAt, gpuBytes };
   }
@@ -220,11 +188,13 @@ export class Plants implements ShadowCaster {
       layer.slots[cell.slot] = cell;
       layer.highWater = Math.max(layer.highWater, cell.slot + 1);
       this.device.queue.writeBuffer(layer.instances, cell.slot * layer.spec.capacity * INSTANCE_STRIDE, data);
+      if (message.layer === LAYER_TREE) this.trees.store(cell.slot, data);
       const up = Math.sqrt(cell.ox * cell.ox + cell.oy * cell.oy + cell.oz * cell.oz);
       const at = cell.slot * CELL_WORDS + 4;
       layer.cellData[at] = cell.ox / up;
       layer.cellData[at + 1] = cell.oy / up;
       layer.cellData[at + 2] = cell.oz / up;
+      layer.cellData.set(cell.normal, at + 4);
       this.send(TAKEN);
       uploads++;
     }
@@ -265,50 +235,25 @@ export class Plants implements ShadowCaster {
         visible++;
       }
       layer.visibleCount = visible;
+      if (layer.spec.id === LAYER_TREE) this.trees.update(forward, Math.hypot(tanX, tanY));
       if (layer.highWater > 0) this.device.queue.writeBuffer(layer.cellBuffer, 0, layer.cellData, 0, layer.highWater * CELL_WORDS);
     }
   }
 
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {
-    const layer = this.layers[LAYER_TREE];
-    const { spec, cellData } = layer;
-    const m = cascade.viewProj;
-    pass.setPipeline(this.casterPipeline);
-    pass.setBindGroup(0, cascade.bindGroup);
-    pass.setBindGroup(1, layer.group);
-    pass.setVertexBuffer(0, this.vertices);
-    pass.setVertexBuffer(1, layer.instances);
-    pass.setIndexBuffer(this.indices, "uint16");
-    for (let slot = 0; slot < layer.highWater; slot++) {
-      const cell = layer.slots[slot];
-      if (!cell) continue;
-      const at = slot * CELL_WORDS;
-      const x = cellData[at], y = cellData[at + 1], z = cellData[at + 2];
-      const distance = Math.sqrt(x * x + y * y + z * z);
-      if (distance - cell.radius > spec.range) continue;
-      const reach = 1 + cell.radius / cascade.radius;
-      if (Math.abs(m[0] * x + m[4] * y + m[8] * z + m[12]) > reach) continue;
-      if (Math.abs(m[1] * x + m[5] * y + m[9] * z + m[13]) > reach) continue;
-      const keep = Math.min(1, Math.max(spec.thinMin, spec.thinNear / Math.max(distance - cell.radius, 1)) * 1.25);
-      const bucket = Math.ceil(keep * RANK_BUCKETS);
-      for (let species = 0; species < spec.species; species++) {
-        const count = cell.ranks[species * (RANK_BUCKETS + 1) + bucket];
-        if (count === 0) continue;
-        const mesh = cascade.index === 0 ? this.meshes[LAYER_TREE][species][1] : this.casters[species];
-        pass.drawIndexed(mesh.indexCount, count, mesh.firstIndex, mesh.baseVertex, slot * spec.capacity + cell.first[species]);
-      }
-    }
+    this.trees.drawShadow(pass, cascade);
   }
 
   draw(pass: GPURenderPassEncoder): void {
-    this.drawnCount = 0;
     pass.setBindGroup(2, this.lighting.bindGroup);
+    this.trees.draw(this.device, pass);
+    this.drawnCount = this.trees.drawn;
     pass.setVertexBuffer(0, this.vertices);
     pass.setIndexBuffer(this.indices, "uint16");
-    for (const layer of this.layers) {
+    for (const { layer, group, pipelines } of this.meshed) {
       if (layer.visibleCount === 0) continue;
       const { spec } = layer;
-      pass.setBindGroup(1, layer.group);
+      pass.setBindGroup(1, group);
       pass.setVertexBuffer(1, layer.instances);
       for (let lod = 0; lod < 3; lod++) {
         const from = lod === 0 ? 0 : spec.lodAt[lod - 1] - spec.lodWidth[lod - 1];
@@ -323,19 +268,17 @@ export class Plants implements ShadowCaster {
           const fadesIn = layer.near[v] < wholeFrom && layer.far[v] > from;
           const fadesOut = layer.far[v] > wholeTo && layer.near[v] < to;
           const variant = lod * 2 + (fadesIn || fadesOut ? 0 : 1);
-          if (variant !== bound) pass.setPipeline(layer.pipelines[bound = variant]);
+          if (variant !== bound) pass.setPipeline(pipelines[bound = variant]);
           const cell = layer.slots[layer.visible[v]]!;
           // The nearest distance this level can show in the cell bounds how many survive thinning.
           const nearest = Math.max(layer.near[v], from);
           const keep = Math.min(1, Math.max(spec.thinMin, spec.thinNear / nearest) * 1.25);
           const bucket = Math.ceil(keep * RANK_BUCKETS);
-          for (let species = 0; species < spec.species; species++) {
-            const count = cell.ranks[species * (RANK_BUCKETS + 1) + bucket];
-            if (count === 0) continue;
-            const mesh = this.meshes[spec.id][species][lod];
-            pass.drawIndexed(mesh.indexCount, count, mesh.firstIndex, mesh.baseVertex, cell.slot * spec.capacity + cell.first[species]);
-            this.drawnCount += count;
-          }
+          const count = cell.ranks[bucket];
+          if (count === 0) continue;
+          const mesh = this.meshes[spec.id][lod];
+          pass.drawIndexed(mesh.indexCount, count, mesh.firstIndex, mesh.baseVertex, cell.slot * spec.capacity);
+          this.drawnCount += count;
         }
       }
     }

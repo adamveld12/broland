@@ -11,7 +11,7 @@ export type ClimateAt = (dir: Vec3, height: number) => { temperature: number; mo
 
 /**
  * Bytes per instance: offset + scale f32x4, then yaw, tint and stand density
- * (four bits each), rank, dryness unorm8x4.
+ * (four bits each), rank, dryness (trees: species) unorm8x4.
  */
 export const INSTANCE_STRIDE = 20;
 export const RANK_BUCKETS = 64;
@@ -26,7 +26,6 @@ export interface LayerSpec {
   readonly slots: number;
   /** Height grid quads per cell side; 0 asks the height field once per plant. */
   readonly grid: number;
-  readonly species: number;
   readonly range: number;
   /** Above this speed the layer is not generated. */
   readonly maxSpeed: number;
@@ -40,10 +39,11 @@ export interface LayerSpec {
 
 export const LAYERS: readonly LayerSpec[] = [
   // The 1.5 m grid keeps bilinear heights within 5 cm of the field.
-  { id: LAYER_GRASS, size: 24, side: 22, capacity: 512, slots: 224, grid: 16, species: 1, range: 150, maxSpeed: 40, lodAt: [20, 55], lodWidth: [1.5, 3], thinNear: 25, thinMin: 0.18 },
-  { id: LAYER_SHRUB, size: 64, side: 13, capacity: 192, slots: 320, grid: 0, species: 1, range: 500, maxSpeed: 80, lodAt: [35, 120], lodWidth: [1.5, 4], thinNear: 100, thinMin: 0.2 },
-  // side * side / size^2 reaches the density of a closed stand.
-  { id: LAYER_TREE, size: 200, side: 28, capacity: 784, slots: 1024, grid: 0, species: 2, range: 3000, maxSpeed: 600, lodAt: [70, 260], lodWidth: [2, 5], thinNear: 500, thinMin: 0.14 },
+  { id: LAYER_GRASS, size: 24, side: 22, capacity: 512, slots: 224, grid: 16, range: 150, maxSpeed: 40, lodAt: [20, 55], lodWidth: [1.5, 3], thinNear: 25, thinMin: 0.18 },
+  { id: LAYER_SHRUB, size: 64, side: 13, capacity: 192, slots: 320, grid: 0, range: 500, maxSpeed: 80, lodAt: [35, 120], lodWidth: [1.5, 4], thinNear: 100, thinMin: 0.2 },
+  // side * side / size^2 reaches the density of a closed stand. Trees are never
+  // thinned here, and trees.ts has their levels of detail.
+  { id: LAYER_TREE, size: 200, side: 28, capacity: 784, slots: 1024, grid: 0, range: 3000, maxSpeed: 600, lodAt: [0, 0], lodWidth: [0, 0], thinNear: 1e9, thinMin: 1 },
 ];
 
 const MAX_CAPACITY = Math.max(...LAYERS.map((spec) => spec.capacity));
@@ -108,10 +108,10 @@ export interface Cell {
   readonly radius: number;
   /** Instance slot in the layer's buffer; -1 when the cell is empty. */
   slot: number;
-  /** ranks[species * 65 + k]: plants of that species with rank below k / 64. */
+  /** ranks[k]: plants with rank below k / 64. */
   readonly ranks: Uint16Array;
-  /** First instance of each species within the slot. */
-  readonly first: Uint16Array;
+  /** Mean unit normal of the ground, surface axes. */
+  readonly normal: Vec3;
 }
 
 /**
@@ -129,7 +129,7 @@ export class CellBuilder {
   private readonly stagingBytes = new Uint8Array(this.staging);
   private readonly words = new Uint32Array(this.data);
   private readonly bucketOf = new Uint8Array(MAX_CAPACITY);
-  private readonly cursor = new Uint16Array(2 * RANK_BUCKETS);
+  private readonly cursor = new Uint16Array(RANK_BUCKETS);
   private readonly heights = new Float64Array((MAX_GRID + 1) ** 2);
   private readonly temperature = new Float64Array((COARSE + 1) ** 2);
   private readonly moisture = new Float64Array((COARSE + 1) ** 2);
@@ -290,7 +290,6 @@ export class CellBuilder {
       if (accept >= density) return;
     }
 
-    const species = tree && unit(mix(h0, 4)) >= cover.conifer ? 1 : 0;
     const radius = PLANET.radius + height;
     const at = this.count * 5;
     const floats = this.stagingFloats;
@@ -298,34 +297,30 @@ export class CellBuilder {
     floats[at + 1] = dir[1] * radius - this.oy;
     floats[at + 2] = dir[2] * radius - this.oz;
     const size = unit(mix(h0, 5));
-    floats[at + 3] = 0.65 + 0.75 * size * size;
+    // Trees of about 8 to 23 m.
+    floats[at + 3] = tree ? 0.75 + 1.15 * size * size : 0.65 + 0.75 * size * size;
     const rank = unit(mix(h0, 6));
     const bytes = this.count * INSTANCE_STRIDE + 16;
     this.stagingBytes[bytes] = mix(h0, 7) & 255;
     this.stagingBytes[bytes + 1] = (mix(h0, 8) & 0xf0) | Math.round((15 * cover.density) / MAX_TREE_DENSITY);
     this.stagingBytes[bytes + 2] = (rank * 256) | 0;
-    this.stagingBytes[bytes + 3] = 255 * (1 - smoothstep(0.34, 0.6, moisture));
-    this.bucketOf[this.count] = species * RANK_BUCKETS + ((rank * RANK_BUCKETS) | 0);
+    this.stagingBytes[bytes + 3] = tree ? (unit(mix(h0, 4)) >= cover.conifer ? 1 : 0) : 255 * (1 - smoothstep(0.34, 0.6, moisture));
+    this.bucketOf[this.count] = (rank * RANK_BUCKETS) | 0;
     this.count++;
   }
 
-  /** Orders instances by species, then rank, so that thinning draws a prefix. */
+  /** Orders instances by rank, so that thinning draws a prefix. */
   private finish(): Cell {
     const { spec, cursor } = this;
-    const ranks = new Uint16Array(spec.species * (RANK_BUCKETS + 1));
-    const first = new Uint16Array(spec.species);
+    const ranks = new Uint16Array(RANK_BUCKETS + 1);
     cursor.fill(0);
     for (let n = 0; n < this.count; n++) cursor[this.bucketOf[n]]++;
     let total = 0;
-    for (let s = 0; s < spec.species; s++) {
-      first[s] = total;
-      for (let k = 0; k < RANK_BUCKETS; k++) {
-        const bucket = s * RANK_BUCKETS + k;
-        const size = cursor[bucket];
-        cursor[bucket] = total;
-        total += size;
-        ranks[s * (RANK_BUCKETS + 1) + k + 1] = total - first[s];
-      }
+    for (let k = 0; k < RANK_BUCKETS; k++) {
+      const size = cursor[k];
+      cursor[k] = total;
+      total += size;
+      ranks[k + 1] = total;
     }
     for (let n = 0; n < this.count; n++) {
       const to = cursor[this.bucketOf[n]]++ * 5;
@@ -337,6 +332,22 @@ export class CellBuilder {
       high = Math.max(high, this.heights[n]);
     }
     const radius = Math.hypot(spec.size * 0.75, Math.max(high - this.originHeight, this.originHeight - low)) + 20;
-    return { key: this.key, ox: this.ox, oy: this.oy, oz: this.oz, radius, slot: -1, ranks, first };
+    return { key: this.key, ox: this.ox, oy: this.oy, oz: this.oz, radius, slot: -1, ranks, normal: this.normal() };
+  }
+
+  /** Normal of the plane through the cell's diagonals. */
+  private normal(): Vec3 {
+    const g = this.grid;
+    const corner = (a: number, b: number): Vec3 => {
+      const dir = this.direction(a, b);
+      const radius = PLANET.radius + this.heights[b * g * (g + 1) + a * g];
+      return [dir[0] * radius, dir[1] * radius, dir[2] * radius];
+    };
+    const a = corner(0, 0), b = corner(1, 0), c = corner(0, 1), d = corner(1, 1);
+    const ux = d[0] - a[0], uy = d[1] - a[1], uz = d[2] - a[2];
+    const vx = c[0] - b[0], vy = c[1] - b[1], vz = c[2] - b[2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    const k = Math.sign(x * a[0] + y * a[1] + z * a[2]) / Math.sqrt(x * x + y * y + z * z);
+    return [x * k, y * k, z * k];
   }
 }

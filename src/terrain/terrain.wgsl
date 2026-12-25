@@ -23,6 +23,8 @@ struct Detail {
   // Camera position in surface axes: whole metres and the rest.
   cell: vec3i,
   fraction: vec3f,
+  // Metres to which trees are drawn one by one.
+  treeRange: f32,
 }
 @group(1) @binding(5) var<uniform> detail: Detail;
 @group(1) @binding(6) var coverTex: texture_2d_array<f32>;
@@ -269,17 +271,9 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32) -> vec3f {
     textureSampleLevel(coverTex, linearClamp, parentUv, in.ids.y, 0.0).rg,
     morph,
   );
-  // Nearer than this the trees are drawn one by one over plain ground.
-  let forest = smoothstep(forest_BLEND_START, forest_BLEND_END, length(in.offset)) * min(8.0 * cover.x, 1.0);
-  var color = vec3f(0.0);
-  if (forest < 1.0) {
-    let open = sky_standOpenness(cover.x * forest_MAX_DENSITY, 10.0);
-    color = shade_occluded(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset, open, 0.0);
-  }
-  if (forest > 0.0) {
-    color = mix(color, forest_shade(cover, ground.albedo, ground.normal, in.offset, footprint), forest);
-  }
-  return color;
+  let open = sky_standOpenness(cover.x * forest_MAX_DENSITY, 10.0);
+  let color = shade_occluded(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset, open, 0.0);
+  return forest_shade(color, cover, ground.albedo, ground.normal, in.offset, footprint, detail.treeRange);
 }
 
 @fragment

@@ -10,7 +10,7 @@ const SIZE = 2048;
 /** Half sides, metres. The last reaches as far as trees are drawn. */
 const RADII = [70, 450, 3000];
 /** Frames between redraws. */
-const PERIODS = [1, 2, 8];
+const PERIODS = [4, 4, 8];
 /** Casters and receivers lie within this distance of the camera along the light. */
 const DEPTH = 4000;
 /** Above this height over the ground no tree is drawn. */
@@ -104,7 +104,7 @@ export class TreeShadows implements TreeShadowMap {
     for (const cascade of this.cascades) {
       const { index, radius, from, viewProj } = cascade;
       const moved = Math.hypot(px - from[0], py - from[1], pz - from[2]);
-      // Offset by the index so that the two far cascades fall on different frames.
+      // Offset by the index so that the cascades fall on different frames.
       if (!cascade.drawn || moved > radius * 0.05 || (this.frame + index) % PERIODS[index] === 0) {
         const texel = (2 * radius) / SIZE;
         const [ax, ay, az] = this.anchor;
