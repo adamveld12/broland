@@ -10,6 +10,8 @@ const DATABASE = "planet-world";
 const STORE = "world";
 const WORLD = "world";
 const CAMERA = "camera";
+/** Milliseconds a browser may take to answer; a stuck one never does. */
+const PATIENCE = 5_000;
 
 export interface SavedWorld {
   readonly revision: number;
@@ -35,7 +37,20 @@ function open(): Promise<IDBDatabase> {
   }));
 }
 
-export async function readSaved(): Promise<{ readonly world?: SavedWorld; readonly camera?: SavedCamera }> {
+interface Saved {
+  readonly world?: SavedWorld;
+  readonly camera?: SavedCamera;
+}
+
+/** The page waits for this before it shows anything, so it fails rather than hang. */
+export function readSaved(): Promise<Saved> {
+  return Promise.race([
+    read(),
+    new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The browser's storage does not answer.")), PATIENCE)),
+  ]);
+}
+
+async function read(): Promise<Saved> {
   const transaction = (await open()).transaction(STORE, "readonly");
   const world = transaction.objectStore(STORE).get(WORLD), camera = transaction.objectStore(STORE).get(CAMERA);
   return new Promise((resolve, reject) => {
