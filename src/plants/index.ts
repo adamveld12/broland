@@ -53,7 +53,7 @@ export class Plants {
   private readonly vertices: GPUBuffer;
   private readonly indices: GPUBuffer;
   private readonly meshes: Mesh[][][];
-  private readonly worker = new Worker("plants-worker.js", { type: "module" });
+  private readonly worker = new Worker(PLANTS_WORKER_URL, { type: "module" });
   /** Messages from the worker not yet applied. */
   private readonly inbox: FromWorker[] = [];
   private inboxAt = 0;
@@ -78,7 +78,7 @@ export class Plants {
       event.preventDefault();
       this.worker.terminate();
       this.pending = 0;
-      console.error(`Plants are off: plants-worker.js failed. ${event.message ?? "It could not be loaded."}`);
+      console.error(`Plants are off: ${PLANTS_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
     this.send({ type: "init", seed });
     const { vertices, indices, meshes } = buildMeshes(device);
