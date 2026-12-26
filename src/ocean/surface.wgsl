@@ -262,9 +262,12 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
       let w = fract(uv);
       let small = ocean_noise(w * 1024.0, vec2i(1024));
       let n = 0.6 * ocean_noise(w * 256.0, vec2i(256)) + 0.4 * small;
-      // Clumps and dark water between them, down to a hand's breadth.
-      let clumps = small + ocean_noise(w * 4096.0, vec2i(4096)) - 1.0;
-      bubbles = 1.0 + 0.8 * clumps * (1.0 - smoothstep(0.05, 0.5, footprint));
+      // A net of bubbles with dark water in its holes, down to a hand's breadth,
+      // closed where the foam is fresh.
+      let net = 1.0 - abs(2.0 * small - 1.0);
+      let mesh = 1.0 - abs(2.0 * ocean_noise(w * 4096.0 + 3.0 * small, vec2i(4096)) - 1.0);
+      let lace = 1.7 * smoothstep(0.35, 0.95, 0.5 * net + 0.5 * mesh);
+      bubbles = mix(1.0, lace, (1.0 - smoothstep(0.05, 0.4, footprint)) * mix(0.95, 0.5, smoothstep(0.5, 1.0, left)));
       // Close to evenly spread, so that foam eaten away by it keeps its share on average.
       tear = smoothstep(0.2, 0.8, n);
       // Thick where fresh, holes and then shreds as it fades.

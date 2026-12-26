@@ -150,7 +150,7 @@ export const FRAME_UNIFORM_SIZE = 176;
  *
  * struct ocean_Surface {
  *   normal: vec3f,    // surface axes, unit length
- *   wind: vec3f,      // unit pattern x axis, perpendicular to vertical
+ *   wind: vec3f,      // unit axis of the local wind, perpendicular to vertical
  *   variance: vec2f,  // slope variance the normal does not resolve, along and across the wind
  *   foam: f32,        // 0 to 1
  * }

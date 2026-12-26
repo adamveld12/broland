@@ -120,9 +120,9 @@ fn precip_ground(d: vec3f, height: f32) -> vec2f {
   // degree-days: 4 mm a day for each degree above freezing. A mm is a cm of snow.
   let fallen = vec2f(past.g * past.g, past.b * past.b) * ${DEPTH_SPAN};
   let lying = max(fallen * snow - 4.0 * max(temperature, 0.0) * vec2f(0.5, 2.5), vec2f(0.0));
-  // What is falling now wets before the next repaint knows of it.
-  let wet = 1.0 - (1.0 - past.r) * exp(-0.3 * precip_rate(d, height));
-  return vec2f(wet * (1.0 - snow) * precip_params.present, lying.x + 0.7 * lying.y);
+  // The rain of this moment is left to the next repaint: its noise costs too much
+  // for every blade of grass.
+  return vec2f(past.r * (1.0 - snow) * precip_params.present, lying.x + 0.7 * lying.y);
 }
 
 // x: mm of water an hour, y: share that is snow, z: wetness, w: fresh snow, cm.
