@@ -240,7 +240,8 @@ fn shrub_vs(
   }
   let axes = sway_tilt(plant, species);
   let radius = species.shape.y;
-  let center = plant.base + axes[1] * (species.shape.x * plant.tall);
+  let weather = sky_weather(plant.base);
+  let center = plant.base + axes[1] * (species.shape.x * plant.tall) - plant.up * snow_depth(weather.y);
   let toEye = normalize(-center * axes);
   let seen = tree_blend(toEye);
   let right = select(vec3f(1.0, 0.0, 0.0), normalize(vec3f(toEye.z, 0.0, -toEye.x)), length(toEye.xz) > 1e-4);
@@ -268,7 +269,7 @@ fn shrub_vs(
   let texel = 2.0 * radius * plant.wide / view_SHRUB;
   let pixel = 2.0 * plant.distance / (length(row1) * frame.viewport.y);
   out.look = vec4f(f32(id), tree.tint, max(log2(pixel / texel), 0.0), fade);
-  out.weather = sky_weather(plant.base);
+  out.weather = weather;
   return out;
 }
 
@@ -285,6 +286,6 @@ fn shrub_fs(in: ShrubVaryings) -> @location(0) vec4f {
   let shade = 0.85 + 0.35 * in.uvB.z;
   // Snow from the top down.
   let albedo = sky_foliage(view_albedo(sum, flora.species[u32(in.look.x)].tint.rgb, in.look.y), in.weather.x, 0.015,
-    saturate(in.weather.y / 5.0) * smoothstep(-0.3, 0.7, in.uvB.z));
+    0.8 * saturate(in.weather.y / 5.0) * smoothstep(-0.3, 0.7, in.uvB.z));
   return vec4f(albedo * in.light * shade, 1.0);
 }

@@ -47,8 +47,11 @@ fn vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Varyings {
   let tint = f32(packed >> 4u) / 15.0 - 0.5;
   let density = f32(packed & 15u) / 15.0 * forest_MAX_DENSITY;
 
-  let world = plant.base + sway_vertex(plant, species, place.xyz, look.x, axes * local, local,
+  let weather = sky_weather(plant.base);
+  var world = plant.base + sway_vertex(plant, species, place.xyz, look.x, axes * local, local,
     vertex.position.y / species.size.x, vertex.normal.w);
+  // The snow lies around the stems, and the ground is drawn without its depth.
+  if (!TREES) { world -= plant.up * snow_depth(weather.y); }
 
   let middle = level_change(plant.distance, species.size.z);
   var out: Varyings;
@@ -64,12 +67,11 @@ fn vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Varyings {
 
   let up = plant.up;
   var n = normalize(axes * vertex.normal.xyz);
-  let weather = sky_weather(plant.base);
   // Snow settles on what faces up, and on trees where the sky is in sight, on
-  // lower plants at their tips.
+  // lower plants at their tips, where some of the leaf still shows.
   var top = smoothstep(-0.2, 0.8, dot(n, up));
   if (TREES) { top *= smoothstep(0.1, 0.7, vertex.position.w); }
-  else { top = max(top, smoothstep(0.4, 1.0, vertex.position.y / species.size.x)); }
+  else { top = max(0.8 * top, 0.55 * smoothstep(0.4, 1.0, vertex.position.y / species.size.x)); }
   let grazing = 1.0 - abs(dot(n, normalize(world)));
   out.weather = vec3f(weather.x, 0.01 + 0.03 * grazing * grazing * grazing, saturate(weather.y / 5.0) * top);
   if (TREES) {

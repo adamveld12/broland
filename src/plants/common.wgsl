@@ -116,6 +116,11 @@ fn sway_turns(period: f32) -> f32 {
   return 6.28318531 * fract(sway.time * round(3600.0 / period) / 3600.0);
 }
 
+// Metres that `cm` of fresh snow hide of a low plant's foot.
+fn snow_depth(cm: f32) -> f32 {
+  return min(0.01 * cm, 0.4);
+}
+
 // A vertex of a near plant, `offset` from its root: `height` is its share of the
 // plant's and `loose` how freely it flutters. `spot` and `yaw` tell plants apart.
 fn sway_vertex(plant: Plant, species: Species, spot: vec3f, yaw: f32, offset: vec3f, local: vec3f, height: f32, loose: f32) -> vec3f {
