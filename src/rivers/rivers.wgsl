@@ -55,15 +55,12 @@ fn vs(in: Vertex) -> Varyings {
   let widen = select(1.0, max(1.0, 0.7 * pixel / half), dot(in.across, in.across) > 0.0);
   p += in.across * ((in.shape.x * half + under) * widen);
 
-  // Coarse far terrain is not carved and would bury the water: win the depth
-  // test without moving on screen. Only seen from above: at a grazing angle the
-  // same shift would show water through the low bank in front of it.
-  let steep = smoothstep(0.02, 0.08, abs(dot(p, frame.camUp)) / dist);
-  let pull = 0.004 * smoothstep(60.0 * half, 160.0 * half, dist) * steep;
   var out: Varyings;
   // Where meshes overlap, the deeper one wins the depth test, so each pixel has
   // the union of their channels and only one surface.
-  out.position = frame.viewProj * vec4f(p * (1.0 - pull - 1e-4 * in.shape.w + in.fraction.w), 1.0);
+  // Far terrain too coarse to be carved may bury the water, and shows it in its
+  // own colour: pulled forward, it would show through hills.
+  out.position = frame.viewProj * vec4f(p * (1.0 - 1e-4 * in.shape.w + in.fraction.w), 1.0);
   out.offset = p;
   out.water = vec4f(in.shape.w, 1.0 / widen, in.flow);
   let base = frame.camUp * frame.camRadius;

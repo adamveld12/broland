@@ -19,12 +19,17 @@ export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1"
   readonly area: Pick<VectorArea, "id" | "island" | "bankWidth" | "height">;
 }
 
-export const MAX_AREAS = 64;
+export const MAX_AREAS = 128;
 export const MAX_SEGMENTS = 2048;
+/** Segments that curves leave free, so that no lake is lost to them. */
+const AREA_ROOM = 256;
 /**
  * Layout, all numbers: segment count, area count, 2 unused; MAX_AREAS areas of
  * (e1, z, e2, bank, first, count, island height or 0 for a lake, set); then segments of (a, za, b, zb,
- * half width, half footprint, depth or a road's colour, road + 2 * set), followed by area edges.
+ * half width, half footprint, depth or a road's colour, road + 2 * set + 4 * curve), followed by area edges.
+ * A curve's segments lie together, and its number tells them from another's.
+ * Area outlines are clipped: far outside the neighbourhood they are cut short
+ * by chords, which leave the inside of the neighbourhood inside.
  */
 export const STRIDE = 12;
 /** How far beyond the water's edge plants still feel it, metres. */
@@ -78,7 +83,8 @@ export function pack(
 
   for (let set = 0; set < spacings.length; set++) {
     const spacing = spacings[set];
-    for (const c of curves) {
+    for (let curve = 0; curve < curves.length; curve++) {
+      const c = curves[curve];
       const { width, footprintWidth, kind } = c.curve;
       // Too thin even to tint the ground: the tint stays visible far below the
       // carving limit, as appearance textures are finer than elevation in the paper.
@@ -103,38 +109,97 @@ export function pack(
           const m = c.m;
           const mx = (m[3 * i] + m[3 * j]) / 2 - ox, my = (m[3 * i + 1] + m[3 * j + 1]) / 2 - oy, mz = (m[3 * i + 2] + m[3 * j + 2]) / 2 - oz;
           if (c.buried && (c.buried[i] || c.buried[j])) continue;
-          if (Math.hypot(mx, my, mz) > radius + reach + (stride * c.step) / 2 || segments === MAX_SEGMENTS) continue;
+          if (Math.hypot(mx, my, mz) > radius + reach + (stride * c.step) / 2 || segments === MAX_SEGMENTS - AREA_ROOM) continue;
           const at = write(m, i, j, c.z[i], c.z[j]);
           out[at + 8] = width / 2;
           let side = footprintWidth / 2;
           if (banks) for (let k = i; k <= j; k++) side = Math.max(side, banks[k]);
           out[at + 9] = side;
           out[at + 10] = kind === "road" ? tintOf(c.curve.profile!) : c.depth;
-          out[at + 11] = (kind === "road" ? 1 : 0) + 2 * set;
+          out[at + 11] = (kind === "road" ? 1 : 0) + 2 * set + 4 * curve;
         }
       }
     }
   }
   const curveSegments = segments;
 
+  /** The sides of the square of half side `half` about the centre that a point of an outline lies beyond. */
+  const beyond = (a: PackedArea, i: number, half: number): number => {
+    const x = a.m[3 * i] - ox, y = a.m[3 * i + 1] - oy, z = a.m[3 * i + 2] - oz;
+    const u = x * a.e1[0] + y * a.e1[1] + z * a.e1[2];
+    const v = x * a.e2[0] + y * a.e2[1] + z * a.e2[2];
+    return (u < -half ? 1 : 0) | (u > half ? 2 : 0) | (v < -half ? 4 : 0) | (v > half ? 8 : 0);
+  };
+  /**
+   * Writes every `step`th point of an outline, a run beyond one side of the
+   * square as one chord, which crosses nothing inside it. False if out of room.
+   */
+  const clip = (a: PackedArea, step: number, half: number): boolean => {
+    const n = a.m.length / 3, count = Math.ceil(n / step);
+    let from = 0, to = -1, sides = beyond(a, 0, half);
+    for (let k = 1; k <= count; k++) {
+      const next = k === count ? 0 : k * step;
+      const code = beyond(a, next, half);
+      if (to >= 0) {
+        if (sides & code) {
+          sides &= code;
+          to = next;
+          continue;
+        }
+        if (segments === MAX_SEGMENTS) return false;
+        write(a.m, from, to, a.z, a.z);
+        from = to;
+        sides = beyond(a, from, half);
+      }
+      sides &= code;
+      to = next;
+    }
+    // A chord back to where it began: all of the outline is beyond one side.
+    if (from === to) return true;
+    if (segments === MAX_SEGMENTS) return false;
+    write(a.m, from, to, a.z, a.z);
+    return true;
+  };
+
   for (let set = 0; set < spacings.length; set++) {
     const spacing = spacings[set];
     for (const a of areas) {
       const b = a.bounds;
-      if (a.buried || b[3] - a.area.bankWidth < spacing || areaCount === MAX_AREAS) continue;
+      if (a.buried || b[3] - a.area.bankWidth < spacing) continue;
       if (Math.hypot(b[0] - ox, b[1] - oy, b[2] - oz) > b[3] + radius + (DIAGONAL + 1) * spacing) continue;
       const n = a.m.length / 3;
       // An island's segments may be long already: skip by their length, not by a count.
       const length = a.area.island ? Math.hypot(a.m[3] - a.m[0], a.m[4] - a.m[1], a.m[5] - a.m[2]) : 24;
       const stride = Math.max(1, Math.min(n >> 4, Math.floor((1.5 * spacing) / Math.max(length, 24))));
-      const count = Math.ceil(n / stride);
-      if (segments + count > MAX_SEGMENTS) continue;
+      const height = a.area.island ? Math.max(0.5, a.area.height ?? ISLAND_HEIGHT) : 0;
+      // How far the outline is felt from either of its sides: a chord may only run further off.
+      const felt = Math.max(a.area.bankWidth, LAKE_SHELF, PLANT_REACH, ISLAND_RUN * height) + (DIAGONAL + 1) * spacing;
       const first = segments;
-      for (let i = 0; i < n; i += stride) write(a.m, i, i + stride >= n ? 0 : i + stride, a.z, a.z);
+      // A coarser outline, should the tile be short of room.
+      let step = stride;
+      while (!clip(a, step, radius + felt)) {
+        segments = first;
+        step *= 2;
+        if (step * 3 > n) {
+          console.warn(`No room in a tile for the outline of area ${a.area.id}`);
+          break;
+        }
+      }
+      const count = segments - first;
+      // All of it to one side: the neighbourhood is outside.
+      if (count < 2) {
+        segments = first;
+        continue;
+      }
+      if (areaCount === MAX_AREAS) {
+        segments = first;
+        console.warn(`No room in a tile for area ${a.area.id}`);
+        continue;
+      }
       const at = 4 + areaCount++ * STRIDE;
       out[at] = a.e1[0]; out[at + 1] = a.e1[1]; out[at + 2] = a.e1[2]; out[at + 3] = a.z;
       out[at + 4] = a.e2[0]; out[at + 5] = a.e2[1]; out[at + 6] = a.e2[2]; out[at + 7] = a.area.bankWidth;
-      out[at + 8] = first; out[at + 9] = count; out[at + 10] = a.area.island ? Math.max(0.5, a.area.height ?? ISLAND_HEIGHT) : 0; out[at + 11] = set;
+      out[at + 8] = first; out[at + 9] = count; out[at + 10] = height; out[at + 11] = set;
     }
   }
   out[0] = curveSegments;
@@ -189,6 +254,9 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
   // The roads' own blend: their weight, its weighted height, the largest b,
   // and the same for a footprint that ends just beyond the road.
   let roadWeight = 0, roadLevel = 0, roadB = 0, roadNear = 0;
+  // Each river's bed is its nearest segment's, or lower reaches would cut a
+  // slope too deep; only different rivers' beds are compared.
+  let river = -1, nearest = Infinity, riverBed = Infinity;
   for (let i = 0; i < data[0]; i++) {
     const at = SEGMENTS_AT + i * STRIDE;
     const half = data[at + 8];
@@ -217,13 +285,23 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
       // Rounded cross-section.
       const q = d / inner;
       ze = surface - data[at + 10] * (1 - q * q);
-      bed = Math.min(bed, ze);
     } else {
       ze = surface + Math.min(0.5, ((d - inner) * 2 * data[at + 10]) / inner);
+    }
+    const id = Math.floor(data[at + 11] / 4);
+    if (id !== river) {
+      bed = Math.min(bed, riverBed);
+      river = id;
+      nearest = riverBed = Infinity;
+    }
+    if (d < nearest) {
+      nearest = d;
+      riverBed = d < inner ? ze : Infinity;
     }
     // No banks where the river has reached the sea.
     blend((1 - smoothstep(inner + Math.min(0.3 * (data[at + 9] - half), 6), outer, d)) * smoothstep(0, 1.5, surface), ze);
   }
+  bed = Math.min(bed, riverBed);
   for (let i = 0; i < data[1]; i++) {
     const at = 4 + i * STRIDE;
     const surface = data[at + 3], bank = data[at + 7];
@@ -307,9 +385,9 @@ export function nearestEdges(data: Float64Array, x: number, y: number, z: number
   let closest = 0, corner = false;
   for (let i = 0; i < data[0]; i++) {
     const at = SEGMENTS_AT + i * STRIDE;
-    if (data[at + 11] >= 2) continue;
+    if (data[at + 11] % 4 >= 2) continue;
     const edge = segmentDistance(data, at, x, y, z) - data[at + 8];
-    if (data[at + 11] === 1) {
+    if (data[at + 11] % 2 === 1) {
       // Near two roadways that run different ways: the paving of a junction's corner.
       corner ||= edge < CORNER && road < CORNER && Math.hypot(CORNER - edge, CORNER - road) > CORNER && alignment(data, at, closest) < 0.9;
       if (edge < road) { road = edge; closest = at; }

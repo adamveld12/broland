@@ -96,6 +96,7 @@ struct Point {
   growth: f32,       // see Shaped
   paving: f32,       // see Shaped
   gully: f32,        // see land_gully
+  water: f32,        // see Shaped
   mark: vec4f,       // see Form
   air: vec4f,        // the vertex's Air, kept for shading
   blend: vec2f,      // b of the vertex and of the parent's
@@ -386,7 +387,7 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
   h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
   return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0, 0.0,
-    land_gully, form.mark * (1.0 - paint.calm.x),
+    land_gully, 0.0, form.mark * (1.0 - paint.calm.x),
     vec4f(air.wet.x, air.warmth.x, air.patches.x, air.breakup), vec2f(0.0), vec2f(0.0));
 }
 
@@ -505,6 +506,7 @@ fn detail(@builtin(global_invocation_id) id: vec3u) {
     point.material = own.material;
     point.growth = own.growth;
     point.paving = own.paving;
+    point.water = own.water;
   }
   grid[id.y * FINE_GRID + id.x] = point;
 }
@@ -837,6 +839,10 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // The crown tint, four times over for precision: red with the normal, green
   // with the cover. Tiles too coarse for the detail close up hold its blue instead.
   let last = select(0.5 + 0.5 * (cracked - organic) * dry, 4.0 * cover.b, spacings.x > 0.7);
-  textureStore(normalOut, id.xy, tile.slot, vec4f(normal, 4.0 * cover.r));
+  // The share under inland water is kept below zero in the tint's channel: no
+  // crowns stand there to be tinted. Dry ground cleared of them holds zero, so
+  // that filtering gives the share right up to the bank.
+  let tinted = select(4.0 * cover.r, 0.0, here.growth <= 0.0);
+  textureStore(normalOut, id.xy, tile.slot, vec4f(normal, select(tinted, -here.water, here.water > 0.0)));
   textureStore(coverOut, id.xy, tile.slot, vec4f(cover.a, 4.0 * cover.g, 0.5 + 0.5 * loose, last));
 }

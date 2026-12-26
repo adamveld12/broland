@@ -59,8 +59,8 @@ struct Varyings {
   @location(4) @interpolate(flat) ids: vec4u,
   // The mesh without waves or terrain height, camera to sea level.
   @location(5) sea: vec3f,
-  // Wetness and cm of fresh snow.
-  @location(6) weather: vec2f,
+  // Wetness, cm of fresh snow, and how far slow water is frozen over.
+  @location(6) weather: vec3f,
 }
 
 fn load_height(v: vec2i, slot: u32) -> vec2f {
@@ -186,7 +186,9 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.heightMorph = vec2f(raw, morph);
   out.ids = vec4u(slot, (draw >> 12u) & 511u, quadrant);
   out.sea = at.base + at.m * ((at.sag - morph * chordSag) / at.k);
-  out.weather = sky_weather(position);
+  // As src/rivers freezes a slow river seen from afar.
+  let frozen = smoothstep(0.5, 2.5, -precip_temperature(normalize(at.m), h) - 3.0);
+  out.weather = vec3f(sky_weather(position), frozen);
   return out;
 }
 
@@ -380,6 +382,9 @@ fn rain_rings(offset: vec3f, up: vec3f, footprint: f32) -> vec3f {
 // Water depth over which the edge of the water fades in, in metres.
 const SHORE_DEPTH = 0.2;
 
+// Albedo of frozen water too far off to draw its own ice.
+const FAR_ICE = vec3f(0.33, 0.39, 0.44);
+
 // The terrain itself, dry or under water.
 // `gridDx` and `gridDy` are the screen derivatives of the grid position.
 fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, gridDy: vec2f, sunPixels: vec2f) -> vec3f {
@@ -449,8 +454,15 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   var film = 0.0;
   // The ground between the trees of the far forest, without its snow.
   var bare = ground.albedo;
-  // None under water.
-  let weather = in.weather * step(0.0, h);
+  // None under water, the sea's or a river's or lake's. Where the ground stands
+  // in for frozen water too far off to draw its own ice, snow lies on it; near
+  // by, a bed stays bare under the water's surface.
+  let under = saturate(-surfaceTexel.w);
+  let ice = under * in.weather.z * step(0.0, h) * smoothstep(0.5, 2.0, footprint);
+  let weather = in.weather.xy * step(0.0, h) * vec2f(1.0 - under, 1.0 - under + ice);
+  surfaced.albedo = mix(surfaced.albedo, FAR_ICE, ice);
+  bare = mix(bare, FAR_ICE, ice);
+  gloss = mix(gloss, 0.25, ice);
   if (weather.x > 0.001 || weather.y > 0.05) {
     let up = normalize(in.vertical);
     let flatness = dot(normal, up);
@@ -479,7 +491,7 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   }
   let color = shade_filmed(surfaced.albedo, gloss, surfaced.normal, in.offset, open, 0.0, film);
   // The blue is there where crowns are drawn: see the end of the tile's shade pass.
-  let tint = 0.25 * vec3f(surfaceTexel.w, cover.yw);
+  let tint = 0.25 * vec3f(max(surfaceTexel.w, 0.0), cover.yw);
   return forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather);
 }
 
