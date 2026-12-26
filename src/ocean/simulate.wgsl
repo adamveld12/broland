@@ -54,11 +54,13 @@ fn density(k: vec2f) -> f32 {
   let bl = 0.5 * 0.006 * sqrt(age) * cp / c * fp;
   let alpham = 0.01 * (1.0 + select(3.0, 1.0, ustar < 0.23) * log(ustar / 0.23));
   let bh = 0.5 * max(alpham, 0.0) * 0.23 / c * exp(-0.25 * (len / 370.0 - 1.0) * (len / 370.0 - 1.0)) * lpm;
-  // Metal's tanh gives NaN for large arguments.
-  let delta = tanh(min(10.0, log(2.0) / 4.0 + 4.0 * pow(c / cp, 2.5) + 0.13 * ustar / 0.23 * pow(0.23 / c, 2.5)));
+  let x = min(10.0, log(2.0) / 4.0 + 4.0 * pow(c / cp, 2.5) + 0.13 * ustar / 0.23 * pow(0.23 / c, 2.5));
   // cos 2φ about the wind, and a soft edge to the half plane downwind, so that a turning sea does not pop.
   let along = dot(k, params.wind.zw) / len;
-  let spread = (1.0 + delta * (2.0 * along * along - 1.0)) * smoothstep(-0.2, 0.2, along) / (0.5 * TAU);
+  // 1 + tanh(x) cos 2φ as a sum of non-negative terms: across the wind it is near 0, where Metal's
+  // fast maths can round the direct form below 0, and the square root of that is NaN.
+  let loose = 2.0 / (1.0 + exp(2.0 * x)); // 1 - tanh(x)
+  let spread = (loose + 2.0 * (1.0 - loose) * along * along) * smoothstep(-0.2, 0.2, along) / (0.5 * TAU);
   var sum = (bl + bh) * spread / (len * len * len * len);
   for (var i = 0; i < ${TRAINS}; i++) {
     let train = params.swell[i];

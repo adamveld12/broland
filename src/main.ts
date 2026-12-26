@@ -220,7 +220,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const encoder = device.createCommandEncoder();
     timer.begin(encoder);
     // Waves keep real time: at the planet's time scales they would only flicker.
-    const waveStep = timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1);
+    const waveStep = timeControl.timeScale === 0 ? 0 : Math.max(0, Math.min(elapsed / 1000, 0.1));
     localAir.update(view.sunOffset);
     const airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
     ocean.update(view, waveStep, encoder);
