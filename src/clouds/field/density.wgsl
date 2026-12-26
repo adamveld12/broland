@@ -28,6 +28,8 @@ const cloud_TEXEL_D = ${TEXEL_D};
 const cloud_FLOOR = 1300.0;
 const cloud_CIRRUS = 7500.0;
 const cloud_CEILING = 8800.0;
+// Metres above its base where a cloud has its full extinction.
+const cloud_FULL = 300.0;
 // Mean and, per mip level, variance of the two noise volumes.
 const cloud_SHAPE_MEAN = ${SHAPE_MEAN};
 const cloud_DETAIL_MEAN = ${DETAIL_MEAN};
@@ -37,7 +39,7 @@ const cloud_WEIGHT = vec3f(0.68, 0.32, 0.22);
 
 // The weather map's alpha holds the height of the local cloud base, at level 0 only.
 fn cloud_base(stored: f32) -> f32 {
-  return 1200.0 + 1600.0 * stored;
+  return 1200.0 + 4800.0 * stored;
 }
 
 // Heaps and sheets rise with the base they stand on. Stable air presses them
@@ -153,11 +155,14 @@ fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
   let y = (altitude - base) / (cloud_top(kind, base) - base);
   if (y > 0.0 && y < 1.0 && weather.r > 0.004) {
     // Flat bases; tops round off because fewer places reach higher.
-    let shape = smoothstep(0.0, 0.07, y) * (1.0 - smoothstep(mix(0.6, 0.2, smoothstep(0.1, 0.45, kind)), 1.0, y));
+    let shape = 1.0 - smoothstep(mix(0.6, 0.2, smoothstep(0.1, 0.45, kind)), 1.0, y);
     let coverage = weather.r * shape;
     if (coverage > 0.004) {
-      let thickness = mix(0.036, 0.046, smoothstep(0.1, 0.5, kind));
-      extinction = cloud_low(offset, coverage, footprint) * thickness * smoothstep(0.0, 0.1, coverage);
+      let thickness = mix(0.043, 0.046, smoothstep(0.1, 0.5, kind));
+      // A cloud's water grows with height above its base; with a steady number
+      // of drops its extinction grows as that height to the power 2/3.
+      let filled = pow(min((altitude - base) / cloud_FULL, 1.0), 2.0 / 3.0);
+      extinction = cloud_low(offset, coverage, footprint) * thickness * filled * smoothstep(0.0, 0.1, coverage);
     }
   }
 

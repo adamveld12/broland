@@ -1,5 +1,6 @@
 import { PLANET, type CloudField, type Vec3, type ViewState } from "../../contracts.ts";
 import { cross, dot, normalize } from "../../nav/math.ts";
+import type { ChangedRegion } from "../../vector/types.ts";
 import bakeSource from "./bake.wgsl" with { type: "text" };
 import densitySource from "./density.wgsl" with { type: "text" };
 import generateSource from "./generate.wgsl" with { type: "text" };
@@ -18,7 +19,7 @@ const CREEP: readonly Vec3[] = [[0, 0, 0], [1.6, -1.1, 0.7], [1.8, 1.4, -2.2]];
 const NOISE_SHIFT: Vec3 = [652, -2_620, 0];
 /** Eastward drift at the equator, m/s. */
 const WIND = 15;
-/** Quiet time after a climate change before the weather map is remade. */
+/** Quiet time after a change of climate or ground before the weather map is remade. */
 const SETTLE_MS = 700;
 /** Measured from the generated volumes, per mip level. */
 const SHAPE_STATS = { mean: 0.6646, variance: [0.0336, 0.0332, 0.0317, 0.0274, 0.0179, 0.0058, 0.0006, 0] };
@@ -132,10 +133,12 @@ export class Clouds implements CloudField {
   /** `time - weatherTime` of the last frame: it changes when the clock is set. */
   private clockOffset = 0;
   private setting = false;
-  /** When the climate last changed, 0 once the weather shows it. */
+  /** When the climate or ground last changed, 0 once the changes have paused. */
   private changed = 0;
+  /** The climate is to be read again. */
+  private climate = false;
 
-  constructor(private readonly device: GPUDevice, climateAt: Climate) {
+  constructor(private readonly device: GPUDevice, climateAt: Climate, heightAt: (dir: Vec3) => number) {
     const constants: Record<string, string> = {
       TEXEL_A: (TILES[0] / SHAPE).toFixed(3),
       TEXEL_B: (TILES[1] / SHAPE).toFixed(3),
@@ -167,7 +170,7 @@ export class Clouds implements CloudField {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
     });
     this.generate(shape, detail);
-    this.weather = new Weather(device, climateAt, weather);
+    this.weather = new Weather(device, climateAt, heightAt, weather);
 
     const visibility = GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layout = device.createBindGroupLayout({
@@ -257,21 +260,28 @@ export class Clouds implements CloudField {
       + MAPS.length * 64 + SHADOW_FLOATS * 4;
   }
 
-  /** The weather map shows the climate and the controls as they are. */
+  /** The weather map shows the climate, the ground and the controls as they are. */
   get settled(): boolean {
-    return this.changed === 0 && !this.weather.repainting;
+    return this.changed === 0 && !this.weather.regrounding && !this.weather.repainting;
   }
 
-  /** The climate was repainted; the weather follows once the changes pause. */
-  climateChanged(): void {
+  /** The climate or the ground was repainted; the weather follows once the changes pause. */
+  paintChanged(regions: readonly ChangedRegion[], climate: boolean): void {
+    const reshaped = regions.filter((r) => r.reshapes);
+    if (!climate && reshaped.length === 0) return;
+    this.climate ||= climate;
+    this.weather.reground(reshaped);
     this.changed = performance.now();
   }
 
   update(view: ViewState, encoder: GPUCommandEncoder): void {
     const weather = this.weather;
-    if (this.changed > 0 && performance.now() - this.changed > SETTLE_MS) {
+    if (this.changed === 0) {
+      weather.readGround();
+    } else if (performance.now() - this.changed > SETTLE_MS) {
       this.changed = 0;
-      weather.sampleClimate();
+      if (this.climate) weather.sampleClimate();
+      this.climate = false;
     }
     if (weather.update(view.weatherTime, windAngle, encoder)) {
       this.paintings++;

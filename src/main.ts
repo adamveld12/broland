@@ -51,10 +51,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const { temperature, moisture } = climateAt(dir, height, paint.at(dir));
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
-  const cloudField = new Clouds(device, (dir, height) => climateAt(dir, height, paint.at(dir)));
-  paint.onChange(({ climate }) => {
-    if (climate) cloudField.climateChanged();
-  });
+  const cloudField = new Clouds(device, (dir, height) => climateAt(dir, height, paint.at(dir)), (dir) => bare.baseHeightAt(dir));
+  paint.onChange(({ regions, climate }) => cloudField.paintChanged(regions, climate));
   const shadows = new TreeShadows(device);
   const producer = new PlanetProducer(device, PLANET.seed, vectors, paint);
   const relief = new Relief(device, producer, paint);

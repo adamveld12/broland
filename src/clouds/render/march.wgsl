@@ -97,9 +97,12 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
 
   // Vertical depth is this share of the depth towards the sun.
   let steep = clamp(muS, 0.2, 1.0);
+  let q = cloud_params.camQ + cloud_params.spin * offset;
+  let weather = textureSampleLevel(cloud_weather, cloud_sampler, q, max(log2(footprint / cloud_WEATHER_TEXEL), 0.0));
   // Outside the local maps the column is what the sun march saw above the sample
-  // and the sample's own density down to the usual base.
-  let own = extinction * clamp(altitude - cloud_FLOOR, 0.0, 1500.0) / steep;
+  // and the sample's own density down to the base.
+  let base = select(cloud_FLOOR, cloud_base(weather.a), footprint <= cloud_WEATHER_TEXEL);
+  let own = extinction * clamp(altitude - base, 0.0, 1500.0) / steep;
   var column = cloud_column(sky_cloudMap, sky_sampler, sky_cloud, offset, altitude);
   // The maps are dropped on the way up; fade from them first.
   column.y *= 1.0 - smoothstep(30000.0, 60000.0, frame.camAltitude);
@@ -109,9 +112,7 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
   // A flat layer sends 1 - T back and lets T through, less what crosses it
   // unscattered, which the view ray sees for itself. Where the weather leaves
   // gaps, or the air builds heaps, less gets through than in a layer.
-  let q = cloud_params.camQ + cloud_params.spin * offset;
-  let cover = textureSampleLevel(cloud_weather, cloud_sampler, q, max(log2(footprint / cloud_WEATHER_TEXEL), 0.0)).r;
-  let heap = (1.0 - smoothstep(0.4, 0.9, cover)) * (1.0 - cloud_params.stable) * (1.0 - cloud_params.orbit);
+  let heap = (1.0 - smoothstep(0.4, 0.9, weather.r)) * (1.0 - cloud_params.stable) * (1.0 - cloud_params.orbit);
   let kept = 1.0 - HEAP_LEAK * heap;
   // 1 on the face towards the light, 0 on the far side. Falls off fastest near
   // the lit face, and faster in a heap, whose sides let light out on the way.

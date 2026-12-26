@@ -47,6 +47,8 @@ fn system_at(i: i32) -> System {
 @group(0) @binding(8) var before: texture_2d<f32>;
 @group(0) @binding(9) var weather_out: texture_storage_2d_array<rgba8unorm, write>;
 @group(0) @binding(10) var weather_in: texture_2d_array<f32>;
+// Mean height of the ground over tens of kilometres, in the units of the cloud base.
+@group(0) @binding(11) var ground_height: texture_cube<f32>;
 
 // The player's start, 34.87 S 166.02 W, is given fair weather.
 const START = vec3f(-0.79614, -0.19813, -0.57172);
@@ -206,9 +208,12 @@ fn paint(@builtin(global_invocation_id) id: vec3u) {
 
   // The cloud base stands 125 m higher for every degree between the air's
   // temperature and its dew point: more over dry ground and under open sky.
-  // Ordinary moist ground under fair cumulus has it at 1300 m.
+  // Ordinary moist low ground under fair cumulus has it at 1300 m. Air that
+  // rises from high ground condenses as far above that ground.
   let spread = 10.4 - 6.0 * (moist - 0.65) - 3.0 * (min(cover, 0.6) - 0.1) - 4.0 * sweep.humid;
-  var painted = vec4f(cover, clamp(kind, 0.0, 1.0), cirrus, (125.0 * spread - 1200.0) / 1600.0);
+  let above = clamp(125.0 * spread, 1200.0, 2800.0);
+  let highland = textureSampleLevel(ground_height, pattern_sampler, d, 0.0).r;
+  var painted = vec4f(cover, clamp(kind, 0.0, 1.0), cirrus, (above - 1200.0) / 4800.0 + highland);
   painted = saturate(painted);
   if (sweep.share < 1.0) { painted = mix(textureLoad(before, vec2u(id.xy), 0), painted, sweep.share); }
   textureStore(weather_out, texel, 0, painted);

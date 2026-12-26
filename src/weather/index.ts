@@ -1,11 +1,14 @@
 /**
  * The weather: its controls, its clock, and the cube map of cloud cover, type and
  * cirrus that shows it. The painted patterns are baked once; the map is repainted
- * from them a band per frame, moved by the winds and the cloud systems. Weather
+ * from them a band per frame, moved by the winds and the cloud systems, over the
+ * ground's moisture and mean height. Weather
  * time is a function of the simulated time, so the clock, the seed and the
  * controls are all there is to save.
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
+import { dot } from "../nav/math.ts";
+import type { VectorRegion } from "../vector/types.ts";
 import noiseSource from "./noise.wgsl" with { type: "text" };
 import type { Json, Section } from "../studio/types.ts";
 import mapSource from "./map.wgsl" with { type: "text" };
@@ -34,6 +37,12 @@ export const WEATHER_LEVELS = 8;
 const FIELDS = 256;
 /** Texels of one face of the ground's moisture. */
 const MOIST = 64;
+/** Texels of one face of the ground's mean height, about 80 km each. */
+const GROUND = 128;
+/** Metres from the lowest to the highest cloud base, as density.wgsl's cloud_base reads them. */
+const BASE_SPAN = 4800;
+/** Milliseconds of a frame spent reading the ground's height, so that no frame hitches. */
+const GROUND_MS = 6;
 /** Settings of which a change needs no repaint: they only set how the clock runs on. */
 const CLOCK: readonly (keyof WeatherSettings)[] = ["speed", "paused"];
 /** The most bands painted in a frame of passing time, which bounds the GPU's share. */
@@ -74,11 +83,16 @@ export class Weather {
 
   private readonly systems: Systems;
   private readonly moisture = new Uint8Array(6 * MOIST * MOIST);
+  private readonly ground = new Uint8Array(6 * GROUND * GROUND);
+  /** Where the ground's height is still to be read, at first everywhere, and the next texel to look at. */
+  private stale: VectorRegion[] = [{ centre: [1, 0, 0], radius: Math.PI * PLANET.radius }];
+  private texel = 0;
   private readonly sweep = new Float32Array(SWEEP_FLOATS);
   private readonly systemData = new Uint32Array(SYSTEMS * SYSTEM_WORDS);
   private readonly sweepBuffer: GPUBuffer;
   private readonly systemBuffer: GPUBuffer;
   private readonly moistureMap: GPUTexture;
+  private readonly groundMap: GPUTexture;
   private readonly scratch: GPUTexture;
   private readonly paint: GPUComputePipeline;
   private readonly reduce: GPUComputePipeline;
@@ -86,13 +100,23 @@ export class Weather {
   private readonly reducing: GPUBindGroup[][];
   private readonly dynamic = [0];
 
-  constructor(private readonly device: GPUDevice, private readonly climateAt: Climate, private readonly map: GPUTexture) {
+  constructor(
+    private readonly device: GPUDevice,
+    private readonly climateAt: Climate,
+    private readonly heightAt: (dir: Vec3) => number,
+    private readonly map: GPUTexture,
+  ) {
     this.systems = new Systems(climateAt);
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
     this.sweepBuffer = buffer(SWEEP_FLOATS * 4, GPUBufferUsage.UNIFORM);
     this.systemBuffer = buffer(this.systemData.byteLength, GPUBufferUsage.UNIFORM);
     this.moistureMap = device.createTexture({
       size: [MOIST, MOIST, 6],
+      format: "r8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    this.groundMap = device.createTexture({
+      size: [GROUND, GROUND, 6],
       format: "r8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
     });
@@ -126,6 +150,7 @@ export class Weather {
         { binding: 7, visibility, sampler: {} },
         { binding: 8, visibility, texture: {} },
         { binding: 9, visibility, storageTexture: { format: "rgba8unorm", viewDimension: "2d-array" } },
+        cube(11),
       ],
     });
     this.paint = device.createComputePipeline({
@@ -149,7 +174,8 @@ export class Weather {
       sampler,
       this.scratch.createView(),
     ], 1);
-    this.painting = Array.from({ length: 6 }, (_, i) => device.createBindGroup({ layout, entries: [...shared, { binding: 9, resource: face(i, 0) }] }));
+    const high = { binding: 11, resource: this.groundMap.createView({ dimension: "cube" }) };
+    this.painting = Array.from({ length: 6 }, (_, i) => device.createBindGroup({ layout, entries: [...shared, high, { binding: 9, resource: face(i, 0) }] }));
     this.reducing = Array.from({ length: 6 }, (_, i) =>
       Array.from({ length: WEATHER_LEVELS - 1 }, (_, level) => device.createBindGroup({
         layout: this.reduce.getBindGroupLayout(0),
@@ -159,7 +185,7 @@ export class Weather {
     this.sampleClimate();
 
     this.gpuBytes = 24 * (WEATHER ** 2 + FIELDS ** 2) + 4 * WEATHER * BAND
-      + SWEEP_FLOATS * 4 + this.systemData.byteLength + this.moisture.byteLength + BANDS * 256;
+      + SWEEP_FLOATS * 4 + this.systemData.byteLength + this.moisture.byteLength + this.ground.byteLength + BANDS * 256;
 
     this.section = {
       key: "weather",
@@ -186,6 +212,11 @@ export class Weather {
   /** The map is being renewed for a change, so what was on screen is out of date. */
   get repainting(): boolean {
     return this.queued > 0 || (this.sweeping && this.renewing);
+  }
+
+  /** Some of the ground's height is still to be read. */
+  get regrounding(): boolean {
+    return this.stale.length > 0;
   }
 
   private get rate(): number {
@@ -218,6 +249,37 @@ export class Weather {
     }
     this.device.queue.writeTexture({ texture: this.moistureMap }, this.moisture, { bytesPerRow: MOIST, rowsPerImage: MOIST }, [MOIST, MOIST, 6]);
     this.systems.reset();
+    this.queued = 3;
+  }
+
+  /** The ground has changed there, so its height is to be read again. */
+  reground(regions: readonly VectorRegion[]): void {
+    if (regions.length === 0) return;
+    this.stale.push(...regions);
+    this.texel = 0;
+  }
+
+  /** Reads a frame's share of the ground's mean height; the map follows once all of it is read. */
+  readGround(): void {
+    if (this.stale.length === 0) return;
+    const end = performance.now() + GROUND_MS;
+    const near = this.stale.map(({ centre, radius }) => ({ centre, cos: Math.cos(Math.min(Math.PI, radius / PLANET.radius + 2 / GROUND)) }));
+    const at = (face: number, x: number, y: number): Vec3 => cubeDirection(face, (x / GROUND) * 2 - 1, (y / GROUND) * 2 - 1);
+    while (this.texel < this.ground.length) {
+      const i = this.texel++;
+      const face = Math.floor(i / GROUND ** 2), x = i % GROUND, y = Math.floor(i / GROUND) % GROUND;
+      const middle = at(face, x + 0.5, y + 0.5);
+      if (near.some(({ centre, cos }) => dot(middle, centre) >= cos)) {
+        // Several samples, so that one peak or valley does not stand for the whole texel.
+        let sum = 0;
+        for (let k = 0; k < 4; k++) sum += Math.max(0, this.heightAt(at(face, x + 0.25 + 0.5 * (k & 1), y + 0.25 + 0.5 * (k >> 1))));
+        this.ground[i] = Math.min(255, Math.round((sum / 4 / BASE_SPAN) * 255));
+      }
+      if (i % 64 === 63 && performance.now() >= end) return;
+    }
+    this.device.queue.writeTexture({ texture: this.groundMap }, this.ground, { bytesPerRow: GROUND, rowsPerImage: GROUND }, [GROUND, GROUND, 6]);
+    this.stale = [];
+    this.texel = 0;
     this.queued = 3;
   }
 
