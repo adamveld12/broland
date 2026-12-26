@@ -2,8 +2,8 @@
 
 Lightning flashes light the cloud, ground and water, and ground strikes draw a bolt. Simulators can ask when the thunder of each flash arrives. The display is in `src/lightning/`; which flashes happen is decided by `flashes` in `src/precipitation/index.ts`.
 
-![A forked lightning bolt under a storm cloud](../images/lightning-bolt.webp)
-*A ground strike.*
+![A lightning strike far off at night, with the cloud above it lit](../images/lightning-bolt.webp)
+*A ground strike at night in rain, seen from a distance.*
 
 ![Lightning glowing inside clouds, seen from high above](../images/lightning-orbit.webp)
 *From high up, flashes show as glows in the storm clouds.*

@@ -2,7 +2,7 @@
 
 One wind for everything that moves with the air (`src/wind/`), in metres a second, as a function of place, height, weather time, seed and controls. It has wind belts, the turning of the storm systems, a jet aloft, gusts and, on the CPU, lift and shelter from the ground.
 
-![Plants bent by a strong wind](../images/wind-trees.webp)
+![Grass and shrubs on a hillside in a strong wind](../images/wind-trees.webp)
 *Plants lean downwind and sway in gusts.*
 
 See also [weather](weather.md), [ocean](ocean.md), [plants](plants.md) and the [simulator API](simulator-api.md).

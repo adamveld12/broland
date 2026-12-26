@@ -2,7 +2,7 @@
 
 Two systems shade the ground. Cascaded shadow maps give the shadows of trees near the camera (`src/shadows/`). Height maps around the camera give the shadows of hills and mountains, and how much sky each place sees (`src/relief/`). Both are applied by the [surface lighting](sky-and-atmosphere.md#surface-lighting).
 
-![Tree shadows across a forest floor](../images/shadows-forest.webp)
+![Shadows of trees on the ground of an open savanna](../images/shadows-forest.webp)
 *Tree shadows near the camera.*
 
 ![Mountain shadows and darker valleys](../images/relief-ground.webp)
