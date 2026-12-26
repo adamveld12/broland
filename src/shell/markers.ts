@@ -1,6 +1,8 @@
 import { AU, PLANET, SUN, type Quat, type ViewState } from "../contracts";
 import { element } from "./dom";
 
+/** The interface's --scale in style.css; all lengths here are before it. */
+const SCALE = 0.75;
 /** As .pin-label in style.css. */
 const LABEL_WIDTH = 120;
 const LABEL_HEIGHT = 48;
@@ -116,8 +118,9 @@ class Marker {
       this.angle = angle;
       this.pin.style.transform = `translate(${x}px, ${y}px) rotate(${angle}rad)`;
     }
-    const textX = Math.round(this.labelX);
-    const textY = Math.round(this.labelY);
+    // On whole pixels after the scale.
+    const textX = Math.round(this.labelX * SCALE) / SCALE;
+    const textY = Math.round(this.labelY * SCALE) / SCALE;
     if (textX !== this.textX || textY !== this.textY) {
       this.textX = textX;
       this.textY = textY;
@@ -146,11 +149,11 @@ export class Markers {
     this.all = [this.sun, this.planet, this.start];
     // The root covers the canvas, so its size gives the aspect without reading layout each frame.
     new ResizeObserver(([entry]) => {
-      this.width = entry.contentRect.width;
-      this.height = entry.contentRect.height;
+      this.width = entry.contentRect.width / SCALE;
+      this.height = entry.contentRect.height / SCALE;
     }).observe(root);
     // Takes the docked panel's width from the style sheet.
-    new ResizeObserver(([entry]) => (this.inset = entry.contentRect.width)).observe(element(root, "div", "markers-inset"));
+    new ResizeObserver(([entry]) => (this.inset = entry.contentRect.width / SCALE)).observe(element(root, "div", "markers-inset"));
   }
 
   toggle(): void {

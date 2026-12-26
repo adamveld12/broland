@@ -129,7 +129,7 @@ export class Panel {
   }
 
   private undock(): void {
-    const popup = window.open("", "studio", "popup,width=464,height=820");
+    const popup = window.open("", "studio", "popup,width=348,height=820");
     if (!popup) {
       this.notice.textContent = "The browser blocked the window, so the panel stays here.";
       return;

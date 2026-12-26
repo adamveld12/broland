@@ -50,6 +50,15 @@ legend {
   touch-action: none;
 }
 
+/* The whole interface at three quarters of the design system's size; SCALE in markers.ts. */
+:root {
+  --scale: 0.75;
+}
+
+#loading, #ui > .h-card, .fatal, .markers, .studio-window .studio {
+  zoom: var(--scale);
+}
+
 #ui {
   --dock: 464px;
   pointer-events: none;
@@ -407,7 +416,7 @@ kbd {
 }
 
 #ui.docked .markers-inset {
-  width: var(--dock);
+  width: calc(var(--dock) * var(--scale));
 }
 
 #ui.docked .debug, #ui.docked .places {
