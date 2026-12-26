@@ -22,6 +22,7 @@ import { SettingsTab } from "./studio/settings.ts";
 import { SkyTab } from "./studio/sky.ts";
 import { WorldTab } from "./studio/world.ts";
 import { Rivers } from "./rivers/index.ts";
+import { Simulators } from "./sim/index.ts";
 import { Roads } from "./roads/index.ts";
 import { Terrain } from "./terrain/index.ts";
 import { Wind } from "./wind/index.ts";
@@ -66,6 +67,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
+  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField,
+    (dir) => climateAt(dir, 0, paint.at(dir)).temperature, precipitation);
+  Object.assign(window, { broland: { sim } });
   const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
     lightingLayout: sky.lightingLayout,
@@ -170,6 +174,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     // Waves keep real time: at the planet's time scales they would only flicker.
     const waveStep = timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1);
     ocean.update(view, waveStep, encoder);
+    sim.update(view, waveStep, navigator.jumps, encoder);
     rivers.update(view, targets.width, targets.height, waveStep, encoder);
     plants.update(view, targets.width / targets.height, encoder);
     roads.update(view, targets.width / targets.height);
@@ -212,6 +217,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
+    sim.collect();
     timer.collect();
     cursor.collect();
 
