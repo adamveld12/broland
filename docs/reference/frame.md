@@ -39,12 +39,12 @@ A lost device stops the loop and shows the reason with a Reload button.
 | Cloud colour: scattered light, transmittance | `rgba16float` | half | `src/clouds/render/` |
 | Cloud distance | `r32float` | half | `src/clouds/render/` |
 | Sky colour after compositing | `rgba16float` | scene | `src/sky/` |
-| Spare images for stages that cannot draw in place, when needed | `rgba16float` or canvas format | scene (tone mapped: scene) | `src/post/` |
+| Spare images for stages that cannot draw in place, when needed | `rgba16float` or canvas format | scene (tone mapped: the smaller of scene and canvas) | `src/post/` |
 | Aerial perspective, hazed clouds, shafts | `rgba16float` (cloud span `rg16float`) | half | `src/sky/` |
 | Bloom, up to 5 levels | `rgba16float` | half and down | `src/post/` |
 | Ambient occlusion and its distance | `rg16float` | half | `src/post/` |
 
-The canvas has one pixel per device pixel, but at most as wide as **Largest width** in the Settings tab (1920 by default). The **scene** size is the canvas size times **Scene resolution**, which by default follows the GPU's load. **Half** is half the scene size, rounded up. Targets are recreated only when the size changes.
+The canvas has one pixel per device pixel, but at most as wide as **Largest width** in the Settings tab (1920 by default). The **scene** has **Super resolution** times as many pixels as the canvas, and fewer while **Adaptive super resolution** finds the GPU too slow. Above 1× the canvas has the display's full width, and tone mapping scales the scene down to it. No side of the scene passes the device's texture limit. **Half** is half the scene size, rounded up. Targets are recreated only when the size changes.
 
 **Depth** is reversed with an infinite far plane: depth is $0.1 / d$, where $d$ is the distance straight ahead in metres. It clears to 0 and compares "greater".
 
@@ -146,7 +146,7 @@ To add a stage:
 
 ## Quality scaling
 
-**Render scale** (`src/shell/adaptive.ts`), when **Scene resolution** is Automatic. From 100% down to 50% in steps of 10%. The target is 16.6 ms. It decides every 30 frames, ignoring the 3 slowest, and skips 8 frames after a change.
+**Render scale** (`src/shell/adaptive.ts`), when **Adaptive super resolution** is on. From the chosen factor down to about half the canvas's width, in steps of 10% of the chosen width. The target is 16.6 ms. It decides every 30 frames, ignoring the 3 slowest, and skips 8 frames after a change.
 
 - With GPU times: if the mean is over the target, drop at least one step, assuming cost is proportional to pixels. If the next step up is predicted under 90% of the target four windows in a row, go up.
 - Without them: drop a step when the frame interval is over 110% of the target. Try a step up after a run of good windows; each failed try doubles the wait, up to 96 windows.
@@ -194,7 +194,7 @@ Exported by `src/contracts.ts`:
 | 0.1 | m | Near plane | `src/frame.ts` |
 | 1920 | px | Default greatest canvas width | `src/shell/video.ts` |
 | 16.6 | ms | Render scale target | `src/shell/adaptive.ts` |
-| 0.5 to 1 | | Render scale range | `src/shell/adaptive.ts` |
+| 0.5 to 2 | | Render scale range, scene width over canvas width | `src/shell/adaptive.ts`, `src/main.ts` |
 | 512 | layers | Required texture array layers | `src/shell/device.ts` |
 
 ## Cost

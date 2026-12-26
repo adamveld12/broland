@@ -1,7 +1,7 @@
 /** The Settings tab: how the page runs, kept in this browser and not in the world. */
 import type { FramePacer } from "../shell/index.ts";
 import { element } from "../shell/dom.ts";
-import { BLOOM_MOST, BRIGHTNESS_MOST, MAX_WIDTHS, RENDER_SCALES, type Video } from "../shell/video.ts";
+import { BLOOM_MOST, BRIGHTNESS_MOST, MAX_WIDTHS, SUPER_RESOLUTIONS, type Video } from "../shell/video.ts";
 import { selectRow, sliderRow, switchRow } from "./controls.ts";
 import type { Tab } from "./types.ts";
 
@@ -26,9 +26,14 @@ export class SettingsTab implements Tab {
     const width = selectRow(body, "Largest width", MAX_WIDTHS.map((w) => [String(w), w ? `${w} px` : "Display's own"]),
       (value) => video.set({ maxWidth: Number(value) }));
     width.set(String(settings.maxWidth));
-    const scale = selectRow(body, "Scene resolution", RENDER_SCALES.map((s) => [String(s), s ? `${s * 100} %` : "Automatic"]),
-      (value) => video.set({ renderScale: Number(value) }));
-    scale.set(String(settings.renderScale));
+    const factor = selectRow(body, "Super resolution", SUPER_RESOLUTIONS.map((f) => [String(f), `${f}×`]),
+      (value) => video.set({ superResolution: Number(value) }));
+    factor.set(String(settings.superResolution));
+    switchRow(body, "Adaptive super resolution", (adaptive) => video.set({ adaptive })).set(settings.adaptive);
+    element(
+      body, "p", "",
+      "Above 1× the scene is drawn with more pixels than the display has, at the display's full width. Adaptive draws fewer while the graphics card cannot keep up.",
+    );
     this.sizes = element(body, "p");
 
     element(body, "h3", "h-label", "Video");

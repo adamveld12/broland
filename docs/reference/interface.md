@@ -56,7 +56,7 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 | Tiles drawn, cached, pending | Terrain tiles |
 | GPU memory | Sum of what most systems report, MiB; see [Measure performance](../how-to/measure-performance.md) |
 | Heap memory | JavaScript heap; `N/A` where the browser does not report it |
-| Render scale | Scene resolution as a share of the canvas |
+| Render scale | Width of the scene as a share of the canvas's; above 100 % with super resolution |
 
 ### Markers (N)
 
@@ -232,7 +232,8 @@ All are kept in this browser, not in the world, and apply at once.
 | Row | Effect | Default |
 |---|---|---|
 | Largest width | Greatest canvas width: 1280, 1920, 2560 or 3840 px, or the display's own | 1920 px |
-| Scene resolution | 100, 75 or 50 % of the canvas, or Automatic, which follows the GPU's load ([frame.md](frame.md#quality-scaling)) | Automatic |
+| Super resolution | Scene pixels for each canvas pixel: 1, 1.25, 1.33, 1.5, 2 or 4×. Above 1× the canvas has the display's full width, whatever Largest width says | 1× |
+| Adaptive super resolution | Draws fewer pixels while the GPU cannot keep up ([frame.md](frame.md#quality-scaling)) | On |
 | (text) | The canvas and scene sizes in pixels | |
 | Smooth edges (FXAA), a toggle switch | Smooths jagged edges | on |
 | Ambient occlusion (SSAO), a toggle switch | Darkens creases and the foot of things ([frame.md](frame.md#ambient-occlusion)) | on |

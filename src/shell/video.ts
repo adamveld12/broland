@@ -4,8 +4,10 @@ const STORAGE_KEY = "video";
 const DEFAULTS = {
   /** Greatest width of the canvas, pixels; 0 for the display's own. */
   maxWidth: 1920,
-  /** Share of the canvas's resolution the scene is drawn at; 0 to follow the GPU's load. */
-  renderScale: 0,
+  /** Pixels of the scene for each pixel of the canvas; above 1 the canvas has the display's own. */
+  superResolution: 1,
+  /** Fewer pixels than that while the GPU cannot keep up. */
+  adaptive: true,
   fxaa: true,
   ssao: true,
   motionBlur: false,
@@ -20,13 +22,14 @@ export type VideoSettings = Readonly<typeof DEFAULTS>;
 
 /** What each number may be: one of a list, or between two ends. */
 export const MAX_WIDTHS = [1280, 1920, 2560, 3840, 0] as const;
-export const RENDER_SCALES = [0, 1, 0.75, 0.5] as const;
+export const SUPER_RESOLUTIONS = [1, 1.25, 1.33, 1.5, 2, 4] as const;
 export const BLOOM_MOST = 0.2;
 export const BRIGHTNESS_MOST = 2;
 
 const VALID: { readonly [K in keyof VideoSettings]: (value: unknown) => boolean } = {
   maxWidth: (value) => MAX_WIDTHS.some((width) => width === value),
-  renderScale: (value) => RENDER_SCALES.some((scale) => scale === value),
+  superResolution: (value) => SUPER_RESOLUTIONS.some((factor) => factor === value),
+  adaptive: (value) => typeof value === "boolean",
   fxaa: (value) => typeof value === "boolean",
   ssao: (value) => typeof value === "boolean",
   motionBlur: (value) => typeof value === "boolean",
@@ -62,6 +65,8 @@ export class Video {
 
   /** Canvas pixels for each CSS pixel; `most` is the longest side the device allows. */
   pixelRatio(width: number, height: number, most: number): number {
-    return Math.min(devicePixelRatio, (this.now.maxWidth || most) / Math.max(1, width), most / Math.max(1, width, height));
+    // Above one scene pixel a screen pixel the screen's are all there.
+    const widest = this.now.superResolution > 1 ? most : this.now.maxWidth || most;
+    return Math.min(devicePixelRatio, widest / Math.max(1, width), most / Math.max(1, width, height));
   }
 }

@@ -237,8 +237,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     last = now;
 
     const { settings } = video;
-    const adapted = resolution.update(elapsed, timer.ms);
-    const renderScale = settings.renderScale || adapted;
+    // Per side, of the canvas. Adapting goes down to half the canvas's, whatever the factor.
+    const full = Math.sqrt(settings.superResolution);
+    resolution.lowest = 0.5 / full;
+    const adapted = settings.adaptive ? resolution.update(elapsed, timer.ms) : 1;
     const pixels = video.pixelRatio(canvas.clientWidth, canvas.clientHeight, device.limits.maxTextureDimension2D);
     ssao.enabled = settings.ssao;
     motionBlur.enabled = settings.motionBlur;
@@ -247,6 +249,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     fxaa.enabled = settings.fxaa;
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * pixels));
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * pixels));
+    const renderScale = Math.min(full * adapted, device.limits.maxTextureDimension2D / Math.max(canvas.width, canvas.height));
     targets.resize(
       Math.max(1, Math.round(canvas.width * renderScale)),
       Math.max(1, Math.round(canvas.height * renderScale)),
@@ -333,7 +336,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
     scene.drawTransparent(encoder, image, targets.depth, view);
     const output = context.getCurrentTexture().createView();
-    post.present(postFrame, image, sky.exposure * 2 ** settings.brightness, output, timer.endWrites);
+    post.present(postFrame, image, sky.exposure * 2 ** settings.brightness, output, canvas, timer.endWrites);
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);

@@ -1,4 +1,3 @@
-const MIN_STEP = 5;
 const MAX_STEP = 10;
 /** Frames per decision. */
 const WINDOW = 30;
@@ -12,6 +11,8 @@ const PATIENCE = 4;
 const MAX_PROBE_PATIENCE = 96;
 
 export class AdaptiveResolution {
+  /** Least share it goes down to. */
+  lowest = 0.5;
   private readonly targetMs: number;
   private readonly samples = new Float64Array(WINDOW);
   private count = 0;
@@ -77,7 +78,7 @@ export class AdaptiveResolution {
   }
 
   private change(step: number): void {
-    const next = Math.max(MIN_STEP, Math.min(MAX_STEP, step));
+    const next = Math.max(Math.ceil(this.lowest * MAX_STEP), Math.min(MAX_STEP, step));
     this.good = 0;
     if (next === this.step) return;
     this.step = next;
