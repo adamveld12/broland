@@ -150,23 +150,15 @@ export function colourRow(
   };
 }
 
-/** A tick box or one of a group of round ones; `mark` goes between the box and its text. */
-function choice(parent: HTMLElement, type: "checkbox" | "radio", text: string, onChange: (on: boolean) => void, mark?: Node): HTMLInputElement {
-  const label = element(parent, "label", "h-choice");
-  const node = input(label, type, nextId());
-  if (mark) label.append(mark);
-  label.append(text);
+export function switchRow(parent: HTMLElement, label: string, onValue: (on: boolean) => void): Control<boolean> {
+  const row = element(parent, "label", "h-switch", label);
+  const node = input(row, "checkbox", nextId());
+  node.setAttribute("role", "switch");
   node.addEventListener("change", () => {
-    onChange(node.checked);
-    // A focused box would keep Space and the arrows from the camera.
+    onValue(node.checked);
+    // A focused switch would keep Space from the camera.
     node.blur();
   });
-  return node;
-}
-
-export function switchRow(parent: HTMLElement, label: string, onValue: (on: boolean) => void): Control<boolean> {
-  const row = element(parent, "div");
-  const node = choice(row, "checkbox", label, onValue);
   return { row, set: (value) => (node.checked = value) };
 }
 
@@ -189,11 +181,17 @@ export function choiceRow<T extends string>(
   element(row, "legend", "h-label", label);
   const group = nextId();
   const nodes = options.map(({ id, name, title, colour }) => {
-    const mark = colour ? document.createElement("i") : undefined;
-    if (mark && colour) mark.style.background = colour;
-    const node = choice(row, "radio", name, () => onPick(id), mark);
+    const option = element(row, "label", "h-choice");
+    option.title = title ?? name;
+    const node = input(option, "radio", nextId());
     node.name = group;
-    node.parentElement!.title = title ?? name;
+    if (colour) element(option, "i").style.background = colour;
+    option.append(name);
+    node.addEventListener("change", () => {
+      onPick(id);
+      // A focused option would keep the arrows from the camera.
+      node.blur();
+    });
     return node;
   });
   return { row, set: (value) => options.forEach(({ id }, i) => (nodes[i].checked = id === value)) };

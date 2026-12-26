@@ -1,5 +1,5 @@
 /** The Air tab: what the atmosphere is made of. */
-import { element } from "../shell/dom.ts";
+import { element, fold } from "../shell/dom.ts";
 import { PRESETS, type Air, type AirSettings, type Colour } from "../sky/air.ts";
 import { choiceRow, colourRow, sliderRow, switchRow, type Control } from "./controls.ts";
 import type { EditHistory, Tab } from "./types.ts";
@@ -30,39 +30,35 @@ export class AirTab implements Tab {
       { id: "earth", name: "Earth" }, { id: "mars", name: "Mars-like" }, { id: "dense", name: "Dense" }, { id: "none", name: "No air" },
     ], (id) => this.change(PRESETS[id]));
 
-    this.heading(body, "Gas");
-    this.slider(body, "density", "Density", 20, times);
-    this.colour(body, "colour", "Colour it scatters");
-    this.slider(body, "falloff", "Thins out over", 50, km, 0.5);
+    const gas = fold(body, "Gas");
+    this.slider(gas, "density", "Density", 20, times);
+    this.colour(gas, "colour", "Colour it scatters");
+    this.slider(gas, "falloff", "Thins out over", 50, km, 0.5);
 
-    this.heading(body, "Dust");
-    this.slider(body, "dust", "Amount", 100, times);
-    this.colour(body, "dustColour", "Dust colour");
-    this.slider(body, "dustAbsorption", "Absorption", 1, percent);
-    this.slider(body, "dustFalloff", "Dust thins out over", 50, km, 0.5);
-    this.slider(body, "glow", "Glow around the sun", 0.95, percent);
-    const tint = sliderRow(body, "Glow colour", -0.3, 0.3, 0.01, ["Red", "Blue"], (glowTint) => this.drag({ glowTint }),
+    const dust = fold(body, "Dust");
+    this.slider(dust, "dust", "Amount", 100, times);
+    this.colour(dust, "dustColour", "Dust colour");
+    this.slider(dust, "dustAbsorption", "Absorption", 1, percent);
+    this.slider(dust, "dustFalloff", "Dust thins out over", 50, km, 0.5);
+    this.slider(dust, "glow", "Glow around the sun", 0.95, percent);
+    const tint = sliderRow(dust, "Glow colour", -0.3, 0.3, 0.01, ["Red", "Blue"], (glowTint) => this.drag({ glowTint }),
       (v) => (Math.abs(v) < 0.005 ? "Even" : `${percent(Math.abs(v) / 0.3)} ${v < 0 ? "redder" : "bluer"}`));
     this.gesture(tint.row, (s) => tint.set(s.glowTint));
 
-    this.heading(body, "Absorbing layer");
-    this.slider(body, "absorb", "Strength", 20, times);
-    this.colour(body, "absorbColour", "Colour it absorbs");
-    this.slider(body, "absorbAltitude", "Altitude", 100, km);
-    this.slider(body, "absorbThickness", "Thickness", 100, km, 1);
-    element(body, "p", "", "On the Earth this is ozone, which keeps the sky blue at dusk.");
+    const layer = fold(body, "Absorbing layer");
+    this.slider(layer, "absorb", "Strength", 20, times);
+    this.colour(layer, "absorbColour", "Colour it absorbs");
+    this.slider(layer, "absorbAltitude", "Altitude", 100, km);
+    this.slider(layer, "absorbThickness", "Thickness", 100, km, 1);
+    element(layer, "p", "", "On the Earth this is ozone, which keeps the sky blue at dusk.");
 
-    this.heading(body, "Whole atmosphere");
-    this.slider(body, "height", "Height", 200, km, 20);
-    this.slider(body, "ground", "Light from the ground", 1, percent);
-    const clouds = switchRow(body, "Clouds", (on) => this.change({ clouds: on }));
-    const shafts = switchRow(body, "Light shafts", (on) => this.change({ shafts: on }));
+    const whole = fold(body, "Whole atmosphere");
+    this.slider(whole, "height", "Height", 200, km, 20);
+    this.slider(whole, "ground", "Light from the ground", 1, percent);
+    const clouds = switchRow(whole, "Clouds", (on) => this.change({ clouds: on }));
+    const shafts = switchRow(whole, "Light shafts", (on) => this.change({ shafts: on }));
     this.shows.push((s) => clouds.set(s.clouds), (s) => shafts.set(s.shafts));
-    element(body, "p", "", "Shafts are the shadows of mountains and clouds in the air: clearest in dusty air under a low sun.");
-  }
-
-  private heading(body: HTMLElement, text: string): void {
-    element(body, "h3", "h-label", text);
+    element(whole, "p", "", "Shafts are the shadows of mountains and clouds in the air: clearest in dusty air under a low sun.");
   }
 
   private slider(body: HTMLElement, key: KeysOf<number>, label: string, most: number, format: (value: number) => string, least = 0): void {

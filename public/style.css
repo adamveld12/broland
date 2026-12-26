@@ -370,7 +370,13 @@ kbd {
 
 .studio > .h-tabs {
   flex: none;
+  margin: 16px 16px 0;
   padding: 0;
+}
+
+/* Eight tabs: rows of three, three and two. */
+.studio > .h-tabs button:nth-last-child(-n + 2) {
+  grid-column: span 3;
 }
 
 .studio > .studio-content {
@@ -390,7 +396,7 @@ kbd {
   display: none;
 }
 
-.studio-page {
+.studio-page, .rows {
   display: grid;
   gap: 16px;
 }
@@ -402,13 +408,6 @@ kbd {
 
 .h-scale span {
   white-space: nowrap;
-}
-
-.studio h3 {
-  margin: 8px 0 0;
-  padding-bottom: 8px;
-  color: var(--ink);
-  border-bottom: 1px solid var(--line);
 }
 
 .h-field input[type=color] {

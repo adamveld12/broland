@@ -45,11 +45,15 @@ export class Panel {
     this.root.setAttribute("aria-label", "World editor");
     element(this.root, "header", "", "World editor");
 
-    this.tabs = element(this.root, "div", "h-tabs");
+    this.tabs = element(this.root, "div", "h-tabs h-tabs--multi");
     this.tabs.setAttribute("role", "tablist");
     this.tabs.addEventListener("keydown", (e) => {
       const last = this.pages.length - 1, at = this.pages.indexOf(this.page!);
-      const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[e.key];
+      const across = this.pages.filter((page) => page.button.offsetTop === this.pages[0].button.offsetTop).length;
+      const to = {
+        ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last,
+        ArrowDown: Math.min(last, at + across), ArrowUp: Math.max(0, at - across),
+      }[e.key];
       if (to === undefined) return;
       e.preventDefault();
       this.show(this.pages[to]);

@@ -24,6 +24,15 @@ export function card(parent: HTMLElement, className: string, title = ""): { root
   return { root, body: element(root, "div") };
 }
 
+/** A section card that folds away under its title, open at first; returns what it holds. */
+export function fold(parent: HTMLElement, title: string): HTMLElement {
+  const root = element(parent, "details", "h-card");
+  root.open = true;
+  // It must not keep focus either: see `button`.
+  element(root, "summary", "", title).addEventListener("mousedown", (event) => event.preventDefault());
+  return element(root, "div", "rows");
+}
+
 /** A push button. The parts of a field or of the tabs are no push buttons and pass "" for `className`. */
 export function button(parent: HTMLElement, label: string, onClick: () => void, className = "h-button"): HTMLButtonElement {
   const node = element(parent, "button", className, label);
