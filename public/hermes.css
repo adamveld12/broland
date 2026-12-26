@@ -85,5 +85,72 @@ details.h-card>summary:hover{background:var(--active)}
 details.h-card[open]>summary{border-bottom:1px solid var(--line)}
 details.h-card>summary:after{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1px 1px 0;transform:rotate(-45deg);margin-right:3px}
 details.h-card[open]>summary:after{transform:rotate(45deg) translate(-2px,-2px)}
-@media(prefers-reduced-motion:no-preference){.h-switch input,.h-switch input:before,details.h-card>summary:after{transition:transform .16s ease,background-color .16s ease,border-color .16s ease}}
 @media(forced-colors:active){.h-switch input{appearance:auto}.h-switch input:before{display:none}}
+
+/* Window tray. Use a dialog inside .h-ui with a unique id. */
+html:has(dialog.h-tray[open]){overflow:hidden}
+dialog.h-tray{
+ position:fixed;inset:0 auto auto 0;margin:0;padding:0;box-sizing:border-box;
+ background:#29231f;color:var(--ink);border:0;box-shadow:0 0 0 1px var(--line),0 16px 60px #0006;
+ width:min(380px,92vw);height:100vh;height:100dvh;max-width:100%;max-height:100dvh;
+ overflow:auto;overscroll-behavior:contain;--slide:translateX(-100%);
+}
+.h-tray[data-edge=right]{inset:0 0 auto auto;--slide:translateX(100%)}
+.h-tray:is([data-edge=top],[data-edge=bottom]){
+ width:100%;height:auto;max-height:85vh;max-height:85dvh;--slide:translateY(-100%)
+}
+.h-tray[data-edge=bottom]{inset:auto 0 0 0;--slide:translateY(100%)}
+.h-tray::backdrop{background:#0e0b0999}
+.h-tray>header,.h-tray-body>header{display:flex;align-items:center;justify-content:space-between;gap:16px;
+ padding:10px 16px 10px 24px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#29231f;z-index:1}
+.h-tray [data-dismiss]{display:grid;place-items:center;width:44px;height:44px;border-radius:var(--radius);font:22px var(--mono)}
+.h-tray>section,.h-tray-body>section{padding:24px;display:grid;gap:24px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}
+@media(prefers-reduced-motion:no-preference){
+ .h-tray{transform:var(--slide);transition:transform .23s ease,display .23s allow-discrete,overlay .23s allow-discrete}
+ .h-tray[open]{transform:none}
+ @starting-style{.h-tray[open]{transform:var(--slide)}}
+}
+
+/* Motion */
+@media (prefers-reduced-motion:no-preference){
+ .h-ui{--glide:cubic-bezier(.22,1,.36,1)}
+ .h-switch,.h-tabs button,details.h-card>summary{
+  transition:background-color 160ms ease,color 160ms ease
+ }
+ .h-switch input{transition:background-color 190ms ease,border-color 190ms ease}
+ .h-switch input:before{
+  transition:transform 250ms cubic-bezier(.24,1.35,.46,1),background-color 150ms ease
+ }
+ .h-switch:active input:before{transform:translateX(1px) scale(1.14,.93)}
+ .h-switch:active input:checked:before{transform:translateX(15px) scale(1.14,.93)}
+ details.h-card>summary:after{transition:transform 280ms var(--glide)}
+ details.h-card[data-moving]{overflow:hidden}
+ details.h-card[data-moving=close]>summary:after{transform:rotate(-45deg)}
+ .h-tabs button{position:relative}
+ .h-tabs button[aria-selected=true]{box-shadow:none}
+ .h-tabs button[aria-selected=true]:after{
+  content:"";position:absolute;bottom:0;left:0;right:0;height:2px;background:var(--ink);
+  pointer-events:none
+ }
+ .h-tabs button[data-slide][aria-selected=true]:after{animation:h-slide 280ms var(--glide)}
+ .h-tabs~[role=tabpanel][data-reveal]:not([hidden]){animation:h-reveal 230ms var(--glide)}
+ @keyframes h-slide{from{transform:translate(var(--dx),var(--dy))}to{transform:none}}
+ @keyframes h-reveal{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+}
+
+/* Optional resize handle on the edge facing the page */
+dialog.h-tray:has(>.h-tray-body){overflow:hidden}
+.h-tray-body{height:100%;max-height:inherit;overflow:auto;overscroll-behavior:contain}
+.h-tray-body>header label{margin-left:auto;font:12px var(--mono);gap:8px}
+.h-tray-body>header{flex-wrap:wrap;gap:4px 12px;padding:8px 16px}
+.h-grip{position:absolute;z-index:2;display:grid;place-items:center;touch-action:none;user-select:none;
+ width:16px;height:100%;top:0;right:0;cursor:ew-resize;color:var(--muted)}
+.h-grip[hidden]{display:none}
+.h-grip:before{content:"";width:4px;height:48px;border-radius:4px;background:currentColor}
+.h-grip:hover,.h-grip:focus-visible,.h-grip:active{color:var(--signal);background:#96d6b610;outline-offset:-3px}
+[data-edge=right]>.h-grip{left:0;right:auto}
+:is([data-edge=top],[data-edge=bottom])>.h-grip{width:100%;height:16px;cursor:ns-resize}
+:is([data-edge=top],[data-edge=bottom])>.h-grip:before{height:4px;width:48px}
+[data-edge=top]>.h-grip{top:auto;bottom:0}
+[data-edge=bottom]:has(.h-grip:not([hidden]))>.h-tray-body{padding-top:16px}
+[data-edge=top]:has(.h-grip:not([hidden]))>.h-tray-body{padding-bottom:16px}

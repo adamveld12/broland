@@ -109,7 +109,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   clearView();
   const hud = new Hud(ui);
-  const timeControl = new TimeControl(ui);
+  const timeControl = new TimeControl(hud.controls);
   const places = new PlacesMenu(ui, (place) => {
     if (place === "storm") goToStorm();
     else if (place === "rain") void goToRain();

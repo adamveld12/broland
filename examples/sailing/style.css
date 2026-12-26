@@ -1,16 +1,28 @@
 /* Where things go; how they look is the engine's hermes.css and style.css. */
 
 /* The engine's own panels, which would cover the sea or do nothing while the game has the camera, and
-   the game's card while the player has it. The bottom left card stays: it opens the world editor. */
-#ui:not(.editing) > :is(.readout, .debug, .places, .help, .crosshair, .markers),
+   the game's card while the player has it. The engine's card stays without its readings, at the bottom
+   left: it opens the world editor and sets the time. */
+#ui:not(.editing) > :is(.debug, .places, .help, .crosshair, .markers),
+#ui:not(.editing) > .readout dl,
+#ui:not(.editing) .corner > button:first-child,
 #ui.editing > .sailing {
   display: none;
+}
+
+#ui:not(.editing) > .readout {
+  top: auto;
+  bottom: 12px;
 }
 
 .sailing {
   top: 12px;
   left: 12px;
   width: 320px;
+  /* Clear of the engine's card. */
+  max-height: calc(100% - 200px);
+  overflow-y: auto;
+  pointer-events: auto;
 }
 
 .sailing > div {

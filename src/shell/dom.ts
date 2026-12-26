@@ -25,12 +25,37 @@ export function card(parent: HTMLElement, className: string, title = ""): { root
 }
 
 /** A section card that folds away under its title, open at first; returns what it holds. */
-export function fold(parent: HTMLElement, title: string): HTMLElement {
-  const root = element(parent, "details", "h-card");
+export function fold(parent: HTMLElement, title: string, className = ""): HTMLElement {
+  const root = element(parent, "details", `h-card ${className}`);
   root.open = true;
+  const summary = element(root, "summary", "", title);
   // It must not keep focus either: see `button`.
-  element(root, "summary", "", title).addEventListener("mousedown", (event) => event.preventDefault());
+  summary.addEventListener("mousedown", (event) => event.preventDefault());
+  glide(root, summary);
   return element(root, "div", "rows");
+}
+
+/** The design system's folding motion: the card's height is measured, so that a second click can turn it back. */
+function glide(card: HTMLDetailsElement, summary: HTMLElement): void {
+  let moving: { animation: Animation; open: boolean } | null = null;
+  summary.addEventListener("click", (event) => {
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    event.preventDefault();
+    const open = moving ? !moving.open : !card.open;
+    const from = card.getBoundingClientRect().height;
+    moving?.animation.cancel();
+    card.open = true;
+    card.dataset.moving = open ? "open" : "close";
+    const to = open ? card.getBoundingClientRect().height : summary.offsetHeight + card.offsetHeight - card.clientHeight;
+    const animation = card.animate([{ height: `${from}px` }, { height: `${to}px` }],
+      { duration: open ? 300 : 230, easing: "cubic-bezier(.22,1,.36,1)" });
+    moving = { animation, open };
+    animation.onfinish = () => {
+      card.open = open;
+      delete card.dataset.moving;
+      moving = null;
+    };
+  });
 }
 
 /** A push button. The parts of a field or of the tabs are no push buttons and pass "" for `className`. */

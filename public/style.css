@@ -55,7 +55,7 @@ legend {
   --scale: 0.75;
 }
 
-#loading, #ui > .h-card, .fatal, .markers, .studio-window .studio {
+#loading, #ui > .h-card, #ui > .studio, .fatal, .markers, .studio-window .studio {
   zoom: var(--scale);
 }
 
@@ -168,18 +168,29 @@ dd {
   width: 396px;
 }
 
-.readout > header {
-  justify-content: center;
-}
-
 .debug {
   top: 12px;
   right: 12px;
   width: 256px;
 }
 
-.readout > div, .debug > div {
+.debug > div {
   padding-block: 8px;
+}
+
+.readout summary {
+  pointer-events: auto;
+}
+
+/* Five time buttons on one line. */
+.time-control {
+  flex-wrap: nowrap;
+}
+
+.time-control > .h-button {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 0;
 }
 
 .crosshair {
@@ -200,16 +211,6 @@ dd {
 
 /* Controls around the edge */
 
-.corner {
-  bottom: var(--corner, 12px);
-  left: 12px;
-}
-
-.corner > div {
-  display: grid;
-  gap: 10px;
-}
-
 .places {
   right: 12px;
   bottom: 12px;
@@ -217,19 +218,11 @@ dd {
 }
 
 /* Centred by margins: half a pixel of translation would blur the text. */
-.time-control, .help {
+.help {
   right: 0;
   left: 0;
-  width: fit-content;
   margin-inline: auto;
-}
-
-.time-control {
   bottom: 12px;
-}
-
-.help {
-  bottom: 100px;
   width: 760px;
   max-width: calc(100% - 24px);
 }
@@ -336,58 +329,47 @@ kbd {
 
 /* The world editor */
 
-#ui > .studio, .studio-window .studio {
+.studio.h-tray {
+  width: var(--dock);
+  height: 100%;
+  max-height: 100%;
+  pointer-events: auto;
+}
+
+.studio-window .studio.h-tray {
+  width: 100%;
+  box-shadow: none;
+}
+
+.studio > .h-tray-body {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  overflow: hidden;
 }
 
-#ui > .studio {
-  top: 0;
-  right: 0;
-  width: var(--dock);
-  pointer-events: auto;
-  border-width: 0 0 0 1px;
-  border-radius: 0;
-  translate: 100% 0;
-  visibility: hidden;
-  transition: translate 0.2s, visibility 0.2s;
-}
-
-#ui > .studio.open {
-  translate: 0;
-  visibility: visible;
-}
-
-.studio-window {
-  background: #1b1816;
-}
-
-.studio-window .studio {
-  border: 0;
-  border-radius: 0;
-}
-
-.studio > .h-tabs {
+.studio .h-tabs {
   flex: none;
   margin: 16px 16px 0;
   padding: 0;
 }
 
 /* Eight tabs: rows of three, three and two. */
-.studio > .h-tabs button:nth-last-child(-n + 2) {
+.studio .h-tabs button:nth-last-child(-n + 2) {
   grid-column: span 3;
 }
 
-.studio > .studio-content {
+.studio-page {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  align-content: start;
+  padding: 16px;
 }
 
-.studio > footer {
+.studio footer {
   display: grid;
   gap: 10px;
+  margin-top: auto;
   padding: 16px;
   border-top: 1px solid var(--line);
 }
@@ -434,6 +416,6 @@ kbd {
   right: calc(var(--dock) + 12px);
 }
 
-#ui.docked .time-control, #ui.docked .help {
+#ui.docked .help {
   right: var(--dock);
 }

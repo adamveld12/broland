@@ -26,6 +26,7 @@ Everything in the interface is made of these components. The look is in `public/
 | Switch between 5 or more views | Tabs over several lines | `h-tabs h-tabs--multi`, as in `Panel` |
 | Box things that belong together over the view | Section card | `card` |
 | Group rows in a long tab, so they can be put away | Folding card | `fold` |
+| Hold a whole tool at the edge of the view | Pop-out tray (`dialog.h-tray`, not modal here) | `Panel` |
 | Show a few names with values | Readout list (`dl`) | `element` |
 | Compare several things by the same properties | Table | none yet |
 | Say whether something is all right | Status label | `element` with `data-status` |

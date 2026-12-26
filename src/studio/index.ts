@@ -39,6 +39,9 @@ export class Studio {
       undo: () => this.undo(),
       redo: () => this.redo(),
       tab: () => this.useTool(),
+      close: () => {
+        if (this.editing) this.toggle();
+      },
       key: (event) => this.key(event),
     });
     this.panel.setHistory(false, false);

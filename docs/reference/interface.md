@@ -2,10 +2,6 @@
 
 Everything on screen besides the planet: the readout, debug view, markers, time and place controls, and the World editor panel. The code is in `src/shell/`, `src/studio/` and the tab files of `src/editor/`, `src/roads/` and `src/paint/`; the page is `public/index.html`.
 
-![The view with the flight data at the top left, places at the bottom right and time buttons at the bottom](../images/interface-hud.webp)
-
-*The interface when the page opens.*
-
 For how it is styled and built, see [Design system](design-system.md).
 
 ## What it does
@@ -18,11 +14,9 @@ It is part of `public/index.html`: title, subtitle, percentage and bar. It stays
 
 | Card | Place | Content |
 |---|---|---|
-| BROLAND | top left | Flight data |
+| BROLAND | top left | A folding card: **Help (/)** and **Edit world (V)** on one row, under them **Pause**, **1×**, **60×**, **600×**, **3600×**, then the flight data. Its title folds it away |
 | Debug | top right | Performance, hidden until G |
-| Help | above the time buttons | Key summary; open at every start. **Got it** closes it |
-| Corner | bottom left | **Help** (toggles the key card) and **Edit world (V)** |
-| Time | bottom centre | **Pause**, **1×**, **60×**, **600×**, **3600×** |
+| Help | bottom centre | Key summary; open at every start. **/**, **Help (/)** or **Got it** closes it |
 | Go to | bottom right | Places menu |
 
 A small round crosshair marks the centre; it is hidden in edit mode. H hides everything except a failure message.
@@ -97,11 +91,7 @@ While a simulator holds the camera (`sim.look`, see [Simulator API](simulator-ap
 
 ## World editor
 
-![The World editor panel docked at the right of the view](../images/interface-studio.webp)
-
-*Edit mode with the panel docked.*
-
-V or **Edit world (V)** opens it. In edit mode the mouse is not captured: the left button works the tool of the tab showing, and the right button turns the view.
+V or **Edit world (V)** opens it, in the design system's pop-out tray at the right. The tray is not modal, so the view beside it still takes the mouse; **×** closes it and leaves edit mode. In edit mode the mouse is not captured: the left button works the tool of the tab showing, and the right button turns the view.
 
 The panel has eight tabs in lines of three, three and two (Features, Roads, Terrain; Biomes, Sky, Air; World, Settings), the tab's content and a footer with **Undo**, **Redo** and **Own window** / **Dock**. The last tab used is remembered in this browser. **Own window** moves the panel into a popup; if the browser blocks it, a message says so. With the panel in its own window and edit mode off, the footer says "Edit mode is off; press V."
 

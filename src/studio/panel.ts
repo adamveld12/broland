@@ -1,4 +1,4 @@
-/** The panel with its tabs, docked at the right of the page or in a window of its own. */
+/** The panel with its tabs, in a tray at the right of the page or in a window of its own. */
 import type { ViewState } from "../contracts.ts";
 import { button, element } from "../shell/dom.ts";
 import type { Tab } from "./types.ts";
@@ -10,6 +10,8 @@ export interface PanelEvents {
   redo(): void;
   /** Another tab is showing. */
   tab(): void;
+  /** The tray was dismissed. */
+  close(): void;
   /** A key pressed in the panel's own window. */
   key(event: KeyboardEvent): void;
 }
@@ -28,9 +30,10 @@ function select(tab: HTMLButtonElement, on: boolean): void {
 }
 
 export class Panel {
-  private readonly root: HTMLElement;
+  private readonly root: HTMLDialogElement;
+  private readonly body: HTMLElement;
   private readonly tabs: HTMLElement;
-  private readonly content: HTMLElement;
+  private readonly footer: HTMLElement;
   private readonly notice: HTMLElement;
   private readonly undo: HTMLButtonElement;
   private readonly redo: HTMLButtonElement;
@@ -43,11 +46,21 @@ export class Panel {
   covers = 0;
 
   constructor(private readonly ui: HTMLElement, private readonly events: PanelEvents) {
-    this.root = element(ui, "aside", "h-card studio");
+    // Not modal: the canvas beside it is what the tools work on.
+    this.root = element(ui, "dialog", "h-tray studio");
+    this.root.dataset.edge = "right";
     this.root.setAttribute("aria-label", "World editor");
-    element(this.root, "header", "", "World editor");
+    this.body = element(this.root, "div", "h-tray-body");
+    const header = element(this.body, "header");
+    element(header, "span", "h-label", "World editor").dataset.status = "nominal";
+    const dismiss = button(header, "×", () => {
+      this.dock();
+      events.close();
+    }, "");
+    dismiss.dataset.dismiss = "";
+    dismiss.setAttribute("aria-label", "Close the editor");
 
-    this.tabs = element(this.root, "div", "h-tabs h-tabs--multi");
+    this.tabs = element(this.body, "div", "h-tabs h-tabs--multi");
     this.tabs.setAttribute("role", "tablist");
     this.tabs.addEventListener("keydown", (e) => {
       const last = this.pages.length - 1, at = this.pages.indexOf(this.page!);
@@ -61,12 +74,10 @@ export class Panel {
       this.show(this.pages[to]);
       this.pages[to].button.focus();
     });
-    this.content = element(this.root, "div", "studio-content");
-
-    const footer = element(this.root, "footer");
-    this.notice = element(footer, "p");
+    this.footer = element(this.body, "footer");
+    this.notice = element(this.footer, "p");
     this.notice.setAttribute("role", "status");
-    const actions = element(footer, "div", "actions");
+    const actions = element(this.footer, "div", "actions");
     this.undo = button(actions, "Undo", () => events.undo());
     this.undo.title = "Undo (Ctrl or ⌘ Z)";
     this.redo = button(actions, "Redo", () => events.redo());
@@ -91,7 +102,8 @@ export class Panel {
     const page: Page = {
       tab,
       button: button(this.tabs, tab.title, () => this.show(page), ""),
-      body: element(this.content, "div", "studio-page"),
+      // Beside the tabs, as the design system's motion expects, and above the footer.
+      body: element(this.body, "div", "studio-page"),
       mounted: false,
     };
     page.button.setAttribute("role", "tab");
@@ -99,6 +111,7 @@ export class Panel {
     page.body.setAttribute("role", "tabpanel");
     page.body.setAttribute("aria-label", tab.title);
     page.body.hidden = true;
+    this.footer.before(page.body);
     this.pages.push(page);
     if (!this.page || localStorage.getItem(TAB_KEY) === tab.id) this.show(page, false);
   }
@@ -120,6 +133,12 @@ export class Panel {
   private show(page: Page, remember = true): void {
     if (page === this.page) return;
     if (this.page) {
+      // The design system's motion: the mark slides from the last tab and the page fades in.
+      const from = this.page.button.getBoundingClientRect(), to = page.button.getBoundingClientRect();
+      page.button.style.setProperty("--dx", `${from.left - to.left}px`);
+      page.button.style.setProperty("--dy", `${from.bottom - to.bottom}px`);
+      page.button.dataset.slide = "";
+      page.body.dataset.reveal = "";
       this.page.body.hidden = true;
       select(this.page.button, false);
     }
@@ -149,6 +168,7 @@ export class Panel {
     doc.head.replaceChildren(style);
     doc.body.className = "h-ui studio-window";
     doc.body.replaceChildren(this.root);
+    this.root.close();
     popup.addEventListener("keydown", (e) => this.events.key(e));
     popup.addEventListener("pagehide", () => this.dock());
     this.render();
@@ -165,8 +185,14 @@ export class Panel {
 
   private render(): void {
     const docked = this.popup === null;
-    this.root.classList.toggle("open", this.open || !docked);
-    this.root.inert = !this.open && docked;
+    const shown = this.open || !docked;
+    if (shown !== this.root.open) {
+      if (shown) {
+        this.root.show();
+        // A dialog takes the focus, and Space would press what has it instead of flying up.
+        (this.root.ownerDocument.activeElement as HTMLElement | null)?.blur();
+      } else this.root.close();
+    }
     this.ui.classList.toggle("docked", this.open && docked);
     this.covers = this.open && docked ? this.root.getBoundingClientRect().width : 0;
     this.move.textContent = docked ? "Own window" : "Dock";

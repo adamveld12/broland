@@ -1,5 +1,5 @@
 import { AU, LIGHT_SPEED, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
-import { button, card, clock, element, onKey, press } from "./dom";
+import { button, card, clock, element, fold, onKey, press } from "./dom";
 import { Markers } from "./markers";
 
 const TEXT_INTERVAL_MS = 100;
@@ -23,6 +23,7 @@ const HINTS = [
   ["1 2 3", "face sun, planet, start"],
   ["[ ]", "time speed"],
   ["P", "pause"],
+  ["/", "help"],
   ["H", "hide interface"],
   ["G", "debug view"],
   ["N", "markers"],
@@ -90,8 +91,10 @@ function latLongText([x, y, z]: Vec3): string {
 }
 
 export class Hud {
-  /** Holds the buttons at the bottom left. */
+  /** The row of buttons at the top of the flight data's card. */
   readonly corner: HTMLElement;
+  /** Under it, for the time controls. */
+  readonly controls: HTMLElement;
   private readonly markers: Markers;
   private readonly readout;
   private readonly debug;
@@ -107,9 +110,12 @@ export class Hud {
     this.markers = new Markers(root);
     element(root, "div", "crosshair").setAttribute("aria-hidden", "true");
 
-    const readout = card(root, "readout", "BROLAND");
-    readout.root.setAttribute("aria-label", "Flight data");
-    this.readout = rows(readout.body, {
+    const readout = fold(root, "BROLAND", "readout");
+    readout.parentElement!.setAttribute("aria-label", "Flight data");
+    // Above the readings, whose lines come and go.
+    this.corner = element(readout, "div", "actions corner");
+    this.controls = element(readout, "div");
+    this.readout = rows(readout, {
       speed: "Speed",
       frame: "Coordinates",
       position: "Position",
@@ -149,8 +155,8 @@ export class Hud {
       element(item, "kbd", "", key);
       item.append(action);
     }
-    this.corner = card(root, "corner").body;
-    const help = button(this.corner, "Help", () => showHelp(keys.root.hidden !== false));
+    const toggleHelp = (): void => showHelp(keys.root.hidden !== false);
+    const help = button(this.corner, "Help (/)", toggleHelp);
     const showHelp = (visible: boolean): void => {
       keys.root.hidden = !visible;
       press(help, visible);
@@ -160,6 +166,7 @@ export class Hud {
 
     onKey((code) => {
       if (code === "KeyH") root.classList.toggle("ui-hidden");
+      else if (code === "Slash") toggleHelp();
       else if (code === "KeyN") this.markers.toggle();
       else if (code === "KeyG") {
         this.debugPanel.hidden = !this.debugPanel.hidden;

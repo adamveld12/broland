@@ -168,7 +168,6 @@ All lengths in the style sheets are design pixels. The interface is drawn at `--
 | Margin around the panel's tabs | 16 px at the top and sides |
 | Gap between buttons in `.actions` | 8 px |
 | Gap in the panel footer | 10 px, padding 16 px |
-| Gap between buttons in the bottom left card | 10 px |
 | Card distance from the window edge | 12 px |
 | Field height | 42 px, 6 px below its label |
 | Button height, side padding | 42 px, 18 px |
@@ -192,8 +191,9 @@ All lengths in the style sheets are design pixels. The interface is drawn at `--
 | Class | What it is | Made by |
 |---|---|---|
 | `h-ui` | Base text, colours, focus outline and button reset. On `<body>` | `public/index.html`, the panel's own window |
-| `h-card` | Panel with a `header` and a `div` body | `card`, the editor panel, marker labels |
-| `h-card` on `details` | Folding card with a `summary` and a `div` body | `fold` |
+| `h-card` | Panel with a `header` and a `div` body | `card`, marker labels |
+| `h-card` on `details` | Folding card with a `summary` and a `div` body; glides open and shut | `fold` |
+| `h-tray`, `h-tray-body` | Pop-out tray on a `dialog`, sliding in from the edge in `data-edge`; `data-dismiss` marks its close button | `Panel`, not modal. The optional resize grip (`h-grip`) is not used |
 | `h-label` | Small uppercase name | `element(..., "h-label", text)`, every row |
 | `h-field` | Bordered box for one input, its unit and steppers | `textRow`, `numberRow`, `colourRow`, `selectRow` |
 | `h-select` | Added to `h-field` around a `<select>`; draws the arrow | `selectRow` |
@@ -216,8 +216,9 @@ All lengths in the style sheets are design pixels. The interface is drawn at `--
 | `choices` | Two-column grid for radio buttons; `choiceRow` sets it |
 | `rows` | Rows 16 px apart, as in a tab body; `fold` sets it |
 | `problem` | Warning colour for an error message |
-| `studio`, `studio-content`, `studio-page`, `studio-window` | The editor panel; do not create these yourself |
-| `readout`, `debug`, `corner`, `places`, `time-control`, `help` | Where each card of the view sits |
+| `studio`, `studio-page`, `studio-window` | The editor panel; do not create these yourself |
+| `readout`, `debug`, `places`, `help` | Where each card of the view sits |
+| `corner`, `time-control` | The two rows of buttons in the readout card |
 | `crosshair`, `fatal`, `markers`, `markers-inset`, `pin`, `pin-label`, `arrow`, `dimmed` | Crosshair, failure screen and markers |
 | `ui-hidden`, `docked`, `editing` | States on `#ui` |
 
