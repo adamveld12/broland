@@ -252,6 +252,11 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       Math.max(1, Math.round(canvas.height * renderScale)),
     );
 
+    // Waves keep real time: at the planet's time scales they would only flicker.
+    const waveStep = timeControl.timeScale === 0 ? 0 : Math.max(0, Math.min(elapsed / 1000, 0.1));
+    ocean.wake.advance(waveStep);
+    // Before the camera moves: a game's vehicle and its camera are then of the same frame.
+    sim.update(navigator.view, waveStep, navigator.jumps);
     navigator.setWater(ocean.heightAtCamera, ocean.maxHeight);
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
     uniforms.write(view, targets.width, targets.height);
@@ -260,13 +265,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
 
     const encoder = device.createCommandEncoder();
     timer.begin(encoder);
-    // Waves keep real time: at the planet's time scales they would only flicker.
-    const waveStep = timeControl.timeScale === 0 ? 0 : Math.max(0, Math.min(elapsed / 1000, 0.1));
     localAir.update(view.sunOffset);
     const airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
     ocean.update(view, waveStep, encoder);
-    ocean.wake.advance(waveStep);
-    sim.update(view, waveStep, navigator.jumps, encoder);
+    sim.dispatch(encoder);
     // After the simulators' steps, which move their hulls.
     ocean.wake.update(view, encoder);
     rivers.update(view, targets.width, targets.height, waveStep, encoder);

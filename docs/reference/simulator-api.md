@@ -91,7 +91,7 @@ sim.look(null)
 | `forward` | Direction of view, surface axes, any length. |
 | `up` | Up in the picture. The planet's vertical if left out. If it lies along `forward`, the roll is arbitrary. |
 
-- Call it every step. The pose is shown from the next frame.
+- Call it every step. A pose given in a step is shown in the same frame, with what the step moved. One given elsewhere is shown in the next.
 - While taken, the movement keys, the mouse, F and the keys 1 to 3 do not move the camera, and the list of places cannot either. Other keys work as usual. A click on the picture still captures the mouse, and the wheel still changes the flying speed used after you give the camera back.
 - Nothing stops a taken camera: it goes through the ground if you put it there. Keep it above.
 - `look(null)` leaves the camera where it is, at rest and flying. F stands on the ground again when it is low.

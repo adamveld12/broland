@@ -108,8 +108,8 @@ export class Navigator {
   private followed: Target | null = null;
   /** Where someone else has put the camera: see `hold`. */
   private held: { position: MVec3; orientation: MQuat } | null = null;
-  /** Seconds of the frame in which the held pose was last moved to; 0 before the first. */
-  private heldDt = 0;
+  /** Whether the camera has been moved to a held pose before, so that the next move has a velocity. */
+  private carried = false;
   private followAge = 0;
   private followMouse = 0;
   /** The spawn point on the ground, surface frame. */
@@ -218,7 +218,7 @@ export class Navigator {
   hold(pose: CameraPose | null): void {
     if (!pose) {
       this.held = null;
-      this.heldDt = 0;
+      this.carried = false;
       this.rest();
       return;
     }
@@ -236,8 +236,7 @@ export class Navigator {
 
   /**
    * Moves the held camera, with the velocity of the move, so that the rest sees
-   * flight and not a jump. A pose is given during one frame and shown in the
-   * next, so the move belongs to the earlier frame's time.
+   * flight and not a jump.
    */
   private carry(dt: number): void {
     const { position, orientation } = this.held!;
@@ -245,8 +244,8 @@ export class Navigator {
     this.walking = false;
     this.swim = false;
     this.followed = null;
-    if (this.heldDt > 0) scale(sub(position, this.pos, this.vel), 1 / this.heldDt, this.vel);
-    this.heldDt = dt;
+    if (this.carried && dt > 0) scale(sub(position, this.pos, this.vel), 1 / dt, this.vel);
+    this.carried = true;
     copy(position, this.pos);
     quatCopy(orientation, this.orient);
   }

@@ -268,8 +268,8 @@ export class Simulators {
   ) {}
 
   /**
-   * Takes the camera and puts it at `pose`, from the next frame on, until called
-   * with null. Call it every step: the engine's keys and mouse no longer move it.
+   * Takes the camera and puts it at `pose` until called with null. Call it every
+   * step, which shows it in that frame: the engine's keys and mouse no longer move it.
    */
   look(pose: Pose | null): void {
     this.navigator.hold(pose && { position: position(pose.position), forward: pose.forward, up: pose.up });
@@ -359,16 +359,15 @@ export class Simulators {
   }
 
   /**
-   * Call once a frame after the ocean's update: runs the simulators' steps and
-   * reads the water at the points they sampled. `dt` is the waves' step and
+   * Call once a frame before the camera moves, so that a pose the simulators'
+   * steps give is shown with what they have moved. `dt` is the waves' step and
    * `jumps` counts the times the clock has been set.
    */
-  update(view: ViewState, dt: number, jumps: number, encoder: GPUCommandEncoder): void {
+  update(view: ViewState, dt: number, jumps: number): void {
     this.camera = view.surfacePos;
     this.waveTime += dt;
     this.steps++;
     if (this.listeners.size > 0) this.step(dt, jumps);
-    this.dispatch(encoder);
   }
 
   /** Call after the frame's commands are submitted. */
@@ -529,7 +528,8 @@ export class Simulators {
     }
   }
 
-  private dispatch(encoder: GPUCommandEncoder): void {
+  /** Call after the ocean's update: reads the water at the points sampled this frame. */
+  dispatch(encoder: GPUCommandEncoder): void {
     if (!this.probes.some((p) => p.pending)) return;
     const gpu = (this.gpu ??= this.build());
     const readback = gpu.free.pop();

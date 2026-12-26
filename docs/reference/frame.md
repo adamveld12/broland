@@ -66,13 +66,13 @@ Group 2 is Sky's lighting for the pipelines that shade surfaces.
 
 ## Order of a frame
 
-On the CPU, in order: choose the render scale, size the canvas and targets, move the camera (`Navigator.update`, which also applies a pose given by `sim.look`), write the frame uniform, update vector features around the camera, update the editor tool and panel. Then one command encoder is recorded:
+On the CPU, in order: choose the render scale, size the canvas and targets, run the simulators' steps (`sim.update`, so that the camera a game places is of the same frame as its vehicle), move the camera (`Navigator.update`, which also applies a pose given by `sim.look`), write the frame uniform, update vector features around the camera, update the editor tool and panel. Then one command encoder is recorded:
 
 | # | Step | GPU work |
 |---|---|---|
 | 1 | Timer start | a trivial compute pass |
 | 2 | `ocean.update` | wave simulation and reading (compute) |
-| 3 | `sim.update` | samples asked by simulators (compute) |
+| 3 | `sim.dispatch` | samples asked by simulators (compute) |
 | 4 | `rivers.update` | flow sprites, their binning, wave ripples (compute) |
 | 5 | `plants.update` | tree selection, view baking when needed, near culling |
 | 6 | `roads.update` | none; CPU choice and meshing, uploads |
