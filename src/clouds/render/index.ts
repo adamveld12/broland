@@ -45,7 +45,10 @@ export class CloudRenderer implements CloudLayer {
   private marchGroup!: GPUBindGroup;
   private resolveGroups!: GPUBindGroup[];
   private frame = 0;
+  /** Set while lightning lights the clouds. */
+  lit = false;
   private hasHistory = false;
+  private wasLit = 0;
   private cleared = false;
   private readonly prevPos = [0, 0, 0];
   private readonly prevBasis = new Float64Array(9);
@@ -204,6 +207,9 @@ export class CloudRenderer implements CloudLayer {
     // as resampling it every frame would blur more than the clouds have moved.
     const carried = drift - this.prevDrift;
     for (let i = 0; i < 3; i++) data[20 + i] = Math.abs(carried) > 0.2 ? this.field.velocity[i] * carried : 0;
+    // A few frames more, until every pixel has been marched in the dark again.
+    this.wasLit = this.lit ? 6 : Math.max(0, this.wasLit - 1);
+    data[23] = this.wasLit > 0 ? 1 : 0;
     if (this.rain) data.set(this.rain, 24);
     this.device.queue.writeBuffer(this.uniforms, 0, data);
 

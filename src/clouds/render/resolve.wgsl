@@ -160,13 +160,13 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
   var color = history;
   if (fresh) {
     // At rest every sample of the jitter sequence weighs the same.
-    let alpha = max(1.0 / min(count + 1.0, 64.0), max(0.7 * moving, 0.8 * sweep));
+    let alpha = max(1.0 / min(count + 1.0, 64.0), max(max(0.7 * moving, 0.8 * sweep), 0.9 * pass_u.lit));
     color = mix(history, mix(current, soft, smoothstep(0.05, 0.4, alpha)), alpha);
     count = 1.0 / alpha;
     if (distance > 0.0 && oldDistance > 0.0) { distance = mix(oldDistance, distance, max(alpha, 0.1)); }
     else if (color.a < 0.999) { distance = max(distance, oldDistance); }
   } else {
-    let blend = max(0.25 * moving * moving, 0.15 * sweep);
+    let blend = max(max(0.25 * moving * moving, 0.15 * sweep), 0.85 * pass_u.lit);
     color = mix(history, soft, blend);
     count = min(count, 1.0 / max(4.0 * blend, 1.0 / 64.0));
     if (oldDistance > 0.0 && moving < 0.9) { distance = oldDistance; }

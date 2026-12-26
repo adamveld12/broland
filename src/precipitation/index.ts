@@ -55,6 +55,10 @@ export interface Flash {
   readonly position: Vec3;
   /** 0 to 1. */
   readonly strength: number;
+  /** Whether it strikes the ground or sea; the rest stay within the cloud. */
+  readonly ground: boolean;
+  /** 32 bits from which its shape and flicker follow. */
+  readonly seed: number;
 }
 
 /** Texels of one face of the ground's history, about 40 km each, and of the climate. */
@@ -239,6 +243,8 @@ export class Precipitation {
           time,
           position: [(c * q[0] - s * q[1]) * radius, (s * q[0] + c * q[1]) * radius, q[2] * radius],
           strength: 0.3 + 0.7 * random(5) ** 2,
+          ground: random(6) < 1 / 3,
+          seed: Math.floor(random(7) * 2 ** 32),
         });
       }
     });
@@ -262,13 +268,7 @@ export class Precipitation {
         heights.push(height);
       }
     }
-    const probe = this.makeProbe(places.length);
-    this.device.queue.writeBuffer(probe.points, 0, new Float32Array(places.flatMap((dir, i) => [...dir, heights[i]])));
-    const encoder = this.device.createCommandEncoder();
-    this.run(probe, places.length, encoder);
-    this.device.queue.submit([encoder.finish()]);
-    await probe.readback.mapAsync(GPUMapMode.READ);
-    const results = new Float32Array(probe.readback.getMappedRange());
+    const results = await this.survey(places, heights);
     const sunward = normalize(sun);
     let best: Vec3 | null = null, most = 0;
     places.forEach((dir, i) => {
@@ -280,8 +280,55 @@ export class Precipitation {
         most = score;
       }
     });
-    for (const buffer of [probe.points, probe.results, probe.readback]) buffer.destroy();
     return best;
+  }
+
+  /** The place with the most flashes and rain rather than snow now, on land or sea; null if there is none anywhere. */
+  async stormyPlace(): Promise<Vec3 | null> {
+    // Evenly over the sphere, then every 2 km around the best of those.
+    const coarse = Array.from({ length: 60_000 }, (_, i): Vec3 => {
+      const z = 1 - (i + 0.5) / 30_000, turn = i * 2.39996323, flat = Math.sqrt(1 - z * z);
+      return [flat * Math.cos(turn), flat * Math.sin(turn), z];
+    });
+    const rough = await this.most(coarse);
+    if (!rough) return null;
+    const step = 2000 / PLANET.radius;
+    const around = Array.from({ length: 61 * 61 }, (_, i): Vec3 => {
+      const x = (i % 61) - 30, y = Math.floor(i / 61) - 30;
+      const east = normalize([-rough[1], rough[0], 0]);
+      return normalize([
+        rough[0] + step * (x * east[0] - y * rough[2] * east[1]),
+        rough[1] + step * (x * east[1] + y * rough[2] * east[0]),
+        rough[2] + step * y * (rough[0] * east[1] - rough[1] * east[0]),
+      ]);
+    });
+    return this.most(around);
+  }
+
+  private async most(places: readonly Vec3[]): Promise<Vec3 | null> {
+    const results = await this.survey(places);
+    let best: Vec3 | null = null, most = 0;
+    places.forEach((dir, i) => {
+      const flashes = results[i * RESULT + 4] * (1 - results[i * RESULT + 1]);
+      if (flashes > most) {
+        best = dir;
+        most = flashes;
+      }
+    });
+    return best;
+  }
+
+  /** The probe's results at many points at once, at sea level or at `heights`. */
+  private async survey(places: readonly Vec3[], heights?: readonly number[]): Promise<Float32Array> {
+    const probe = this.makeProbe(places.length);
+    this.device.queue.writeBuffer(probe.points, 0, new Float32Array(places.flatMap((dir, i) => [...dir, heights?.[i] ?? 0])));
+    const encoder = this.device.createCommandEncoder();
+    this.run(probe, places.length, encoder);
+    this.device.queue.submit([encoder.finish()]);
+    await probe.readback.mapAsync(GPUMapMode.READ);
+    const results = new Float32Array(probe.readback.getMappedRange().slice(0));
+    for (const buffer of [probe.points, probe.results, probe.readback]) buffer.destroy();
+    return results;
   }
 
   private ask(view: ViewState, encoder: GPUCommandEncoder): void {

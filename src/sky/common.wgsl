@@ -37,6 +37,8 @@ struct sky_Uniforms {
   night: vec3f, // light on the ground at night
   absorptionReach: f32,
   shafts: f32, // 1 while mountains and clouds shade the air
+  // A lightning flash: metres from the camera, and brightness 0 to 1.
+  flash: vec4f,
 }
 
 // Bruneton's (altitude, zenith cosine) mapping, written in terms of altitude so

@@ -18,6 +18,8 @@ struct Pass {
   pixelAngle: f32,
   // Cloud movement since the previous frame, surface axes.
   motion: vec3f,
+  // 1 while lightning lights the clouds, which no average may outlast.
+  lit: f32,
   // Metres upwind that the rain seen at a height fell from, per metre below
   // the cloud, and the share of it that is snow.
   rainSlant: vec3f,

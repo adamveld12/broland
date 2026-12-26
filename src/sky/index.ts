@@ -19,7 +19,8 @@ import type { Precipitation } from "../precipitation/index.ts";
 /** vec3 + f32, vec3 + f32, mat3x3f, f32 padded to 16, vec3 + f32, vec3 + f32; then the air. */
 const AIR_AT = 32;
 const SHAFTS_AT = AIR_AT + 24;
-const UNIFORM_FLOATS = AIR_AT + AIR_FLOATS;
+const FLASH_AT = AIR_AT + AIR_FLOATS;
+const UNIFORM_FLOATS = FLASH_AT + 4;
 /** Above this altitude the land casts no shadows, as in Relief. */
 const SHAFT_CEILING = 200_000;
 /** Cosine of the sun from the vertical below which no air in reach of a shadow is lit. */
@@ -114,6 +115,8 @@ export class Sky {
   private readonly device: GPUDevice;
   private readonly uniforms: GPUBuffer;
   private readonly data = new Float32Array(UNIFORM_FLOATS);
+  /** The uniforms' lightning flash, for `lightning` to write before `prepare`. */
+  readonly flash = this.data.subarray(FLASH_AT, FLASH_AT + 4);
   private readonly sampler: GPUSampler;
   private readonly viewTable: GPUTextureView;
   private readonly skyMap: SkyMap;
@@ -331,7 +334,8 @@ ${postSrc}` });
     pass.end();
   }
 
-  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void): void {
+  /** `overlay` draws into the finished scene; `glow` then adds to it what should bloom. */
+  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void, glow?: (color: GPUTextureView) => void): void {
     const { encoder, frameBindGroup } = targets;
     const own = this.resize(targets.width, targets.height);
     if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || !this.aerialGroup) {
@@ -413,6 +417,7 @@ ${postSrc}` });
     sky.draw(3);
     overlay?.(sky);
     sky.end();
+    glow?.(own.colorView);
 
     const levels = own.bloomViews.length;
     for (let i = 0; i < levels; i++) this.fullscreen(encoder, own.bloomViews[i], this.downPipeline, own.down[i]);

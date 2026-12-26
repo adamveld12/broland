@@ -3,6 +3,7 @@ import { CloudRenderer } from "./clouds/render/index.ts";
 import { PLANET, type EngineStats, type FrameTargets } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
+import { addScaled, cross, quatFromBasis, scale } from "./nav/math.ts";
 import { Ocean } from "./ocean/index.ts";
 import { PaintStore, paintSection } from "./paint/index.ts";
 import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
@@ -10,6 +11,7 @@ import { BrushTool } from "./paint/tool.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
 import { Precipitation } from "./precipitation/index.ts";
+import { Lightning } from "./lightning/index.ts";
 import { Relief } from "./relief/index.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { Fall } from "./fall/index.ts";
@@ -72,7 +74,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
   const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField,
     (dir) => climateAt(dir, 0, paint.at(dir)).temperature, precipitation);
-  Object.assign(window, { broland: { sim } });
+  const lightning = new Lightning(device, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
+  Object.assign(window, { broland: { sim, lightning } });
   const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
     lightingLayout: sky.lightingLayout,
@@ -92,6 +95,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   new PlacesMenu(ui, (place) => {
     if (place === "storm") goToStorm();
     else if (place === "rain") void goToRain();
+    else if (place === "thunder") void goToThunder();
     else navigator.goTo(place);
     clearView();
   });
@@ -99,6 +103,20 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const dir = await precipitation.rainyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
     if (!dir) return;
     navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
+    clearView();
+  };
+  /** Stands 7 km south of the tower with the most flashes, looking north at it. */
+  const goToThunder = async (): Promise<void> => {
+    const dir = await precipitation.stormyPlace();
+    if (!dir) return;
+    const north = normalize([-dir[2] * dir[0], -dir[2] * dir[1], 1 - dir[2] * dir[2]]);
+    const away = 7000 / PLANET.radius;
+    const at = normalize([dir[0] - north[0] * away, dir[1] - north[1] * away, dir[2] - north[2] * away]);
+    navigator.goTo({ lat: (Math.asin(at[2]) * 180) / Math.PI, lon: (Math.atan2(at[1], at[0]) * 180) / Math.PI });
+    // Tilted up to take in the tower above the horizon.
+    const forward = normalize(addScaled(north, at, 0.2));
+    const right = normalize(cross(forward, at));
+    navigator.loadState({ ...navigator.saveState(), orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)) });
     clearView();
   };
   /** Flies 10 m above the sea in the strong winds of the strongest low. */
@@ -193,6 +211,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const under = normalize(view.surfacePos);
     const ground = view.altitudeSea === null || view.altitudeGround === null ? 0 : view.altitudeSea - view.altitudeGround;
     const dampness = climateAt(under, ground, paint.at(under)).moisture + cloudField.weather.settings.humidity;
+    lightning.update(view, cloudField.weather.time, sky.flash);
+    clouds.lit = lightning.lit;
     sky.prepare(encoder, uniforms.bindGroup, view, dampness);
 
     const pass = encoder.beginRenderPass({
@@ -218,7 +238,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     if (cloudField.present) clouds.render(frameTargets, view);
     const output = context.getCurrentTexture().createView();
     sky.composite(frameTargets, targets, output, timer.endWrites, cloudField.present ? clouds : undefined,
-      (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup));
+      (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup),
+      cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);

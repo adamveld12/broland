@@ -157,7 +157,7 @@ fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foa
     reflected += (1.0 - near) * mix(table, sky_cloudRadiance(light.clearSun, muS, light.skyE), cover);
   }
   // Starlight and airglow, which the sky tables lack.
-  reflected += sky_u.night * 0.06;
+  reflected += sky_u.night * 0.06 + sky_FLASH * (0.06 * sky_flash(offset).w);
 
   // Deep water is lit by the sky alone, dimmed by cloud and in shadow; the
   // shallows also by the sun.
@@ -186,6 +186,17 @@ struct sky_Light {
   diffuse: vec3f, // irradiance on level ground from the sky and through the clouds
 }
 
+// The irradiance of a lightning flash on a face turned to it, and in xyz the
+// direction to it. No shadows: it is over before they would be missed.
+fn sky_flash(offset: vec3f) -> vec4f {
+  if (sky_u.flash.w <= 0.0) { return vec4f(0.0); }
+  let to = sky_u.flash.xyz - offset;
+  let d2 = dot(to, to);
+  return vec4f(to / sqrt(max(d2, 1.0)), 2.5 * sky_u.flash.w / (1.0 + d2 / 1.6e7));
+}
+
+const sky_FLASH = vec3f(0.75, 0.82, 1.0);
+
 // Light arriving at camera + offset (metres).
 fn sky_lightAt(offset: vec3f) -> sky_Light {
   return sky_lightLifted(offset, 0.0);
@@ -213,7 +224,9 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb * relief.y;
   // What clouds scatter on to the ground comes from the whole sky, like skylight.
   let scattered = clearSun * (max(muS, 0.0) * (deck - cloud.x) * relief.y);
-  let diffuse = skyE * deck + scattered;
+  let flash = sky_flash(offset);
+  // Part of a flash comes by way of the cloud and air, from all round.
+  let diffuse = skyE * deck + scattered + sky_FLASH * (flash.w * (0.3 + 0.3 * max(dot(flash.xyz, up), 0.0)));
   return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE, diffuse);
 }
 
@@ -303,7 +316,8 @@ fn shade_filmed(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, ope
   let D = a * a / (sky_PI * q * q);
   let V = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a * a) + a * a) + nv * sqrt(nl * nl * (1.0 - a * a) + a * a), 1e-5);
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(v, half), 0.0), 5.0);
-  var diffuse = albedo / sky_PI * (light.sun * nl + ambient);
+  let flash = sky_flash(offset);
+  var diffuse = albedo / sky_PI * (light.sun * nl + ambient + sky_FLASH * (0.6 * flash.w * max(dot(n, flash.xyz), 0.0)));
   let glint = min(light.clearSun * (light.shadow * nl * D * V * F), vec3f(2000.0));
   if (film > 0.0) {
     // Roughness blurs away the mirror at grazing angles.
