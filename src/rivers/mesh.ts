@@ -235,7 +235,10 @@ export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshD
   const world = (x: number, y: number): number[] => [0, 1, 2].map((k) => centre[k] + east[k] * x + north[k] * y);
 
   // Large lakes are seen from far, where metres of depth error cannot.
-  const finest = Math.max(LAKE_EDGE, 8 * error, Math.max(...flat.map((p) => Math.hypot(p[0], p[1]))) / 24);
+  const reach = Math.max(...flat.map((p) => Math.hypot(p[0], p[1])));
+  const finest = Math.max(LAKE_EDGE, 8 * error, reach / 24);
+  // Where a river runs in; in step with the lake, as wide water may cover all of it.
+  const channel = Math.max(4, reach / 128);
   const coords: number[][] = grown.slice();
   const midpoints = new Map<string, number>();
   const whole = new Set<string>();
@@ -244,13 +247,13 @@ export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshD
   // Whether an edge is split depends on the edge alone, so shared edges agree and there are no cracks.
   const long = (i: number, j: number): boolean => {
     const size = length(i, j);
-    if (size <= 4) return false;
+    if (size <= channel) return false;
     const key = i < j ? `${i}:${j}` : `${j}:${i}`;
     if (whole.has(key)) return false;
     const p = world((coords[i][0] + coords[j][0]) / 2, (coords[i][1] + coords[j][1]) / 2);
     if (size > finest && shore.distance(p[0], p[1], p[2], size) < size) return true;
     // Sample a river's channel closely, or its depth shows as creases where the two meet.
-    if (error < 2 && size > 4 && others.touches(p[0], p[1], p[2], size / 2)) return true;
+    if (error < 2 && others.touches(p[0], p[1], p[2], size / 2)) return true;
     whole.add(key);
     return false;
   };
@@ -279,13 +282,18 @@ export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshD
   coords.forEach(([x, y], i) => {
     // Outside the outline is the margin under the bank.
     if (!inside(flat, x, y)) return;
+    const p = world(x, y);
+    // No shore within reach of any point around it: all are as deep as the lake gets.
+    if (shore.distance(p[0], p[1], p[2], 50) >= 50) {
+      own[i] = lakeDepth(40);
+      return;
+    }
     for (const [dx, dy] of AROUND) {
       if (!inside(flat, x + dx, y + dy)) continue;
-      const p = world(x + dx, y + dy);
-      own[i] += lakeDepth(shore.distance(p[0], p[1], p[2], 40)) / AROUND.length;
+      const q = world(x + dx, y + dy);
+      own[i] += lakeDepth(shore.distance(q[0], q[1], q[2], 40)) / AROUND.length;
     }
     // Near a river, never shallower than the bed there: a thin layer shows it.
-    const p = world(x, y);
     if (others.touches(p[0], p[1], p[2], 20)) own[i] = Math.max(own[i], lakeDepth(shore.distance(p[0], p[1], p[2], 40)));
   });
 
