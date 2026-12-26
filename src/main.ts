@@ -69,7 +69,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
-  const fall = new Fall(device, uniforms.layout, lighting, wind, precipitation);
+  const fall = new Fall(device, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
   const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField,
@@ -210,7 +210,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     cloudField.update(view, encoder);
     wind.update(view.surfacePos);
     precipitation.update(view, encoder, cloudField.present);
-    fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height);
+    fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, plants);
     relief.update(view, encoder);
     // How humid the air around the camera is, for the haze.
     const under = normalize(view.surfacePos);
@@ -258,7 +258,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size + precipitation.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + fall.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size + precipitation.gpuBytes,
     };
     hud.update(view, stats, timeControl.timeScale, cursor.distance, windAtCamera, wavesNearby, precipitation.here);
     if (loading?.(elapsed)) loading = null;

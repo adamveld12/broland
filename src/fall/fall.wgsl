@@ -13,9 +13,14 @@ struct fall_Params {
   pixel: f32,     // radians
   snow: f32,      // share of what falls
   size: f32,
+  cover: f32,     // 1 while fall_cover is drawn
+  // Camera-relative axes to fall_cover, whose z points at where the rain comes from.
+  coverProj: mat4x4f,
 }
 @group(1) @binding(0) var<uniform> fall_u: fall_Params;
 @group(1) @binding(1) var fall_depth: texture_depth_2d;
+// The trees around as the rain sees them.
+@group(1) @binding(2) var fall_cover: texture_depth_2d;
 
 struct fall_Varyings {
   @builtin(position) position: vec4f,
@@ -31,6 +36,16 @@ fn fall_random(n: u32) -> vec4f {
   v = (v ^ (v >> vec4u(15u))) * 0x2c1b3c6du;
   v = (v ^ (v >> vec4u(13u))) * 0x297a2d39u;
   return vec4f(v >> vec4u(16u)) / 65535.0;
+}
+
+// Whether a crown keeps off what falls to camera + p. `luck`, 0 to 1, lets some
+// drip through.
+fn fall_sheltered(p: vec3f, luck: f32) -> bool {
+  if (fall_u.cover == 0.0 || luck < 0.08) { return false; }
+  let clip = (fall_u.coverProj * vec4f(p, 1.0)).xyz;
+  if (any(abs(clip.xy) >= vec2f(1.0))) { return false; }
+  let at = (clip.xy * vec2f(0.5, -0.5) + 0.5) * vec2f(textureDimensions(fall_cover));
+  return textureLoad(fall_cover, vec2u(at), 0) > clip.z + 0.001;
 }
 
 // What a drop or a flake at camera + offset sends to the camera.
@@ -57,6 +72,9 @@ fn fall_drop(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instan
     // Whole turns in the clock's 600 s.
     let turns = floor(vec3f(90.0, 130.0, 170.0) + 60.0 * r.zxy);
     at += 0.25 * sin(turns * (fall_u.clock * 6.2831853 / 600.0) + r.yzx * 6.2831853);
+  }
+  if (fall_sheltered(at, fract(r.w * 97.0))) {
+    return fall_Varyings(vec4f(0.0, 0.0, -1.0, 1.0), vec2f(0.0), at, 0.0, 0u, at);
   }
   let away = length(at);
   let streak = fall_u.streaks[kind].xyz;
@@ -120,6 +138,7 @@ fn fall_splash(@builtin(vertex_index) vertex: u32, @builtin(instance_index) inst
   let size = 0.02 + 0.05 * age;
   let lift = max(size, away * fall_u.pixel * 2.0);
   var alpha = 0.5 * (1.0 - age) * (1.0 - smoothstep(6.0, 9.0, length(flat))) * (1.0 - fall_u.snow);
+  if (fall_sheltered(p, r.w)) { alpha = 0.0; }
   let corner = p * 0.995 + uv.x * lift * right + uv.y * 0.7 * lift * up;
   return fall_Varyings(frame.viewProj * vec4f(corner, 1.0), uv, p, alpha, 0u, p);
 }

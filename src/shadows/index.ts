@@ -144,7 +144,8 @@ export class TreeShadows implements TreeShadowMap {
   }
 }
 
-function setBasis(x: [number, number, number], y: [number, number, number], z: [number, number, number], sx: number, sy: number, sz: number): void {
+/** Axes of a light's space, with z towards the light. */
+export function setBasis(x: [number, number, number], y: [number, number, number], z: [number, number, number], sx: number, sy: number, sz: number): void {
   z[0] = sx;
   z[1] = sy;
   z[2] = sz;

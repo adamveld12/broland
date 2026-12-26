@@ -1,12 +1,14 @@
 /**
  * The rain and snow near the camera and the splashes they make, drawn over the
  * finished scene. Drops sit on a lattice fixed to the ground that wraps around
- * the camera, so there is nothing to keep for each of them.
+ * the camera, so there is nothing to keep for each of them. Trees keep them off:
+ * a small depth map holds the crowns as seen from where the rain comes from.
  */
-import { HDR_FORMAT, type Lighting, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { normalize } from "../nav/math.ts";
 import type { Precipitation } from "../precipitation/index.ts";
+import { setBasis } from "../shadows/index.ts";
 import type { Wind } from "../wind/index.ts";
 import source from "./fall.wgsl" with { type: "text" };
 
@@ -27,8 +29,16 @@ const SHUTTER = 1 / 60;
 const EASE = 1.2;
 /** Faster than this the camera has been placed, not flown, metres a second. */
 const FASTEST = 3000;
-/** Offsets, streaks, then three rows: see fall_Params. */
-const FLOATS = 8 * 4 * 2 + 3 * 4;
+/** Texels across the map of what the trees keep dry, half its side and half its depth, metres. */
+const COVER_SIZE = 512;
+const COVER_RADIUS = 20;
+const COVER_DEPTH = 150;
+/** Frames, and metres the camera moves, after which it is drawn again. */
+const COVER_PERIOD = 4;
+const COVER_STEP = 1;
+/** Offsets, streaks, three rows and a matrix: see fall_Params. */
+const COVER_AT = 8 * 4 * 2 + 3 * 4;
+const FLOATS = COVER_AT + 16;
 
 export class Fall {
   /** How the rain far off slants and whether it is snow: see CloudRenderer.rain. */
@@ -40,6 +50,12 @@ export class Fall {
   private readonly drift = SPEEDS.map(() => [0, 0, 0]);
   private readonly last = [0, 0, 0];
   private readonly layout: GPUBindGroupLayout;
+  private readonly cover: GPUTextureView;
+  private readonly coverBuffer: GPUBuffer;
+  private readonly cascade: ShadowCascade;
+  /** Camera position the cover was last drawn from. */
+  private readonly coverFrom: [number, number, number] = [Infinity, 0, 0];
+  private frame = 0;
   private readonly drops: GPURenderPipeline;
   private readonly splashes: GPURenderPipeline;
   private group: GPUBindGroup | null = null;
@@ -53,6 +69,7 @@ export class Fall {
   constructor(
     private readonly device: GPUDevice,
     frameLayout: GPUBindGroupLayout,
+    casterLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
     private readonly wind: Wind,
     private readonly precipitation: Precipitation,
@@ -63,8 +80,20 @@ export class Fall {
       entries: [
         { binding: 0, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, buffer: {} },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+        { binding: 2, visibility: GPUShaderStage.VERTEX, texture: { sampleType: "depth" } },
       ],
     });
+    this.cover = device.createTexture({
+      label: "rain cover", size: [COVER_SIZE, COVER_SIZE], format: DEPTH_FORMAT,
+      usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+    }).createView();
+    this.coverBuffer = device.createBuffer({ label: "rain cover", size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.cascade = {
+      index: 0,
+      radius: COVER_RADIUS,
+      viewProj: new Float32Array(16),
+      bindGroup: device.createBindGroup({ layout: casterLayout, entries: [{ binding: 0, resource: { buffer: this.coverBuffer } }] }),
+    };
     const module = device.createShaderModule({ label: "fall", code: `${frameShader}\n${lighting.wgsl}\n${source}` });
     const over: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const pipeline = (kind: string): GPURenderPipeline => device.createRenderPipeline({
@@ -78,11 +107,16 @@ export class Fall {
     this.splashes = pipeline("splash");
   }
 
+  get gpuBytes(): number {
+    return COVER_SIZE * COVER_SIZE * 4 + this.uniforms.size + this.coverBuffer.size;
+  }
+
   /**
-   * Call once a frame, after the precipitation's. `step` is the real seconds the
-   * drops move by, 0 while time stands, and `elapsed` the real seconds passed.
+   * Call once a frame, after the precipitation's and the trees'. `step` is the
+   * real seconds the drops move by, 0 while time stands, and `elapsed` the real
+   * seconds passed.
    */
-  update(view: ViewState, step: number, elapsed: number, jumps: number, water: number, height: number): void {
+  update(view: ViewState, step: number, elapsed: number, jumps: number, water: number, height: number, encoder: GPUCommandEncoder, trees: ShadowCaster): void {
     const { surfacePos: p, altitudeSea, altitudeGround } = view;
     const here = this.precipitation.here;
     const seconds = Math.max(elapsed, 1e-3);
@@ -139,7 +173,44 @@ export class Fall {
     data[73] = snow;
     // Drizzle's drops are small ones.
     data[74] = 0.6 + 0.4 * Math.min(1, rate / 10);
+    // Higher up no crown is above the drops.
+    data[75] = altitudeGround !== null && altitudeGround < 100 ? 1 : 0;
+    if (data[75] === 1) this.drawCover(p, up, mean, 6.5 - 5.5 * snow, encoder, trees);
     this.device.queue.writeBuffer(this.uniforms, 0, data);
+  }
+
+  /** Draws the trees as seen from where what falls at `speed` in `wind` comes from. */
+  private drawCover(p: Vec3, up: Vec3, wind: Vec3, speed: number, encoder: GPUCommandEncoder, trees: ShadowCaster): void {
+    const { cascade: { viewProj: m }, coverFrom: from, data } = this;
+    if (this.frame++ % COVER_PERIOD === 0 || Math.hypot(p[0] - from[0], p[1] - from[1], p[2] - from[2]) > COVER_STEP) {
+      const along = wind[0] * up[0] + wind[1] * up[1] + wind[2] * up[2];
+      const flat = wind.map((v, i) => v - along * up[i]);
+      // At most 45 degrees: among trees the wind is weaker, and flakes fall steeper.
+      const slant = 1 / Math.max(speed, Math.hypot(...flat));
+      const [sx, sy, sz] = normalize([up[0] - flat[0] * slant, up[1] - flat[1] * slant, up[2] - flat[2] * slant]);
+      const x: [number, number, number] = [0, 0, 0], y: [number, number, number] = [0, 0, 0], z: [number, number, number] = [0, 0, 0];
+      setBasis(x, y, z, sx, sy, sz);
+      for (let i = 0; i < 3; i++) {
+        m[i * 4] = x[i] / COVER_RADIUS;
+        m[i * 4 + 1] = y[i] / COVER_RADIUS;
+        m[i * 4 + 2] = (0.5 * z[i]) / COVER_DEPTH;
+        from[i] = p[i];
+      }
+      m[14] = 0.5;
+      m[15] = 1;
+      this.device.queue.writeBuffer(this.coverBuffer, 0, m as Float32Array<ArrayBuffer>);
+      const pass = encoder.beginRenderPass({
+        colorAttachments: [],
+        depthStencilAttachment: { view: this.cover, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+      });
+      trees.drawShadow(pass, this.cascade);
+      pass.end();
+    }
+    // The camera has moved on since the map was drawn.
+    data.set(m, COVER_AT);
+    for (let row = 0; row < 3; row++) {
+      for (let i = 0; i < 3; i++) data[COVER_AT + 12 + row] += m[4 * i + row] * (p[i] - from[i]);
+    }
   }
 
   /**
@@ -152,7 +223,7 @@ export class Fall {
       this.depth = depth;
       this.group = this.device.createBindGroup({
         layout: this.layout,
-        entries: [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: depth }],
+        entries: [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: depth }, { binding: 2, resource: this.cover }],
       });
     }
     pass.setBindGroup(0, frameBindGroup);
