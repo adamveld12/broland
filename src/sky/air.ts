@@ -124,9 +124,7 @@ export class Air {
     // Airglow and scattered starlight, which take air.
     out.set([0.1 * night, 0.14 * night, 0.23 * night], at + 20);
     out[at + 23] = air.absorbThickness / 2;
-    // See sky_aerial: thick air hides the ground from orbit too.
-    out[at + 24] = 0.7 * Math.min(1, 1 / Math.max(share, 1e-3));
-    // out[at + 25] says whether there are light shafts this frame: see Sky.
+    // out[at + 24] says whether there are light shafts this frame: see Sky.
   }
 
   private load(json: Json): void {

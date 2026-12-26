@@ -98,14 +98,6 @@ fn sky_sampleView(dir: vec3f, mu: f32, sinv: f32, h: f32) -> vec3f {
   return textureSampleLevel(sky_view, sky_sampler, vec2f(u, v), 0.0).rgb;
 }
 
-// From high up the full haze washes the ground out (orbital photographs are
-// corrected for it). Thinned where the surface is seen steeply only, so the
-// limb still meets the sky without a step.
-fn sky_thinned(ray: sky_Ray, h: f32, end: f32) -> f32 {
-  let steep = -end / max(length(vec2f(ray.perp, end)), 1.0);
-  return sky_u.thin * smoothstep(8.0, 150.0, h) * smoothstep(0.05, 0.6, steep);
-}
-
 // Air between the camera and a surface `dist` kilometres along dir.
 fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   let h = max(frame.camAltitude * 0.001, 0.0005);
@@ -118,11 +110,7 @@ fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   let top = sqrt(max((rt - ray.perp) * (rt + ray.perp), 0.0));
   let end = min(dist + ray.r * mu, top);
   if (end <= ray.s0) { return result; }
-  var light = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, steps, select(1, 2, mu < 0.0));
-  let thin = sky_thinned(ray, h, end);
-  light.L *= 1.0 - thin;
-  light.T = pow(light.T, vec3f(1.0 - thin));
-  return light;
+  return sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, steps, select(1, 2, mu < 0.0));
 }
 
 struct sky_Aerial {

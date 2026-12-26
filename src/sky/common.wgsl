@@ -36,7 +36,6 @@ struct sky_Uniforms {
   absorptionAltitude: f32,
   night: vec3f, // light on the ground at night
   absorptionReach: f32,
-  thin: f32, // share of the haze left out over ground seen from orbit
   shafts: f32, // 1 while mountains and clouds shade the air
 }
 

@@ -17,7 +17,7 @@ import skyMapSrc from "./skymap.wgsl" with { type: "text" };
 
 /** vec3 + f32, vec3 + f32, mat3x3f, f32 padded to 16, vec3 + f32, vec3 + f32; then the air. */
 const AIR_AT = 32;
-const SHAFTS_AT = AIR_AT + 25;
+const SHAFTS_AT = AIR_AT + 24;
 const UNIFORM_FLOATS = AIR_AT + AIR_FLOATS;
 /** Above this altitude the land casts no shadows, as in Relief. */
 const SHAFT_CEILING = 200_000;

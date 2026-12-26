@@ -90,7 +90,6 @@ fn sky_shafts(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     }
     T *= step;
   }
-  if (depth > 0.0) { missing *= 1.0 - sky_thinned(ray, h, end); }
   return vec4f(missing, surface);
 }
 
