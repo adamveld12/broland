@@ -34,6 +34,7 @@ export class SettingsTab implements Tab {
     element(body, "h3", "h-label", "Video");
     switchRow(body, "Smooth edges (FXAA)", (fxaa) => video.set({ fxaa })).set(settings.fxaa);
     switchRow(body, "Ambient occlusion (SSAO)", (ssao) => video.set({ ssao })).set(settings.ssao);
+    switchRow(body, "Motion blur", (motionBlur) => video.set({ motionBlur })).set(settings.motionBlur);
     switchRow(body, "Bloom", (bloom) => video.set({ bloom })).set(settings.bloom);
     sliderRow(body, "Bloom strength", 0, BLOOM_MOST, 0.01, ["none", "strong"],
       (bloomStrength) => video.set({ bloomStrength }), (value) => `${Math.round(value * 100)} %`).set(settings.bloomStrength);

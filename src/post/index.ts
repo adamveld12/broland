@@ -5,6 +5,7 @@ import tonemapSrc from "./tonemap.wgsl" with { type: "text" };
 
 export { Bloom } from "./bloom.ts";
 export { Fxaa } from "./fxaa.ts";
+export { MotionBlur } from "./motion.ts";
 export { PostPasses } from "./passes.ts";
 export { Ssao } from "./ssao.ts";
 

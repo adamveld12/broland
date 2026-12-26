@@ -58,7 +58,7 @@ flowchart TD
 | `src/flora/`, `src/forest/`, `src/plants/` | Species meshes, what grows where and the far forest, drawing plants |
 | `src/weather/`, `src/wind/`, `src/precipitation/` | The weather map, the wind, rain and snow |
 | `src/clouds/`, `src/sky/` | Clouds, atmosphere and lighting |
-| `src/post/` | Post-processing stages: SSAO, bloom, tone mapping, FXAA |
+| `src/post/` | Post-processing stages: SSAO, motion blur, bloom, tone mapping, FXAA |
 | `src/ocean/`, `src/rivers/`, `src/roads/` | Water and roads near the camera |
 | `src/shadows/`, `src/relief/` | Tree shadows and terrain shadows |
 | `src/fall/`, `src/lightning/` | Falling rain and snow, bolts |

@@ -6,7 +6,7 @@ import { Navigator, normalize } from "./nav/index.ts";
 import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
 import { Ocean } from "./ocean/index.ts";
 import { PaintStore, paintSection } from "./paint/index.ts";
-import { Bloom, Fxaa, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
+import { Bloom, Fxaa, MotionBlur, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
 import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
 import { smoothstep } from "./planet/biomes.ts";
@@ -203,7 +203,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const bloom = new Bloom(passes);
   const fxaa = new Fxaa(passes, format);
   const ssao = new Ssao(device, uniforms.layout);
-  const post = new PostPipeline(passes, format, [ssao, bloom, fxaa]);
+  const motionBlur = new MotionBlur(device, uniforms);
+  const post = new PostPipeline(passes, format, [ssao, motionBlur, bloom, fxaa]);
   studio.add(new SettingsTab(video, pacer, canvas, targets));
   await world.start();
   // Now that the saved world has loaded, pages may look at it and replace it.
@@ -240,6 +241,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const renderScale = settings.renderScale || adapted;
     const pixels = video.pixelRatio(canvas.clientWidth, canvas.clientHeight, device.limits.maxTextureDimension2D);
     ssao.enabled = settings.ssao;
+    motionBlur.enabled = settings.motionBlur;
     bloom.enabled = settings.bloom;
     bloom.strength = settings.bloomStrength;
     fxaa.enabled = settings.fxaa;

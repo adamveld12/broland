@@ -89,7 +89,7 @@ On the CPU, in order: choose the render scale, size the canvas and targets, move
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | SSAO, then `clouds.render` | half-resolution march, then temporal resolve |
 | 19 | `sky.composite` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt |
-| 20 | `post.present` | bloom, tone mapping, FXAA, to the canvas |
+| 20 | `post.present` | motion blur, bloom, tone mapping, FXAA, to the canvas |
 | 21 | `studio.draw` | editor overlay on the canvas |
 | 22 | Timer resolve, submit | |
 
@@ -104,13 +104,17 @@ The order matters: ocean before simulators and terrain, plants before shadows, c
 | Point | When | Image | Stages now | Meant for |
 |---|---|---|---|---|
 | `scene` | after the scene pass, before clouds and air | linear | [SSAO](#ambient-occlusion) | |
-| `hdr` | after the composite | linear | bloom | motion blur, before bloom |
+| `hdr` | after the composite | linear | [motion blur](#motion-blur), then bloom | |
 | (tone mapping) | always | linear to encoded | | |
 | `display` | after tone mapping | encoded | FXAA | sharpening, grading |
 
 ### Ambient occlusion
 
 `src/post/ssao.ts` darkens creases and the foot of things, from the depth alone. A half-size pass takes 12 samples around each pixel, within 3 % of its distance (0.4 to 6 m). A second pass averages 4 × 4 of those results at a like distance and multiplies the scene by them. It fades out between 300 and 800 m. It darkens direct sunlight as well as skylight, because the scene holds only their sum. Rain, snow and clouds are drawn after it.
+
+### Motion blur
+
+`src/post/motion.ts` smears each pixel along the way its point has moved on screen since the last frame, found from the depth and the last frame's view. The shutter is open for 1/120 s, the same at any frame rate, and the smear is at most 4 % of the image's height. Only the camera's movement is blurred: waves, rain, swaying plants and a game's moving objects are not, and an object that travels with the camera (a cockpit) is blurred as if it stood still. Across a camera jump nothing is blurred. Off by default.
 
 To add a stage:
 

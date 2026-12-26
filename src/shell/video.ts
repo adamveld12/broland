@@ -8,6 +8,7 @@ const DEFAULTS = {
   renderScale: 0,
   fxaa: true,
   ssao: true,
+  motionBlur: false,
   bloom: true,
   /** Share of the image that is bloom. */
   bloomStrength: 0.04,
@@ -28,6 +29,7 @@ const VALID: { readonly [K in keyof VideoSettings]: (value: unknown) => boolean 
   renderScale: (value) => RENDER_SCALES.some((scale) => scale === value),
   fxaa: (value) => typeof value === "boolean",
   ssao: (value) => typeof value === "boolean",
+  motionBlur: (value) => typeof value === "boolean",
   bloom: (value) => typeof value === "boolean",
   bloomStrength: (value) => typeof value === "number" && value >= 0 && value <= BLOOM_MOST,
   brightness: (value) => typeof value === "number" && Math.abs(value) <= BRIGHTNESS_MOST,

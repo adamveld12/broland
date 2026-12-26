@@ -28,6 +28,11 @@ export class FrameUniforms {
     });
   }
 
+  /** Camera-relative surface axes to clip, as last written. */
+  get viewProj(): Float32Array {
+    return this.data.subarray(0, 16);
+  }
+
   write(view: ViewState, width: number, height: number): void {
     const d = this.data;
     writeViewProjection(d, view.orientation, view.fovY, width / height);
