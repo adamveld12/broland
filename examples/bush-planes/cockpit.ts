@@ -29,6 +29,9 @@ export function cockpits(scene: Scene): (id: PlaneId) => Promise<Cockpit> {
   const canvas = document.createElement("canvas");
   canvas.width = 1440;
   canvas.height = 640;
+  // Kept in ordinary memory: WebKit takes tens of milliseconds to copy a canvas
+  // that the graphics card holds, which stalls the frame.
+  canvas.getContext("2d", { willReadFrequently: true });
   const loaded = new Map<PlaneId, Promise<Cockpit>>();
 
   const load = async (id: PlaneId): Promise<Cockpit> => {
