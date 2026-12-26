@@ -1,6 +1,7 @@
 /** The World tab: the world's name, its file and how the autosave is doing. */
 import { button, element } from "../shell/dom.ts";
 import type { World } from "../world/index.ts";
+import { textRow } from "./controls.ts";
 import type { Tab } from "./types.ts";
 
 export class WorldTab implements Tab {
@@ -16,14 +17,10 @@ export class WorldTab implements Tab {
 
   mount(body: HTMLElement): void {
     const { world } = this;
-    const label = element(body, "label", "studio-row");
-    element(label, "span", "", "Name");
-    const name = element(label, "input");
-    name.type = "text";
-    name.addEventListener("change", () => (world.name = name.value));
+    const name = textRow(body, "Name", (value) => (world.name = value));
 
-    const actions = element(body, "div", "studio-buttons");
-    const confirm = element(body, "div", "studio-buttons");
+    const actions = element(body, "div", "actions");
+    const confirm = element(body, "div", "actions");
     confirm.hidden = true;
     const ask = button(actions, "New…", () => (confirm.hidden = false));
     button(actions, "Export", () => void this.run(() => this.download(body.ownerDocument)));
@@ -38,23 +35,23 @@ export class WorldTab implements Tab {
       if (chosen) void this.run(() => this.replace(() => world.import(chosen)));
     });
 
-    element(confirm, "span", "", "Discard this world and start a new one?");
+    element(confirm, "p", "", "Discard this world and start a new one?");
     button(confirm, "Discard and start new", () => {
       confirm.hidden = true;
       ask.focus();
       void this.run(() => this.replace(() => world.newWorld()));
-    });
+    }, "h-button primary");
     button(confirm, "Cancel", () => (confirm.hidden = true));
 
-    const saved = element(body, "p", "studio-note");
+    const saved = element(body, "p");
     saved.setAttribute("role", "status");
-    const problem = element(body, "p", "studio-error");
+    const problem = element(body, "p", "problem");
     problem.setAttribute("role", "alert");
 
     this.render = (): void => {
       this.stale = false;
       const { saved: at, dirty, error } = world.status;
-      if (body.ownerDocument.activeElement !== name) name.value = world.name;
+      name.set(world.name);
       const last = at === null ? "Not saved yet" : `Saved ${new Date(at).toLocaleTimeString()}`;
       saved.textContent = dirty ? `${last}, unsaved changes` : last;
       problem.textContent = this.failure ?? error ?? "";

@@ -13,7 +13,7 @@ export class SettingsTab implements Tab {
   mount(body: HTMLElement): void {
     switchRow(body, "Save memory (60 fps)", (on) => (this.pacer.saveMemory = on)).set(this.pacer.saveMemory);
     element(
-      body, "p", "studio-note",
+      body, "p", "",
       "Turn on if the page reloads by itself after a while, as in Tern. Frames wait for the graphics card and stop at 60 a second.",
     );
   }

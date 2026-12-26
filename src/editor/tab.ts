@@ -1,6 +1,6 @@
 /** The Features tab: drawing tools, the selected feature and key hints. */
 import { button, element } from "../shell/dom.ts";
-import { buttonRow, numberRow, type Control } from "../studio/controls.ts";
+import { choiceRow, numberRow, type Control } from "../studio/controls.ts";
 import type { Tab } from "../studio/types.ts";
 
 export const TOOLS = [
@@ -42,19 +42,20 @@ export class FeaturesTab implements Tab {
 
   mount(body: HTMLElement): void {
     const { editor } = this;
-    const tools = buttonRow<Tool>(body, "Tool", TOOLS, (id) => editor.setTool(id));
-    const type = element(body, "strong");
+    const tools = choiceRow<Tool>(body, "Tool", TOOLS, (id) => editor.setTool(id));
+    const type = element(body, "span", "h-label");
     const fields: [Control<number>, "width" | "bankWidth" | "height"][] = [
-      [numberRow(body, "Width (m)", 1, 2000, 1, (width) => editor.resize({ width })), "width"],
-      [numberRow(body, "Bank width (m)", 0, 1000, 1, (bankWidth) => editor.resize({ bankWidth })), "bankWidth"],
-      [numberRow(body, "Height (m)", 0, 3000, 1, (height) => editor.resize({ height })), "height"],
+      [numberRow(body, "Width", "m", 1, 2000, 1, (width) => editor.resize({ width })), "width"],
+      [numberRow(body, "Bank width", "m", 0, 1000, 1, (bankWidth) => editor.resize({ bankWidth })), "bankWidth"],
+      [numberRow(body, "Height", "m", 0, 3000, 1, (height) => editor.resize({ height })), "height"],
     ];
-    const flow = element(body, "div", "studio-row", "Flow");
-    const flowValue = element(flow, "span");
-    const actions = element(body, "div", "studio-buttons");
+    const flow = element(body, "dl");
+    element(flow, "dt", "h-label", "Flow");
+    const flowValue = element(flow, "dd");
+    const actions = element(body, "div", "actions");
     const deletePoint = button(actions, "Delete point", () => editor.delete(true));
     const deleteFeature = button(actions, "Delete feature", () => editor.delete(false));
-    const hint = element(body, "p", "studio-note");
+    const hint = element(body, "p");
 
     this.show = (state) => {
       tools.set(state.tool);

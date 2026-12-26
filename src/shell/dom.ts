@@ -11,8 +11,16 @@ export function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function button(parent: HTMLElement, label: string, onClick: () => void): HTMLButtonElement {
-  const node = element(parent, "button", "", label);
+/** The design system's section card; returns the card and what it holds. */
+export function card(parent: HTMLElement, className: string, title = ""): { root: HTMLElement; body: HTMLElement } {
+  const root = element(parent, "section", `h-card ${className}`);
+  if (title) element(root, "header", "", title);
+  return { root, body: element(root, "div") };
+}
+
+/** A push button. The parts of a field or of the tabs are no push buttons and pass "" for `className`. */
+export function button(parent: HTMLElement, label: string, onClick: () => void, className = "h-button"): HTMLButtonElement {
+  const node = element(parent, "button", className, label);
   node.type = "button";
   // A clicked button must not keep focus, or Space (fly up) would press it again.
   node.addEventListener("mousedown", (event) => {
@@ -23,6 +31,12 @@ export function button(parent: HTMLElement, label: string, onClick: () => void):
   });
   node.addEventListener("click", onClick);
   return node;
+}
+
+/** Shows a push button that stays down as on or off. */
+export function press(node: HTMLButtonElement, on: boolean): void {
+  node.setAttribute("aria-pressed", String(on));
+  node.classList.toggle("primary", on);
 }
 
 /** Whether key presses aimed here are text being entered. */

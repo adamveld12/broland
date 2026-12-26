@@ -21,6 +21,12 @@ interface Page {
   mounted: boolean;
 }
 
+/** Tab reaches the chosen tab; the arrows move between them. */
+function select(tab: HTMLButtonElement, on: boolean): void {
+  tab.setAttribute("aria-selected", String(on));
+  tab.tabIndex = on ? 0 : -1;
+}
+
 export class Panel {
   private readonly root: HTMLElement;
   private readonly tabs: HTMLElement;
@@ -35,27 +41,31 @@ export class Panel {
   private open = false;
 
   constructor(private readonly ui: HTMLElement, private readonly events: PanelEvents) {
-    this.root = element(ui, "aside", "panel studio");
+    this.root = element(ui, "aside", "h-card studio");
     this.root.setAttribute("aria-label", "World editor");
+    element(this.root, "header", "", "World editor");
 
-    const header = element(this.root, "div", "studio-buttons");
-    this.undo = button(header, "Undo", () => events.undo());
-    this.undo.title = "Undo (Ctrl or ⌘ Z)";
-    this.redo = button(header, "Redo", () => events.redo());
-    this.redo.title = "Redo (Shift Ctrl or ⌘ Z)";
-    this.move = button(header, "", () => (this.popup ? this.dock() : this.undock()));
-    this.tabs = element(this.root, "div", "studio-buttons");
+    this.tabs = element(this.root, "div", "h-tabs");
     this.tabs.setAttribute("role", "tablist");
     this.tabs.addEventListener("keydown", (e) => {
-      const step = e.code === "ArrowRight" ? 1 : e.code === "ArrowLeft" ? -1 : 0;
-      if (!step) return;
-      const next = this.pages[(this.pages.indexOf(this.page!) + step + this.pages.length) % this.pages.length]!;
-      this.show(next);
-      next.button.focus();
+      const last = this.pages.length - 1, at = this.pages.indexOf(this.page!);
+      const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[e.key];
+      if (to === undefined) return;
+      e.preventDefault();
+      this.show(this.pages[to]);
+      this.pages[to].button.focus();
     });
-    this.notice = element(this.root, "p", "studio-note");
-    this.notice.setAttribute("role", "status");
     this.content = element(this.root, "div", "studio-content");
+
+    const footer = element(this.root, "footer");
+    this.notice = element(footer, "p");
+    this.notice.setAttribute("role", "status");
+    const actions = element(footer, "div", "actions");
+    this.undo = button(actions, "Undo", () => events.undo());
+    this.undo.title = "Undo (Ctrl or ⌘ Z)";
+    this.redo = button(actions, "Redo", () => events.redo());
+    this.redo.title = "Redo (Shift Ctrl or ⌘ Z)";
+    this.move = button(actions, "", () => (this.popup ? this.dock() : this.undock()));
 
     window.addEventListener("pagehide", () => this.popup?.close());
     this.render();
@@ -74,12 +84,12 @@ export class Panel {
   add(tab: Tab): void {
     const page: Page = {
       tab,
-      button: button(this.tabs, tab.title, () => this.show(page)),
+      button: button(this.tabs, tab.title, () => this.show(page), ""),
       body: element(this.content, "div", "studio-page"),
       mounted: false,
     };
     page.button.setAttribute("role", "tab");
-    page.button.setAttribute("aria-selected", "false");
+    select(page.button, false);
     page.body.setAttribute("role", "tabpanel");
     page.body.setAttribute("aria-label", tab.title);
     page.body.hidden = true;
@@ -105,7 +115,7 @@ export class Panel {
     if (page === this.page) return;
     if (this.page) {
       this.page.body.hidden = true;
-      this.page.button.setAttribute("aria-selected", "false");
+      select(this.page.button, false);
     }
     this.page = page;
     if (!page.mounted) {
@@ -113,13 +123,13 @@ export class Panel {
       page.tab.mount(page.body);
     }
     page.body.hidden = false;
-    page.button.setAttribute("aria-selected", "true");
+    select(page.button, true);
     if (remember) localStorage.setItem(TAB_KEY, page.tab.id);
     this.events.tab();
   }
 
   private undock(): void {
-    const popup = window.open("", "studio", "popup,width=340,height=760");
+    const popup = window.open("", "studio", "popup,width=464,height=820");
     if (!popup) {
       this.notice.textContent = "The browser blocked the window, so the panel stays here.";
       return;
@@ -131,7 +141,7 @@ export class Panel {
     style.rel = "stylesheet";
     style.href = document.querySelector<HTMLLinkElement>("link[rel=stylesheet]")!.href;
     doc.head.replaceChildren(style);
-    doc.body.className = "studio-window";
+    doc.body.className = "h-ui studio-window";
     doc.body.replaceChildren(this.root);
     popup.addEventListener("keydown", (e) => this.events.key(e));
     popup.addEventListener("pagehide", () => this.dock());

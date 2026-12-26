@@ -81,7 +81,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.goTo(place);
     clearView();
   });
-  const studio = new Studio({ canvas, ui, navigator });
+  const studio = new Studio({ canvas, ui, corner: hud.corner, navigator });
   const editor = new Editor({
     device, format, canvas, ui, features: vectors, heightField, bare, paint, history: studio.history, frameLayout: uniforms.layout,
   });

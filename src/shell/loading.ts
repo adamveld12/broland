@@ -24,7 +24,7 @@ export function holdLoading(progress: () => number): (elapsed: number) => boolea
   addEventListener("keydown", hold, true);
   // A frame that throws ends the loop, which would leave the screen up for good.
   addEventListener("error", removeLoading);
-  const bar = document.querySelector<HTMLElement>("#loading [role=progressbar]");
+  const bar = document.querySelector<HTMLProgressElement>("#loading progress");
   const percent = document.querySelector("#loading output");
   let shown = 0;
   let quiet = 0;
@@ -36,8 +36,7 @@ export function holdLoading(progress: () => number): (elapsed: number) => boolea
     const now = Math.floor(100 * share);
     if (now > shown) {
       shown = now;
-      bar?.setAttribute("aria-valuenow", String(shown));
-      bar?.style.setProperty("--share", String(shown / 100));
+      if (bar) bar.value = shown;
       if (percent) percent.textContent = `${shown}%`;
     }
     // A page that was hidden has not been loading all that time.

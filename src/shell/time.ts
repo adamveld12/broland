@@ -1,4 +1,4 @@
-import { button, element, onKey } from "./dom";
+import { button, card, onKey, press } from "./dom";
 
 const SCALES = [1, 60, 600, 3600];
 
@@ -9,7 +9,8 @@ export class TimeControl {
   private readonly speeds: HTMLButtonElement[];
 
   constructor(root: HTMLElement) {
-    const bar = element(root, "div", "panel time-control");
+    const bar = card(root, "time-control").body;
+    bar.className = "actions";
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "Time speed");
     this.pause = button(bar, "Pause", () => this.togglePause());
@@ -39,7 +40,7 @@ export class TimeControl {
   }
 
   private render(): void {
-    this.pause.setAttribute("aria-pressed", String(this.paused));
-    this.speeds.forEach((node, index) => node.setAttribute("aria-pressed", String(!this.paused && index === this.index)));
+    press(this.pause, this.paused);
+    this.speeds.forEach((node, index) => press(node, !this.paused && index === this.index));
   }
 }

@@ -1,7 +1,7 @@
 /** Edit mode: the panel, the canvas tool of the tab showing, and the shared undo history. */
 import type { ViewState } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
-import { button, element, isTyping } from "../shell/dom.ts";
+import { button, isTyping, press } from "../shell/dom.ts";
 import { History } from "./history.ts";
 import { Panel } from "./panel.ts";
 import type { CanvasTool, Tab, ToolPointer } from "./types.ts";
@@ -9,6 +9,8 @@ import type { CanvasTool, Tab, ToolPointer } from "./types.ts";
 export interface StudioOptions {
   canvas: HTMLCanvasElement;
   ui: HTMLElement;
+  /** Where the button for edit mode goes. */
+  corner: HTMLElement;
   navigator: Navigator;
 }
 
@@ -27,7 +29,7 @@ export class Studio {
   /** The tool started, while editing. */
   private tool: CanvasTool | null = null;
 
-  constructor({ canvas, ui, navigator }: StudioOptions) {
+  constructor({ canvas, ui, corner, navigator }: StudioOptions) {
     this.canvas = canvas;
     this.ui = ui;
     this.navigator = navigator;
@@ -39,8 +41,8 @@ export class Studio {
       key: (event) => this.key(event),
     });
     this.panel.setHistory(false, false);
-    this.toggleButton = button(element(ui, "div", "panel edit-toggle"), "Edit world (V)", () => this.toggle());
-    this.toggleButton.setAttribute("aria-pressed", "false");
+    this.toggleButton = button(corner, "Edit world (V)", () => this.toggle());
+    press(this.toggleButton, false);
     this.listen();
   }
 
@@ -80,7 +82,7 @@ export class Studio {
     this.navigator.pointerLook = !this.editing;
     if (this.editing && document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.ui.classList.toggle("editing", this.editing);
-    this.toggleButton.setAttribute("aria-pressed", String(this.editing));
+    press(this.toggleButton, this.editing);
     this.panel.setOpen(this.editing);
     this.useTool();
   }

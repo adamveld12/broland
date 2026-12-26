@@ -1,4 +1,7 @@
-/** Labelled rows for the panel's tabs. `set` shows a value without reporting it back. */
+/**
+ * The design system's controls (public/hermes.css), labelled and stacked in the
+ * panel's tabs. `set` shows a value without reporting it back.
+ */
 import { button, element } from "../shell/dom.ts";
 
 export interface Control<T> {
@@ -6,31 +9,62 @@ export interface Control<T> {
   set(value: T): void;
 }
 
-function labelled(parent: HTMLElement, label: string): HTMLLabelElement {
-  const row = element(parent, "label", "studio-row");
-  element(row, "span", "", label);
-  return row;
+let controls = 0;
+const nextId = (): string => `control-${++controls}`;
+
+/** A label above a field, which holds the control with the id. */
+function field(parent: HTMLElement, label: string): { row: HTMLElement; box: HTMLElement; id: string } {
+  const id = nextId();
+  const row = element(parent, "div");
+  element(row, "label", "h-label", label).htmlFor = id;
+  return { row, box: element(row, "div", "h-field"), id };
 }
 
-function input(row: HTMLElement, type: string): HTMLInputElement {
-  const node = element(row, "input");
+function input(parent: HTMLElement, type: string, id: string): HTMLInputElement {
+  const node = element(parent, "input");
   node.type = type;
+  node.id = id;
   return node;
+}
+
+function limit(node: HTMLInputElement, min: number, max: number, step: number): void {
+  node.min = String(min);
+  node.max = String(max);
+  node.step = String(step);
+}
+
+export function textRow(parent: HTMLElement, label: string, onValue: (value: string) => void): Control<string> {
+  const { row, box, id } = field(parent, label);
+  const node = input(box, "text", id);
+  node.addEventListener("change", () => onValue(node.value));
+  return {
+    row,
+    set: (value) => {
+      // Text being typed is left alone.
+      if (node.ownerDocument.activeElement !== node) node.value = value;
+    },
+  };
 }
 
 export function numberRow(
   parent: HTMLElement,
   label: string,
+  unit: string,
   min: number,
   max: number,
   step: number,
   onValue: (value: number) => void,
 ): Control<number> {
-  const row = labelled(parent, label);
-  const node = input(row, "number");
-  node.min = String(min);
-  node.max = String(max);
-  node.step = String(step);
+  const { row, box, id } = field(parent, label);
+  const node = input(box, "number", id);
+  limit(node, min, max, step);
+  element(box, "span", "h-label", unit);
+  for (const [sign, by, verb] of [["−", -1, "Decrease"], ["+", 1, "Increase"]] as const) {
+    button(box, sign, () => {
+      node.stepUp(by);
+      node.dispatchEvent(new Event("change"));
+    }, "").setAttribute("aria-label", `${verb} ${label.toLowerCase()}`);
+  }
   // Only a new value is written, so that redrawing leaves a number being typed alone.
   let shown: string | null = null;
   node.addEventListener("change", () => {
@@ -46,24 +80,34 @@ export function numberRow(
   };
 }
 
+/** `ends` are the short texts under the two ends of the track. */
 export function sliderRow(
   parent: HTMLElement,
   label: string,
   min: number,
   max: number,
   step: number,
+  ends: readonly [string, string],
   onValue: (value: number) => void,
   format: (value: number) => string,
 ): Control<number> {
-  const row = labelled(parent, label);
-  row.classList.add("studio-slider");
+  const row = element(parent, "div", "h-slider");
+  const id = nextId();
+  element(row, "label", "h-label", label).htmlFor = id;
   const output = element(row, "output");
-  const node = input(row, "range");
-  node.min = String(min);
-  node.max = String(max);
-  node.step = String(step);
+  const node = input(row, "range", id);
+  limit(node, min, max, step);
+  const scale = element(row, "div", "h-scale");
+  scale.setAttribute("aria-hidden", "true");
+  for (const end of ends) element(scale, "span", "", end);
+  const show = (value: number): void => {
+    const text = format(value);
+    output.textContent = text;
+    node.setAttribute("aria-valuetext", text);
+    node.style.setProperty("--fill", `${(100 * (node.valueAsNumber - min)) / (max - min)}%`);
+  };
   node.addEventListener("input", () => {
-    output.textContent = format(node.valueAsNumber);
+    show(node.valueAsNumber);
     onValue(node.valueAsNumber);
   });
   // A focused slider would keep the movement keys from the camera.
@@ -72,20 +116,58 @@ export function sliderRow(
     row,
     set: (value) => {
       node.value = String(value);
-      output.textContent = format(value);
+      show(value);
     },
   };
 }
 
-export function switchRow(parent: HTMLElement, label: string, onValue: (on: boolean) => void): Control<boolean> {
-  const row = labelled(parent, label);
-  const node = input(row, "checkbox");
+/** A tick box or one of a group of round ones; `mark` goes between the box and its text. */
+function choice(parent: HTMLElement, type: "checkbox" | "radio", text: string, onChange: (on: boolean) => void, mark?: Node): HTMLInputElement {
+  const label = element(parent, "label", "h-choice");
+  const node = input(label, type, nextId());
+  if (mark) label.append(mark);
+  label.append(text);
   node.addEventListener("change", () => {
-    onValue(node.checked);
-    // A focused checkbox would keep Space from the camera.
+    onChange(node.checked);
+    // A focused box would keep Space and the arrows from the camera.
     node.blur();
   });
+  return node;
+}
+
+export function switchRow(parent: HTMLElement, label: string, onValue: (on: boolean) => void): Control<boolean> {
+  const row = element(parent, "div");
+  const node = choice(row, "checkbox", label, onValue);
   return { row, set: (value) => (node.checked = value) };
+}
+
+export interface Option<T extends string> {
+  readonly id: T;
+  readonly name: string;
+  readonly title?: string;
+  /** Shown as a square beside the name. */
+  readonly colour?: string;
+}
+
+/** Pick one of a few, all in sight. */
+export function choiceRow<T extends string>(
+  parent: HTMLElement,
+  label: string,
+  options: readonly Option<T>[],
+  onPick: (id: T) => void,
+): Control<T> {
+  const row = element(parent, "fieldset", "choices");
+  element(row, "legend", "h-label", label);
+  const group = nextId();
+  const nodes = options.map(({ id, name, title, colour }) => {
+    const mark = colour ? document.createElement("i") : undefined;
+    if (mark && colour) mark.style.background = colour;
+    const node = choice(row, "radio", name, () => onPick(id), mark);
+    node.name = group;
+    node.parentElement!.title = title ?? name;
+    return node;
+  });
+  return { row, set: (value) => options.forEach(({ id }, i) => (nodes[i].checked = id === value)) };
 }
 
 export function selectRow(
@@ -94,30 +176,14 @@ export function selectRow(
   options: readonly (readonly [value: string, label: string])[],
   onValue: (value: string) => void,
 ): Control<string> {
-  const row = labelled(parent, label);
-  const node = element(row, "select");
+  const { row, box, id } = field(parent, label);
+  box.classList.add("h-select");
+  const node = element(box, "select");
+  node.id = id;
   for (const [value, text] of options) element(node, "option", "", text).value = value;
-  node.addEventListener("change", () => onValue(node.value));
-  return { row, set: (value) => (node.value = value) };
-}
-
-/** Buttons of which the chosen one shows pressed. */
-export function buttonRow<T extends string>(
-  parent: HTMLElement,
-  label: string,
-  options: readonly { readonly id: T; readonly name: string; readonly title?: string }[],
-  onPick: (id: T) => void,
-): Control<T> {
-  const row = element(parent, "div", "studio-buttons");
-  row.setAttribute("role", "group");
-  row.setAttribute("aria-label", label);
-  const buttons = options.map(({ id, name, title }) => {
-    const node = button(row, name, () => onPick(id));
-    node.title = title ?? name;
-    return node;
+  node.addEventListener("change", () => {
+    onValue(node.value);
+    node.blur();
   });
-  return {
-    row,
-    set: (value) => options.forEach(({ id }, i) => buttons[i]!.setAttribute("aria-pressed", String(id === value))),
-  };
+  return { row, set: (value) => (node.value = value) };
 }

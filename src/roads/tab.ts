@@ -1,6 +1,6 @@
 /** The Roads tab: drawing and selecting roads, and the profile of the selected or the next one. */
 import { button, element } from "../shell/dom.ts";
-import { buttonRow, numberRow, selectRow, type Control } from "../studio/controls.ts";
+import { choiceRow, numberRow, selectRow, type Control } from "../studio/controls.ts";
 import type { Tab } from "../studio/types.ts";
 import { PAINT_COLOUR, PATTERNS, PRESETS, SURFACES, type Line, type RoadProfile } from "./profile.ts";
 
@@ -32,27 +32,30 @@ export interface RoadControls {
   delete(pointOnly: boolean): void;
 }
 
+/** Without `values` it is a length in metres. */
 type Field = readonly [label: string, path: string, values: readonly (string | number)[] | null];
 
 const LINE_FIELDS = (name: string, key: string): Field[] => [
   [`${name} line`, `${key}.pattern`, PATTERNS],
   [`${name} colour`, `${key}.colour`, Object.keys(PAINT_COLOUR)],
-  [`${name} line width (m)`, `${key}.width`, null],
+  [`${name} line width`, `${key}.width`, null],
 ];
 
 const FIELDS: readonly Field[] = [
   ["Surface", "surface", SURFACES],
   ["Lanes forward", "forward", [0, 1, 2, 3, 4]],
   ["Lanes back", "backward", [0, 1, 2, 3, 4]],
-  ["Lane width (m)", "laneWidth", null],
-  ["Shoulder (m)", "shoulder", null],
+  ["Lane width", "laneWidth", null],
+  ["Shoulder", "shoulder", null],
   ["Shoulder surface", "shoulderSurface", SURFACES],
-  ["Median (m)", "median", null],
+  ["Median", "median", null],
   ...LINE_FIELDS("Centre", "centre"),
   ...LINE_FIELDS("Lane", "lane"),
   ...LINE_FIELDS("Edge", "edge"),
   ["Drive on the", "drive", ["right", "left"]],
 ];
+
+const capital = (text: string): string => text[0].toUpperCase() + text.slice(1);
 
 const read = (p: RoadProfile, path: string): string | number => {
   const [a, b] = path.split(".");
@@ -75,8 +78,8 @@ export class RoadsTab implements Tab {
 
   mount(body: HTMLElement): void {
     const { editor } = this;
-    const tools = buttonRow<RoadTool>(body, "Tool", ROAD_TOOLS, (id) => editor.setTool(id));
-    const type = element(body, "strong");
+    const tools = choiceRow<RoadTool>(body, "Tool", ROAD_TOOLS, (id) => editor.setTool(id));
+    const type = element(body, "span", "h-label");
     const apply = (wanted: RoadProfile): void => {
       // A road keeps at least one lane.
       editor.setProfile(wanted.forward + wanted.backward > 0 ? wanted : { ...wanted, forward: 1 });
@@ -86,19 +89,19 @@ export class RoadsTab implements Tab {
     });
     const fields = FIELDS.map(([label, path, values]): [Control<string> | Control<number>, string] => {
       if (values) {
-        const control = selectRow(body, label, values.map((v) => [String(v), String(v)] as const),
+        const control = selectRow(body, label, values.map((v) => [String(v), capital(String(v))] as const),
           (v) => apply(write(this.profile, path, typeof values[0] === "number" ? Number(v) : v)));
         return [control, path];
       }
       const line = path.endsWith(".width");
-      return [numberRow(body, label, line ? 0.05 : path === "laneWidth" ? 2 : 0, line ? 1 : 20, line ? 0.01 : 0.25,
+      return [numberRow(body, label, "m", line ? 0.05 : path === "laneWidth" ? 2 : 0, line ? 1 : 20, line ? 0.01 : 0.25,
         (v) => apply(write(this.profile, path, v))), path];
     });
-    const bank = numberRow(body, "Bank width (m)", 0, 1000, 1, (bankWidth) => editor.resize({ bankWidth }));
-    const actions = element(body, "div", "studio-buttons");
+    const bank = numberRow(body, "Bank width", "m", 0, 1000, 1, (bankWidth) => editor.resize({ bankWidth }));
+    const actions = element(body, "div", "actions");
     const deletePoint = button(actions, "Delete point", () => editor.delete(true));
     const deleteFeature = button(actions, "Delete road", () => editor.delete(false));
-    const hint = element(body, "p", "studio-note");
+    const hint = element(body, "p");
 
     this.show = (state) => {
       this.profile = state.profile;

@@ -1,4 +1,4 @@
-// Usage: bun scripts/build.ts [out directory] [page directory with index.html and style.css]
+// Usage: bun scripts/build.ts [out directory] [page directory with index.html, style.css and the design system]
 //
 // Script and style names carry a content hash, so a browser that cached an
 // earlier version cannot run it against the new page.
@@ -30,9 +30,11 @@ const main = await bundle("src/main.ts", "main", {
   VECTOR_WORKER_URL: JSON.stringify(vectors),
   FLORA_WORKER_URL: JSON.stringify(flora),
 });
-const css = await Bun.file(`${page}/style.css`).text();
+const css = `${await Bun.file(`${page}/hermes.css`).text()}\n${await Bun.file(`${page}/style.css`).text()}`;
 const style = `style-${Bun.hash(css).toString(36)}.css`;
 await Bun.write(`${out}/${style}`, css);
+// The font goes with its licence, as that asks.
+for (const file of ["DMMono-Regular.woff2", "OFL.txt"]) await Bun.write(`${out}/${file}`, Bun.file(`${page}/${file}`));
 
 const html = await Bun.file(`${page}/index.html`).text();
 await Bun.write(`${out}/index.html`, html.replace('"main.js"', `"${main}"`).replace('"style.css"', `"${style}"`));

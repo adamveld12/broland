@@ -1,11 +1,14 @@
 import { AU, PLANET, SUN, type Quat, type ViewState } from "../contracts";
 import { element } from "./dom";
 
-const LABEL_WIDTH = 104;
-const LABEL_HEIGHT = 32;
+/** As .pin-label in style.css. */
+const LABEL_WIDTH = 120;
+const LABEL_HEIGHT = 48;
+/** Height at the bottom that the time buttons cover. */
+const BAR = 92;
 /** How far edge arrows stay inside the window; the bottom clears the time buttons. */
 const EDGE = 28;
-const EDGE_BOTTOM = 84;
+const EDGE_BOTTOM = BAR + 24;
 
 export interface ScreenPoint {
   x: number;
@@ -87,9 +90,9 @@ class Marker {
 
   constructor(layer: HTMLElement, name: string) {
     this.pin = element(layer, "div", "pin");
-    this.label = element(layer, "div", "pin-label");
-    element(this.label, "div", "", name);
-    this.text = element(this.label, "div", "pin-distance");
+    this.label = element(layer, "div", "h-card pin-label");
+    element(this.label, "span", "h-label", name);
+    this.text = element(this.label, "span");
     this.pin.hidden = this.label.hidden = true;
   }
 
@@ -201,7 +204,7 @@ export class Markers {
       const marker = this.all[i];
       if (!marker.visible) continue;
       const { x, y } = marker.point;
-      const above = y + 14 + LABEL_HEIGHT > this.height - 60;
+      const above = y + 14 + LABEL_HEIGHT > this.height - BAR;
       marker.labelX = Math.max(half + 4, Math.min(this.width - this.inset - half - 4, x)) - half;
       marker.labelY = above ? y - 14 - LABEL_HEIGHT : y + 14;
       // A move can create a new clash with an earlier label, so look once per earlier marker.

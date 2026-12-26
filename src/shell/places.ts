@@ -1,5 +1,6 @@
 /** Menu of places to jump to, one per biome. */
-import { button, element } from "./dom";
+import { selectRow } from "../studio/controls";
+import { card } from "./dom";
 
 /** Degrees north and east; null is the start. */
 export type Place = { readonly lat: number; readonly lon: number } | null;
@@ -20,19 +21,12 @@ const PLACES: readonly (readonly [string, Place])[] = [
 
 export class PlacesMenu {
   constructor(root: HTMLElement, go: (place: Place) => void) {
-    const panel = element(root, "div", "panel places");
-    const list = element(panel, "div", "places-list");
-    const show = (open: boolean): void => {
-      list.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
-    };
-    for (const [name, place] of PLACES) {
-      button(list, name, () => {
-        go(place);
-        show(false);
-      });
-    }
-    const toggle = button(panel, "Go to", () => show(list.hidden === true));
-    show(false);
+    const places = new Map(PLACES);
+    const menu = selectRow(card(root, "places").body, "Go to", [["", "Choose a place"], ...PLACES.map(([name]) => [name, name] as const)], (name) => {
+      const place = places.get(name);
+      if (place !== undefined) go(place);
+      // The camera moves on, so no place stays chosen, and each can be chosen again.
+      menu.set("");
+    });
   }
 }

@@ -4,16 +4,16 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>BROLAND</title>
+    <link rel="preload" href="DMMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="style.css">
   </head>
-  <body>
+  <body class="h-ui">
     <canvas id="view" tabindex="0"></canvas>
     <div id="ui"></div>
     <div id="loading">
       <h1>BROLAND</h1>
       <p>Browser pROcedural LAND generation engine</p>
-      <div role="progressbar" aria-label="Loading" aria-valuenow="0"></div>
-      <output aria-hidden="true">0%</output>
+      <label class="h-progress"><span class="h-label">Loading</span><output>0%</output><progress value="0" max="100" aria-label="Loading"></progress></label>
     </div>
     <script type="module" src="main.js"></script>
   </body>

@@ -2,7 +2,7 @@
 import type { PlantForm } from "../flora/index.ts";
 import { BIOMES, type Biome } from "../planet/biomes.ts";
 import { button, element } from "../shell/dom.ts";
-import { buttonRow, numberRow, sliderRow, type Control } from "../studio/controls.ts";
+import { choiceRow, numberRow, sliderRow, type Control } from "../studio/controls.ts";
 import type { Tab } from "../studio/types.ts";
 import { MAX_RADIUS, MIN_RADIUS } from "./stroke.ts";
 import type { BrushTool, StrengthKey, TerrainMode } from "./tool.ts";
@@ -59,11 +59,11 @@ const percent = (share: number): string => `${Math.round(share * 100)}%`;
 /** What both tabs have: size, edge and strength of the brush, and why it may not paint. */
 function brushRows(body: HTMLElement, brush: BrushTool, key: () => StrengthKey): { strength: Control<number>; show(): void } {
   const radius = sliderRow(
-    body, "Radius ([ ])", Math.log10(MIN_RADIUS), Math.log10(MAX_RADIUS), 0.01,
+    body, "Radius ([ ])", Math.log10(MIN_RADIUS), Math.log10(MAX_RADIUS), 0.01, [metres(MIN_RADIUS), metres(MAX_RADIUS)],
     (log) => brush.setRadius(10 ** log), (log) => metres(10 ** log),
   );
-  const softness = sliderRow(body, "Soft edge", 0, 1, 0.05, (value) => brush.setSoftness(value), percent);
-  const strength = sliderRow(body, "Strength", 0.05, 1, 0.05, (value) => (brush.strength[key()] = value), percent);
+  const softness = sliderRow(body, "Soft edge", 0, 1, 0.05, ["0%", "100%"], (value) => brush.setSoftness(value), percent);
+  const strength = sliderRow(body, "Strength", 0.05, 1, 0.05, ["5%", "100%"], (value) => (brush.strength[key()] = value), percent);
   return {
     strength,
     show: () => {
@@ -84,7 +84,7 @@ abstract class BrushTab {
 
   mount(body: HTMLElement): void {
     this.render = this.build(body);
-    this.error = element(body, "p", "studio-error");
+    this.error = element(body, "p", "problem");
     this.error.setAttribute("role", "alert");
     body.addEventListener("click", () => (this.stale = true));
   }
@@ -115,21 +115,21 @@ export class TerrainTab extends BrushTab implements Tab {
 
   protected build(body: HTMLElement): () => void {
     const { brush } = this;
-    const modes = buttonRow<TerrainMode>(body, "Brush", MODES, (id) => (brush.mode = id));
+    const modes = choiceRow<TerrainMode>(body, "Brush", MODES, (id) => (brush.mode = id));
     const rows = brushRows(body, brush, () => brush.mode);
-    const target = buttonRow<"start" | "typed">(
-      body, "Flatten to", [{ id: "start", name: "Where the stroke starts" }, { id: "typed", name: "This height" }],
+    const target = choiceRow<"start" | "typed">(
+      body, "Flatten to", [{ id: "start", name: "Stroke start" }, { id: "typed", name: "This height" }],
       (id) => (brush.flattenHeight = id === "start" ? null : brush.typedHeight),
     );
-    const height = numberRow(body, "Height (m)", -5000, 8000, 1, (value) => {
+    const height = numberRow(body, "Height", "m", -5000, 8000, 1, (value) => {
       brush.typedHeight = brush.flattenHeight = value;
       target.set("typed");
     });
-    const peak = numberRow(body, "Peak height (m)", 10, 6000, 10, (value) => (brush.mountainHeight = value));
-    const shape = element(body, "div", "studio-buttons");
+    const peak = numberRow(body, "Peak height", "m", 10, 6000, 10, (value) => (brush.mountainHeight = value));
+    const shape = element(body, "div", "actions");
     button(shape, "New shape", () => brush.seed++);
-    const seed = element(shape, "span", "studio-note");
-    const hint = element(body, "p", "studio-note");
+    const seed = element(shape, "span", "h-label");
+    const hint = element(body, "p");
 
     return () => {
       const { mode } = brush;
@@ -158,28 +158,21 @@ export class BiomesTab extends BrushTab implements Tab {
     const { brush } = this;
     let form: PlantForm = "tree";
     let amount: Amount = "more";
-    const biomes = buttonRow<Biome | "erase">(
-      body, "Biome", [...BIOMES.map((id) => ({ id, name: BIOME_LOOK[id][0] })), { id: "erase", name: "Erase" }],
+    const biomes = choiceRow<Biome | "erase">(
+      body, "Biome", [...BIOMES.map((id) => ({ id, name: BIOME_LOOK[id][0], colour: BIOME_LOOK[id][1] })), { id: "erase", name: "Erase" }],
       (id) => (brush.cover = { kind: "biome", biome: id === "erase" ? null : id }),
     );
-    BIOMES.forEach((id, i) => {
-      const swatch = body.ownerDocument.createElement("span");
-      swatch.className = "studio-swatch";
-      swatch.style.background = BIOME_LOOK[id][1];
-      biomes.row.children[i]!.prepend(swatch);
-    });
-    element(body, "strong", "", "Plant density");
     const density = (): void => void (brush.cover = { kind: "density", form, value: DENSITY_OF[amount] });
-    const forms = buttonRow<PlantForm>(body, "Plants", FORMS, (id) => {
+    const forms = choiceRow<PlantForm>(body, "Plants", FORMS, (id) => {
       form = id;
       density();
     });
-    const amounts = buttonRow<Amount>(body, "Density", AMOUNTS, (id) => {
+    const amounts = choiceRow<Amount>(body, "Plant density", AMOUNTS, (id) => {
       amount = id;
       density();
     });
     const rows = brushRows(body, brush, () => brush.cover.kind);
-    element(body, "p", "studio-note", "Drag to paint. Shift erases, back to the natural planet.");
+    element(body, "p", "", "Drag to paint. Shift erases, back to the natural planet.");
 
     return () => {
       const { cover } = brush;

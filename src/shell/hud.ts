@@ -1,5 +1,5 @@
 import { AU, LIGHT_SPEED, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
-import { button, element, onKey } from "./dom";
+import { button, card, element, onKey, press } from "./dom";
 import { Markers } from "./markers";
 
 const TEXT_INTERVAL_MS = 100;
@@ -37,7 +37,7 @@ function rows<K extends string>(parent: HTMLElement, labels: Record<K, string>):
   const list = element(parent, "dl");
   const result = {} as Record<K, Row>;
   for (const key in labels) {
-    result[key] = { label: element(list, "dt", "", labels[key]), value: element(list, "dd") };
+    result[key] = { label: element(list, "dt", "h-label", labels[key]), value: element(list, "dd") };
   }
   return result;
 }
@@ -81,6 +81,8 @@ function latLongText([x, y, z]: Vec3): string {
 }
 
 export class Hud {
+  /** Holds the buttons at the bottom left. */
+  readonly corner: HTMLElement;
   private readonly markers: Markers;
   private readonly readout;
   private readonly debug;
@@ -94,11 +96,9 @@ export class Hud {
   constructor(root: HTMLElement) {
     element(root, "div", "crosshair").setAttribute("aria-hidden", "true");
 
-    const readout = element(root, "section", "panel readout");
-    readout.setAttribute("aria-label", "Flight data");
-    element(readout, "h1", "", "BROLAND");
-    element(readout, "hr");
-    this.readout = rows(readout, {
+    const readout = card(root, "readout", "BROLAND");
+    readout.root.setAttribute("aria-label", "Flight data");
+    this.readout = rows(readout.body, {
       speed: "Speed",
       frame: "Coordinates",
       position: "Position",
@@ -109,10 +109,10 @@ export class Hud {
       time: "Time",
     });
 
-    this.debugPanel = element(root, "section", "panel debug");
-    this.debugPanel.setAttribute("aria-label", "Debug");
+    const debug = card(root, "debug", "Debug");
+    this.debugPanel = debug.root;
     this.debugPanel.hidden = true;
-    this.debug = rows(this.debugPanel, {
+    this.debug = rows(debug.body, {
       fps: "FPS",
       low: "1% low",
       cpu: "CPU",
@@ -125,21 +125,21 @@ export class Hud {
       scale: "Render scale",
     });
 
-    const hint = element(root, "section", "panel hint");
-    hint.setAttribute("aria-label", "Controls");
-    const list = element(hint, "ul");
+    const keys = card(root, "help", "Help");
+    const list = element(keys.body, "ul");
     for (const [key, action] of HINTS) {
       const item = element(list, "li");
       element(item, "kbd", "", key);
-      item.append(` ${action}`);
+      item.append(action);
     }
-    const help = button(element(root, "div", "panel help-toggle"), "Help", () => showHint(hint.hidden !== false));
-    const showHint = (visible: boolean): void => {
-      hint.hidden = !visible;
-      help.setAttribute("aria-pressed", String(visible));
+    this.corner = card(root, "corner").body;
+    const help = button(this.corner, "Help", () => showHelp(keys.root.hidden !== false));
+    const showHelp = (visible: boolean): void => {
+      keys.root.hidden = !visible;
+      press(help, visible);
     };
-    showHint(true);
-    button(hint, "Got it", () => showHint(false));
+    showHelp(true);
+    button(keys.body, "Got it", () => showHelp(false), "h-button primary");
 
     // Last, so that edge arrows stay visible over the panels.
     this.markers = new Markers(root);
