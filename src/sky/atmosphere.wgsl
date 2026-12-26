@@ -202,7 +202,7 @@ fn sky_cloudAt(pixel: vec2f, dist: f32) -> vec4f {
   return sum / max(total, 1e-8);
 }
 
-fn sky_applyAerial(pixel: vec2u, uv: vec2f, depth: f32, color: vec3f) -> vec3f {
+fn sky_aerialAt(pixel: vec2u, uv: vec2f, depth: f32) -> sky_Light {
   let p = sky_unproject(uv, depth);
   let dist = length(p) * 0.001;
   let stored = min(dist, 60000.0);
@@ -224,10 +224,9 @@ fn sky_applyAerial(pixel: vec2u, uv: vec2f, depth: f32, color: vec3f) -> vec3f {
     T += textureLoad(sky_apTrans, at, 0).rgb * w;
     total += w;
   }
-  if (total > 1e-5) { return color * T / total + L / total; }
+  if (total > 1e-5) { return sky_Light(L / total, T / total); }
   // Silhouettes with no matching halfTexel-resolution neighbour.
-  let light = sky_aerial(normalize(p), dist, 12);
-  return color * light.T + light.L;
+  return sky_aerial(normalize(p), dist, 12);
 }
 
 // The light that shadows in the air take off a pixel whose surface is `dist` km away.
@@ -300,13 +299,18 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
   let depth = textureLoad(sky_depth, vec2u(min(in.uv * dsize, dsize - 1.0)), 0);
   if (depth > 0.0) {
     let color = textureSampleLevel(sky_scene, sky_sampler, in.uv, 0.0).rgb;
-    var lit = sky_applyAerial(vec2u(in.position.xy), in.uv, depth, color);
+    let air = sky_aerialAt(vec2u(in.position.xy), in.uv, depth);
+    var solid = color * air.T;
+    var haze = air.L;
     let dist = min(length(sky_unproject(in.uv, depth)) * 0.001, sky_FAR);
     if (sky_CLOUDS) {
       let cloud = sky_cloudAt(in.position.xy, dist);
-      lit = lit * cloud.a + cloud.rgb;
+      solid *= cloud.a;
+      haze = haze * cloud.a + cloud.rgb;
     }
-    return vec4f(max(lit - sky_shaftsAt(in.position.xy, dist), vec3f(0.0)), 1.0);
+    // A far ridge may find no shafts but those of the sky behind it, which take
+    // off more than the air in front of it gives.
+    return vec4f(solid + max(haze - sky_shaftsAt(in.position.xy, dist), vec3f(0.0)), 1.0);
   }
 
   let h = max(frame.camAltitude * 0.001, 0.0005);
