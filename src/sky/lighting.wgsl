@@ -27,15 +27,6 @@ const sky_SEA = vec3f(10.0, 40.0, 120.0) / 255.0 * 0.1;
 const sky_SHALLOW = vec3f(0.03, 0.13, 0.12);
 const sky_FOAM = 0.55;
 
-// Sunlight that still arrives in full cloud shadow, scattered down through the cloud.
-const sky_SHADE = 0.08;
-
-// Extra skylight in cloud shadow, from the lit clouds around: without it a
-// shaded noon reads as dusk.
-fn sky_cloudLight(clearSun: vec3f, muS: f32, shadow: f32) -> vec3f {
-  return clearSun * (0.1 * max(muS, 0.0) * (1.0 - shadow));
-}
-
 // Assumes x > 0.
 fn sky_erfc(x: f32) -> f32 {
   return 2.0 * exp(-min(x * x, 80.0)) / (2.319 * x + sqrt(4.0 + 1.52 * x * x));
@@ -157,9 +148,10 @@ fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foa
   // Starlight and airglow, which the sky tables lack.
   reflected += sky_u.night * 0.06;
 
-  // Deep water is lit by the sky alone, dimmed in shadow; the shallows also by the sun.
-  let deep = sky_SEA * (light.skyE * mix(0.5, 1.0, light.shadow) + sky_u.night);
-  let shallow = sky_SHALLOW * (light.sun * max(muS, 0.0) + light.skyE + sky_cloudLight(light.clearSun, muS, light.shadow) + sky_u.night);
+  // Deep water is lit by the sky alone, dimmed by cloud and in shadow; the
+  // shallows also by the sun.
+  let deep = sky_SEA * (light.skyE * (light.through * mix(0.5, 1.0, light.solid)) + sky_u.night);
+  let shallow = sky_SHALLOW * (light.sun * max(muS, 0.0) + light.diffuse + sky_u.night);
   let body = mix(deep, shallow, exp(-max(depth, 0.0) / 6.0)) / sky_PI;
 
   let glitter = min(light.sun * sky_reflectedSun(l, v, n, tx, ty, s2), vec3f(2000.0));
@@ -175,10 +167,13 @@ struct sky_Light {
   up: vec3f,
   muS: f32,       // cosine of the sun's angle from up
   clearSun: vec3f, // sun irradiance facing the sun, without cloud
-  shadow: f32,    // share of sunlight that passes clouds, trees and terrain
+  shadow: f32,    // share of sunlight that comes straight through clouds, trees and terrain
+  solid: f32,     // the same through trees and terrain alone
+  through: f32,   // share of the light on the clouds that gets through them
   sun: vec3f,     // sun irradiance facing the sun, after that shadow
   skyE: vec3f,    // clear sky irradiance on level ground, less what terrain hides
-  dome: vec3f,    // skylight on level ground, with light from lit clouds
+  diffuse: vec3f, // irradiance on level ground from the sky and through the clouds
+  dome: vec3f,    // the same, with the light that bounces around
 }
 
 // Light arriving at camera + offset (metres).
@@ -195,14 +190,18 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   let up = p / radius;
   let h = max(frame.camAltitude + dot(offset, 2.0 * base + offset) / (radius + frame.camRadius), 0.0) * 0.001;
   let muS = dot(up, sky_u.sunDir);
-  let cloud = cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, offset, h * 1000.0);
+  // x: straight through, y: straight or scattered.
+  let cloud = cloud_light(sky_cloudMap, sky_sampler, sky_cloud, offset, h * 1000.0);
   let relief = relief_light(sky_reliefMap, sky_sampler, sky_relief, p);
-  // Trees and terrain block the sun outright; clouds scatter some of it through.
+  // Trees and terrain block the sun outright.
   let solid = shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift) * relief.x;
   let clearSun = sky_SUN_E * sky_sunTransmittance(h, muS);
   let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb * relief.y;
-  return sky_Light(up, muS, clearSun, cloud * solid, clearSun * (mix(sky_SHADE, 1.0, cloud) * solid), skyE,
-    sky_AMBIENT * skyE + sky_cloudLight(clearSun, muS, cloud));
+  // What clouds scatter on to the ground comes from the whole sky, like skylight.
+  let scattered = clearSun * (max(muS, 0.0) * (cloud.y - cloud.x) * relief.y);
+  let diffuse = skyE * cloud.y + scattered;
+  return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE,
+    diffuse, diffuse + (sky_AMBIENT - 1.0) * cloud.y * skyE);
 }
 
 // Share of the sky seen `depth` metres below the canopy top of a stand of
@@ -228,7 +227,7 @@ fn shade_occluded(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, o
   // Sky dome from above, sunlit ground from below.
   let facing = dot(n, light.up);
   let dome = light.dome * (0.65 + 0.35 * facing);
-  let bounce = sky_GROUND * (light.sun * max(light.muS, 0.0) + light.skyE) * (0.5 - 0.5 * facing);
+  let bounce = sky_GROUND * (light.sun * max(light.muS, 0.0) + light.diffuse) * (0.5 - 0.5 * facing);
   let ambient = (dome + bounce) * open + sky_u.night;
 
   // GGX with a dielectric F0; the sun's size bounds the lobe from below.

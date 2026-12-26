@@ -190,15 +190,23 @@ export const CLOUDS = { base: 1_200, top: 9_000 } as const;
  *
  * `shadow.wgsl` declares no bindings; Sky declares them in its own group 2.
  *
- * // Fraction of sunlight that reaches a point, 0 to 1.
+ * // Fraction of sunlight that comes straight through to a point, 0 to 1.
  * fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32
+ * // x: the same. y: share of the light on the clouds above that gets through,
+ * // straight or scattered, never less than x.
+ * fn cloud_light(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> vec2f
+ * // For the cloud march. x: optical depth of all cloud on the sun ray through a
+ * // point, y: how far that holds, 0 to 1.
+ * fn cloud_column(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> vec2f
+ * // Share of the light on a flat layer of optical depth `depth` that gets through.
+ * fn cloud_share(depth: f32) -> f32
  */
 export interface CloudField {
   readonly wgsl: string;
   readonly layout: GPUBindGroupLayout;
   readonly bindGroup: GPUBindGroup;
   readonly shadow: {
-    /** Declares `struct cloud_Shadow` and `cloud_shadow`. */
+    /** Declares `struct cloud_Shadow` and the functions above. */
     readonly wgsl: string;
     readonly map: GPUTextureView;
     /** Uniform buffer holding one `cloud_Shadow`. */

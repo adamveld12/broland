@@ -1,6 +1,7 @@
-// Single scattering lobes, then octaves of the same light with less extinction
-// and a rounder phase standing in for multiple scattering (Wrenninge 2013).
-const OCTAVES = 4;
+// Sunlight scattered once or twice: lobes of the phase function, then an octave
+// of them with less extinction and a rounder phase (Wrenninge 2013). The higher
+// orders are those of a flat layer, see `radiance`.
+const OCTAVES = 2;
 const OCTAVE_LIGHT = 0.55;
 const OCTAVE_EXTINCTION = 0.4;
 const OCTAVE_PHASE = 0.5;
@@ -9,6 +10,15 @@ const LIGHT_STEPS = 3;
 // Above this camera altitude clouds are smooth over kilometres, so longer steps
 // do, and a sample's own density stands in for the walk towards the sun.
 const ORBIT_ALTITUDE = 150000.0;
+// Share of the sunlight on a layer that leaves its lit face by the octaves: taken
+// off the flat layer's light there, which includes it.
+const OCTAVE_SHARE = 0.2;
+// Column depth given to clouds seen from orbit, whose opacity already stands for
+// how much light they send back; such a layer returns about 0.7 of it.
+const ORBIT_DEPTH = 28.0;
+// Share of a flat layer's transmitted light that a heap loses through its sides
+// before it reaches the far one.
+const HEAP_LEAK = 0.7;
 
 struct Marched {
   @location(0) color: vec4f,
@@ -61,7 +71,7 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
   let sun = sky_SUN_E * sky_sunTransmittance(km, muS);
   let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(km, muS, vec2f(64.0, 16.0)), 0.0).rgb;
 
-  var direct = 0.0;
+  var lobes = 0.0;
   var depth = 0.0;
   if (max(sun.r, sun.g) > 1e-3) {
     if (frame.camAltitude > ORBIT_ALTITUDE) {
@@ -73,17 +83,41 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
     var b = 1.0;
     var c = 1.0;
     for (var i = 0; i < OCTAVES; i++) {
-      direct += a * phase(cosSun, c) * exp(-min(depth * b, 60.0));
+      lobes += a * phase(cosSun, c) * exp(-min(depth * b, 60.0));
       a *= OCTAVE_LIGHT;
       b *= OCTAVE_EXTINCTION;
       c *= OCTAVE_PHASE;
     }
   }
-  let height = clamp((altitude - CLOUD_BASE) / 3000.0, 0.0, 1.0);
-  // Cloud towards the sun also hides much of the sky: creases are darker.
-  let dome = skyE * (0.35 + 0.65 * height) * (0.4 + 0.6 * exp(-min(0.4 * depth, 60.0)));
-  let bounce = sky_GROUND * (sun * max(muS, 0.0) + skyE) * (0.5 * (1.0 - height));
-  return 1.15 * sun * direct + (dome + bounce + sky_u.night * 0.05) / sky_PI;
+
+  // Vertical depth is this share of the depth towards the sun.
+  let steep = clamp(muS, 0.2, 1.0);
+  // Outside the local map the column is what the sun march saw above the sample
+  // and the sample's own density down to the usual base.
+  let own = extinction * clamp(altitude - cloud_FLOOR, 0.0, 1500.0) / steep;
+  var column = cloud_column(sky_cloudMap, sky_sampler, sky_cloud, offset, altitude);
+  // The map is dropped on the way up; fade from it first.
+  column.y *= 1.0 - smoothstep(30000.0, 60000.0, frame.camAltitude);
+  let total = max(mix(mix(depth + own, ORBIT_DEPTH, cloud_params.orbit), column.x, column.y), depth);
+  // 1 on the face towards the light, 0 on the far side.
+  let below = 1.0 - depth / max(total, 1e-3);
+
+  // A flat layer sends 1 - T back and lets T through, less what crosses it
+  // unscattered, which the view ray sees for itself. Where the weather leaves
+  // gaps, or the air builds heaps, less gets through than in a layer.
+  let q = cloud_params.camQ + cloud_params.spin * offset;
+  let cover = textureSampleLevel(cloud_weather, cloud_sampler, q, max(log2(footprint / cloud_WEATHER_TEXEL), 0.0)).r;
+  let kept = 1.0 - HEAP_LEAK * (1.0 - smoothstep(0.4, 0.9, cover)) * (1.0 - cloud_params.stable);
+  let through = cloud_share(total);
+  let sunShare = mix((through - exp(-min(total, 60.0))) * kept, 1.0 - through, below);
+  // Sky and ground light come from all round: a thin cloud returns as much as it passes.
+  let vertical = total * steep;
+  let passed = cloud_share(vertical);
+  let skyShare = mix(passed * kept, 1.0 - passed, below) + (below - 0.5) * exp(-min(vertical, 60.0));
+  let ground = sky_GROUND * (sun * max(muS, 0.0) + skyE) * passed;
+  let diffuse = sun * (max(muS, 0.0) * max(sunShare - OCTAVE_SHARE * below, 0.0))
+    + skyE * skyShare + ground * (1.0 - skyShare);
+  return sun * lobes + (diffuse + sky_u.night * 0.05) / sky_PI;
 }
 
 fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, end: f32, jitter: f32, cosSun: f32) {

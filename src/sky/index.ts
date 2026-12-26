@@ -46,6 +46,9 @@ const BLOOM_LEVELS = 5;
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
 fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {
   return 1.0;
+}
+fn cloud_light(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> vec2f {
+  return vec2f(1.0);
 }`;
 
 interface Targets {

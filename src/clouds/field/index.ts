@@ -190,7 +190,7 @@ export class Clouds implements CloudField {
     });
     this.shadow = { wgsl: shadowSource, map: this.atlas.createView(), params: this.shadowBuffer };
 
-    const bakeModule = device.createShaderModule({ code: this.wgsl + bakeSource });
+    const bakeModule = device.createShaderModule({ code: this.wgsl + shadowSource + bakeSource });
     const bakeLayout = device.createBindGroupLayout({
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform" } },
