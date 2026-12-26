@@ -10,9 +10,10 @@ fn water_displace(offset: vec3f, vertical: vec3f, depth: f32) -> vec3f {
 }
 
 // `dx`, `dy`: screen derivatives of `sea`. `bed` is the lit seabed; it is ignored below WATER_BED_DEPTH.
-fn water_shade(sea: vec3f, dx: vec3f, dy: vec3f, offset: vec3f, vertical: vec3f, depth: f32, bed: vec3f) -> vec3f {
+// `rings` tilts the normal as raindrops do.
+fn water_shade(sea: vec3f, dx: vec3f, dy: vec3f, offset: vec3f, vertical: vec3f, depth: f32, bed: vec3f, rings: vec3f) -> vec3f {
   let surface = ocean_surface(sea, vertical, dx, dy, depth);
-  let color = shade_water(surface.normal, vertical, surface.wind, surface.variance, surface.foam, depth, offset);
+  let color = shade_water(surface.normal + rings, vertical, surface.wind, surface.variance, surface.foam, depth, offset);
   if (depth >= WATER_BED_DEPTH) { return color; }
   let grazing = 1.0 - saturate(dot(surface.normal, -normalize(offset)));
   let reflected = 0.02 + 0.98 * grazing * grazing * grazing * grazing * grazing;

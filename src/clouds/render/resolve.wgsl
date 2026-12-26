@@ -55,8 +55,9 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
   let limit = sceneDistance(pixel);
   let dir = viewDir(pixel);
   let s = segments(dot(dir, frame.camUp), limit);
-  // Space, and everything that ends before reaching the shell.
-  if (s.y <= s.x && s.w <= s.z) {
+  // Space, and everything that ends before reaching the shell or any rain.
+  let rain = rainSpan(dot(dir, frame.camUp), limit);
+  if (s.y <= s.x && s.w <= s.z && rain.y <= rain.x) {
     return Resolved(vec4f(0.0, 0.0, 0.0, 1.0), 0.0, vec2f(limit, 0.0));
   }
 

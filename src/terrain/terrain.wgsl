@@ -354,6 +354,29 @@ fn puddle(offset: vec3f, wet: f32, flatness: f32, footprint: f32) -> f32 {
   return may * smoothstep(level, level + 0.04, n);
 }
 
+// Slope of the rings that raindrops leave on still water near the camera, on a
+// lattice fixed to the ground.
+fn rain_rings(offset: vec3f, up: vec3f, footprint: f32) -> vec3f {
+  let rain = precip_params.falling;
+  let fade = (1.0 - smoothstep(9.0, 15.0, length(offset))) * (1.0 - smoothstep(0.03, 0.1, footprint));
+  if (rain < 0.1 || fade <= 0.0) { return vec3f(0.0); }
+  var slope = vec3f(0.0);
+  for (var layer = 0; layer < 2; layer++) {
+    let q = (detail.fraction + offset) * 3.0 + 0.5 * f32(layer);
+    let cell = detail.cell * 3 + vec3i(floor(q)) + layer * vec3i(17, 59, 101);
+    let turn = precip_params.ripple * 1.6 + hash(cell);
+    let c = cell + i32(turn) * vec3i(31, 7, 13);
+    if (hash(c) > rain / 8.0) { continue; }
+    var d = fract(q) - 0.35 - 0.3 * vec3f(hash(c + 1), hash(c + 2), hash(c + 3));
+    d -= up * dot(d, up);
+    let r = length(d);
+    let age = fract(turn);
+    let ring = r - 0.45 * age;
+    slope += d / max(r, 1e-3) * (sin(ring * 45.0) * (1.0 - smoothstep(0.0, 0.1, abs(ring))) * (1.0 - age));
+  }
+  return 0.3 * fade * slope;
+}
+
 // Water depth over which the edge of the water fades in, in metres.
 const SHORE_DEPTH = 0.2;
 
@@ -449,7 +472,7 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
     }
     let pool = puddle(in.offset, soaked, flatness, footprint) * (1.0 - snow);
     if (pool > 0.0) {
-      surfaced = Ground(surfaced.albedo * (1.0 - 0.3 * pool), normalize(mix(surfaced.normal, up, pool)));
+      surfaced = Ground(surfaced.albedo * (1.0 - 0.3 * pool), normalize(mix(surfaced.normal, up, pool) + pool * rain_rings(in.offset, up, footprint)));
       gloss = mix(gloss, 0.04, pool);
       film = mix(film, 1.0, pool);
     }
@@ -479,7 +502,8 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   var color = vec3f(0.0);
   if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, sunPixels); }
   if (water > 0.0) {
-    color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, normalize(in.vertical), max(-h, 0.0), color), water);
+    let up = normalize(in.vertical);
+    color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, up, max(-h, 0.0), color, rain_rings(in.offset, up, footprint)), water);
   }
   return vec4f(color, 1.0);
 }

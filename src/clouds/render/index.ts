@@ -4,8 +4,8 @@ import commonSrc from "./common.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
 import resolveSrc from "./resolve.wgsl" with { type: "text" };
 
-/** Six rows of vec4f: see `Pass` in common.wgsl. */
-const UNIFORM_FLOATS = 24;
+/** Seven rows of vec4f: see `Pass` in common.wgsl. */
+const UNIFORM_FLOATS = 28;
 /** Order in which the four pixels of a 2x2 block are marched. */
 const OFFSETS = [[0, 0], [1, 1], [1, 0], [0, 1]] as const;
 /** Planets smaller than this on screen, in output pixels, are not marched. */
@@ -30,6 +30,8 @@ export class CloudRenderer implements CloudLayer {
   color!: GPUTextureView;
   distance!: GPUTextureView;
   gpuBytes = UNIFORM_FLOATS * 4;
+  /** Rain under the clouds: metres upwind per metre still to fall, and the share of it that is snow. */
+  rain: Float32Array | null = null;
 
   private readonly uniforms: GPUBuffer;
   private readonly data = new Float32Array(UNIFORM_FLOATS);
@@ -202,6 +204,7 @@ export class CloudRenderer implements CloudLayer {
     // as resampling it every frame would blur more than the clouds have moved.
     const carried = drift - this.prevDrift;
     for (let i = 0; i < 3; i++) data[20 + i] = Math.abs(carried) > 0.2 ? this.field.velocity[i] * carried : 0;
+    if (this.rain) data.set(this.rain, 24);
     this.device.queue.writeBuffer(this.uniforms, 0, data);
 
     prev.set(basis);

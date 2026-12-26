@@ -214,10 +214,11 @@ export class Sky {
       ].map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE }))
         // Ground weather, declared in lighting.wgsl: vertex stages only.
         .concat([
-          { ...uniformEntry, binding: 16 },
           ...[17, 18, 19].map((binding) => ({ binding, texture: { viewDimension: "cube" as const } })),
           { ...samplerEntry, binding: 20 },
-        ].map((entry) => ({ ...entry, visibility: GPUShaderStage.VERTEX }))),
+        ].map((entry) => ({ ...entry, visibility: GPUShaderStage.VERTEX })))
+        // The rain's parameters also serve the march's far rain and the rings on water.
+        .concat({ ...uniformEntry, binding: 16, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT }),
     });
     this.lightingBindGroup = device.createBindGroup({
       layout: this.lightingLayout,
@@ -330,7 +331,7 @@ ${postSrc}` });
     pass.end();
   }
 
-  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites, clouds?: CloudLayer): void {
+  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void): void {
     const { encoder, frameBindGroup } = targets;
     const own = this.resize(targets.width, targets.height);
     if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || !this.aerialGroup) {
@@ -410,6 +411,7 @@ ${postSrc}` });
     sky.setBindGroup(1, this.commonGroup);
     sky.setBindGroup(2, this.compositeGroup!);
     sky.draw(3);
+    overlay?.(sky);
     sky.end();
 
     const levels = own.bloomViews.length;

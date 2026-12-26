@@ -18,6 +18,10 @@ struct Pass {
   pixelAngle: f32,
   // Cloud movement since the previous frame, surface axes.
   motion: vec3f,
+  // Metres upwind that the rain seen at a height fell from, per metre below
+  // the cloud, and the share of it that is snow.
+  rainSlant: vec3f,
+  rainSnow: f32,
 }
 @group(1) @binding(0) var<uniform> pass_u: Pass;
 @group(1) @binding(1) var sceneDepth: texture_depth_2d;
@@ -26,6 +30,11 @@ const R = 6360000.0;
 const CLOUD_BASE = 1200.0;
 const CLOUD_TOP = 9000.0;
 const FAR = 1e9;
+// Rain is marched under this altitude, from where the drops drawn one by one
+// end, and no further than RAIN_REACH.
+const RAIN_TOP = 1800.0;
+const RAIN_NEAR = 300.0;
+const RAIN_REACH = 60000.0;
 
 @vertex
 fn fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
@@ -73,6 +82,24 @@ fn sphere(mu: f32, a: f32) -> vec2f {
   if (q == 0.0) { return vec2f(0.0); }
   let other = c / q;
   return vec2f(min(q, other), max(q, other));
+}
+
+// The part of a ray that may cross falling rain, as (start, end).
+fn rainSpan(mu: f32, limit: f32) -> vec2f {
+  if (frame.camAltitude > 30000.0) { return vec2f(0.0); }
+  let top = sphere(mu, RAIN_TOP);
+  var span = vec2f(0.0, top.y);
+  if (frame.camAltitude >= RAIN_TOP) {
+    if (top.x <= 0.0 || top.x >= FAR) { return vec2f(0.0); }
+    span = vec2f(top.x, top.y);
+  }
+  var end = min(span.y, limit);
+  if (frame.camAltitude > 0.0) {
+    let sea = sphere(mu, 0.0);
+    if (sea.x > 0.0 && sea.y > 0.0) { end = min(end, sea.x); }
+  }
+  let start = max(span.x, RAIN_NEAR);
+  return vec2f(start, min(end, start + RAIN_REACH));
 }
 
 // The parts of a ray inside the cloud shell, as (start, end, start, end), ended

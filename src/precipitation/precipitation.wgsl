@@ -13,6 +13,8 @@ struct precip_Params {
   present: f32,         // 0 without clouds
   evolve: f32,          // how far the showers have changed, in noise cells
   humid: f32,           // -1 very dry, 1 very humid
+  falling: f32,         // mm/h of rain at the camera, and the seconds of its rings: see src/fall/
+  ripple: f32,
 }
 
 const precip_RADIUS = ${RADIUS};

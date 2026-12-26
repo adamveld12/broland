@@ -12,6 +12,7 @@ import { Plants } from "./plants/index.ts";
 import { Precipitation } from "./precipitation/index.ts";
 import { Relief } from "./relief/index.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
+import { Fall } from "./fall/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Air } from "./sky/air.ts";
 import { Sky } from "./sky/index.ts";
@@ -66,6 +67,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
+  const fall = new Fall(device, uniforms.layout, lighting, wind, precipitation);
+  clouds.rain = fall.curtain;
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
   const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField,
     (dir) => climateAt(dir, 0, paint.at(dir)).temperature, precipitation);
@@ -184,6 +187,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     cloudField.update(view, encoder);
     wind.update(view.surfacePos);
     precipitation.update(view, encoder, cloudField.present);
+    fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height);
     relief.update(view, encoder);
     // How humid the air around the camera is, for the haze.
     const under = normalize(view.surfacePos);
@@ -213,7 +217,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     };
     if (cloudField.present) clouds.render(frameTargets, view);
     const output = context.getCurrentTexture().createView();
-    sky.composite(frameTargets, targets, output, timer.endWrites, cloudField.present ? clouds : undefined);
+    sky.composite(frameTargets, targets, output, timer.endWrites, cloudField.present ? clouds : undefined,
+      (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup));
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);

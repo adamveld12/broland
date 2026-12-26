@@ -196,6 +196,52 @@ fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, en
   }
 }
 
+const RAIN_STEPS = 12;
+
+// Curtains under raining cloud: the rain map along the ray below it, lit under
+// the deck. Extinction is per metre; snow is several times denser than rain.
+fn marchRain(state: ptr<function, State>, dir: vec3f, mu: f32, span: vec2f, jitter: f32, cosSun: f32) {
+  if (span.y <= span.x || precip_params.present == 0.0) { return; }
+  let muS = dot(frame.camUp, sky_u.sunDir);
+  let sun = sky_SUN_E * sky_sunTransmittance(0.5, muS);
+  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.5, muS, vec2f(64.0, 16.0)), 0.0).rgb;
+  let forward = 0.5 * henyey(cosSun, 0.6) + 0.5 * henyey(cosSun, 0.0);
+  var near = span.x;
+  for (var i = 1; i <= RAIN_STEPS; i++) {
+    if ((*state).transmittance < 0.01) { break; }
+    // Short steps first: what is near is seen in most detail.
+    let f = f32(i) / f32(RAIN_STEPS);
+    let far = span.x + (span.y - span.x) * f * (0.25 + 0.75 * f);
+    let dt = far - near;
+    let s = near + jitter * dt;
+    near = far;
+    let rise = s * (2.0 * frame.camRadius * mu + s);
+    let altitude = frame.camAltitude + rise / (sqrt(max(frame.camRadius * frame.camRadius + rise, 0.0)) + frame.camRadius);
+    if (altitude > RAIN_TOP) { continue; }
+    let offset = dir * s;
+    let q = cloud_params.camQ + cloud_params.spin * (offset - pass_u.rainSlant * max(CLOUD_BASE - altitude, 0.0));
+    let weather = textureSampleLevel(cloud_weather, cloud_sampler, q, 0.0);
+    // No rain from thin cloud; before the noise, which costs.
+    if (weather.r <= 0.72) { continue; }
+    let ground = normalize(q);
+    var rate = precip_local(ground, weather) * precip_below(weather, altitude);
+    if (rate <= 0.05) { continue; }
+    // Shafts some hundred metres wide, where the steps can show them.
+    let shown = 1.0 - smoothstep(400.0, 1500.0, dt);
+    if (shown > 0.0) { rate *= mix(1.0, 2.0 * precip_noise(ground * (R / 600.0)), shown); }
+    let through = exp(-min(0.0001 * pow(rate, 0.6) * mix(1.0, 4.0, pass_u.rainSnow) * dt, 60.0));
+    let seen = (*state).transmittance * (1.0 - through);
+    let cloud = cloud_light(sky_cloudMap, sky_sampler, sky_cloud, offset, altitude);
+    let deck = sqrt(sqrt(pow(cloud.y, 4.0) + pow(sky_DECK, 4.0)));
+    let diffuse = skyE * deck + sun * (max(muS, 0.0) * (deck - cloud.x));
+    let light = sun * cloud.x * forward + (diffuse * mix(0.7, 1.1, pass_u.rainSnow) + sky_u.night * 0.05) / sky_PI;
+    (*state).light += seen * light;
+    (*state).weighted += seen * s;
+    (*state).weight += seen;
+    (*state).transmittance *= through;
+  }
+}
+
 // Takes consecutive march texels: at a stride of two it degenerates into a ramp.
 fn interleavedNoise(p: vec2f) -> f32 {
   return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
@@ -214,8 +260,13 @@ fn march(@builtin(position) position: vec4f) -> Marched {
   let jitter = fract(interleavedNoise(position.xy) + phase4 + pass_u.visit * 0.61803399);
   let cosSun = dot(dir, sky_u.sunDir);
   var state = State(vec3f(0.0), 1.0, 0.0, 0.0, 0);
+  // Rain is in front of the clouds from below them, and behind from above.
+  let rain = rainSpan(mu, limit);
+  let below = frame.camAltitude < RAIN_TOP;
+  if (below) { marchRain(&state, dir, mu, rain, jitter, cosSun); }
   if (s.y > s.x) { marchSegment(&state, dir, mu, s.x, s.y, jitter, cosSun); }
   if (s.w > s.z) { marchSegment(&state, dir, mu, s.z, s.w, jitter, cosSun); }
+  if (!below) { marchRain(&state, dir, mu, rain, jitter, cosSun); }
   // The early exit leaves a remainder that would show the sun's disc through.
   let transmittance = clamp((state.transmittance - 0.01) / 0.99, 0.0, 1.0);
   var distance = 0.0;
