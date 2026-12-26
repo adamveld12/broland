@@ -541,10 +541,11 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
       film = mix(film, 1.0, pool);
     }
   }
-  let color = shade_filmed(surfaced.albedo, gloss, surfaced.normal, in.offset, open, 0.0, film);
+  let light = sky_lightAt(in.offset);
+  let color = shade_lit(light, surfaced.albedo, gloss, surfaced.normal, in.offset, open, film);
   // The blue is there where crowns are drawn: see the end of the tile's shade pass.
   let tint = 0.25 * vec3f(max(surfaceTexel.w, 0.0), cover.yw);
-  return forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather);
+  return forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather, light);
 }
 
 @fragment

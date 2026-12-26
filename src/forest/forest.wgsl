@@ -19,9 +19,9 @@ fn forest_sunPixels(dx: vec3f, dy: vec3f, up: vec3f, reach: f32) -> vec2f {
 // `near` is the plain ground's radiance, `cover` the tile's crown tint and the
 // share of ground under crowns, `sunward` that share a little towards the sun,
 // `albedo` the bare ground's, `range` how far trees are drawn one by one,
-// `weather` the wetness and cm of fresh snow.
+// `weather` the wetness and cm of fresh snow, `lit` the light at `offset`.
 fn forest_shade(near: vec3f, cover: vec4f, sunward: f32, albedo: vec3f, normal: vec3f, offset: vec3f,
-    range: f32, weather: vec2f) -> vec3f {
+    range: f32, weather: vec2f, lit: sky_Light) -> vec3f {
   let distance = length(offset);
   // Ground beside a crown stands in the forest too.
   let around = max(cover.a, sunward);
@@ -36,8 +36,9 @@ fn forest_shade(near: vec3f, cover: vec4f, sunward: f32, albedo: vec3f, normal: 
   let v = -offset / distance;
   // Crown area per ground area in place of density, relative to the densest stand.
   let stand = min(around / forest_GEOMETRIC_SHARE, 1.0);
-  // The tables hold the trees' shadows: the lift leaves the shadow map behind.
-  let light = sky_lightLifted(offset, 1e4);
+  // The tables hold the trees' shadows: the shadow map's are left out.
+  var light = lit;
+  light.sun = lit.clearSun * lit.beam;
   // A crown's sunward side has open ground beyond it, its far side more crown.
   let relief = max(1.0 + 0.9 * (cover.a - sunward), 0.35);
   let parts = forest_parts(stand * forest_MAX_DENSITY, cover.rgb, albedo, stand, vec3f(relief), n, v, frame.sunDir, light, weather);

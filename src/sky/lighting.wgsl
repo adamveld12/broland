@@ -182,6 +182,7 @@ struct sky_Light {
   sun: vec3f,     // sun irradiance facing the sun, after that shadow
   skyE: vec3f,    // clear sky irradiance on level ground, less what terrain hides
   diffuse: vec3f, // irradiance on level ground from the sky and through the clouds
+  beam: f32,      // share of sunlight that comes through clouds and terrain, whatever the trees do
 }
 
 // The irradiance of a lightning flash on a face turned to it, and in xyz the
@@ -225,7 +226,8 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   let flash = sky_flash(offset);
   // Part of a flash comes by way of the cloud and air, from all round.
   let diffuse = skyE * deck + scattered + sky_FLASH * (flash.w * (0.3 + 0.3 * max(dot(flash.xyz, up), 0.0)));
-  return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE, diffuse);
+  return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE, diffuse,
+    cloud.x * relief.x);
 }
 
 // Share of the sky seen `depth` metres below the canopy top of a stand of
@@ -293,7 +295,11 @@ fn shade_occluded(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, o
 // shade_occluded under a film of water that mirrors the sky: `film` 0 when dry,
 // 1 for standing water.
 fn shade_filmed(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, open: f32, lift: f32, film: f32) -> vec3f {
-  let light = sky_lightLifted(offset, lift);
+  return shade_lit(sky_lightLifted(offset, lift), albedo, roughness, normal, offset, open, film);
+}
+
+// shade_filmed in a light already looked up at `offset`.
+fn shade_lit(light: sky_Light, albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, open: f32, film: f32) -> vec3f {
   let n = normalize(normal);
   let l = sky_u.sunDir;
   let v = -normalize(offset);
