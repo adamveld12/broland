@@ -37,6 +37,9 @@ struct Detail {
 // of fading left, or 31 for a stand-in that reads its parent's tile. A record's
 // index over 5 is its slot.
 @group(1) @binding(7) var<storage, read> draws: array<u32>;
+// The close detail's noise with mipmaps: see grain.ts.
+@group(1) @binding(8) var grainTex: texture_2d<f32>;
+@group(1) @binding(9) var grainSampler: sampler;
 
 const FADE_FRAMES = 15.0;
 
@@ -245,6 +248,13 @@ struct Ground {
   normal: vec3f,
 }
 
+struct Grain {
+  value: f32,
+  crease: f32,
+  // Change of `value` per metre.
+  gradient: vec3f,
+}
+
 // Wind ripples on sand, strata on rock walls, cracked mud and salt, litter and
 // moss. `sand` and `crust` come from the tile: see the end of its shade pass.
 fn ground_material(g: Ground, sand: f32, crust: f32, slope: f32, height: f32, offset: vec3f, footprint: f32) -> Ground {
@@ -282,12 +292,47 @@ fn ground_material(g: Ground, sand: f32, crust: f32, slope: f32, height: f32, of
   return Ground(color, normal);
 }
 
-// Sub-texel variation near the camera: features of about 1 m, 25 cm and 5 cm.
-fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, offset: vec3f, footprint: f32) -> Ground {
+// One octave of the grain, filtered along the pixel. It lies flat on the planes
+// of the surface axes, on those most nearly level here: `flat` are their shares.
+fn grain(offset: vec3f, dx: vec3f, dy: vec3f, flat: vec3f, perMetre: i32) -> Grain {
+  // Whole metres wrap to the texture's period, which keeps the pattern on the ground.
+  let q = (vec3f((detail.cell * perMetre) & vec3i(${GRAIN_CELLS} - 1)) + (detail.fraction + offset) * f32(perMetre)) / ${GRAIN_CELLS}.0;
+  let s = f32(perMetre) / ${GRAIN_CELLS}.0;
+  let slope = ${GRAIN_SLOPE} * f32(perMetre);
+  var out: Grain;
+  if (flat.x > 0.0) {
+    let t = textureSampleGrad(grainTex, grainSampler, q.yz, dx.yz * s, dy.yz * s);
+    out.value += flat.x * t.r;
+    out.crease += flat.x * t.a;
+    out.gradient += flat.x * slope * vec3f(0.0, t.g, t.b);
+  }
+  if (flat.y > 0.0) {
+    let t = textureSampleGrad(grainTex, grainSampler, q.zx, dx.zx * s, dy.zx * s);
+    out.value += flat.y * t.r;
+    out.crease += flat.y * t.a;
+    out.gradient += flat.y * slope * vec3f(t.b, 0.0, t.g);
+  }
+  if (flat.z > 0.0) {
+    let t = textureSampleGrad(grainTex, grainSampler, q.xy, dx.xy * s, dy.xy * s);
+    out.value += flat.z * t.r;
+    out.crease += flat.z * t.a;
+    out.gradient += flat.z * slope * vec3f(t.g, t.b, 0.0);
+  }
+  return out;
+}
+
+// Sub-texel variation: features of about 1 m, 25 cm and 5 cm worked out per
+// pixel close by, and the first two from the grain texture beyond.
+fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, up: vec3f, offset: vec3f, dx: vec3f, dy: vec3f,
+  footprint: f32) -> Ground {
   let near = 1.0 - smoothstep(30.0, 60.0, length(offset));
   // An octave vanishes before its cells shrink to two pixels.
   let weight = near * (vec3f(1.0) - smoothstep(vec3f(0.2), vec3f(0.5), footprint * vec3f(PER_METRE)));
-  if (weight.x <= 0.0) { return Ground(albedo, normal); }
+  // The texture takes over where the noise leaves, until a cell is smaller than
+  // a pixel even across the view.
+  let across = sqrt(min(dot(dx, dx), dot(dy, dy)));
+  let far = (vec2f(1.0) - weight.xy) * (vec2f(1.0) - smoothstep(vec2f(0.5), vec2f(1.0), across * vec2f(PER_METRE.xy)));
+  if (weight.x <= 0.0 && far.x <= 0.0) { return Ground(albedo, normal); }
 
   let luma = dot(albedo, vec3f(0.3, 0.6, 0.1));
   let snow = smoothstep(0.35, 0.6, luma);
@@ -306,6 +351,18 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, offset: 
   var shade = 0.0;
   var gradient = vec3f(0.0);
   var coarse = 0.0;
+  var flat = pow(abs(up), vec3f(16.0));
+  flat = max(flat / (flat.x + flat.y + flat.z) - 0.02, vec3f(0.0));
+  flat /= flat.x + flat.y + flat.z;
+  for (var octave = 0; octave < 2; octave++) {
+    if (far[octave] <= 0.0) { continue; }
+    let n = grain(offset, dx, dy, flat, PER_METRE[octave]);
+    let value = mix(n.value, n.crease, rock);
+    if (octave == 0) { coarse += n.value * far.x; }
+    // Weaker than close by: over a whole hillside it would look like noise.
+    shade += 0.75 * value * contrast[octave] * far[octave];
+    gradient += n.gradient * mix(1.0, -2.0 * sign(n.value), rock) * bump[octave] * far[octave];
+  }
   for (var octave = 0; octave < 3; octave++) {
     if (weight[octave] <= 0.0) { break; }
     var n = detail_noise(offset, PER_METRE[octave]);
@@ -315,7 +372,7 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, offset: 
     // Rock creases where the noise crosses zero.
     let crease = vec4f(1.0 - 2.0 * abs(n.x), -2.0 * sign(n.x) * n.yzw);
     n = mix(n, crease, rock);
-    if (octave == 0) { coarse = n.x * weight.x; }
+    if (octave == 0) { coarse += n.x * weight.x; }
     shade += n.x * contrast[octave] * weight[octave];
     gradient += n.yzw * bump[octave] * weight[octave];
   }
@@ -386,8 +443,10 @@ const SHORE_DEPTH = 0.2;
 const FAR_ICE = vec3f(0.33, 0.39, 0.44);
 
 // The terrain itself, dry or under water.
-// `gridDx` and `gridDy` are the screen derivatives of the grid position.
-fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, gridDy: vec2f, sunPixels: vec2f) -> vec3f {
+// `gridDx` and `gridDy` are the screen derivatives of the grid position, `dx`
+// and `dy` those of the offset from the camera.
+fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, gridDy: vec2f, dx: vec3f, dy: vec3f,
+  sunPixels: vec2f) -> vec3f {
   let uv = (in.grid * SPLIT + BORDER + 0.5) / TEXELS;
   let parentUv = ((vec2f(in.ids.zw) * f32(QUADS / 2u) + in.grid * 0.5) * SPLIT + BORDER + 0.5) / TEXELS;
   let morph = in.heightMorph.y;
@@ -430,7 +489,7 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   if (albedo.a > 0.2) {
     // z: sand above one half, gravel below it.
     let loose = 2.0 * cover.z - 1.0;
-    ground = ground_detail(albedo.rgb, normal, slope, max(-loose, 0.0), in.offset, footprint);
+    ground = ground_detail(albedo.rgb, normal, slope, max(-loose, 0.0), normalize(in.vertical), in.offset, dx, dy, footprint);
     if (length(in.offset) < 80.0) {
       ground = ground_material(ground, max(loose, 0.0), 2.0 * cover.w - 1.0, slope, in.heightMorph.x, in.offset, footprint);
     }
@@ -512,7 +571,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   // The shore is cut per pixel from the interpolated height.
   let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
   var color = vec3f(0.0);
-  if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, sunPixels); }
+  if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, dx, dy, sunPixels); }
   if (water > 0.0) {
     let up = normalize(in.vertical);
     color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, up, max(-h, 0.0), color, rain_rings(in.offset, up, footprint)), water);

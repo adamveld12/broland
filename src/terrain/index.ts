@@ -9,6 +9,7 @@ import { THINNEST } from "../vector/shape.ts";
 import type { ChangedRegion } from "../vector/types.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
+import { createGrain, GRAIN_CELLS, GRAIN_SLOPE } from "./grain.ts";
 import { Camera, Corners, MAX_SPLIT, MIN_SPLIT, tileKey, tileSize } from "./quadtree.ts";
 import terrainSource from "./terrain.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
@@ -135,6 +136,8 @@ export class Terrain {
       .replace("${QUADS}", `${TILE_QUADS}u`)
       .replace("${TEXELS}", String(TILE_FINE_TEXELS))
       .replace("${SPLIT}", String(TILE_SPLIT))
+      .replaceAll("${GRAIN_CELLS}", String(GRAIN_CELLS))
+      .replace("${GRAIN_SLOPE}", `${GRAIN_SLOPE}.0`)
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
     const module = device.createShaderModule({ code: `${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${code}` });
@@ -150,8 +153,11 @@ export class Terrain {
         { binding: 5, visibility: V | F, buffer: { type: "uniform" } },
         { binding: 6, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 7, visibility: V, buffer: { type: "read-only-storage" } },
+        { binding: 8, visibility: F, texture: {} },
+        { binding: 9, visibility: F, sampler: {} },
       ],
     });
+    const grain = createGrain(device);
     this.lightingBindGroup = options.lightingBindGroup;
     this.pipeline = device.createRenderPipeline({
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] }),
@@ -187,6 +193,14 @@ export class Terrain {
         { binding: 5, resource: { buffer: this.detail.buffer } },
         { binding: 6, resource: view(this.textures.cover) },
         { binding: 7, resource: { buffer: this.list.buffer } },
+        { binding: 8, resource: grain.createView() },
+        {
+          binding: 9,
+          resource: device.createSampler({
+            magFilter: "linear", minFilter: "linear", mipmapFilter: "linear",
+            addressModeU: "repeat", addressModeV: "repeat", maxAnisotropy: 16,
+          }),
+        },
       ],
     });
 
@@ -210,6 +224,8 @@ export class Terrain {
       this.heights[2 * slot + 1] = max;
     });
     this.fixedBytes = SLOTS * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
+      // The grain texture and its mips.
+      + (grain.width * grain.height * 4 * 4) / 3
       + this.records.size + this.list.buffer.size + this.indices.size + this.detail.buffer.size;
   }
 

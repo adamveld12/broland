@@ -92,7 +92,7 @@ export const TILE_QUADS = 64;
 /** Height texels per side: one sample per vertex plus a 2-texel border. */
 export const TILE_TEXELS = TILE_QUADS + 1 + 4;
 /** Samples of albedo, normal and cover per mesh quad side. */
-export const TILE_SPLIT = 3;
+export const TILE_SPLIT = 4;
 /** Texels per side of those: their samples plus a 2-texel border. */
 export const TILE_FINE_TEXELS = TILE_QUADS * TILE_SPLIT + 1 + 4;
 export const MAX_LEVEL = 18;

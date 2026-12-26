@@ -1,5 +1,5 @@
 import {
-  FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_FINE_TEXELS, TILE_QUADS, TILE_TEXELS,
+  FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
   type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
 import { SHAPE_WORDS, shapeConstants } from "../vector/shape.ts";
@@ -45,7 +45,8 @@ function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, wid
 
 /** The producer's height function for passes of their own: `Tile`, terrain() and what it calls. */
 export const terrainCode = (): string =>
-  [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, DISCS_WGSL, featureShader, landformShader, paintShader, shader].join("\n");
+  [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, DISCS_WGSL, featureShader, landformShader, paintShader,
+    shader.replace("${SPLIT}", String(TILE_SPLIT)).replace("${TEXELS}", String(TILE_FINE_TEXELS))].join("\n");
 
 /** Vector features that shape tiles. */
 export interface TileFeatures {

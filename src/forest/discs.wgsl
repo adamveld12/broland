@@ -17,7 +17,7 @@ struct forest_Tile {
 
 // Texel sizes in metres over which discs give way to the average. Tiles double
 // their texels at once, so this spans several of those steps.
-const forest_DISC_TEXELS = vec2f(20.0, 64.0);
+const forest_DISC_TEXELS = vec2f(15.0, 48.0);
 // Far crowns take their grove from up to half this many candidates away: seen
 // flat, a grove would have a hard edge that standing trees hide.
 const forest_RAGGED = 5.0;

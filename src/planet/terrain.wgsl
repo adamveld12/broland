@@ -47,9 +47,9 @@ const TEXELS = 69u;
 // a border of two texels, plus a ring for the normals: texel (tx, ty) lives at
 // (tx + 1, ty + 1) of a grid whose sample (x, y) lies at vertex
 // ((x, y) - 3) / SPLIT. It is filled after the heights, in the same buffer.
-const SPLIT = 3.0;
-const FINE_TEXELS = 197u;
-const FINE_GRID = 199u;
+const SPLIT = ${SPLIT}.0;
+const FINE_TEXELS = ${TEXELS}u;
+const FINE_GRID = FINE_TEXELS + 2u;
 // Rows of the height grid the detail grid interpolates between, from row 2.
 const ROWS = 70u;
 // Vertices per wavelength from which the detail grid interpolates a term from
@@ -475,14 +475,16 @@ fn held_cubic(a: Held, b: Held, c: Held, d: Held, w: vec4f) -> Held {
   );
 }
 
-// The first half of the interpolation of `kept`, along u: sample x of the detail
-// grid lies (x % 3) / SPLIT past column x / 3 + 3 of the height grid.
+// The first half of the interpolation of `kept`, along u: with n = x + S - 3 for
+// S = SPLIT, sample x of the detail grid lies (n % S) / S past column n / S + 3
+// of the height grid.
 @compute @workgroup_size(8, 8)
 fn spreading(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= FINE_GRID || id.y >= ROWS) { return; }
-  let at = (id.y + 2u) * GRID + id.x / 3u + 2u;
+  let n = id.x + u32(SPLIT) - 3u;
+  let at = (id.y + 2u) * GRID + n / u32(SPLIT) + 2u;
   spread[id.y * FINE_GRID + id.x] = held_cubic(kept[at], kept[at + 1u], kept[at + 2u], kept[at + 3u],
-    paint_cubic(f32(id.x % 3u) / SPLIT));
+    paint_cubic(f32(n % u32(SPLIT)) / SPLIT));
 }
 
 // Every octave and landform the detail grid can hold, for shading: the slow
@@ -495,9 +497,10 @@ fn detail(@builtin(global_invocation_id) id: vec3u) {
   let vertex = (vec2f(id.xy) - 3.0) / SPLIT;
   let delta = directionDelta(vertex);
   if (holding()) {
-    let at = id.y / 3u * FINE_GRID + id.x;
+    let n = id.y + u32(SPLIT) - 3u;
+    let at = n / u32(SPLIT) * FINE_GRID + id.x;
     held = held_cubic(spread[at], spread[at + FINE_GRID], spread[at + 2u * FINE_GRID], spread[at + 3u * FINE_GRID],
-      paint_cubic(f32(id.y % 3u) / SPLIT));
+      paint_cubic(f32(n % u32(SPLIT)) / SPLIT));
   }
   var point = terrain(delta, paint_between(vertex));
   if (shape[0] + shape[1] > 0.0) {
