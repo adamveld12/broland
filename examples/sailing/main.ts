@@ -6,6 +6,7 @@ import type { Vec3 } from "../../src/contracts.ts";
 import type { Scene } from "../../src/scene.ts";
 import type { Point, Pose, Simulators } from "../../src/sim/index.ts";
 import { card, element, onKey } from "../../src/shell/dom.ts";
+import { editing } from "../shared/editing.ts";
 import { painter } from "../shared/model.ts";
 import { HELM, loadBoat, SAILS } from "./boat.ts";
 import { buoyParts, flagParts } from "./buoys.ts";
@@ -140,39 +141,31 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
   window.addEventListener("keydown", (event) => {
     if (!event.ctrlKey && !event.metaKey && !event.altKey) held.add(event.code);
   });
-  const editing = (): boolean => window.broland!.editing === true;
   window.addEventListener("keyup", (event) => held.delete(event.code));
   window.addEventListener("blur", () => held.clear());
   canvas.addEventListener("pointermove", (event) => {
-    if (!(event.buttons & 1) || editing()) return;
+    if (!(event.buttons & 1) || edit.away) return;
     yaw += event.movementX * 0.005;
     pitch = clamp(pitch + event.movementY * 0.004, -0.2, 1.1);
   });
   // A click would make the engine capture the mouse, which the game has no use for.
   window.addEventListener("click", (event) => {
-    if (event.target === canvas && !editing()) event.stopPropagation();
+    if (event.target === canvas && !window.broland!.editing) event.stopPropagation();
   }, true);
 
-  let paused = false;
+  // Before the driver, whose step listener has to know whether to stand still.
+  const edit = editing(window.broland!, {
+    subject: () => state?.position ?? home.origin,
+    opened: () => held.clear(),
+  });
   const driver = Boreal.attach(
     {
       // The boat starts, and starts over, at the chosen spot instead of under the camera.
       frame: () => sim.frame(spot),
       probe: () => sim.probe(),
-      // While the editor is open the game stands still and the camera is the player's.
       onStep: (listener) => sim.onStep((step) => {
-        if (editing()) {
-          if (!paused) {
-            paused = true;
-            held.clear();
-            sim.look(null);
-            show.status("Paused: editing");
-          }
-          return;
-        }
-        paused = false;
         // A jump, as the camera's return from the editor is, must not put the boat back at the start.
-        listener({ ...step, jumped: false });
+        if (!edit.away) listener({ ...step, jumped: false });
       }),
     },
     {
@@ -193,7 +186,7 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     else boat.hidden.add(SAILS[sail]);
   };
   onKey((code) => {
-    if (editing()) return;
+    if (edit.away) return;
     if (code === "Digit1") toggle("main");
     else if (code === "Digit2") toggle("genoa");
     else if (code === "KeyC") {

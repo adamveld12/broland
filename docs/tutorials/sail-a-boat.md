@@ -39,4 +39,18 @@ The buoys are shapes made in code (`buoys.ts`) and drawn like the boat. Their po
 
 ## 7. Say what is going on
 
-The card uses the engine's builders (`card`, `element`, `onKey` from `src/shell/dom.ts`), so it looks like the rest. `style.css` only places it and hides the engine's panels that would be in the way.
+The card uses the engine's builders (`card`, `element`, `onKey` from `src/shell/dom.ts`), so it looks like the rest. `style.css` only places it and hides the engine's panels that would be in the way. In the editor, where the engine adds the class `editing` to `#ui`, it shows those panels and hides the card.
+
+## 8. Let the player edit the world
+
+`examples/shared/editing.ts` puts the editor over any game that takes the camera:
+
+```ts
+const edit = editing(broland, { subject: () => boatPosition, opened: () => held.clear() });
+```
+
+- On opening (V), the camera rises in a second to 150 m above `subject()`, looking down at 40°, and is then released with `sim.look(null)`: the engine's keys, mouse and editor tools work as in its own page. `opened` is called here.
+- On closing, the camera flies back to where the game had it.
+- While `edit.away` is true, move nothing, ignore the game's keys and do not call `sim.look`. Call `editing` before adding your own step listeners.
+
+The game passes `step.jumped` as false to the physics, because the camera's flight back can look like a jump.
