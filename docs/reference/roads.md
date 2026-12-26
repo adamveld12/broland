@@ -45,6 +45,7 @@ The heading above the fields reads **New road** or **Selected road**. With a roa
 | Centre line width, Lane line width, Edge line width | 0.05 to 1 m, step 0.01 | |
 | Drive on the | Right, Left | Side traffic keeps to. |
 | Guardrails | None, At drops, Both sides | See [Guardrails](#guardrails). |
+| Bridges | Automatic, Always, Never | See [Bridges](#bridges). |
 | Bank width | 0 to 1000 m, step 1 | Least width of the graded roadside on each side. Shown for a selected road or with the Road tool. |
 
 The default bank width is the larger of 6 m and a quarter of the road width. A road whose bank was never changed keeps following that rule when its profile changes.
@@ -99,6 +100,27 @@ The through road of a junction is the pair of arms with the most lanes and width
 Each surface has its own grain. Lanes show two wheel tracks. Concrete has joints every 4.5 m. Dashes are 3 m every 9 m. Loose surfaces have ragged edges. Rain darkens the road, makes it glossy and leaves puddles on flat parts within 60 m of the camera. Snow covers it. See [Rain and snow](rain-and-snow.md).
 
 Nothing grows on a road. Grass comes to 0.3 m from the pavement; trees and shrubs keep their crown plus 0.5 m away.
+
+### Bridges
+
+![A concrete bridge over a river, seen from the bank](../images/road-bridge.webp)
+
+*A bridge needs no drawing of its own: the road was drawn across the river.*
+
+| Setting | What it does |
+|---|---|
+| Automatic | A deck over rivers 8 m wide or more, over 8 m or more of lake or sea, and over dips where a deck costs less than an embankment. Smaller streams are forded. The default. |
+| Always | The whole road is a deck, except near junctions. |
+| Never | The road follows the ground and fords water. |
+
+- The underside stays above the water by a tenth of the river's width, from 2 to 5 m, and by 3 m over lakes and the sea. The road climbs to it, so leave room on the banks.
+- Decks always have guardrails. Supports stand about 30 m apart, and up to 45 m to keep a channel clear.
+- The ground, the water and the plants beneath stay as they are, except trees, which are kept from under decks lower than 30 m.
+- No deck comes within 15 m of a junction of three or more roads.
+- Decks are drawn up to 8 km away, fading from 4 km. They cast shadows on the ground and water near the camera.
+- Roads in a world saved before there were bridges are set to Never, so that they stay as they were. Select one and choose Automatic.
+
+The choice of ground or deck follows Galin, Peytavie, Maréchal and Guérin 2010, *Procedural generation of roads*. The code is in `src/vector/bridge.ts` (where, and how high) and `src/roads/bridge.ts` (what is drawn).
 
 ### Guardrails
 
@@ -174,7 +196,9 @@ Mesh building is limited to the time budgets above. Draw time on the GPU is not 
 
 ## Limits
 
-- There are no bridges, tunnels or overpasses. A road across water runs level, just above it. Roads that cross always form a junction.
+- There are no tunnels or overpasses. Roads that cross always form a junction, on the ground.
+- Beside an abutment the approach's embankment can end in a steep face.
+- Close to a junction the climb to a bridge can be as steep as the road allows.
 - No roundabouts, traffic signs, signals, crossings, parking or kerbs.
 - Stop lines cannot be set by hand, and there are no turn arrows.
 - Guardrails have no collision and are not placed by hand.

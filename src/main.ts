@@ -1,6 +1,6 @@
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
-import { PLANET, type EngineStats, type FrameTargets, type Vec3 } from "./contracts.ts";
+import { PLANET, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3 } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
 import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
@@ -93,7 +93,14 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   paint.onChange(({ regions }) => terrain.invalidate(regions));
   const rivers = new Rivers(device, vectors, uniforms.layout, lighting, precipitation);
   navigator.iceAt = (dir) => rivers.iceAt(dir);
-  const roads = new Roads(device, vectors, heightField, uniforms.layout, lighting);
+  const roads = new Roads(device, vectors, heightField, uniforms.layout, lighting, shadows.casterLayout);
+  // Trees and bridges share the shadow maps.
+  const casters: ShadowCaster = {
+    drawShadow(pass, cascade) {
+      plants.drawShadow(pass, cascade);
+      roads.drawShadow(pass, cascade);
+    },
+  };
   paint.onChange(({ regions }) => roads.invalidate(regions));
   const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
   // Keep the first view of a place clear of trees and shrubs.
@@ -247,7 +254,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     plants.update(view, targets.width / targets.height, encoder, waveStep);
     roads.update(view, targets.width / targets.height);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
-    shadows.update(view, encoder, plants);
+    shadows.update(view, encoder, casters);
     cloudField.present = air.settings.clouds;
     cloudField.update(view, encoder);
     wind.update(view.surfacePos);

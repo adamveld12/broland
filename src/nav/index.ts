@@ -1,5 +1,5 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
-import { LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
+import { DECK_STEP, LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
 import { iceCarries } from "../rivers/ice";
 import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
 import { route, type Target } from "./follow";
@@ -603,6 +603,12 @@ export class Navigator {
     // Thick ice is ground.
     if (inland > Math.max(terrain, 0) && iceCarries(this.iceAt(dir))) {
       terrain = inland;
+      inland = -Infinity;
+    }
+    // Feet at or above a bridge deck, or a step below, stand on it.
+    const deck = this.field.deckAt?.(dir) ?? -Infinity;
+    if (deck > -Infinity && radius - PLANET.radius - EYE_HEIGHT >= deck - DECK_STEP) {
+      terrain = deck;
       inland = -Infinity;
     }
     this.depth = Math.max(0, Math.max(inland, 0) - terrain);

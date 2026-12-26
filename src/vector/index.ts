@@ -434,6 +434,11 @@ export class Vectors implements VectorFeatures {
     return this.cells.edges(dir);
   }
 
+  /** Surface of a bridge deck at a direction, metres above sea level, or -Infinity. */
+  deckAt(dir: Vec3): number {
+    return this.cells.deckAt(dir);
+  }
+
   /** A copy of the features around a region, for a worker: see snapshot.ts. */
   snapshot(area: VectorRegion): FeatureData {
     const curves: CurveRecord[] = [], areas: AreaRecord[] = [];
@@ -442,8 +447,8 @@ export class Vectors implements VectorFeatures {
     areas.sort((a, b) => a.area.id - b.area.id);
     // Without what packing does not read, which is most of a record.
     return {
-      curves: curves.map(({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks }) =>
-        ({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks })),
+      curves: curves.map(({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks, deck }) =>
+        ({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks, deck })),
       areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried }) =>
         ({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried })),
     };
@@ -620,7 +625,8 @@ function differences(old: CurveRecord | undefined, now: CurveRecord, out: Change
     const n = now.points.length, was = old.points.length;
     const same = (i: number, j: number): boolean =>
       old.m[3 * i] === now.m[3 * j] && old.m[3 * i + 1] === now.m[3 * j + 1] && old.m[3 * i + 2] === now.m[3 * j + 2] &&
-      Math.abs(old.z[i] - now.z[j]) < 1e-3 && Math.abs((old.banks?.[i] ?? 0) - (now.banks?.[j] ?? 0)) < 1e-3;
+      Math.abs(old.z[i] - now.z[j]) < 1e-3 && Math.abs((old.banks?.[i] ?? 0) - (now.banks?.[j] ?? 0)) < 1e-3 &&
+      (old.deck?.[i] ?? 0) === (now.deck?.[j] ?? 0);
     while (head < Math.min(n, was) && same(head, head)) head++;
     if (head === n && n === was) return;
     while (tail < Math.min(n, was) - head && same(was - 1 - tail, n - 1 - tail)) tail++;

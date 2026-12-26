@@ -10,7 +10,7 @@
  * The water is read from the GPU by the same code that draws it, arrives a frame
  * or two late, and is carried forward to the present with its velocity.
  */
-import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import { DECK_STEP, PLANET, type Vec3, type ViewState } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
 import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
@@ -155,6 +155,7 @@ interface Slot {
   readonly camera: Float64Array;
   /** Cached lookups, and where they were made. */
   ground: number;
+  deck: number;
   inland: number;
   road: number;
   shore: number;
@@ -169,7 +170,7 @@ interface Slot {
 const newSlot = (): Slot => ({
   asked: new Float64Array(3), next: new Float64Array(3), at: new Float64Array(3), time: -Infinity, height: 0, rise: 0,
   normal: [0, 0, 0], velocity: [0, 0, 0], dispatched: -Infinity, camera: new Float64Array(3),
-  ground: 0, inland: 0, road: Infinity, shore: Infinity, pond: 0, loose: 0, groundAt: new Float64Array([NaN, 0, 0]),
+  ground: 0, deck: -Infinity, inland: 0, road: Infinity, shore: Infinity, pond: 0, loose: 0, groundAt: new Float64Array([NaN, 0, 0]),
   land: { kind: "grass", flat: 1, snowfield: false }, landAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
 });
 
@@ -397,6 +398,7 @@ export class Simulators {
         slot.pond = this.field.pond;
         slot.loose = Math.max(this.field.sand, this.field.wash);
         slot.inland = this.field.waterAt(dir);
+        slot.deck = this.field.deckAt(dir);
         ({ road: slot.road, water: slot.shore } = this.field.edges(dir));
       }
       if (!(distance(dir, slot.landAt) * R < LAND_STEP)) {
@@ -411,12 +413,19 @@ export class Simulators {
         slot.asked[c] = p[c];
       }
 
-      sample.ground = slot.ground;
-      this.fillWater(slot, sample, p, dir);
-      const ice = slot.inland > Math.max(slot.ground, 0) ? this.iceAt(dir) : -Infinity;
+      // At or above a bridge deck, or a step below, a point stands on it: dry road.
+      const onDeck = slot.deck > -Infinity && altitude >= slot.deck - DECK_STEP;
+      sample.ground = onDeck ? slot.deck : slot.ground;
+      if (onDeck) {
+        sample.water = null;
+        sample.ready = true;
+        sample.depth = 0;
+      } else this.fillWater(slot, sample, p, dir);
+      const ice = !onDeck && slot.inland > Math.max(slot.ground, 0) ? this.iceAt(dir) : -Infinity;
       sample.ice = iceCover(ice);
       surfaceAt(slot.land, {
-        road: slot.road, water: slot.shore, flooded: sample.depth > 0 || slot.pond > 0.5, ice,
+        road: onDeck ? -1 : slot.road, water: onDeck ? Infinity : slot.shore,
+        flooded: !onDeck && (sample.depth > 0 || slot.pond > 0.5), ice,
         snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
       }, sample.surface);
       this.wind.at(dir, altitude, undefined, sample.wind);

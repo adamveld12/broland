@@ -86,6 +86,7 @@ export interface GroundFeatures {
   /** The height as the features shape it; `raw` gives the bare terrain anywhere nearby. */
   shape(dir: Vec3, height: number, raw: (dir: Vec3) => number): number;
   waterAt(dir: Vec3): number;
+  deckAt(dir: Vec3): number;
   edges(dir: Vec3): GroundEdges;
 }
 
@@ -111,7 +112,11 @@ export class CpuHeightField implements HeightField {
 
   /** Metres to the nearest water and roadway, negative inside. */
   edges(dir: Vec3): GroundEdges {
-    return this.features?.edges(dir) ?? { water: Infinity, road: Infinity };
+    return this.features?.edges(dir) ?? { water: Infinity, road: Infinity, deck: Infinity };
+  }
+
+  deckAt(dir: Vec3): number {
+    return this.features?.deckAt(dir) ?? -Infinity;
   }
 
   /** What pondAt would give at the point of the last heightAt, without its cost. */

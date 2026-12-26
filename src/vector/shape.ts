@@ -12,7 +12,7 @@ import { CHUNK, type AreaRecord, type CurveRecord } from "./network.ts";
 import type { VectorArea, VectorCurve } from "./types.ts";
 
 /** The parts of a resolved curve or area that packing needs; records qualify. */
-export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried" | "banks"> {
+export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried" | "banks" | "deck"> {
   readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind" | "profile">;
 }
 export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1" | "e2" | "buried"> {
@@ -59,9 +59,29 @@ const shape_DIAGONAL = ${DIAGONAL};
 const shape_LAKE_DEPTH: f32 = ${LAKE_DEPTH};
 const shape_LAKE_SHELF: f32 = ${LAKE_SHELF};
 const shape_ISLAND_RUN: f32 = ${ISLAND_RUN};
-const shape_ISLAND_FALL = ${ISLAND_FALL};`;
+const shape_ISLAND_FALL = ${ISLAND_FALL};
+const shape_ABUTMENT_SEAT: f32 = ${ABUTMENT_SEAT};
+const shape_ABUTMENT_SLOPE: f32 = ${ABUTMENT_SLOPE};`;
 /** Radius of the paved corners where roads meet, metres, as in src/roads. */
 const CORNER = 6;
+/**
+ * The ground at a deck runs on under it this far, at the road's slope, so that
+ * the filter finds no edge where the wheels cross; then it falls away over
+ * ABUTMENT_SLOPE, under the abutment. Metres.
+ */
+const ABUTMENT_SEAT = 1.5;
+const ABUTMENT_SLOPE = 3;
+/** How far a deck can be walked past the pavement's edge, metres: to its guardrails. */
+export const DECK_EDGE = 0.7;
+
+/**
+ * A segment's last word: 1 for a road, 2 for the parent's set, 4 times its
+ * deck (see `deckSegments`), 16 times its ends and 64 times its curve. The ends
+ * of a ground segment say where a deck adjoins it, before (1) and after (2);
+ * those of a deck segment where the ground does.
+ */
+const deckOf = (flags: number): number => Math.floor(flags / 4) % 4;
+const endsOf = (flags: number): number => Math.floor(flags / 16) % 4;
 
 /**
  * Writes the features within `radius` of `centre` (metres on the sea-level
@@ -116,7 +136,14 @@ export function pack(
           if (banks) for (let k = i; k <= j; k++) side = Math.max(side, banks[k]);
           out[at + 9] = side;
           out[at + 10] = kind === "road" ? tintOf(c.curve.profile!) : c.depth;
-          out[at + 11] = (kind === "road" ? 1 : 0) + 2 * set + 4 * curve;
+          let deck = 0, ends = 0;
+          if (c.deck) {
+            deck = c.deck[i];
+            for (let k = i + 1; k < j; k++) deck = Math.min(deck, c.deck[k]);
+            const differs = (k: number): boolean => k >= 0 && k < last && (c.deck![k] === 0) === (deck !== 0);
+            ends = (differs(i - 1) ? 1 : 0) + (differs(j) ? 2 : 0);
+          }
+          out[at + 11] = (kind === "road" ? 1 : 0) + 2 * set + 4 * deck + 16 * ends + 64 * curve;
         }
       }
     }
@@ -261,7 +288,8 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
     const at = SEGMENTS_AT + i * STRIDE;
     const half = data[at + 8];
     const road = data[at + 11] % 2 === 1;
-    if (half * (road ? 4 : 1) < spacing) continue;
+    // A deck leaves the ground and the water alone.
+    if (half * (road ? 4 : 1) < spacing || deckOf(data[at + 11]) > 0) continue;
     const d = segmentDistance(data, at, x, y, z);
     const inner = half + pad, outer = data[at + 9] + pad;
     if (d >= outer) continue;
@@ -272,12 +300,15 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
       const ex = data[at + 4] - data[at], ey = data[at + 5] - data[at + 1], ez = data[at + 6] - data[at + 2];
       const length2 = Math.max(ex * ex + ey * ey + ez * ez, 1e-6);
       const t = ((x - data[at]) * ex + (y - data[at + 1]) * ey + (z - data[at + 2]) * ez) / length2;
-      const bi = 1 - smoothstep(inner, outer, d);
+      const ends = endsOf(data[at + 11]);
+      const beyond = (ends % 2 === 1 && t < 0) || (ends >= 2 && t > 1) ? Math.abs(t - along) * Math.sqrt(length2) : 0;
+      const kept = Math.max(0, Math.min(1, 1 - (beyond - ABUTMENT_SEAT) / ABUTMENT_SLOPE));
+      const bi = (1 - smoothstep(inner, outer, d)) * kept;
       const w = bi / (1.01 - bi) / (1 + 16 * (t - along) ** 2 * length2);
       roadWeight += w;
-      roadLevel += w * surface;
+      roadLevel += w * (beyond > 0 && beyond < ABUTMENT_SEAT ? data[at + 3] + (data[at + 7] - data[at + 3]) * t : surface);
       roadB = Math.max(roadB, bi);
-      roadNear = Math.max(roadNear, 1 - smoothstep(inner, inner + 2, d));
+      roadNear = Math.max(roadNear, (1 - smoothstep(inner, inner + 2, d)) * kept);
       continue;
     }
     let ze: number;
@@ -288,7 +319,7 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
     } else {
       ze = surface + Math.min(0.5, ((d - inner) * 2 * data[at + 10]) / inner);
     }
-    const id = Math.floor(data[at + 11] / 4);
+    const id = Math.floor(data[at + 11] / 64);
     if (id !== river) {
       bed = Math.min(bed, riverBed);
       river = id;
@@ -379,14 +410,49 @@ export function waterLevel(data: Float64Array, x: number, y: number, z: number):
   return level;
 }
 
-/** Signed distances in metres, negative inside: to the nearest water and the nearest roadway. */
-export function nearestEdges(data: Float64Array, x: number, y: number, z: number): { water: number; road: number } {
-  let water = Infinity, road = Infinity, island = Infinity;
+/** Surface of the highest bridge deck over or under a point, metres above sea level, or -Infinity. */
+export function deckHeight(data: Float64Array, x: number, y: number, z: number): number {
+  let highest = -Infinity, curve = -1, weight = 0, level = 0;
+  for (let i = 0; i < data[0]; i++) {
+    const at = SEGMENTS_AT + i * STRIDE;
+    const flags = data[at + 11];
+    if (deckOf(flags) === 0 || flags % 4 !== 1) continue;
+    if (segmentDistance(data, at, x, y, z) >= data[at + 8] + DECK_EDGE) continue;
+    const ex = data[at + 4] - data[at], ey = data[at + 5] - data[at + 1], ez = data[at + 6] - data[at + 2];
+    const length = Math.sqrt(Math.max(ex * ex + ey * ey + ez * ez, 1e-6));
+    const t = ((x - data[at]) * ex + (y - data[at + 1]) * ey + (z - data[at + 2]) * ez) / (length * length);
+    const past = (t - along) * length;
+    // Past the deck's own end lies the road on the ground; past a joint, the deck goes on round the bend.
+    const ends = endsOf(flags);
+    if ((past < -0.05 && ends % 2 === 1) || (past > 0.05 && ends >= 2) || Math.abs(past) > 1.5) continue;
+    if (Math.floor(flags / 64) !== curve) {
+      if (weight > 0) highest = Math.max(highest, level / weight);
+      curve = Math.floor(flags / 64);
+      weight = level = 0;
+    }
+    const w = 1 / (1 + 16 * past * past);
+    weight += w;
+    level += w * (data[at + 3] + (data[at + 7] - data[at + 3]) * along);
+  }
+  return weight > 0 ? Math.max(highest, level / weight) : highest;
+}
+
+/**
+ * Signed distances in metres, negative inside: to the nearest water, the
+ * nearest roadway on the ground and the nearest deck too low for trees beneath.
+ */
+export function nearestEdges(data: Float64Array, x: number, y: number, z: number): { water: number; road: number; deck: number } {
+  let water = Infinity, road = Infinity, island = Infinity, deck = Infinity;
   let closest = 0, corner = false;
   for (let i = 0; i < data[0]; i++) {
     const at = SEGMENTS_AT + i * STRIDE;
     if (data[at + 11] % 4 >= 2) continue;
     const edge = segmentDistance(data, at, x, y, z) - data[at + 8];
+    const above = deckOf(data[at + 11]);
+    if (above > 0) {
+      if (above === 1) deck = Math.min(deck, edge);
+      continue;
+    }
     if (data[at + 11] % 2 === 1) {
       // Near two roadways that run different ways: the paving of a junction's corner.
       corner ||= edge < CORNER && road < CORNER && Math.hypot(CORNER - edge, CORNER - road) > CORNER && alignment(data, at, closest) < 0.9;
@@ -400,7 +466,7 @@ export function nearestEdges(data: Float64Array, x: number, y: number, z: number
     else water = Math.min(water, sd);
   }
   // An island is a hole in the water around it.
-  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road };
+  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road, deck };
 }
 
 /** |cosine| of the angle between two segments. */

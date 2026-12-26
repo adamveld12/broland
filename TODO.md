@@ -31,7 +31,7 @@ Also see Sailing game (time and weather, mouse capture, shadows, jumps) and Any 
 
 Also see Any game.
 
-- [ ] Bridges and tunnels. A road across water runs level just above it, and crossing roads always form a junction. [`docs/reference/roads.md`]
+- [ ] Tunnels and overpasses. Crossing roads always form a junction. [`docs/reference/roads.md`]
 - [ ] Surface detail for roads: material, lanes, direction and median. Every roadway reads `"road"`, a dirt track the same as a motorway. [`docs/reference/simulator-api.md`, `src/sim/surface.ts`]
 - [ ] A ground normal in a sample. The tutorial works it out from its four wheel points. [`docs/tutorials/drive-a-car.md`]
 - [ ] Snow with depth in the terrain's shape. Snow adds no height to the ground and does not drift. [`docs/reference/rain-and-snow.md`, `docs/reference/simulator-api.md`]

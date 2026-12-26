@@ -44,7 +44,7 @@ A frame has `origin`, `east`, `north` and `up`. `frame.point(east, north, up)` i
 | `water.normal` | Unit normal of the surface. |
 | `water.velocity` | Velocity of the water at the surface, m/s. Zero on rivers and lakes. |
 | `water.rise` | How fast the surface rises at this fixed place, m/s. |
-| `ground` | Height of the ground, river bed, lake bed or sea bed, m. Roads, rivers, lakes and painting are included. |
+| `ground` | Height of the ground, river bed, lake bed or sea bed, m. Roads, rivers, lakes and painting are included. For a point on or above a bridge, or up to 0.8 m below its road, the deck. |
 | `surface` | What the ground is, or what lies on it. See below. |
 | `depth` | Still-water depth, m; 0 on land. |
 | `ice` | Share of a river or lake under ice here, 0 to 1; 0 elsewhere. The sea does not freeze. |
@@ -270,7 +270,7 @@ The drawn triangles differ from the smooth surface that is read by another 1 cm 
 - Waves are made for wind up to about 20 m/s.
 - No surf or breaking waves, currents, or waves made by your vessel. Rivers and lakes are flat and still.
 - Surface kinds are an approximation of the picture: see [sample the ground](../how-to/sample-the-ground.md#where-it-differs-from-the-picture).
-- Roads are roads whatever they are made of: a dirt track and a motorway both read `"road"`, median included. There are no bridges or tunnels to drive on.
+- Roads are roads whatever they are made of: a dirt track and a motorway both read `"road"`, median included. There are no tunnels.
 - The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.
 - Fresh snow and wetness are the camera's, and so is rain.
 - No visibility distance and no cloud data.

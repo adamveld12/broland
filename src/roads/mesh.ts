@@ -14,6 +14,8 @@ export const CHUNK_RIBS = 64;
 const SPACING = 1;
 const KIND_JUNCTION = 1;
 const KIND_GORE = 2;
+/** A ribbon's merge value on a deck, as in roads.wgsl: it is seen from further off. */
+const ON_DECK = 3;
 
 export interface Heights {
   /** Height of the finest tiles where features level the ground fully: cheap. */
@@ -32,6 +34,8 @@ export interface MeshData {
   radius: number;
   readonly vertices: Float32Array<ArrayBuffer>;
   readonly indices: Uint32Array<ArrayBuffer>;
+  /** How many of the first indices cast a shadow. */
+  readonly cast?: number;
 }
 
 class Writer {
@@ -107,7 +111,7 @@ export type Build = Generator<undefined, MeshData>;
 /** `profile` is the row in the shader's table. */
 export function* ribbonMesh(
   path: Path, plans: readonly [NodePlan, NodePlan], arms: readonly [number, number],
-  ribs: readonly number[], profile: number, heights: Heights,
+  ribs: readonly number[], profile: number, heights: Heights, deck?: (s: number) => number | undefined,
 ): Build {
   const ends = [plans[0].ends[arms[0]], plans[1].ends[arms[1]]] as const;
   const base = path.cross;
@@ -116,6 +120,9 @@ export function* ribbonMesh(
   const lines = [ribs[0]];
   const offset = [-halfOf(base), 0, halfOf(base)];
   const ground = (s: number): number[] => {
+    // A deck is level across and straight between the profile's points.
+    const above = deck?.(s);
+    if (above !== undefined) return offset.map(() => above);
     const frame = frameAt(path, s), right = rightOf(frame);
     return offset.map((x) => heights.level(normalize(addScaled(frame.p, right, x))));
   };
@@ -151,8 +158,11 @@ export function* ribbonMesh(
     }
     const frame = frameAt(path, s);
     const right = rightOf(frame);
+    const above = deck?.(s);
+    if (above !== undefined) open = ON_DECK;
+    const height = above === undefined ? heights.level : () => above;
     for (const x of columns(halfOf(section), count, offsets)) {
-      writer.vertex(addScaled(frame.p, right, x), heights.level,
+      writer.vertex(addScaled(frame.p, right, x), height,
         x + (section.right - section.left) / 2, s,
         section.right, section.left, section.median, section.shoulder,
         section.lane, profile * 16 + 4 * open, stop[0], stop[1]);

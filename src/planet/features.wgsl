@@ -107,6 +107,12 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) ->
     let outer = shape[at + 9u] + pad;
     let near = shape_segment(at, p);
     let d = near.x;
+    // A deck leaves the ground and the water alone; only low ones keep trees off.
+    let deck = (flags >> 2u) & 3u;
+    if (road && deck != 0u) {
+      if (deck == 1u) { cleared = max(cleared, shape_cover(d - half, -2.0 * half - 4.0, 4.0, verge)); }
+      continue;
+    }
     let reach = select(13.0, 4.0, road);
     cleared = max(cleared, shape_cover(d - half, -2.0 * half - reach, reach, select(soft, verge, road)));
     // A line wider than a texel fills it.
@@ -132,8 +138,18 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) ->
       let e = shape_vec(at + 4u) - shape_vec(at);
       let length2 = max(dot(e, e), 1e-6);
       let past = dot(p - shape_vec(at), e) / length2 - near.y;
+      // Beside a deck the ground ends in a short slope under the abutment.
+      let ends = (flags >> 4u) & 3u;
+      var kept = 1.0;
+      var seat = surface;
+      if (((ends & 1u) != 0u && past < 0.0 && near.y == 0.0) || ((ends & 2u) != 0u && past > 0.0 && near.y == 1.0)) {
+        let beyond = abs(past) * sqrt(length2);
+        kept = saturate(1.0 - (beyond - shape_ABUTMENT_SEAT) / shape_ABUTMENT_SLOPE);
+        if (beyond < shape_ABUTMENT_SEAT) { seat = mix(shape[at + 3u], shape[at + 7u], near.y + past); }
+      }
+      bi *= kept;
       let w = bi / (1.01 - bi) / (1.0 + 16.0 * past * past * length2);
-      roads = vec4f(roads.x + w, roads.y + w * surface, max(roads.z, bi), max(roads.w, shape_ramp(inner, inner + 2.0, d)));
+      roads = vec4f(roads.x + w, roads.y + w * seat, max(roads.z, bi), max(roads.w, shape_ramp(inner, inner + 2.0, d) * kept));
       // No colour round the end of a road; joints bend too little to leave a gap.
       let covered = select(saturate((half - d) / texel + 0.5), thin, half < texel);
       if (covered > material.z && past * past * length2 < 2.0) { material.z = covered; paving = shape[at + 10u]; }
@@ -148,9 +164,9 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) ->
       } else {
         ze = surface + min(0.5, (d - inner) * 2.0 * depth / inner);
       }
-      if ((flags >> 2u) != river) {
+      if ((flags >> 6u) != river) {
         bed = min(bed, river_bed);
-        river = flags >> 2u;
+        river = flags >> 6u;
         nearest = 1e9;
         river_bed = 1e9;
       }

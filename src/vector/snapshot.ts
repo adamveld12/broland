@@ -5,7 +5,7 @@
  */
 import { PLANET, type Vec3 } from "../contracts.ts";
 import type { GroundFeatures } from "../planet/terrain.ts";
-import { filteredHeight, FINEST, nearestEdges, pack, SHAPE_WORDS, waterLevel, type PackedArea, type PackedCurve } from "./shape.ts";
+import { deckHeight, filteredHeight, FINEST, nearestEdges, pack, SHAPE_WORDS, waterLevel, type PackedArea, type PackedCurve } from "./shape.ts";
 
 /** From `Vectors.snapshot`: plain data that can be posted to a worker. */
 export interface FeatureData {
@@ -13,16 +13,17 @@ export interface FeatureData {
   readonly areas: readonly PackedArea[];
 }
 
-/** Metres to the nearest water and roadway, negative inside, Infinity if none is near. */
+/** Metres to the nearest water, roadway and low bridge deck, negative inside, Infinity if none is near. */
 export interface GroundEdges {
   readonly water: number;
   readonly road: number;
+  readonly deck: number;
 }
 
 /** Side of the cells whose clipped features are cached, metres. */
 const CELL = 128;
 const MAX_CELLS = 2048;
-const OPEN: GroundEdges = { water: Infinity, road: Infinity };
+const OPEN: GroundEdges = { water: Infinity, road: Infinity, deck: Infinity };
 
 /** Writes the features near `centre` with `pack`; returns the words written. */
 export type Clip = (centre: Vec3, radius: number, out: Float64Array) => number;
@@ -69,6 +70,13 @@ export class FeatureCells implements GroundFeatures {
     const data = this.at(dir);
     const R = PLANET.radius, c = this.centre;
     return data ? waterLevel(data, dir[0] * R - c[0], dir[1] * R - c[1], dir[2] * R - c[2]) : -Infinity;
+  }
+
+  /** Surface of a bridge deck at a direction, metres above sea level, or -Infinity. */
+  deckAt(dir: Vec3): number {
+    const data = this.at(dir);
+    const R = PLANET.radius, c = this.centre;
+    return data ? deckHeight(data, dir[0] * R - c[0], dir[1] * R - c[1], dir[2] * R - c[2]) : -Infinity;
   }
 
   edges(dir: Vec3): GroundEdges {

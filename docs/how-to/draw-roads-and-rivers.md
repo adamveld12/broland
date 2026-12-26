@@ -81,5 +81,5 @@ The world is saved in the browser. To keep a copy, see [Save and share a world](
 
 ## Notes
 
-- There are no bridges. A road drawn across water fords it just above the surface.
+- A road drawn across a river, a lake or a deep dip gets a bridge; a small stream is forded. Change **Bridges** in the panel to **Always** or **Never**. See [Bridges](../reference/roads.md#bridges).
 - Roads join where they cross or end on one another, when you finish drawing and when you release a drag.

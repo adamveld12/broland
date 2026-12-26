@@ -1,14 +1,16 @@
 /** Draws the roads near the camera over the terrain, built a few meshes a frame. */
-import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type Lighting, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate, sub } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { CurveRecord } from "../vector/network.ts";
 import { FINEST } from "../vector/shape.ts";
 import type { FeatureId, ResolvedCurve, VectorFeatures, VectorRegion } from "../vector/types.ts";
-import { nodeMesh, ribbonMesh, ribsOf, CHUNK_RIBS, VERTEX, type Build, type Heights, type MeshData } from "./mesh.ts";
+import { BRIDGE_FADE, deckMesh, decksOf, type Decks } from "./bridge.ts";
 import { buildPath, frameAt, planNode, type NodePlan, type Path } from "./plan.ts";
+import { nodeMesh, ribbonMesh, ribsOf, sectionAt, CHUNK_RIBS, VERTEX, type Build, type Heights, type MeshData } from "./mesh.ts";
 import { railMesh, RAIL_RANK, RAIL_REACH } from "./rails.ts";
-import { medianColour, PAINT_COLOUR, PATTERNS, SURFACE, SURFACES, totalWidth, type RoadProfile } from "./profile.ts";
+import casterSource from "./caster.wgsl" with { type: "text" };
+import { halfOf, medianColour, PAINT_COLOUR, PATTERNS, SURFACE, SURFACES, totalWidth, type RoadProfile } from "./profile.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./roads.wgsl" with { type: "text" };
 
@@ -30,6 +32,10 @@ const MOVE = 250;
 const REST = 200;
 /** Metres beyond the stretch of its ribbon that a rail's mesh depends on its own path. */
 const RAIL_SPAN = 64;
+/** Bridges are drawn this far: their decks, the road on them and their supports. */
+const BRIDGE_REACH = 2 * BRIDGE_FADE;
+/** Longest part of a deck in one mesh, metres. */
+const DECK_PART = 180;
 
 /** One mesh: a stretch of a ribbon, or a node's surface. */
 interface Piece {
@@ -61,6 +67,8 @@ interface Mesh {
   readonly vertices: GPUBuffer;
   readonly indices: GPUBuffer;
   readonly count: number;
+  /** How many of the first indices cast a shadow. */
+  readonly cast: number;
 }
 
 const fadeOf = (p: RoadProfile): number => Math.max(500, Math.min(MAX_FADE, 120 * totalWidth(p)));
@@ -75,8 +83,10 @@ const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length
 function pavementHeights(roads: readonly CurveRecord[], centre: Vec3, radius: number, exact: Heights): Heights {
   const R = PLANET.radius, pad = Math.SQRT2 * FINEST;
   const near: { a: Vec3; b: Vec3; za: number; zb: number; inner: number; outer: number }[] = [];
-  for (const { curve, points, z, banks } of roads) {
+  for (const { curve, points, z, banks, deck } of roads) {
     for (let i = 0; i + 1 < points.length; i++) {
+      // The ground under a deck is its own.
+      if (deck?.[i]) continue;
       const a = points[i], b = points[i + 1];
       const outer = Math.max(curve.footprintWidth / 2, banks?.[i] ?? 0, banks?.[i + 1] ?? 0) + pad;
       const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * R;
@@ -112,7 +122,7 @@ function touches(regions: readonly VectorRegion[], origin: Vec3, radius: number)
   return regions.some((r) => Math.hypot(x * k - r.centre[0] * R, y * k - r.centre[1] * R, z * k - r.centre[2] * R) < r.radius + radius);
 }
 
-export class Roads {
+export class Roads implements ShadowCaster {
   private readonly pipeline: GPURenderPipeline;
   private readonly bindGroup: GPUBindGroup;
   private readonly profiles: GPUBuffer;
@@ -120,6 +130,12 @@ export class Roads {
   private readonly instanceData = new Float32Array(MAX_MESHES * 4);
   private readonly rows = new Map<string, number>();
   private readonly paths = new WeakMap<ResolvedCurve, Path>();
+  private readonly decks = new WeakMap<ResolvedCurve, Decks | undefined>();
+  private readonly casterPipeline: GPURenderPipeline;
+  private readonly casterInstances: GPUBuffer;
+  private readonly casterData = new Float32Array(MAX_MESHES * 4);
+  /** The meshes that cast shadows, with their distance from the camera. */
+  private readonly casters: { mesh: Mesh; distance: number }[] = [];
   private readonly nodes = new Map<FeatureId, { deps: readonly ResolvedCurve[]; plan: NodePlan }>();
   private pieces: Piece[] = [];
   /** The mesh under way, and where the ground has changed since it was begun. */
@@ -148,6 +164,7 @@ export class Roads {
     ground: { heightAt(dir: Vec3): number },
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
+    casterLayout: GPUBindGroupLayout,
   ) {
     const zero = (): number => 0;
     const exact = (dir: Vec3): number => ground.heightAt(dir);
@@ -183,6 +200,22 @@ export class Roads {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
     });
+    this.casterInstances = device.createBuffer({ size: this.casterData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    const caster = device.createShaderModule({ label: "bridge shadows", code: casterSource });
+    this.casterPipeline = device.createRenderPipeline({
+      label: "bridge shadows",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [casterLayout] }),
+      vertex: {
+        module: caster,
+        entryPoint: "vs",
+        buffers: [
+          { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] },
+          { arrayStride: VERTEX * 4, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x3" }] },
+        ],
+      },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+    });
     vectors.onChange((regions) => this.invalidate(regions));
     vectors.onEdit(() => {
       this.editedAt = performance.now();
@@ -204,12 +237,13 @@ export class Roads {
   }
 
   get gpuBytes(): number {
-    return this.profiles.size + this.instances.size + this.meshBytes;
+    return this.profiles.size + this.instances.size + this.casterInstances.size + this.meshBytes;
   }
 
   /** Call before the scene pass. */
   update(view: ViewState, aspect: number): void {
     this.drawn.length = 0;
+    this.casters.length = 0;
     const camera = view.surfacePos;
     const altitude = Math.hypot(camera[0], camera[1], camera[2]) - PLANET.radius;
     if (altitude > CEILING + 9000 || (view.altitudeGround ?? altitude) > CEILING) {
@@ -234,6 +268,11 @@ export class Roads {
     for (const mesh of this.meshes.values()) {
       const x = mesh.origin[0] - camera[0], y = mesh.origin[1] - camera[1], z = mesh.origin[2] - camera[2];
       const d = Math.hypot(x, y, z);
+      // A bridge shades what is in view though it may not be itself.
+      if (mesh.cast > 0) {
+        this.casterData.set([x, y, z, 0], 4 * this.casters.length);
+        this.casters.push({ mesh, distance: d });
+      }
       if (d > mesh.radius) {
         const angle = Math.acos(Math.max(-1, Math.min(1, (x * forward[0] + y * forward[1] + z * forward[2]) / d)));
         if (angle > cone + Math.asin(mesh.radius / d)) continue;
@@ -248,6 +287,22 @@ export class Roads {
       changed = true;
     }
     if (changed) this.device.queue.writeBuffer(this.instances, 0, data, 0, 4 * this.drawn.length);
+    if (this.casters.length > 0) this.device.queue.writeBuffer(this.casterInstances, 0, this.casterData, 0, 4 * this.casters.length);
+  }
+
+  /** The bridges' part in the tree shadow maps: their undersides and supports. */
+  drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {
+    if (this.casters.length === 0) return;
+    pass.setPipeline(this.casterPipeline);
+    pass.setBindGroup(0, cascade.bindGroup);
+    pass.setVertexBuffer(0, this.casterInstances);
+    for (let i = 0; i < this.casters.length; i++) {
+      const { mesh, distance } = this.casters[i];
+      if (distance - mesh.radius > 1.5 * cascade.radius) continue;
+      pass.setVertexBuffer(1, mesh.vertices);
+      pass.setIndexBuffer(mesh.indices, "uint32");
+      pass.drawIndexed(mesh.cast, 1, 0, 0, i);
+    }
   }
 
   /** Call in the scene pass after the terrain. Leaves group 0 as it was. */
@@ -289,7 +344,7 @@ export class Roads {
     for (let c = 0; c < 3; c++) this.chosenAt[c] = camera[c];
     const length = Math.hypot(camera[0], camera[1], camera[2]);
     const centre: Vec3 = [camera[0] / length, camera[1] / length, camera[2] / length];
-    const curves = this.vectors.curvesNear({ centre, radius: CEILING + MOVE }).filter((c) => c.curve.kind === "road");
+    const curves = this.vectors.curvesNear({ centre, radius: Math.max(CEILING, BRIDGE_REACH) + MOVE }).filter((c) => c.curve.kind === "road");
     const pieces: Piece[] = [];
     const used = new Set<FeatureId>();
     const paths = curves.map((record) => this.pathOf(record));
@@ -303,7 +358,15 @@ export class Roads {
       const plans = [from.plan, to.plan] as const;
       const arms = [from.deps.indexOf(record), to.deps.lastIndexOf(record)] as const;
       const ribs = ribsOf(path, plans, arms);
-      const reach = 2 * fadeOf(path.profile) + MOVE;
+      const decks = this.decksOf(record, path);
+      // A deck's ends are cross-lines of their own.
+      for (const run of decks?.runs ?? []) {
+        for (const s of [run.from, run.to]) {
+          const at = ribs.findIndex((r) => r > s - 0.05);
+          if (at > 0 && ribs[at] > s + 0.05) ribs.splice(at, 0, s);
+        }
+      }
+      const onDeck = (low: number, high: number): boolean => decks?.runs.some((r) => r.from < high && r.to > low) ?? false;
       const ends = [from.plan.ends[arms[0]], to.plan.ends[arms[1]]] as const;
       /** The path's own points that lie between two distances along it, and the one before. */
       const course = (deps: unknown[], low: number, high: number): void => {
@@ -324,7 +387,8 @@ export class Roads {
         const stretch = ribs.slice(first, first + CHUNK_RIBS + 1);
         const middle = frameAt(path, stretch[stretch.length >> 1]).p;
         const distance = away(middle) - (stretch[stretch.length - 1] - stretch[0]) / 2;
-        if (distance > reach) continue;
+        const bridged = onDeck(stretch[0], stretch[stretch.length - 1]);
+        if (distance > (bridged ? BRIDGE_REACH : 2 * fadeOf(path.profile)) + MOVE) continue;
         // All that shapes the mesh but the ground, whose changes are reported
         // by region: a stretch that an edit leaves alone keeps its mesh.
         const deps: unknown[] = [path.profile];
@@ -335,10 +399,12 @@ export class Roads {
         // What is measured from the far end moves with the length.
         if (ends[1].stop || ends[1].taper || ends[1].open) deps.push(path.length);
         for (const s of stretch) deps.push(s);
+        if (bridged) for (const s of stretch) deps.push(decks!.height(s));
         const shared = deps.length;
         course(deps, stretch[0], stretch[stretch.length - 1]);
         const span = (stretch[stretch.length - 1] - stretch[0]) / 2;
-        const ribbon = (row: number, heights: Heights): Build => ribbonMesh(path, plans, arms, stretch, row, heights);
+        const ribbon = (row: number, heights: Heights): Build =>
+          ribbonMesh(path, plans, arms, stretch, row, heights, bridged ? decks!.height : undefined);
         pieces.push({
           key: `${record.curve.id}:${k}`,
           deps,
@@ -349,13 +415,15 @@ export class Roads {
           rough: (row) => ribbon(row, pavementHeights(curves, middle, span + 30, this.heights)),
         });
         const rails = path.profile.rails ?? "none";
-        if (rails === "none" || distance > RAIL_REACH + MOVE) continue;
+        const railed = onDeck(stretch[0] - RAIL_SPAN, stretch[stretch.length - 1] + RAIL_SPAN);
+        if ((rails === "none" && !railed) || distance > RAIL_REACH + MOVE) continue;
         const start = first === 0 ? -Infinity : stretch[0];
         const stop = first + CHUNK_RIBS + 1 >= ribs.length ? Infinity : stretch[stretch.length - 1];
         // Posts are spaced over the whole length, and a rail looks past the
         // ends of its stretch to agree with its neighbours.
         const railDeps = deps.slice(0, shared);
         railDeps.push(path.length);
+        for (const r of decks?.runs ?? []) railDeps.push(r.from, r.to);
         course(railDeps, stretch[0] - RAIL_SPAN, stretch[stretch.length - 1] + RAIL_SPAN);
         pieces.push({
           key: `${record.curve.id}:${k}r`,
@@ -364,8 +432,41 @@ export class Roads {
           reach: span + RAIL_SPAN,
           profile: path.profile,
           rank: RAIL_RANK,
-          build: () => railMesh(path, plans, arms, start, stop, this.heights, paths),
+          build: () => railMesh(path, plans, arms, start, stop, this.heights, paths, railed ? decks!.height : undefined),
         });
+      }
+      for (const [index, run] of (decks?.runs ?? []).entries()) {
+        // Where the next section's deck goes on from here there is no bank to meet.
+        const goesOn = (node: FeatureId): boolean => this.vectors.curvesAt(node).some((other) => {
+          const { deck, curve } = other as CurveRecord;
+          return other !== record && deck !== undefined && !!(curve.from === node ? deck[0] : deck[deck.length - 2]);
+        });
+        const abutments = [
+          run.from > 0.05 || !goesOn(record.curve.from),
+          run.to < path.length - 0.05 || !goesOn(record.curve.to),
+        ] as const;
+        const half = (s: number): number => halfOf(sectionAt(path, ends, s));
+        const parts = Math.ceil((run.to - run.from) / DECK_PART);
+        for (let k = 0; k < parts; k++) {
+          const low = run.from + ((run.to - run.from) * k) / parts, high = run.from + ((run.to - run.from) * (k + 1)) / parts;
+          const distance = away(frameAt(path, (low + high) / 2).p) - (high - low) / 2;
+          if (distance > BRIDGE_REACH + MOVE) continue;
+          const deps: unknown[] = [path.profile, run.from, run.to, ...abutments, low, high];
+          for (let s = low; s < high + 8; s += 8) {
+            const at = Math.min(s, high);
+            const { p } = frameAt(path, at);
+            deps.push(p[0], p[1], p[2], decks!.height(at), half(at));
+          }
+          pieces.push({
+            key: `${record.curve.id}:d${index}:${k}`,
+            deps,
+            distance,
+            profile: path.profile,
+            rank: 0,
+            reach: (high - low) / 2 + 30,
+            build: (row) => deckMesh(path, { ...run, abutments }, low, high, half, (s) => decks!.height(s)!, row, this.heights),
+          });
+        }
       }
     }
     for (const id of used) {
@@ -417,6 +518,11 @@ export class Roads {
     let path = this.paths.get(record);
     if (!path) this.paths.set(record, (path = buildPath(this.vectors, record)));
     return path;
+  }
+
+  private decksOf(record: CurveRecord, path: Path): Decks | undefined {
+    if (!this.decks.has(record)) this.decks.set(record, decksOf(record, path));
+    return this.decks.get(record);
   }
 
   /** The plan of a node; `deps` are its arms in the plan's order, a loop twice. */
@@ -527,6 +633,7 @@ export class Roads {
       vertices: buffer(data.vertices, GPUBufferUsage.VERTEX),
       indices: buffer(data.indices, GPUBufferUsage.INDEX),
       count: data.indices.length,
+      cast: data.cast ?? 0,
     });
   }
 

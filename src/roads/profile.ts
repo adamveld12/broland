@@ -8,6 +8,8 @@ export type Paint = "white" | "yellow";
 export type Pattern = "solid" | "dashed" | "double" | "none";
 /** Guardrails: "auto" stands them where there is a drop or water below. */
 export type Rails = "none" | "auto" | "both";
+/** Bridges: "auto" spans water and deep dips, see src/vector/bridge.ts. */
+export type Bridges = "auto" | "always" | "never";
 
 export interface Line {
   readonly colour: Paint;
@@ -32,6 +34,8 @@ export interface RoadProfile {
   readonly drive: "right" | "left";
   /** Missing means none. */
   readonly rails?: Rails;
+  /** Missing means auto. */
+  readonly bridges?: Bridges;
 }
 
 /**

@@ -2,7 +2,7 @@
 
 In this lesson you build a small car in five steps and drive it through the world, from the driver's seat, with a line of readings at the bottom of the screen. You paste each step into the browser console. To stop at any time, press `Q` or type `car.stop()`; the camera is yours again.
 
-The engine gives the world, not the vehicle ([simulator API](../reference/simulator-api.md)). There is no car body to see, because the engine draws no vehicle models. You cannot hit trees, plants or guardrails, and there are no bridges. The numbers describe a small car as an example; they are not a model of a real one.
+The engine gives the world, not the vehicle ([simulator API](../reference/simulator-api.md)). There is no car body to see, because the engine draws no vehicle models. You cannot hit trees, plants or guardrails. The numbers describe a small car as an example; they are not a model of a real one.
 
 ![A road seen from the driver's seat, with speed, surface and grip readings](../images/car-road.webp)
 *The finished car on a two-lane road.*

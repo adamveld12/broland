@@ -54,15 +54,17 @@ const FIELDS: readonly Field[] = [
   ...LINE_FIELDS("Edge", "edge"),
   ["Drive on the", "drive", ["right", "left"]],
   ["Guardrails", "rails", ["none", "auto", "both"]],
+  ["Bridges", "bridges", ["auto", "always", "never"]],
 ];
 
-const LABELS: Readonly<Record<string, string>> = { auto: "At drops", both: "Both sides" };
+const LABELS: Readonly<Record<string, string>> = { auto: "At drops", both: "Both sides", "bridges.auto": "Automatic" };
+/** What a missing field means. */
+const MISSING: Readonly<Record<string, string>> = { rails: "none", bridges: "auto" };
 const capital = (text: string): string => text.slice(0, 1).toUpperCase() + text.slice(1);
 
 const read = (p: RoadProfile, path: string): string | number => {
   const [a, b] = path.split(".");
-  // Only rails may be missing.
-  const value = p[a as keyof RoadProfile] ?? "none";
+  const value = p[a as keyof RoadProfile] ?? MISSING[a];
   return b ? (value as Line)[b as keyof Line] : (value as string | number);
 };
 
@@ -88,11 +90,12 @@ export class RoadsTab implements Tab {
       editor.setProfile(wanted.forward + wanted.backward > 0 ? wanted : { ...wanted, forward: 1 });
     };
     const preset = selectRow(body, "Preset", [["", "Custom"], ...Object.keys(PRESETS).map((name) => [name, name] as const)], (name) => {
-      if (name) apply(PRESETS[name as keyof typeof PRESETS]);
+      // Where bridges go is a choice about the place, not the kind of road.
+      if (name) apply({ ...PRESETS[name as keyof typeof PRESETS], bridges: this.profile.bridges });
     });
     const fields = FIELDS.map(([name, path, values]): [Control<string> | Control<number>, string] => {
       if (values) {
-        const control = selectRow(body, name, values.map((v) => [String(v), LABELS[v] ?? capital(String(v))] as const),
+        const control = selectRow(body, name, values.map((v) => [String(v), LABELS[`${path}.${v}`] ?? LABELS[v] ?? capital(String(v))] as const),
           (v) => apply(write(this.profile, path, typeof values[0] === "number" ? Number(v) : v)));
         return [control, path];
       }
@@ -111,7 +114,7 @@ export class RoadsTab implements Tab {
       tools.set(state.tool);
       type.textContent = state.type;
       // Rails are a choice apart from the kind of road.
-      const kind = (p: RoadProfile): string => JSON.stringify({ ...p, rails: undefined });
+      const kind = (p: RoadProfile): string => JSON.stringify({ ...p, rails: undefined, bridges: undefined });
       const shown = kind(state.profile);
       preset.set(Object.entries(PRESETS).find(([, v]) => kind(v) === shown)?.[0] ?? "");
       for (const [control, path] of fields) (control as Control<string | number>).set(read(state.profile, path));

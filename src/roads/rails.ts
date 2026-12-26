@@ -119,12 +119,14 @@ interface Station {
 /**
  * The rails of the part of a path from `from` to `to` metres. `mode` "auto"
  * puts them where the ground falls away or water lies below; "both" on both
- * sides throughout, as a bridge needs. `others` are the roads around.
+ * sides throughout. A `deck` has them whatever the mode. `others` are the
+ * roads around.
  */
 export function* railMesh(
   path: Path, plans: readonly [NodePlan, NodePlan], arms: readonly [number, number],
-  from: number, to: number, heights: Heights, others: readonly Path[], mode: Rails = path.profile.rails ?? "none",
+  from: number, to: number, heights: Heights, others: readonly Path[], deck?: (s: number) => number | undefined,
 ): Build {
+  const mode: Rails = path.profile.rails ?? "none";
   const ends = [plans[0].ends[arms[0]], plans[1].ends[arms[1]]] as const;
   const junction = plans.map((p) => p.outline.length > 0);
   // Where the road runs on into another, so does its rail.
@@ -139,7 +141,7 @@ export function* railMesh(
   const origin: MVec3 = [0, 0, 0];
   let radius = 0;
   const done = () => ({ origin, radius, vertices: new Float32Array(vertices), indices: new Uint32Array(solid.concat(soft)) });
-  if (mode === "none" || high - low < STUB || first >= last) return done();
+  if ((mode === "none" && !deck) || high - low < STUB || first >= last) return done();
 
   const margin = Math.ceil(MARGIN / step);
   const begin = runsOn[0] ? first - margin : Math.max(0, first - margin);
@@ -173,10 +175,11 @@ export function* railMesh(
       const half = halfOf(sectionAt(path, ends, s));
       const at = addScaled(frame.p, right, side * (half + OFFSET));
       const up = normalize(at);
+      const above = deck?.(s);
       out = {
         at, up, out: [right[0] * side, right[1] * side, right[2] * side],
-        edge: heights.level(normalize(addScaled(frame.p, right, side * half))),
-        ground: heights.exact(up),
+        edge: above ?? heights.level(normalize(addScaled(frame.p, right, side * half))),
+        ground: above ?? heights.exact(up),
       };
       stations.set(key, out);
     }
@@ -225,8 +228,11 @@ export function* railMesh(
     const want: boolean[] = [];
     for (let i = begin; i <= end; i++) {
       // Every other station is judged, the same ones in every mesh.
-      if (mode === "both") want.push(true);
-      else want.push(dangerous(i - (i & 1), side));
+      const s = low + step * i;
+      // On a deck, and on past its ends to where they turn down.
+      const onDeck = deck !== undefined && (deck(s) ?? deck(s - TERMINAL) ?? deck(s + TERMINAL)) !== undefined;
+      if (onDeck || mode === "both") want.push(true);
+      else want.push(mode === "auto" && dangerous(i - (i & 1), side));
       if (!(i & 1)) yield;
     }
     tidy(want, Math.round(GAP / step), Math.round(SHORTEST / step), openLow, openHigh);

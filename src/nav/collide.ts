@@ -1,5 +1,5 @@
 /** Swept collision against the terrain (or water) and the sun. */
-import { PLANET, SUN, type HeightField, type Vec3 } from "../contracts";
+import { DECK_STEP, PLANET, SUN, type HeightField, type Vec3 } from "../contracts";
 import { addScaled, copy, dot, length, normalize, scale, sub, type MVec3 } from "./math";
 
 export const CLEARANCE = 1;
@@ -15,9 +15,15 @@ const probe: MVec3 = [0, 0, 0];
 const rest: MVec3 = [0, 0, 0];
 const up: MVec3 = [0, 0, 0];
 
-/** Distance from the planet centre to the terrain or water below `p` (surface frame); `sea` is the water's height. */
+/**
+ * Distance from the planet centre to what is below `p` (surface frame): the
+ * terrain, the water (`sea` is its height), or a bridge deck that `p` is at or
+ * above, within DECK_STEP.
+ */
 export function groundRadius(field: HeightField, p: Vec3, sea = 0): number {
   normalize(p, unit);
+  const deck = field.deckAt?.(unit) ?? -Infinity;
+  if (length(p) - PLANET.radius >= deck - DECK_STEP && deck > -Infinity) return PLANET.radius + deck;
   return PLANET.radius + Math.max(field.heightAt(unit), sea, field.waterAt?.(unit) ?? sea);
 }
 

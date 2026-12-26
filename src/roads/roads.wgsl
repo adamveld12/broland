@@ -31,6 +31,11 @@ const RAIL_REACH = 500.0;
 const BEAM = 0.0;
 const POST = 1.0;
 const CONTACT = 2.0;
+// src/roads/bridge.ts
+const DECK_PART = 4.0;
+const BRIDGE_FADE = 4000.0;
+// A ribbon's merge value on a deck, src/roads/mesh.ts.
+const ON_DECK = 3u;
 
 struct Vertex {
   // Camera-relative origin of this mesh; w ranks overlapping meshes.
@@ -69,7 +74,13 @@ fn vs(in: Vertex) -> Varyings {
   var pull = 0.0015 + 0.004 * smoothstep(100.0, 1000.0, dist) + max(4e-4, 0.02 / dist) * in.origin.w;
   var out: Varyings;
   out.stop = in.extra.zw;
-  if ((u32(in.extra.y) & 3u) == 3u) {
+  // A deck has nothing beneath it to win over, and much behind it that may not.
+  let code = u32(in.extra.y);
+  let deck = ((code & 3u) == 0u && ((code >> 2u) & 3u) == ON_DECK) || ((code & 3u) == 3u && in.section.w == DECK_PART);
+  if (deck) {
+    pull = 3e-4 + 0.001 * smoothstep(100.0, 1000.0, dist);
+    out.stop = select(out.stop, vec2f(DECK_PART, 1.0 - smoothstep(BRIDGE_FADE, 2.0 * BRIDGE_FADE, dist)), (code & 3u) == 3u);
+  } else if ((code & 3u) == 3u) {
     let part = in.section.w;
     // Metres a pixel spans there.
     let pixel = 2.0 * dist / (frame.viewport.y * length(vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y)));
@@ -162,6 +173,38 @@ fn paint(pattern: i32, x: f32, c: f32, w: f32, u: f32, fx: f32, fu: f32) -> f32 
   }
 }
 
+// Concrete of a deck, its supports and abutments, wet and snowed on as the road is.
+fn concrete(in: Varyings, f: f32) -> vec4f {
+  let alpha = in.stop.y;
+  if (alpha <= 0.0) { discard; }
+  var normal = normalize(in.section.xyz);
+  // Formwork boards and joints, and streaks down the faces.
+  var albedo = vec3f(0.3, 0.29, 0.27) * (1.0 + 0.16 * grain(in.coords, vec2f(0.04), f) + 0.1 * grain(in.coords, vec2f(0.7), f)
+    + 0.1 * grain(in.coords, vec2f(0.25, 6.0), f) + 0.08 * grain(in.coords, vec2f(9.0, 0.6), f));
+  var gloss = 0.85;
+  var film = 0.0;
+  let up = normalize(frame.camUp * frame.camRadius + in.offset);
+  let flatness = dot(normal, up);
+  // What faces the ground stays dry and clear.
+  let wet = in.weather.x * saturate(1.0 + flatness);
+  if (wet > 0.001 || in.weather.y > 0.05) {
+    albedo = sky_wetAlbedo(albedo, wet, 0.6);
+    // Only what lies flat holds a film that mirrors the sky; the faces just darken.
+    let flat = smoothstep(0.7, 1.0, flatness);
+    gloss = mix(gloss, 0.4, wet * flat);
+    film = wet * 0.5 * flat;
+    // As the road breaks up its snow, whose thin patches need some to have fallen.
+    let patches = 0.7 * grain(in.coords, vec2f(1.1, 3.5), f) + 0.3 * grain(in.coords, vec2f(0.4), f);
+    let snow = sky_snowCover(in.weather.y, flatness, saturate(0.5 + 0.7 * patches), 1.0 - smoothstep(0.1, 0.5, f))
+      * step(0.05, in.weather.y);
+    albedo = mix(albedo, sky_SNOW, snow);
+    film *= 1.0 - snow;
+  }
+  // The sun is looked up a little its way: the deck's own shadow is for what lies
+  // below, and on its own faces would only blotch the light the ground throws back.
+  return vec4f(shade_filmed(albedo, gloss, normal, in.offset, 1.0, 2.0, film) * alpha, alpha);
+}
+
 // Galvanised steel, weathered, and what it shades. `v` is up or across, `s` along.
 fn rail(in: Varyings, fu: f32, f: f32) -> vec4f {
   let part = in.stop.x;
@@ -239,7 +282,10 @@ fn fs(in: Varyings) -> @location(0) vec4f {
 
   let profile = profiles[in.code >> 4u];
   let kind = in.code & 3u;
-  if (kind == 3u) { return rail(in, fu, f); }
+  if (kind == 3u) {
+    if (in.stop.x == DECK_PART) { return concrete(in, f); }
+    return rail(in, fu, f);
+  }
   let merge = (in.code >> 2u) & 3u;
   let surface = i32(profile.surface.w);
   let shoulderKind = i32(profile.shoulder.w);
@@ -332,7 +378,9 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     }
   }
 
-  alpha *= 1.0 - smoothstep(profile.fade.x, 2.0 * profile.fade.x, length(in.offset));
+  // The road on a bridge is seen as far as the bridge is.
+  let fade = select(profile.fade.x, BRIDGE_FADE, kind == 0u && merge == ON_DECK);
+  alpha *= 1.0 - smoothstep(fade, 2.0 * fade, length(in.offset));
   // Or what frays away would still hide the arm beneath.
   if (alpha <= 0.0) { discard; }
   var gloss = rough;

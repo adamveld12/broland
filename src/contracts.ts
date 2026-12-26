@@ -62,12 +62,17 @@ export interface ViewState {
   readonly swimming: boolean;
 }
 
+/** Metres below a bridge deck from which a point still counts as on it: less than the deck is deep. */
+export const DECK_STEP = 0.8;
+
 /** CPU terrain. Must match the GPU height producer; used by collision. */
 export interface HeightField {
   /** Height above sea level at a unit direction in surface axes. */
   heightAt(dir: Vec3): number;
   /** Surface of a river or lake above sea level, or -Infinity where there is none. */
   waterAt?(dir: Vec3): number;
+  /** Surface of a bridge deck above sea level, or -Infinity where there is none. */
+  deckAt?(dir: Vec3): number;
 }
 
 /** Quadtree address on a cube face. Children of (x, y) are (2x+i, 2y+j). */
