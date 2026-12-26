@@ -12,8 +12,6 @@
 const sky_SHADOWED = 10.0;
 const sky_SHAFT_REACH = 300.0;
 const sky_SHAFT_STEPS = 32;
-// Light still scattered by air in full cloud shadow, which clouds pass on.
-const sky_CLOUD_LEAK = 0.35;
 // Every 4 x 4 block of texels takes sixteen different places within a step.
 const sky_BAYER = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 
@@ -22,7 +20,7 @@ fn sky_shaded(offset: vec3f, h: f32) -> f32 {
   let land = relief_air(sky_reliefMap, sky_sampler, sky_relief, frame.camUp * frame.camRadius + offset, h * 1000.0);
   if (land <= 0.0) { return 1.0; }
   let cloud = cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, offset, h * 1000.0);
-  return 1.0 - land * mix(sky_CLOUD_LEAK, 1.0, cloud);
+  return 1.0 - land * cloud;
 }
 
 // rgb: the light missing, a: distance of the surface in km as in sky_aerialHalf.
