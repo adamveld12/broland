@@ -3,7 +3,7 @@ import { CloudRenderer } from "./clouds/render/index.ts";
 import { PLANET, type EngineStats, type FrameTargets, type Vec3 } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
-import { addScaled, cross, quatFromBasis, scale } from "./nav/math.ts";
+import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
 import { Ocean } from "./ocean/index.ts";
 import { PaintStore, paintSection } from "./paint/index.ts";
 import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
@@ -105,22 +105,38 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
     clearView();
   };
-  /** Leaves the camera 10 m above the sea, flying. */
-  const hover = (dir: Vec3): void => {
-    const height = PLANET.radius + 10;
+  /** Leaves the camera flying `metres` above the sea or the ground, in the afternoon if it is dark there. */
+  const hover = (dir: Vec3, metres: number): void => {
+    navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
+    const height = PLANET.radius + Math.max(0, heightField.heightAt(dir)) + metres;
     navigator.loadState({ ...navigator.saveState(), walking: false, position: [dir[0] * height, dir[1] * height, dir[2] * height] });
+    if (dot(dir, normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
   };
-  /** Stands 7 km south of the tower with the most flashes, or flies there over sea, looking north at it. */
+  /** Flies above the trees 8 km from the tower with the most flashes, looking at it from where no ridge hides it. */
   const goToThunder = async (): Promise<void> => {
-    const dir = await precipitation.stormyPlace();
-    if (!dir) return;
-    const north = normalize([-dir[2] * dir[0], -dir[2] * dir[1], 1 - dir[2] * dir[2]]);
-    const away = 7000 / PLANET.radius;
-    const at = normalize([dir[0] - north[0] * away, dir[1] - north[1] * away, dir[2] - north[2] * away]);
-    navigator.goTo({ lat: (Math.asin(at[2]) * 180) / Math.PI, lon: (Math.atan2(at[1], at[0]) * 180) / Math.PI });
-    if (heightField.heightAt(at) <= 0) hover(at);
+    const tower = await precipitation.stormyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
+    if (!tower) return;
+    const north = normalize([-tower[2] * tower[0], -tower[2] * tower[1], 1 - tower[2] * tower[2]]);
+    const east = cross(north, tower);
+    const from = (turn: number, metres: number): Vec3 =>
+      normalize(addScaled(addScaled(tower, north, (Math.cos(turn) * metres) / PLANET.radius), east, (Math.sin(turn) * metres) / PLANET.radius));
+    let at = from(0, 8000), least = Infinity;
+    for (let i = 0; i < 16; i++) {
+      const turn = (i / 16) * 2 * Math.PI;
+      const stand = from(turn, 8000);
+      const height = bare.heightAt(stand);
+      const ridge = Math.max(...[7500, 6500, 5000, 3000, 1000].map((metres) => bare.heightAt(from(turn, metres)))) - height;
+      // Rather on land, if the storm is by the coast.
+      const cost = Math.max(0, ridge) + (height > 2 ? 0 : 300);
+      if (cost < least) {
+        at = stand;
+        least = cost;
+      }
+    }
+    hover(at, heightField.heightAt(at) > 0 ? 60 : 30);
+    const level = normalize(addScaled(tower, at, -dot(tower, at)));
     // Tilted up to take in the tower above the horizon.
-    const forward = normalize(addScaled(north, at, 0.2));
+    const forward = normalize(addScaled(level, at, 0.2));
     const right = normalize(cross(forward, at));
     navigator.loadState({ ...navigator.saveState(), orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)) });
     clearView();
@@ -129,8 +145,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const goToStorm = (): void => {
     const dir = wind.stormAtSea();
     if (!dir) return;
-    navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
-    hover(dir);
+    hover(dir, 10);
   };
   const windHere: [number, number, number] = [0, 0, 0];
   /** East, north and up at the camera; null where there is no air to speak of. */

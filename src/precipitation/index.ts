@@ -283,14 +283,23 @@ export class Precipitation {
     return best;
   }
 
-  /** The place with the most flashes and rain rather than snow now, on land or sea; null if there is none anywhere. */
-  async stormyPlace(): Promise<Vec3 | null> {
+  /**
+   * The place with the most flashes and rain rather than snow now, by day and on
+   * land if there is any such; null if there is none anywhere.
+   */
+  async stormyPlace(heightAt: (dir: Vec3) => number, sun: Vec3): Promise<Vec3 | null> {
+    const sunward = normalize(sun);
+    const worth = (dir: Vec3): number => {
+      const height = heightAt(dir);
+      // High mountains stand in the cloud.
+      return (dot(dir, sunward) > 0.2 ? 1000 : 1) * (height > 2 && height < 1000 ? 30 : 1);
+    };
     // Evenly over the sphere, then every 2 km around the best of those.
     const coarse = Array.from({ length: 60_000 }, (_, i): Vec3 => {
       const z = 1 - (i + 0.5) / 30_000, turn = i * 2.39996323, flat = Math.sqrt(1 - z * z);
       return [flat * Math.cos(turn), flat * Math.sin(turn), z];
     });
-    const rough = await this.most(coarse);
+    const rough = await this.most(coarse, worth);
     if (!rough) return null;
     const step = 2000 / PLANET.radius;
     const around = Array.from({ length: 61 * 61 }, (_, i): Vec3 => {
@@ -302,17 +311,18 @@ export class Precipitation {
         rough[2] + step * y * (rough[0] * east[1] - rough[1] * east[0]),
       ]);
     });
-    return this.most(around);
+    return this.most(around, worth);
   }
 
-  private async most(places: readonly Vec3[]): Promise<Vec3 | null> {
+  private async most(places: readonly Vec3[], worth: (dir: Vec3) => number): Promise<Vec3 | null> {
     const results = await this.survey(places);
     let best: Vec3 | null = null, most = 0;
     places.forEach((dir, i) => {
       const flashes = results[i * RESULT + 4] * (1 - results[i * RESULT + 1]);
-      if (flashes > most) {
+      const score = flashes > 0 ? flashes * worth(dir) : 0;
+      if (score > most) {
         best = dir;
-        most = flashes;
+        most = score;
       }
     });
     return best;
