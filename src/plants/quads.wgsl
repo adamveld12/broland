@@ -81,7 +81,7 @@ fn tree_light(quad: TreeQuad, instance: u32, height: f32) -> TreeLight {
     cells.list[instance / CAPACITY].normal.xyz, v, frame.sunDir, sky_lightLifted(at, 1e4));
   let glow = 3.14159265 * canopy_glow(light.muS, quad.tree.density / forest_MAX_DENSITY);
   return TreeLight(light.sun * tree_phase(v, frame.sunDir) * (1.0 - far),
-    (light.dome + sky_u.night + glow) * (1.0 - far), tinted(parts.crown, quad.tree.tint) * far);
+    (light.diffuse + sky_u.night + glow) * (1.0 - far), tinted(parts.crown, quad.tree.tint) * far);
 }
 
 @vertex

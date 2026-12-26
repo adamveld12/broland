@@ -97,7 +97,7 @@ fn forest_parts(trees: f32, tint: vec3f, ground: vec3f, cover: f32, shade: f32, 
   // The forest floor follows the stand, not `trees`: a gap between crowns is not a meadow.
   let albedo = mix(ground, forest_FLOOR, 0.8 * cover);
   let sunGround = light.sun * max(dot(n, l), 0.0);
-  let skyGround = light.dome * (0.5 + 0.5 * dot(n, up)) + sky_u.night;
+  let skyGround = light.diffuse * (0.5 + 0.5 * dot(n, up)) + sky_u.night;
   // Never quite black under the trees: light also comes off leaves and trunks.
   let below = albedo / 3.14159265
     * (sunlit.x * sunGround + max(mix(dome.z, dome.x, conifer), 0.2) * skyGround);
@@ -105,6 +105,6 @@ fn forest_parts(trees: f32, tint: vec3f, ground: vec3f, cover: f32, shade: f32, 
   let glow = 3.14159265 * canopy_glow(light.muS, min(trees / forest_MAX_DENSITY, 1.0));
   let leaf = mix(forest_ALBEDO.y, forest_ALBEDO.x, conifer) * tint * shade;
   let crown = leaf / 3.14159265
-    * (light.sun * tree_phase(v, l) * sunlit.y + (light.dome + sky_u.night + glow) * open.y);
+    * (light.sun * tree_phase(v, l) * sunlit.y + (light.diffuse + sky_u.night + glow) * open.y);
   return forest_Parts(below, crown, seen);
 }

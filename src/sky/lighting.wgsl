@@ -13,8 +13,6 @@
 @group(2) @binding(13) var sky_reliefMap: texture_2d_array<f32>;
 @group(2) @binding(14) var<uniform> sky_relief: relief_Params;
 
-// Stands in for the light that bounces between terrain and foliage.
-const sky_AMBIENT = 1.8;
 const sky_GROUND = vec3f(0.22, 0.22, 0.14);
 
 // Water, after Bruneton, Neyret and Holzschuch 2010, "Real-time Realistic Ocean
@@ -157,7 +155,7 @@ fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foa
   let glitter = min(light.sun * sky_reflectedSun(l, v, n, tx, ty, s2), vec3f(2000.0));
   var color = mix(body, reflected, fresnel) + glitter;
   if (foam > 0.0) {
-    let white = sky_FOAM / sky_PI * (light.sun * max(dot(n, l), 0.0) * step(0.0, muS) + light.dome + sky_u.night);
+    let white = sky_FOAM / sky_PI * (light.sun * max(dot(n, l), 0.0) * step(0.0, muS) + light.diffuse + sky_u.night);
     color = mix(color, white, min(foam, 1.0));
   }
   return color;
@@ -173,7 +171,6 @@ struct sky_Light {
   sun: vec3f,     // sun irradiance facing the sun, after that shadow
   skyE: vec3f,    // clear sky irradiance on level ground, less what terrain hides
   diffuse: vec3f, // irradiance on level ground from the sky and through the clouds
-  dome: vec3f,    // the same, with the light that bounces around
 }
 
 // Light arriving at camera + offset (metres).
@@ -200,8 +197,7 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   // What clouds scatter on to the ground comes from the whole sky, like skylight.
   let scattered = clearSun * (max(muS, 0.0) * (cloud.y - cloud.x) * relief.y);
   let diffuse = skyE * cloud.y + scattered;
-  return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE,
-    diffuse, diffuse + (sky_AMBIENT - 1.0) * cloud.y * skyE);
+  return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE, diffuse);
 }
 
 // Share of the sky seen `depth` metres below the canopy top of a stand of
@@ -226,7 +222,7 @@ fn shade_occluded(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, o
 
   // Sky dome from above, sunlit ground from below.
   let facing = dot(n, light.up);
-  let dome = light.dome * (0.65 + 0.35 * facing);
+  let dome = light.diffuse * (0.65 + 0.35 * facing);
   let bounce = sky_GROUND * (light.sun * max(light.muS, 0.0) + light.diffuse) * (0.5 - 0.5 * facing);
   let ambient = (dome + bounce) * open + sky_u.night;
 

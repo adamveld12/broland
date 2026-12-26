@@ -80,7 +80,7 @@ fn vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Varyings {
     let facing = 0.75 + 0.5 * max(dot(n, frame.sunDir), 0.0);
     let direct = light.sun * tree_phase(-normalize(world), frame.sunDir) * facing;
     let below = max(species.shape.z - vertex.position.y, 0.0) * plant.size;
-    out.light = tree_shade(vec3f(1.0), direct, light.dome + sky_u.night, path, sky, below, density)
+    out.light = tree_shade(vec3f(1.0), direct, light.diffuse + sky_u.night, path, sky, below, density)
       + canopy_glow(light.muS, density / forest_MAX_DENSITY);
   } else {
     // Foliage passes light: bend normals skyward, and further towards a sun behind
