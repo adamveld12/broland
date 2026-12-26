@@ -18,8 +18,10 @@ struct Bake {
 fn segment(start: vec3f, b: f32, low: f32, high: f32, steps: i32) -> f32 {
   let c0 = low * (2.0 * bake.base + low);
   let c1 = high * (2.0 * bake.base + high);
-  let s0 = c0 / (b + sqrt(b * b + c0));
-  let s1 = min(c1 / (b + sqrt(b * b + c1)), 60000.0);
+  // A low ray may never get down to `low`: it starts at its lowest point. The far
+  // end covers the whole layer at the lowest sun.
+  let s0 = max(c0 / (b + sqrt(max(b * b + c0, 0.0))), -b);
+  let s1 = min(c1 / (b + sqrt(b * b + c1)), 300000.0);
   if (s1 <= s0) { return 0.0; }
   let ds = (s1 - s0) / f32(steps);
   var depth = 0.0;
@@ -43,7 +45,7 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
   let len = sqrt(r * r + d2);
   let start = flat * (r / len) - bake.c * (r * d2 / (len * (len + r)));
   let up = (bake.c * r + flat) / len;
-  let b = r * max(dot(up, bake.sun), 0.02);
+  let b = r * max(dot(up, bake.sun), cloud_LOW_SUN.x);
 
   let top = segment(start, b, 3200.0, 7500.0, 6);
   let middle = segment(start, b, 1200.0, 3200.0, 8);
@@ -56,15 +58,15 @@ fn shadow(@builtin(global_invocation_id) id: vec3u) {
 @group(0) @binding(2) var weather: texture_cube<f32>;
 @group(0) @binding(3) var weather_sampler: sampler;
 
-// Cloud fraction of the whole planet, written below the local map.
+// Cloud fraction of the whole planet, written below the local maps.
 @compute @workgroup_size(8, 8)
 fn planet(@builtin(global_invocation_id) id: vec3u) {
   let width = textureDimensions(out).x;
-  let rows = textureDimensions(out).y - width;
+  let rows = textureDimensions(out).y - 2u * width;
   if (id.y >= rows) { return; }
   let lon = ((f32(id.x) + 0.5) / f32(width) - 0.5) * 6.2831853;
   let lat = ((f32(id.y) + 0.5) / f32(rows) - 0.5) * 3.1415927;
   let dir = vec3f(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
   let w = textureSampleLevel(weather, weather_sampler, dir, 1.0);
-  textureStore(out, vec2u(id.x, width + id.y), vec4f(clamp(w.r * 1.1 + 0.1 * w.b, 0.0, 1.0), 0.0, 0.0, 1.0));
+  textureStore(out, vec2u(id.x, 2u * width + id.y), vec4f(clamp(w.r * 1.1 + 0.1 * w.b, 0.0, 1.0), 0.0, 0.0, 1.0));
 }

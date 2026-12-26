@@ -92,11 +92,11 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
 
   // Vertical depth is this share of the depth towards the sun.
   let steep = clamp(muS, 0.2, 1.0);
-  // Outside the local map the column is what the sun march saw above the sample
+  // Outside the local maps the column is what the sun march saw above the sample
   // and the sample's own density down to the usual base.
   let own = extinction * clamp(altitude - cloud_FLOOR, 0.0, 1500.0) / steep;
   var column = cloud_column(sky_cloudMap, sky_sampler, sky_cloud, offset, altitude);
-  // The map is dropped on the way up; fade from it first.
+  // The maps are dropped on the way up; fade from them first.
   column.y *= 1.0 - smoothstep(30000.0, 60000.0, frame.camAltitude);
   let total = max(mix(mix(depth + own, ORBIT_DEPTH, cloud_params.orbit), column.x, column.y), depth);
   let through = cloud_share(total);

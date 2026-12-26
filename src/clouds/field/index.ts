@@ -26,18 +26,26 @@ const DETAIL_STATS = { mean: 0.4715, variance: [0.0233, 0.0209, 0.0155, 0.007, 0
 
 const MAP = 512;
 const PLANET_ROWS = 256;
-const EXTENT = 40_000;
+/**
+ * The local shadow maps: metres across, the grid the centre is snapped to, the
+ * most it lies from the camera towards the sun, and the move of the camera after
+ * which an old map is of no use.
+ */
+const MAPS = [
+  { extent: 40_000, grid: 2_000, shift: 0, jump: 12_000 },
+  // A low sun shades the air by clouds far off on its side: a ray at 1 degree
+  // reaches the cloud base after 60 km.
+  { extent: 200_000, grid: 10_000, shift: 50_000, jump: 50_000 },
+] as const;
 const SLICES = 16;
 /** Between these altitudes the clouds pass from their near form to their form seen from orbit. */
 const ORBIT_FROM = 20_000;
 const ORBIT_FULL = 150_000;
-/** Above this the local shadow map is not worth keeping. */
+/** Above this the local shadow maps are not worth keeping. */
 const LOCAL_ALTITUDE = 60_000;
-/** The map's centre is snapped to this grid, so it returns to the same place. */
-const CENTRE_GRID = 2_000;
 const BASE_RADIUS = PLANET.radius + 1_300;
 const PARAMS_FLOATS = 64;
-const SHADOW_FLOATS = 40;
+const SHADOW_FLOATS = 60;
 
 /** Rows of a rotation by `a` about x after `b` about z, so no noise lattice lines up with the planet's axes. */
 function tilt(a: number, b: number): readonly [Vec3, Vec3, Vec3] {
@@ -74,6 +82,8 @@ function writeParams(out: Float32Array, camQ: Vec3, spin: readonly [Vec3, Vec3, 
 }
 
 interface ShadowMap {
+  /** The camera's vertical when it was planned. */
+  readonly at: Vec3;
   readonly centre: Vec3;
   readonly u: Vec3;
   readonly v: Vec3;
@@ -81,6 +91,15 @@ interface ShadowMap {
   readonly time: number;
   /** Repaints of the weather map it was made from. */
   readonly painting: number;
+}
+
+/** One of MAPS: what bakes it, and what the atlas holds of it. */
+interface LocalMap {
+  readonly bake: GPUBuffer;
+  readonly params: GPUBuffer;
+  readonly group: GPUBindGroup;
+  readonly field: GPUBindGroup;
+  front: ShadowMap | null;
 }
 
 export class Clouds implements CloudField {
@@ -98,16 +117,17 @@ export class Clouds implements CloudField {
   private readonly params = new Float32Array(PARAMS_FLOATS);
   private readonly paramsBuffer: GPUBuffer;
   private readonly bakeParams = new Float32Array(PARAMS_FLOATS);
-  private readonly bakeParamsBuffer: GPUBuffer;
   private readonly bake = new Float32Array(16);
-  private readonly bakeBuffer: GPUBuffer;
+  private readonly bakeRow = new Uint32Array(1);
   private readonly shadowData = new Float32Array(SHADOW_FLOATS);
   private readonly shadowBuffer: GPUBuffer;
   private readonly atlas: GPUTexture;
   private readonly back: GPUTexture;
-  private readonly baking: { pipeline: GPUComputePipeline; group: GPUBindGroup; field: GPUBindGroup; empty: GPUBindGroup };
-  private front: ShadowMap | null = null;
-  private pending: ShadowMap | null = null;
+  private readonly baking: { pipeline: GPUComputePipeline; empty: GPUBindGroup };
+  private readonly maps: readonly LocalMap[];
+  /** The map being made a slice at a time, and the one that last was. */
+  private pending: { index: number; map: ShadowMap } | null = null;
+  private last = 1;
   private slice = 0;
   /** `time - weatherTime` of the last frame: it changes when the clock is set. */
   private clockOffset = 0;
@@ -129,8 +149,6 @@ export class Clouds implements CloudField {
 
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
     this.paramsBuffer = buffer(PARAMS_FLOATS * 4, GPUBufferUsage.UNIFORM);
-    this.bakeParamsBuffer = buffer(PARAMS_FLOATS * 4, GPUBufferUsage.UNIFORM);
-    this.bakeBuffer = buffer(64, GPUBufferUsage.UNIFORM);
     this.shadowBuffer = buffer(SHADOW_FLOATS * 4, GPUBufferUsage.UNIFORM);
 
     const volume = (size: number) => device.createTexture({
@@ -179,7 +197,7 @@ export class Clouds implements CloudField {
     this.bindGroup = fieldGroup(this.paramsBuffer);
 
     this.atlas = device.createTexture({
-      size: [MAP, MAP + PLANET_ROWS],
+      size: [MAP, MAPS.length * MAP + PLANET_ROWS],
       format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST,
     });
@@ -203,16 +221,21 @@ export class Clouds implements CloudField {
         layout: device.createPipelineLayout({ bindGroupLayouts: [bakeLayout, emptyLayout, emptyLayout, this.layout] }),
         compute: { module: bakeModule, entryPoint: "shadow" },
       }),
-      group: device.createBindGroup({
-        layout: bakeLayout,
-        entries: [
-          { binding: 0, resource: { buffer: this.bakeBuffer } },
-          { binding: 1, resource: this.back.createView() },
-        ],
-      }),
-      field: fieldGroup(this.bakeParamsBuffer),
       empty: device.createBindGroup({ layout: emptyLayout, entries: [] }),
     };
+    // Each has its own parameters, as both can be made in one frame.
+    this.maps = MAPS.map(() => {
+      const bake = buffer(64, GPUBufferUsage.UNIFORM);
+      const params = buffer(PARAMS_FLOATS * 4, GPUBufferUsage.UNIFORM);
+      const group = device.createBindGroup({
+        layout: bakeLayout,
+        entries: [
+          { binding: 0, resource: { buffer: bake } },
+          { binding: 1, resource: this.back.createView() },
+        ],
+      });
+      return { bake, params, group, field: fieldGroup(params), front: null };
+    });
 
     const planet = device.createComputePipeline({ layout: "auto", compute: { module: bakeModule, entryPoint: "planet" } });
     this.planetShadow = {
@@ -230,7 +253,8 @@ export class Clouds implements CloudField {
     const volumeBytes = (size: number) => (8 * size ** 3 - 1) / 7;
     const weatherBytes = Array.from({ length: WEATHER_LEVELS }, (_, i) => 24 * (WEATHER >> i) ** 2).reduce((a, b) => a + b);
     this.gpuBytes = volumeBytes(SHAPE) + volumeBytes(DETAIL) + weatherBytes + this.weather.gpuBytes
-      + 4 * MAP * (2 * MAP + PLANET_ROWS) + 2 * PARAMS_FLOATS * 4 + 64 + SHADOW_FLOATS * 4;
+      + 4 * MAP * ((MAPS.length + 1) * MAP + PLANET_ROWS) + (MAPS.length + 1) * PARAMS_FLOATS * 4
+      + MAPS.length * 64 + SHADOW_FLOATS * 4;
   }
 
   /** The weather map shows the climate and the controls as they are. */
@@ -272,86 +296,139 @@ export class Clouds implements CloudField {
     this.params[3] = t * t * (3 - 2 * t);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
     if (radius - PLANET.radius > LOCAL_ALTITUDE || !this.present) {
-      this.front = this.pending = null;
+      this.dropMaps();
     } else {
-      // A set clock moves the sun at once, so the old map is no use. While it keeps
-      // being set, as a slider does, the map follows a slice at a time.
+      // A set clock moves the sun at once, so the old maps are no use. While it
+      // keeps being set, as a slider does, they follow a slice at a time.
       const offset = view.time - view.weatherTime;
       const set = Math.abs(offset - this.clockOffset) > 1;
-      if (set && !this.setting) this.front = this.pending = null;
+      if (set && !this.setting) this.dropMaps();
       this.setting = set;
       this.clockOffset = offset;
-      this.updateShadow(camQ, sun, time, encoder);
+      this.updateShadows(camQ, sun, time, encoder);
     }
 
+    // cloud_Shadow in shadow.wgsl.
     const d = this.shadowData;
-    const map = this.front;
     d.fill(0);
-    if (map) {
+    this.maps.forEach(({ front: map }, index) => {
+      if (!map) return;
+      const at = 20 * index;
       const axes = [map.u, map.v, map.centre] as const;
       const rows = axes.map((a) => [0, 1, 2].map((i) => a[0] * spin[0][i] + a[1] * spin[1][i] + a[2] * spin[2][i])) as unknown as [Vec3, Vec3, Vec3];
-      writeRows(d, 0, rows);
-      d.set([dot(map.u, camQ), dot(map.v, camQ), dot(map.centre, camQ) - BASE_RADIUS], 12);
-      d.set([dot(map.u, map.sun), dot(map.v, map.sun), dot(map.centre, map.sun)], 16);
-    }
-    d[15] = EXTENT;
-    d[19] = BASE_RADIUS;
-    writeRows(d, 20, spin);
-    d.set(camQ, 32);
-    d[35] = map ? 1 : 0;
-    d.set(sun, 36);
-    d[39] = this.present ? 1 : 0;
+      writeRows(d, at, rows);
+      d.set([dot(map.u, camQ), dot(map.v, camQ), dot(map.centre, camQ) - BASE_RADIUS], at + 12);
+      d[at + 15] = MAPS[index].extent;
+      d.set([dot(map.u, map.sun), dot(map.v, map.sun), dot(map.centre, map.sun)], at + 16);
+    });
+    writeRows(d, 40, spin);
+    d.set(camQ, 52);
+    d[55] = BASE_RADIUS;
+    d.set(sun, 56);
+    d[59] = this.present ? 1 : 0;
     this.device.queue.writeBuffer(this.shadowBuffer, 0, d);
   }
 
-  /** Recomputes the local map a slice per frame into a back texture, then swaps it in. */
-  private updateShadow(camQ: Vec3, sun: Vec3, time: number, encoder: GPUCommandEncoder): void {
-    const front = this.front;
-    let rows = 1;
-    if (!this.pending) {
-      const up = normalize(camQ);
-      const centre = normalize(up.map((x) => Math.round((x * PLANET.radius) / CENTRE_GRID)) as unknown as Vec3);
-      const stale = !front
-        || Math.hypot(centre[0] - front.centre[0], centre[1] - front.centre[1], centre[2] - front.centre[2]) > 1e-9
-        || dot(sun, front.sun) < Math.cos(0.003)
-        || Math.abs(time - front.time) > 20
-        || front.painting !== this.paintings;
-      if (!stale) return;
-      const u = normalize(cross(Math.abs(centre[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], centre));
-      this.pending = { centre, u, v: cross(centre, u), sun, time, painting: this.paintings };
-      this.slice = 0;
-      const origin: Vec3 = [centre[0] * BASE_RADIUS, centre[1] * BASE_RADIUS, centre[2] * BASE_RADIUS];
-      writeParams(this.bakeParams, origin, IDENTITY as unknown as [Vec3, Vec3, Vec3], time, this.weather.settings.stability);
-      this.device.queue.writeBuffer(this.bakeParamsBuffer, 0, this.bakeParams);
-      const b = this.bake;
-      b.set(u, 0);
-      b[3] = EXTENT;
-      b.set(this.pending.v, 4);
-      b[7] = BASE_RADIUS;
-      b.set(centre, 8);
-      b.set(sun, 12);
-    }
-    const map = this.pending;
-    // With nothing usable to show, the whole map is made at once.
-    if (!front || dot(front.centre, map.centre) < Math.cos(12_000 / PLANET.radius)) rows = SLICES - this.slice;
-    new Uint32Array(this.bake.buffer)[15] = (this.slice * MAP) / SLICES;
-    this.device.queue.writeBuffer(this.bakeBuffer, 0, this.bake);
+  private dropMaps(): void {
+    for (const local of this.maps) local.front = null;
+    this.pending = null;
+  }
 
-    const { pipeline, group, field, empty } = this.baking;
+  /**
+   * Recomputes one local map at a time, a slice per frame, into a back texture,
+   * then copies it into the atlas.
+   */
+  private updateShadows(camQ: Vec3, sun: Vec3, time: number, encoder: GPUCommandEncoder): void {
+    const up = normalize(camQ);
+    // A map that is missing, or left behind by a jump, is made whole at once.
+    let whole = false;
+    this.maps.forEach(({ front }, index) => {
+      if (front && dot(front.at, up) >= Math.cos(MAPS[index].jump / PLANET.radius)) return;
+      const map = this.planMap(index, up, sun, time);
+      this.startMap(index, map);
+      this.bakeSlices(index, 0, SLICES, encoder);
+      this.showMap(index, map, encoder);
+      whole = true;
+    });
+    if (whole) {
+      // The back texture no longer holds what was pending.
+      this.pending = null;
+      return;
+    }
+    if (!this.pending) {
+      // The other map goes first, so a sun that keeps both out of date starves neither.
+      for (const index of [1 - this.last, this.last]) {
+        const front = this.maps[index].front!;
+        const map = this.planMap(index, up, sun, time);
+        const stale = Math.hypot(map.centre[0] - front.centre[0], map.centre[1] - front.centre[1], map.centre[2] - front.centre[2]) > 1e-9
+          || dot(sun, front.sun) < Math.cos(0.003)
+          || Math.abs(time - front.time) > 20
+          || front.painting !== this.paintings;
+        if (!stale) continue;
+        this.startMap(index, map);
+        this.pending = { index, map };
+        this.last = index;
+        this.slice = 0;
+        break;
+      }
+      if (!this.pending) return;
+    }
+    const { index, map } = this.pending;
+    this.bakeSlices(index, this.slice, 1, encoder);
+    if (++this.slice < SLICES) return;
+    this.showMap(index, map, encoder);
+    this.pending = null;
+  }
+
+  /** Where map `index` belongs now, and what it is to be made from. */
+  private planMap(index: number, up: Vec3, sun: Vec3, time: number): ShadowMap {
+    const { grid, shift } = MAPS[index];
+    const mu = dot(up, sun);
+    // Metres along the ground to where the ray to the sun reaches the cloud base.
+    const reach = Math.hypot(PLANET.radius * mu, Math.sqrt(BASE_RADIUS ** 2 - PLANET.radius ** 2)) - PLANET.radius * mu;
+    const towards = Math.min(reach, shift);
+    // Snapped to a grid, so the map returns to the same place.
+    const centre = normalize(up.map((x, i) => Math.round((x * PLANET.radius + (sun[i] - x * mu) * towards) / grid)) as unknown as Vec3);
+    const u = normalize(cross(Math.abs(centre[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], centre));
+    return { at: up, centre, u, v: cross(centre, u), sun, time, painting: this.paintings };
+  }
+
+  private startMap(index: number, map: ShadowMap): void {
+    const { bake, params } = this.maps[index];
+    const { centre } = map;
+    const origin: Vec3 = [centre[0] * BASE_RADIUS, centre[1] * BASE_RADIUS, centre[2] * BASE_RADIUS];
+    writeParams(this.bakeParams, origin, IDENTITY as unknown as [Vec3, Vec3, Vec3], map.time, this.weather.settings.stability);
+    this.device.queue.writeBuffer(params, 0, this.bakeParams);
+    const b = this.bake;
+    b.set(map.u, 0);
+    b[3] = MAPS[index].extent;
+    b.set(map.v, 4);
+    b[7] = BASE_RADIUS;
+    b.set(centre, 8);
+    b.set(map.sun, 12);
+    this.device.queue.writeBuffer(bake, 0, b);
+  }
+
+  private bakeSlices(index: number, first: number, count: number, encoder: GPUCommandEncoder): void {
+    const { bake, group, field } = this.maps[index];
+    // Bake.row, the last word.
+    this.bakeRow[0] = (first * MAP) / SLICES;
+    this.device.queue.writeBuffer(bake, 60, this.bakeRow);
+
+    const { pipeline, empty } = this.baking;
     const pass = encoder.beginComputePass();
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, group);
     pass.setBindGroup(1, empty);
     pass.setBindGroup(2, empty);
     pass.setBindGroup(3, field);
-    pass.dispatchWorkgroups(MAP / 8, (rows * MAP) / SLICES / 8);
+    pass.dispatchWorkgroups(MAP / 8, (count * MAP) / SLICES / 8);
     pass.end();
+  }
 
-    this.slice += rows;
-    if (this.slice < SLICES) return;
-    encoder.copyTextureToTexture({ texture: this.back }, { texture: this.atlas }, [MAP, MAP]);
-    this.front = map;
-    this.pending = null;
+  private showMap(index: number, map: ShadowMap, encoder: GPUCommandEncoder): void {
+    encoder.copyTextureToTexture({ texture: this.back }, { texture: this.atlas, origin: [0, index * MAP] }, [MAP, MAP]);
+    this.maps[index].front = map;
   }
 
   private generate(shape: GPUTexture, detail: GPUTexture): void {
