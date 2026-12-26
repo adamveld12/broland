@@ -33,6 +33,8 @@ $$v = \text{distance} \times \min(1,\; m \times (\text{Shift} ? 1 : 0.25))$$
 
 per second, where $m$ is the wheel multiplier. So by default you close a quarter of the height each second, and with Shift all of it. The least speed is 2 m/s, lower if $m < 1$; the most is 100 times the speed of light. Velocity approaches the target with a time constant of 0.2 s. There is no gravity and no inertia beyond that.
 
+Space on a button or folding-card title that the keyboard has reached presses it instead of moving. A mouse click leaves no such focus.
+
 F switches to walking. It works only in the surface frame, less than 50 m above the ground; the player then falls.
 
 ### Walking and swimming
@@ -71,7 +73,7 @@ The camera cannot pass through:
 - the terrain, the sea's waves, rivers and lakes: it stays 1 m above, and slides along;
 - the sun: it stops 1 km above its surface.
 
-It passes through trees, plants, guardrails and clouds.
+It passes through trees, plants, guardrails and clouds. A camera taken with `sim.look` has no collision at all.
 
 ### Frames of reference
 
@@ -99,14 +101,14 @@ The planet turns eastward. Setting the time of day or the season moves the clock
 
 ### Simulators
 
-`sim.look(pose)` lets a simulator take the camera: `pose` is `{ position, forward, up? }`, set on each step. `sim.look(null)` gives it back. See [Simulator API](simulator-api.md).
+`sim.look(pose)` lets a simulator take the camera: `pose` is `{ position, forward, up? }`, set on each step. While it is taken, the movement keys, the mouse, F, the follow keys and the places menu do not move the camera. `sim.look(null)` gives it back, at rest and flying. See [Simulator API](simulator-api.md#camera).
 
 ## How it works
 
 `Navigator.update(dtReal, timeScale)` runs once a frame with `dt` capped at 0.1 s:
 
 1. Advance the wave filter (`src/nav/water.ts`) and the two clocks.
-2. Handle F and the follow keys.
+2. While a simulator holds the camera (`hold`), move it to the given pose and skip the rest. Otherwise handle F and the follow keys.
 3. Walking: look, then `walk`. Flying: `fly`, then switch frames, then turn towards a followed target.
 4. Publish the `ViewState`: position in all three frames, orientation and sun direction in surface axes, speed and altitudes.
 
@@ -129,6 +131,7 @@ Positions are 64-bit, in the axes of the active frame. Conversions between frame
 | `view` | The `ViewState` (`src/contracts.ts`), rewritten in place each update |
 | `update(dtReal, timeScale)` | One step; seconds |
 | `goTo({ lat, lon } \| null)` | Stand at a place in degrees, or at the start |
+| `hold(pose \| null)` | Used by `sim.look`: take the camera, or give it back |
 | `localTime`, `setLocalTime(hours)` | Solar time below the camera, hours |
 | `dayOfYear`, `setDayOfYear(day)` | 0 to 364 |
 | `saveState()`, `loadState(state)` | `CameraState`: frame, position (m), orientation, walking, time, weather time (s). `loadState` throws on bad data |

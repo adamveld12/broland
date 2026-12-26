@@ -42,6 +42,8 @@ flowchart TD
   view --> model
   sim --> water
   sim --> air
+  sim --> planet
+  sim --> nav
   nav --> contracts
   view --> contracts
   model --> contracts
@@ -60,7 +62,7 @@ flowchart TD
 | `src/shadows/`, `src/relief/` | Tree shadows and terrain shadows |
 | `src/fall/`, `src/lightning/` | Falling rain and snow, bolts |
 | `src/nav/` | Camera, walking, flying, frames of reference |
-| `src/sim/` | The world as a simulator sees it |
+| `src/sim/` | The world as a simulator sees it, including what the ground is made of, and the lent camera |
 | `src/shell/`, `src/studio/`, `src/editor/`, `src/world/` | Readouts, the editor panel, feature editing, saving |
 
 The diagram is a summary. The order of work in one frame is in [The frame](../reference/frame.md).
@@ -102,6 +104,7 @@ Some things are needed on both sides: the GPU draws them, and the CPU must know 
 | Wind | `src/wind/index.ts` | `src/wind/wind.wgsl` |
 | Rain, snow, wetness | `src/precipitation/index.ts` | `src/precipitation/precipitation.wgsl` |
 | River ice | `src/rivers/ice.ts` | `src/rivers/ice.wgsl` |
+| Kind of ground (approximate) | `src/sim/surface.ts` | `src/planet/terrain.wgsl` |
 
 The alternative is to compute only on the GPU and read back. That costs a few frames of delay, which collision cannot take. Waves are the exception: they exist only on the GPU, so the camera and `sim` read them back and carry them forward.
 

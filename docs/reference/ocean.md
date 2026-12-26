@@ -150,6 +150,6 @@ Frame cost has not been measured here. The work per frame is one spectrum update
 - No breaking surf as geometry, no refraction or diffraction around coasts, no currents, no tides.
 - No wakes and no waves made by objects.
 - The sea does not freeze.
-- No underwater rendering; navigation keeps the camera above the water.
+- No underwater rendering. Navigation keeps the camera above the water; a camera taken with `sim.look` is not kept above it.
 - Reflections show sky and clouds, not land or objects.
 - Rivers and lakes are a separate system: [rivers and lakes](rivers-and-lakes.md).

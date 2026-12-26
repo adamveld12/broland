@@ -81,7 +81,7 @@ Off at start. Each has a ring, a label and a distance; off screen it becomes an 
 
 ### Go to
 
-![The places menu open with its list of destinations](../images/interface-places.webp)
+![The Go to card with its closed list of places](../images/interface-places.webp)
 
 *The places menu.*
 
@@ -93,7 +93,7 @@ Off at start. Each has a ring, a label and a distance; off screen it becomes an 
 | Rain | Stand where it rains on land |
 | Thunderstorm | Fly 15 km from the tower with the most flashes, looking at it |
 
-The flights set the time to 15:00 if it is dark there. When there is no such weather, a line under the menu says so. The menu returns to "Choose a place" after each choice. The list is `PLACES` in `src/shell/places.ts`.
+While a simulator holds the camera (`sim.look`, see [Simulator API](simulator-api.md#camera)), choosing a place does not move it. The flights set the time to 15:00 if it is dark there. When there is no such weather, a line under the menu says so. The menu returns to "Choose a place" after each choice. The list is `PLACES` in `src/shell/places.ts`.
 
 ## World editor
 
@@ -251,7 +251,7 @@ Movement is described in [Navigation](navigation.md).
 | Click the view | Capture the mouse (not in edit mode); Esc releases it, as browsers do |
 | Drag | Turn the view (left button; right button in edit mode) |
 | W A S D | Move |
-| Space, C | Up, down; Space jumps when walking |
+| Space, C | Up, down; Space jumps when walking. On a button the keyboard has reached, Space presses it instead |
 | Q, E | Roll, when flying |
 | Shift | Faster |
 | Wheel | Flight speed |

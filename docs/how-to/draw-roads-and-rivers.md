@@ -11,8 +11,8 @@ This page shows how to draw a road with a junction, then a river that runs into 
 ## Draw a road
 
 1. Open the **Roads** tab.
-2. Under **Preset**, choose **Two-lane**.
-3. Press `T`. The heading reads **New road**.
+2. **Preset** reads **Two-lane**. To use another, choose it from the list. If you open the list and change nothing, click on the panel's empty space afterwards, or the list takes the next key.
+3. Press `T`. **Tool** changes to **Road**.
 4. Click three or four points on the ground, several hundred metres apart in all.
 5. Press `Enter`, or double-click at the last point.
 
@@ -35,7 +35,7 @@ The first road is split and the three arms share a junction. The side road gets 
 
 *A three-way junction.*
 
-To continue from the end of a road, click its square end node as your first or last point. A click on an end node finishes the road at once.
+To continue from the end of a road, click its square end node as your first point and draw on. To end on another road's end, click its square node: that finishes the new road at once.
 
 ## Adjust the road
 

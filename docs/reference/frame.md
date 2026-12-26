@@ -2,9 +2,9 @@
 
 How one frame is made: the device, the targets, the order of passes, timing and quality scaling. The loop is in `src/main.ts`; shared types are in `src/contracts.ts`, the frame uniform and targets in `src/frame.ts`.
 
-![The debug view over the planet, showing CPU and GPU frame times and render scale](../images/interface-debug.webp)
+![The debug card with CPU and GPU frame times, tile counts, memory and render scale](../images/interface-debug.webp)
 
-*The debug view shows the numbers this page describes.*
+*The debug view shows the numbers this page describes. This one was taken with several copies of the engine running, so its times are high and the render scale has dropped.*
 
 ## What it does
 
@@ -64,7 +64,7 @@ Group 2 is Sky's lighting for the pipelines that shade surfaces.
 
 ## Order of a frame
 
-On the CPU, in order: choose the render scale, size the canvas and targets, move the camera (`Navigator.update`), write the frame uniform, update vector features around the camera, update the editor tool and panel. Then one command encoder is recorded:
+On the CPU, in order: choose the render scale, size the canvas and targets, move the camera (`Navigator.update`, which also applies a pose given by `sim.look`), write the frame uniform, update vector features around the camera, update the editor tool and panel. Then one command encoder is recorded:
 
 | # | Step | GPU work |
 |---|---|---|
@@ -164,6 +164,18 @@ Exported by `src/contracts.ts`:
 ## Cost
 
 The budget is 7 ms of GPU time a frame and 2.5 GB of GPU memory. See [Measure performance](../how-to/measure-performance.md).
+
+GPU memory measured at 1920 × 1079, about 1,646 MB in all:
+
+| Part | MB |
+|---|---|
+| Plant views | 889 |
+| Terrain tiles | 439 |
+| Shadows | 50 |
+| Sky | 48 |
+| Plant instances | 47 |
+
+The debug view's **GPU memory** leaves out Sky's textures, so it reads lower.
 
 ## Limits
 

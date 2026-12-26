@@ -2,8 +2,8 @@
 
 `window.broland.sim` gives the world at points you name (water, ground, surface, wind and air) and lets a simulator take the camera. `window.broland.scene` lets it [draw its own things](#drawing-into-the-scene). The engine has no vehicle, physics or controls; those are yours. The code is in `src/sim/index.ts`, `src/sim/surface.ts` and `src/scene.ts`.
 
-![A browser console reading samples from broland.sim beside the running world](../images/sim-console.webp)
-*The API is used from the page: the console is enough to try it.*
+![The result of await broland.sim.read() shown in a box over the view of the world](../images/sim-console.webp)
+*The result of `await broland.sim.read()`, shown over the view.*
 
 Try it in the browser console:
 

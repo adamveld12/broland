@@ -172,11 +172,11 @@ Valley floors are the zero lines of two noises, so they connect. Hills are only 
 ![Sand dunes and rock in a desert.](../images/planet-desert.webp)
 *Desert landforms.*
 
-![A canyon.](../images/planet-canyon.webp)
-*A canyon seen from within the landscape.*
+![A deep mountain valley with a river on its floor.](../images/planet-canyon.webp)
+*A valley cut between mountains, with a river on its floor.*
 
-![Flat cold ground with polygons and ponds.](../images/planet-tundra.webp)
-*Tundra: polygons, mounds and thaw ponds.*
+![Flat dark ground with a net of frost cracks and patches of snow.](../images/planet-tundra.webp)
+*Tundra: polygons of frost cracks, with snow left between them.*
 
 ### Gullies
 
@@ -210,9 +210,9 @@ The colour you see also gets near-camera detail, wetness, fresh snow and the far
 | `heights` | 73 × 73 vertices | Height at the tile's spacing and its parent's |
 | `smoothing` | 73 × 73 | Filter, only when features are near |
 | `mesh` | 69 × 69 | `height` texture: own height, parent mesh height |
-| `spreading` | 199 × 70 | Slow terms interpolated along one axis |
-| `detail` | 199 × 199 | Three samples per mesh quad |
-| `shade` | 197 × 197 | `albedo`, `normal`, `cover` textures |
+| `spreading` | 263 × 70 | Slow terms interpolated along one axis |
+| `detail` | 263 × 263 | Four samples per mesh quad |
+| `shade` | 261 × 261 | `albedo`, `normal`, `cover` textures |
 
 An octave contributes nothing below twice the sample spacing and fully from 2.6 times it. A term whose wavelength is at least 8 vertex spacings is computed at the vertices and interpolated for the detail grid.
 
@@ -253,7 +253,7 @@ Simulators get ground height and surface kind through the [simulator API](simula
 
 ## Cost
 
-A tile takes about 0.3 ms of GPU time, most of it for the detail samples, plus its tree discs (stated in `src/terrain/index.ts`). CPU height queries are not timed in the source.
+Most of a tile's GPU time goes to the detail samples; it has not been measured at the tiles' present size. A CPU height lookup takes about 1.4 µs.
 
 ## Limits
 

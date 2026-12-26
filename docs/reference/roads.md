@@ -116,7 +116,7 @@ The default is At drops for the paved presets and None for Track and Gravel road
 | Both sides | Everywhere the rule below allows. |
 
 - Gaps of up to 24 m are closed and pieces shorter than 20 m are removed.
-- No rail stands on another road, before a junction's mouth (3 m clear) or between two roads that run side by side at about the same height (within 5 m). Pieces shorter than 8 m left by this are removed.
+- No rail stands on another road, or within 3 m before a junction's mouth, or between two roads that run side by side (less than 5 m from the rail, heights less than 1.5 m apart). Pieces shorter than 8 m left by this are removed.
 - Posts are at most 2 m apart. Each end turns down into the ground over 4 m.
 - Rails show up to 500 m and fade from 350 m.
 - Rails are visual only. Nothing collides with them.
@@ -135,7 +135,7 @@ The road mesh fades out between `d` and `2d`, where `d` is 120 times the road wi
 6. **Rails** (`src/roads/rails.ts`): every second post station is tested for drops and water; meshes hold beam, posts, contact darkening and sun shadow.
 7. **Drawing** (`src/roads/index.ts`, `src/roads/roads.wgsl`): meshes are built over several frames, nearest first. Paint is box filtered over the pixel, so thin lines fade to their average. Rails are drawn after all roads.
 
-While a road is being dragged, only roads and junctions are rebuilt, with a faster height estimate that is within about a centimetre. Exact meshes and rails follow once nothing has changed for 200 ms.
+While a road is being edited, its ribbons and junction surfaces are built with a faster height estimate that is within about a centimetre, and rails where the road has moved are removed. Exact meshes and rails follow once nothing has changed for 200 ms.
 
 ## Interfaces
 

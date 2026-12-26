@@ -123,7 +123,7 @@ Not measured. Relief does at most one band of work per frame, except when it fil
 
 ## Limits
 
-- Only plants cast into the shadow maps. Roads, guardrails and terrain do not.
+- Only plants cast into the shadow maps. Roads, guardrails and terrain do not; guardrails draw their own shadow on the ground ([Roads](roads.md#guardrails)).
 - Terrain shadows come from 24 m texels at best, so small cliffs and banks cast none.
 - Relief heights are the generator's and the painted ground only; road and river earthworks are not in them.
 - Tree shadows do not dim the air, so trees cast no light shafts.

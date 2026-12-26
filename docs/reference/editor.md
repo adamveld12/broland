@@ -117,7 +117,7 @@ The tab also shows **Flow** in m³/s for a selected river, and **Delete point** 
 
 - Selected marks are white, hovered yellow, both 2 px larger.
 - Marks and lines are full size from 400 m away and shrink smoothly to half size at 5 m. The area that takes a click does not shrink.
-- A ring sits 16 px inside the screen edge. It appears only while its joint is on screen. Dragging it moves the handle by as much as you drag the ring.
+- A ring sits 16 px inside the edge of the view, or of the docked panel, which counts as an edge. It appears only while its joint is in view. Dragging it moves the handle by as much as you drag the ring.
 - A handle closer than 10 px to its joint on screen is hidden.
 - Line colours: river blue, road orange, lake pale blue, island sand. Lines are 1.5 px, 2.5 px when selected or hovered.
 - What the terrain hides is drawn at 35% opacity.

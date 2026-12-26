@@ -16,7 +16,7 @@ GPU shaders work in 32-bit floats. At 6,360 km from the planet's centre, neighbo
 | Ground mesh | Vertices are built from the four corners relative to the camera. The small difference between the flat quad and the sphere is computed from corner differences, because computing `1 − |m|` directly would be wrong by 0.4 m | `src/terrain/terrain.wgsl` |
 | Noise | For every octave, the CPU computes the tile centre's lattice cell (integer) and fraction in 64-bit. The shader adds only the offset from the centre | `src/planet/producer.ts` |
 | Vertex directions | The direction of a vertex minus the centre direction is computed by a formula without cancellation | `directionDelta` in `src/planet/terrain.wgsl` |
-| Close-up detail | Value noise and ripples use the camera's whole metres as lattice cells, so patterns stay fixed to the ground | `src/terrain/terrain.wgsl` |
+| Close-up detail | Value noise, the grain texture and ripples are addressed from the camera's whole metres, so patterns stay fixed to the ground | `src/terrain/terrain.wgsl` |
 | Plants | Each instance is an `f32` offset from its cell's origin | `src/plants/place.ts` |
 | Depth | Reversed `depth32float` with no far plane | `src/contracts.ts`, `src/frame.ts` |
 
@@ -36,7 +36,7 @@ Detail that is smaller than a pixel costs time and flickers. So each system draw
 
 A quadtree tile splits when the camera is within 1.6 to 2 tile sizes. As a vertex gets farther away it **morphs**: its height moves to where the coarser parent mesh would put it, and it gets there exactly when the parent takes over. Neighbouring levels therefore meet. A skirt covers what is left. A tile that arrives late fades in from its parent's shape.
 
-Noise follows the same idea. An octave is left out below twice the sample spacing and is complete from 2.6 times it. Landforms fade the same way. Each vertex stores its own height and its parent's, both computed with the filtering of their level. Details: [Terrain](../reference/terrain.md).
+Noise follows the same idea. In tiles, an octave is left out below twice the sample spacing and is complete from 2.6 times it. Landforms fade the same way. The close-up noise added when drawing is computed per pixel nearby and read from a mipmapped texture farther out, so it averages out instead of flickering. Each vertex stores its own height and its parent's, both computed with the filtering of their level. Details: [Terrain](../reference/terrain.md).
 
 ### Forest
 
@@ -44,7 +44,7 @@ Noise follows the same idea. An octave is left out below twice the sample spacin
 | --- | --- |
 | near | single trees |
 | beyond the tree range | crowns and shaded ground painted on the terrain |
-| texels under 20–64 m | one disc per tree, where that tree stands |
+| texels under 15–48 m | one disc per tree, where that tree stands |
 | coarser | the average cover and colour |
 
 The discs use the same placement hash as the trees. The average uses the same density tables, and stands and groves that a tile cannot resolve are replaced by their means. The far light is measured on stands of the engine's own trees, and near trees use the same light functions. Details: [Forest](../reference/forest.md).

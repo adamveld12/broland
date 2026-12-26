@@ -34,7 +34,9 @@ For a range, click several times side by side.
 
 ## Add or remove snow
 
-Choose **Colder** and drag over a summit to move the snow line down, or **Warmer** to move it up.
+1. Choose **Colder** to move the snow line down, or **Warmer** to move it up.
+2. Set the radius to the size of the summit, some kilometres. The brush starts at 100 m, which is too small to see from high up.
+3. Drag over the summit. Hold still to keep going.
 
 ## Paint a biome
 

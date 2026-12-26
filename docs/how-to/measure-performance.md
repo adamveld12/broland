@@ -50,7 +50,7 @@ Browser storage is kept per address, so two ports have separate autosaves and se
 
 ## Pick scenes
 
-Measure where your change shows and where the frame is already dear. The [Go to](../reference/interface.md) menu gives repeatable places: a forest at eye height, the mountains, **Storm at sea**. Then fly up and look from high above.
+Measure where your change shows and where the frame is already expensive. The [Go to](../reference/interface.md) menu gives repeatable places: a forest at eye height, the mountains, **Storm at sea**. Then fly up and look from high above.
 
 The GPU time is one total. To find the cost of one part, switch it off and compare: **Clouds** and **Light shafts** are switches in the Air tab.
 

@@ -75,7 +75,7 @@ Alpine tree cover also fades from 5 °C down to −2 °C: the tree line.
 
 ### Discs (`discs.ts`, `discs.wgsl`)
 
-Where tile texels are under 64 m, the shader re-runs the placement of the tree layer and draws each tree as a disc in the `cover` texture. Discs are full up to 20 m texels and give way to the average between 20 and 64 m. A crown smaller than a texel is spread over a disc of the texel's area. Radii are capped at 7 m. Each disc's colour is its species' tint, varied by ±25 %. This is section 4 of Bruneton and Neyret 2012.
+Where tile texels are under 48 m, the shader re-runs the placement of the tree layer and draws each tree as a disc in the `cover` texture. Discs are full up to 15 m texels and give way to the average between 15 and 48 m. A crown smaller than a texel is spread over a disc of the texel's area. Radii are capped at 7 m. Each disc's colour is its species' tint, varied by ±25 %. This is section 4 of Bruneton and Neyret 2012.
 
 ### Light (`light.wgsl`, `forest.wgsl`)
 
@@ -119,7 +119,7 @@ It builds the two species' meshes, voxelises stands at 0.35 m, casts 1,600 view 
 | 0.02 | trees/m² | densest stand | `density.ts` |
 | 0.8 | share | ground under crowns in the densest stand (`GEOMETRIC_SHARE`) | `density.ts` |
 | 3 | m | trees lower than this are shrubs | `density.ts` |
-| 20 – 64 | m per texel | discs give way to the average | `discs.wgsl` |
+| 15 – 48 | m per texel | discs give way to the average | `discs.wgsl` |
 | 1.3 | per m | foliage extinction used in the measurement | `scripts/forest-tables.ts` |
 
 ## Cost

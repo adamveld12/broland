@@ -2,7 +2,7 @@
 
 The sea is at 0 m everywhere. Rivers and lakes each need their own level, and the levels have to agree with each other and with the ground. This page says why that is hard and what the engine does about it. Facts and formulas are in [rivers and lakes](../reference/rivers-and-lakes.md).
 
-## Three rules that pull against each other
+## Three rules that conflict
 
 - A lake is level.
 - A river only falls.

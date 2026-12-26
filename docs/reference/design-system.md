@@ -132,7 +132,7 @@ The interface is dark only (`color-scheme: dark`).
 
 ## Type
 
-![Samples of the label, value, explanation and button text styles](../images/design-type.webp)
+![A slider with its label, value and end texts, two switches and an explanation](../images/design-type.webp)
 
 *The text styles in use.*
 

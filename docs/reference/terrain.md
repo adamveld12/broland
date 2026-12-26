@@ -2,8 +2,8 @@
 
 The terrain is a quadtree of square tiles on the six cube faces that is selected, filled and drawn each frame. The code is in `src/terrain/`; what goes into a tile is described in [Planet](planet.md).
 
-![The ground with tiles of several levels.](../images/terrain-tiles.webp)
-*Tiles get smaller towards the camera.*
+![Lakes, valleys and snowy mountains from 2 km up.](../images/terrain-tiles.webp)
+*One view uses about 300 tiles of many levels, smaller towards the camera; their borders do not show.*
 
 ## What it does
 
@@ -30,7 +30,7 @@ A tile is `TileId { face, level, x, y }`. Level 0 is a whole cube face; the chil
 | 10 | 12.4 km | 194 m |
 | 18 | 49 m | 0.76 m |
 
-Each tile has 64 × 64 quads. Colour, normal and cover textures have 3 samples per quad, so their texel spacing at level 18 is about 0.25 m.
+Each tile has 64 × 64 quads. Colour, normal and cover textures have 4 samples per quad, so their texel spacing at level 18 is about 0.19 m in the middle of a cube face and finer towards its edges.
 
 ### Selection (`index.ts`, `quadtree.ts`)
 
@@ -71,20 +71,22 @@ The tile textures hold the result of [tile production](planet.md#tile-production
 | Texture | Format | Content |
 | --- | --- | --- |
 | `height` | `rg32float`, 69² | own height, parent mesh height (m) |
-| `albedo` | `rgba8unorm`, 197² | linear colour, roughness |
-| `normal` | `rgba8snorm`, 197² | normal in surface axes; `a` is crown red × 4, or below zero the share under inland water |
-| `cover` | `rgba8unorm`, 197² | share under tree crowns, crown green × 4, sand above ½ and gravel below, cracked ground above ½ and litter and moss below (far tiles: crown blue × 4) |
+| `albedo` | `rgba8unorm`, 261² | linear colour, roughness |
+| `normal` | `rgba8snorm`, 261² | normal in surface axes; `a` is crown red × 4, or below zero the share under inland water |
+| `cover` | `rgba8unorm`, 261² | share under tree crowns, crown green × 4, sand above ½ and gravel below, cracked ground above ½ and litter and moss below (far tiles: crown blue × 4) |
 
 The fragment shader:
 
 1. Samples own and parent textures and blends them by the morph factor. There are no mipmaps; it takes up to 4 samples along a pixel's long axis.
-2. Adds close-up detail: value noise at about 1 m, 25 cm and 5 cm (within 60 m), and ripples, strata, cracks and litter (within 80 m).
+2. Adds close-up detail: value noise at about 1 m, 25 cm and 5 cm, and ripples, strata, cracks and litter (within 80 m). Close by (fading from 30 to 60 m) the noise is computed per pixel. Beyond that, the 1 m and 25 cm octaves are read from the grain texture, until one noise cell is smaller than a pixel across the view.
 3. Darkens and glosses sand within about 0.35 m above the water line.
 4. Applies rain wetness, puddles (within 60 m), raindrop rings (within about 15 m) and fresh snow.
 5. Lights the ground, then applies the far forest.
 6. Where the height is below zero, blends in the water surface (`waves.wgsl`). The bed stays visible down to 80 m depth, through an extinction of 0.45, 0.09, 0.06 per metre (red, green, blue). The shore is cut per pixel over 0.2 m of depth.
 
-![Ground close to the camera with pebbles and grass clumps.](../images/relief-ground.webp)
+The **grain texture** (`grain.ts`) holds the same kind of noise: 64 × 64 noise cells in 256 × 256 `rgba8snorm` texels with mipmaps, storing the value, its slope and its creases. It repeats and is sampled with anisotropic filtering (16×), so ground seen at a slant stays sharp. It is projected on the planes of the surface axes, mostly the one nearest to level. Its shading is 0.75 times as strong as the per-pixel noise.
+
+![Ground close to the camera with pebbles and grass clumps.](../images/ground-close.webp)
 *Detail below the texel size is added when drawing.*
 
 ## Interfaces
@@ -108,7 +110,8 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 | Value | Unit | Meaning | File |
 | --- | --- | --- | --- |
 | 64 | quads | per tile side (`TILE_QUADS`) | `src/contracts.ts` |
-| 3 | samples per quad | `TILE_SPLIT` | `src/contracts.ts` |
+| 4 | samples per quad | `TILE_SPLIT` | `src/contracts.ts` |
+| 64, 256 | cells, texels per side | grain texture | `src/terrain/grain.ts` |
 | 18 | level | `MAX_LEVEL` | `src/contracts.ts` |
 | 512 | tiles | cache `SLOTS` | `src/terrain/index.ts` |
 | 6 / 3 | tiles per frame | production / outdated | `src/terrain/index.ts` |
@@ -117,8 +120,9 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 
 ## Cost
 
-- About 0.3 ms of GPU time per produced tile, plus its tree discs (stated in `src/terrain/index.ts`).
-- Tile textures: about 258 MB for 512 slots, calculated from their sizes and formats.
+- The GPU time of producing a tile has not been measured at its present size.
+- Tile textures: about 438 MB for 512 slots, calculated from their sizes and formats. The grain texture adds about 0.35 MB.
+- Measured GPU memory of the terrain tiles at 1920 × 1079: about 439 MB.
 
 ## Limits
 
