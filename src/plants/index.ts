@@ -72,6 +72,8 @@ export class Plants implements ShadowCaster {
   private built = 0;
   /** Metres along the ground to which the worker's cells are there. */
   private reach = 0;
+  /** The same for the tree cells alone, which bound the trees' range. */
+  private treeReach = 0;
   /** The placement worker failed. */
   private off = false;
   private readonly right: MVec3 = [0, 0, 0];
@@ -174,7 +176,7 @@ export class Plants implements ShadowCaster {
     this.cull(view, tanX, tanY);
     const { drawing } = this;
     if (!drawing) return;
-    drawing.quads.update(encoder, this.reach, right, up, forward, tanX, tanY);
+    drawing.quads.update(encoder, this.treeReach, right, up, forward, tanX, tanY);
     this.wantViews(drawing);
     drawing.views.update(encoder);
     for (const layer of this.layers) layer.cells.write(layer.headerWords);
@@ -304,6 +306,7 @@ export class Plants implements ShadowCaster {
       if (message.type === "reach") {
         this.built = message.seen;
         this.reach = message.metres;
+        this.treeReach = message.trees;
         continue;
       }
       if (message.type === "evict") {

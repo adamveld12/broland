@@ -1,4 +1,4 @@
-import { MAX_TREE_DENSITY } from "./density.ts";
+import { GEOMETRIC_SHARE, MAX_TREE_DENSITY } from "./density.ts";
 import forestSource from "./forest.wgsl" with { type: "text" };
 import lightSource from "./light.wgsl" with { type: "text" };
 import {
@@ -9,6 +9,7 @@ export { MAX_TREE_DENSITY } from "./density.ts";
 
 const CONSTANTS: Record<string, string> = {
   MAX_DENSITY: String(MAX_TREE_DENSITY),
+  GEOMETRIC_SHARE: String(GEOMETRIC_SHARE),
   CROWN_ASPECT: CROWN_ASPECT.join(", "),
   CROWN_ALBEDO: CROWN_ALBEDO.join(", "),
   TABLE_SIZE: [TABLE_SIZE, TABLE_SIZE, TABLE_LAYERS].join(", "),

@@ -180,7 +180,7 @@ fn small_fs(in: SmallVaryings) -> @location(0) vec4f {
   // Where the one view towards the sun misses, half a crown is in the way; a
   // path of nothing would light that pixel as brightly as the top of the tree.
   let path = max(lit.a * (in.at.y + t * in.along.w + 1.0) - 2.0 * lit.r + 1.0 - lit.a, 0.0) * in.info.z;
-  let colorLod = max(lod - 1.0, 0.0);
+  let colorLod = max(lod - log2(view_DEPTH / view_COLOR), 0.0);
   let sum = textureSampleLevel(tree_colors, view_sampler, view_uv(in.uv.xy, in.look.x, view_COLOR, colorLod), slot, colorLod);
   // Barely covered texels have no colour to speak of; the species' mean stands in.
   let albedo = view_albedo(sum * step(0.2, sum.a), flora.species[u32(in.info.w)].tint.rgb, in.dome.w);

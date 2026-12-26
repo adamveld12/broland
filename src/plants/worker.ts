@@ -26,9 +26,10 @@ export type FromWorker =
   | { type: "evict"; layer: number; slot: number }
   /**
    * After the first `seen` messages, `taken` not counted, every wanted cell
-   * nearer than `metres` along the ground is there; Infinity when none is left.
+   * nearer than `metres` along the ground is there, and every tree cell nearer
+   * than `trees`; Infinity when none is left.
    */
-  | { type: "reach"; seen: number; metres: number };
+  | { type: "reach"; seen: number; metres: number; trees: number };
 
 const MAX_ALTITUDE = 5_000;
 /** The reach is reported in steps of this many metres. */
@@ -163,8 +164,9 @@ let pos: Vec3 | null = null;
 let untaken = 0;
 let scheduled = false;
 let seen = 0;
-/** The reach last reported since message `seen`, or -1. */
+/** The reaches last reported since message `seen`, or -1. */
 let reported = -1;
+let reportedTrees = -1;
 // A message channel yields to the queue without the delay timers are clamped to.
 const channel = new MessageChannel();
 channel.port1.onmessage = work;
@@ -311,10 +313,14 @@ function startNearest(): boolean {
 }
 
 function report(metres: number): void {
+  const tree = layers[LAYER_TREE];
   const step = Math.floor(metres / REACH_STEP) * REACH_STEP;
-  if (step === reported) return;
+  const nearestTree = (tree.active ? tree.wanted[tree.cursor]?.distance : undefined) ?? Infinity;
+  const trees = Math.floor(nearestTree / REACH_STEP) * REACH_STEP;
+  if (step === reported && trees === reportedTrees) return;
   reported = step;
-  send({ type: "reach", seen, metres: step });
+  reportedTrees = trees;
+  send({ type: "reach", seen, metres: step, trees });
 }
 
 function store(layer: Layer, cell: Cell): void {
@@ -359,6 +365,7 @@ onmessage = ({ data }: MessageEvent<ToWorker>): void => {
   if (data.type !== "taken") {
     seen++;
     reported = -1;
+    reportedTrees = -1;
   }
   if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features, paint), features);
   else if (data.type === "features") {

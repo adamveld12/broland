@@ -106,11 +106,12 @@ export interface TileTextures {
   readonly height: GPUTexture;
   /** rgba8unorm: rgb = linear albedo, a = roughness. */
   readonly albedo: GPUTexture;
-  /** rgba8snorm: xyz = normal in surface axes. */
+  /** rgba8snorm: xyz = normal in surface axes, a = linear crown red times 4. */
   readonly normal: GPUTexture;
   /**
-   * rgba8unorm: rgb = linear crown colour times 4, a = the stand's share of the
-   * densest forest (MAX_TREE_DENSITY, src/forest). Coarse tiles hold the average.
+   * rgba8unorm: r = share of the ground under crowns, g = linear crown green
+   * times 4, b = sand above one half, gravel below; a = cracked ground above one
+   * half, litter and moss below. Coarse tiles hold the average crown cover.
    */
   readonly cover: GPUTexture;
 }

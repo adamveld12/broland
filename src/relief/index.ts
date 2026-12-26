@@ -5,7 +5,7 @@
  * its middle or its ground changes; the sun is marched again when it has moved.
  */
 import { PLANET, TILE_QUADS, type ReliefMap, type Vec3, type ViewState } from "../contracts.ts";
-import { CALM, CHANNELS, HEIGHT } from "../paint/channels.ts";
+import { BIOME, CALM, CHANNELS, HEIGHT } from "../paint/channels.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import { terrainCode, TILE_BYTES, type PlanetProducer } from "../planet/producer.ts";
@@ -15,6 +15,8 @@ import lookupShader from "./lookup.wgsl" with { type: "text" };
 import marchShader from "./march.wgsl" with { type: "text" };
 
 const SIDE = 384;
+/** 32-bit words of paint a texel, as heights.wgsl reads them. */
+const PAINT_WORDS = 5;
 /** Metres a texel, finest first; the last window reaches 295 km to each side. */
 const SPACINGS = [24, 96, 384, 1536];
 const LEVELS = SPACINGS.length;
@@ -117,7 +119,8 @@ export class Relief implements ReliefMap {
   private readonly fill: GPUBuffer;
   private readonly fillData = new Uint32Array(4);
   private readonly painted: GPUBuffer;
-  private readonly paintData = new Float32Array(2 * TEXELS);
+  private readonly paintData = new Float32Array(PAINT_WORDS * TEXELS);
+  private readonly paintBytes = new Uint8Array(this.paintData.buffer);
   private readonly sample = new Float32Array(CHANNELS);
   private readonly march: GPUBuffer;
   private readonly marchFloats = new Float32Array(MARCH);
@@ -133,6 +136,8 @@ export class Relief implements ReliefMap {
   private sun: Direction = [0, 0, 0];
   private pending = 0;
   private strength = -1;
+  /** The level last built. */
+  private last = 0;
 
   constructor(private readonly device: GPUDevice, private readonly producer: PlanetProducer, private readonly paint: PaintStore) {
     const buffer = (label: string, size: number, usage: number): GPUBuffer =>
@@ -146,7 +151,7 @@ export class Relief implements ReliefMap {
     this.params = buffer("relief windows", PARAMS * 4, GPUBufferUsage.UNIFORM);
     this.tile = buffer("relief tile", TILE_BYTES, GPUBufferUsage.UNIFORM);
     this.fill = buffer("relief fill", 16, GPUBufferUsage.UNIFORM);
-    this.painted = buffer("relief paint", TEXELS * 8, GPUBufferUsage.STORAGE);
+    this.painted = buffer("relief paint", this.paintData.byteLength, GPUBufferUsage.STORAGE);
     this.march = buffer("relief march", MARCH * 4, GPUBufferUsage.UNIFORM);
     this.gpuBytes = texels.size + SLOTS * TEXELS * 4 + this.painted.size + this.tile.size + this.params.size + this.march.size;
 
@@ -175,7 +180,7 @@ export class Relief implements ReliefMap {
     for (const w of building ? [...this.windows, building] : this.windows) {
       if (w.spacing === 0 || w.dirty) continue;
       // Anything narrower than a texel is lost in it anyway.
-      w.dirty = regions.some((r) => r.reshapes && r.radius > w.spacing &&
+      w.dirty = regions.some((r) => r.reshapes && 2 * r.radius > w.spacing &&
         Math.hypot(w.centre[0] - r.centre[0], w.centre[1] - r.centre[1], w.centre[2] - r.centre[2]) * PLANET.radius < r.radius + SIDE * w.spacing * 0.71);
     }
   }
@@ -202,14 +207,17 @@ export class Relief implements ReliefMap {
         this.pending = (1 << LEVELS) - 1;
       }
     }
-    // Coarsest first: finer windows march on into the coarser ones.
-    for (let level = LEVELS - 1; level >= 0; level--) {
+    // Round robin, so that a window that stays dirty does not starve the others.
+    // The first round goes coarsest first: finer windows march on into coarser ones.
+    for (let n = 1; n <= LEVELS; n++) {
+      const level = (this.last - n + LEVELS) % LEVELS;
       const old = this.windows[level];
       const off = offCentre(old, at);
       const side = SIDE * SPACINGS[level];
       if (off <= side / 8 && !old.dirty) continue;
       const target = around(old, at, level, this.spare);
       const angle = (side * 0.75) / PLANET.radius;
+      this.last = level;
       return { level, target, stage: Stage.Heights, row: 0, build: true, whole: off > side / 2, painted: this.paint.touches(target.centre, angle) };
     }
     if (this.pending === 0) return null;
@@ -272,9 +280,9 @@ export class Relief implements ReliefMap {
     this.device.queue.writeBuffer(this.params, 0, this.paramFloats);
   }
 
-  /** Samples the painted offset and calm of `rows` rows from `first`. */
+  /** Samples the painted offset, calm and biome shares of `rows` rows from `first`. */
   private writePaint(w: Window, first: number, rows: number): void {
-    const { sample, paintData } = this;
+    const { sample, paintData, paintBytes } = this;
     // The terrain level whose vertices lie about as far apart as the texels.
     const level = Math.round(Math.log2((2 * PLANET.radius) / (TILE_QUADS * w.spacing)));
     const step = w.spacing / PLANET.radius;
@@ -287,10 +295,13 @@ export class Relief implements ReliefMap {
         const k = 1 / Math.hypot(1, a, b);
         for (let n = 0; n < 3; n++) dir[n] = (c[n] + a * u[n] + b * v[n]) * k;
         const found = this.paint.sample(dir, level, sample);
-        paintData[2 * (j * SIDE + i)] = found ? sample[HEIGHT] : 0;
-        paintData[2 * (j * SIDE + i) + 1] = found ? sample[CALM] : 0;
+        const at = PAINT_WORDS * (j * SIDE + i);
+        paintData[at] = found ? sample[HEIGHT] : 0;
+        paintData[at + 1] = found ? sample[CALM] : 0;
+        for (let n = 0; n < 10; n++) paintBytes[4 * (at + 2) + n] = found ? Math.round(sample[BIOME + n] * 255) : 0;
       }
     }
-    this.device.queue.writeBuffer(this.painted, first * SIDE * 8, paintData, 2 * first * SIDE, 2 * rows * SIDE);
+    const from = PAINT_WORDS * first * SIDE;
+    this.device.queue.writeBuffer(this.painted, from * 4, paintData, from, PAINT_WORDS * rows * SIDE);
   }
 }

@@ -15,9 +15,6 @@ struct forest_Tile {
   metric: vec3f,   // squared metres per candidate: xx, xy, yy
 }
 
-// density.ts's cover is relative to the densest stand, whose crowns take this
-// share of the ground.
-const forest_GEOMETRIC_SHARE = 0.8;
 // Texel sizes in metres over which discs give way to the average.
 const forest_DISC_TEXELS = vec2f(9.0, 16.0);
 // The search for trees grows with the widest crown, so the few wider are cut.
@@ -50,8 +47,9 @@ fn forest_discs(average: vec4f, vertex: vec2f, dir: vec3f, weights: array<vec2f,
   let least = 0.564 * texel;
   let edge = 0.5 * texel;
   let reach = max(forest_MAX_RADIUS, least) + 0.5 * edge;
-  let span = reach / sqrt(t.metric.xz);
-  let low = vec2i(floor(at - span - 0.9));
+  let det = t.metric.x * t.metric.z - t.metric.y * t.metric.y;
+  let span = reach * sqrt(t.metric.zx / det);
+  let low = vec2i(ceil(at - span - 0.9));
   let high = vec2i(floor(at + span - 0.1));
   let limits = forest_limits(weights, height, slope, temperature);
   var sum = vec4f(0.0);

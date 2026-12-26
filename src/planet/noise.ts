@@ -1,5 +1,5 @@
 // The hash and the gradient noise here must stay bit-for-bit (hash) and
-// formula-for-formula (noise, noiseSlope) in step with terrain.wgsl.
+// formula-for-formula (noise, sampleSlope / noise_slope) in step with terrain.wgsl.
 
 export function hash(x: number, y: number, z: number, seed: number): number {
   let h = Math.imul(x, 0x8da6b343) ^ Math.imul(y, 0xd8163841) ^ Math.imul(z, 0xcb1ab31f) ^ seed;

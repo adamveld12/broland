@@ -815,6 +815,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
 
   var cover = forest_cover(dir, shares, here.height, rise, k.weather.temperature.x,
     octaveWeights(forest_STAND).x, octaveWeights(forest_GROVE).x, vec2f(paint.trees.x, paint.treeShare.x));
+  let stand = cover.a; // the stand's average, before single crowns
   cover = forest_discs(cover, vertex, dir, shares, here.height, rise, k.weather.temperature.x, vec2f(paint.trees.x, paint.treeShare.x));
   // Coarse tiles flatten mountains; the crest measure still knows where rock is.
   let craggy = smoothstep(0.25, 0.7, here.crest);
@@ -830,7 +831,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let dry = saturate(1.0 - max(max(m.x, m.z), here.mark.w)) * select(0.0, 1.0, here.height > 0.0);
   let sand = desert * saturate(here.mark.x - here.mark.z) * dry;
   let cracked = desert * here.mark.z + shares[biome_TUNDRA].x * 0.2 * here.mark.z;
-  let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(cover.a * 2.0) + 0.6 * shares[biome_BOREAL].x
+  let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(stand * 2.0) + 0.6 * shares[biome_BOREAL].x
     + shares[biome_WETLAND].x;
   let loose = sand - shares[biome_ALPINE].x * dry;
   // The crown tint, four times over for precision: red with the normal, green with the cover.

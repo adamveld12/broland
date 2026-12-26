@@ -14,8 +14,8 @@ import terrainSource from "./terrain.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
 
 const SLOTS = 512;
-/** A tile costs about 0.6 ms of GPU time, most of it its detail samples. */
-const TILES_PER_FRAME = 4;
+/** A tile costs about 0.3 ms of GPU time, most of it its detail samples, plus its tree discs. */
+const TILES_PER_FRAME = 6;
 /** Of those, how many outdated tiles may take while missing ones wait. */
 const STALE_PER_FRAME = 3;
 const ROOTS = 6;

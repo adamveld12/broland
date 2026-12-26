@@ -200,6 +200,9 @@ export function treeLimits(weights: Float32Array, height: number, slope: number,
 const list = (type: string, values: readonly string[]): string => `array<${type}, ${values.length}>(${values.join(", ")})`;
 export const float = (x: number): string => x.toFixed(6);
 
+/** The cover here is relative to the densest stand, whose crowns take this share of the ground. */
+export const GEOMETRIC_SHARE = 0.8;
+
 /** The tables density.wgsl reads. */
 export function densityTables(): string {
   // rgb: crown tint times cover; a: cover.
@@ -224,6 +227,7 @@ export function densityTables(): string {
   });
   const growth = BIOMES.map((biome) => `vec2f(${float(GROWTH[biome].clump)}, ${float(GROWTH[biome].grove)})`);
   return [
+    `const forest_GEOMETRIC_SHARE = ${float(GEOMETRIC_SHARE)};`,
     `const forest_STAND = ${float(STAND.tree)};`,
     `const forest_GROVE = ${float(GROVE.tree)};`,
     `const forest_growth = ${list("vec2f", growth)};`,

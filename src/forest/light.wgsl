@@ -6,7 +6,7 @@
 
 const forest_MAX_DENSITY = ${MAX_DENSITY};
 // The share of the ground under the crowns of the densest stand.
-const forest_GEOMETRIC_SHARE = 0.8;
+const forest_GEOMETRIC_SHARE = ${GEOMETRIC_SHARE};
 
 const forest_FLOOR = vec3f(0.022, 0.034, 0.014);
 
