@@ -55,9 +55,9 @@ fn forest_table(at: vec3f) -> vec4f {
 
 // `trees` per square metre, `tint` their crowns' albedo, `ground` the bare albedo,
 // `cover` the stand's share of the densest forest, `shade` a variation of the
-// leaf colour, `v` towards the eye.
-fn forest_parts(trees: f32, tint: vec3f, ground: vec3f, cover: f32, shade: f32, n: vec3f, v: vec3f,
-    l: vec3f, light: sky_Light) -> forest_Parts {
+// leaf colour, `v` towards the eye, `weather` the wetness and cm of fresh snow.
+fn forest_parts(trees: f32, tint: vec3f, ground: vec3f, cover: f32, shade: vec3f, n: vec3f, v: vec3f,
+    l: vec3f, light: sky_Light, weather: vec2f) -> forest_Parts {
   let up = light.up;
   // Dark crowns are taken for conifers, which are taller and narrower.
   let conifer = 1.0 - smoothstep(0.045, 0.09, tint.g);
@@ -95,7 +95,8 @@ fn forest_parts(trees: f32, tint: vec3f, ground: vec3f, cover: f32, shade: f32, 
   let seen = pow(max(open.x, 1e-3), max(lambda / forest_MAX_DENSITY, 1.0));
 
   // The forest floor follows the stand, not `trees`: a gap between crowns is not a meadow.
-  let albedo = mix(ground, forest_FLOOR, 0.8 * cover);
+  let floorAlbedo = mix(ground, sky_wetAlbedo(forest_FLOOR, weather.x, 1.0), 0.8 * cover);
+  let albedo = mix(floorAlbedo, sky_SNOW, sky_snowCover(weather.y, dot(n, up), 0.5, 0.0));
   let sunGround = light.sun * max(dot(n, l), 0.0);
   let skyGround = light.diffuse * (0.5 + 0.5 * dot(n, up)) + sky_u.night;
   // Never quite black under the trees: light also comes off leaves and trunks.
@@ -103,7 +104,9 @@ fn forest_parts(trees: f32, tint: vec3f, ground: vec3f, cover: f32, shade: f32, 
     * (sunlit.x * sunGround + max(mix(dome.z, dome.x, conifer), 0.2) * skyGround);
 
   let glow = 3.14159265 * canopy_glow(light.muS, min(trees / forest_MAX_DENSITY, 1.0));
-  let leaf = mix(forest_ALBEDO.y, forest_ALBEDO.x, conifer) * tint * shade;
+  // Of a crown seen from outside, fresh snow lies on less than half.
+  let leaf = sky_foliage(mix(forest_ALBEDO.y, forest_ALBEDO.x, conifer) * tint * shade, weather.x, 0.015,
+    0.45 * saturate(weather.y / 5.0));
   let crown = leaf / 3.14159265
     * (light.sun * tree_phase(v, l) * sunlit.y + (light.diffuse + sky_u.night + glow) * open.y);
   return forest_Parts(below, crown, seen);

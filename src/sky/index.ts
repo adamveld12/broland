@@ -14,6 +14,7 @@ import marchSrc from "./march.wgsl" with { type: "text" };
 import postSrc from "./post.wgsl" with { type: "text" };
 import shaftSrc from "./shafts.wgsl" with { type: "text" };
 import skyMapSrc from "./skymap.wgsl" with { type: "text" };
+import type { Precipitation } from "../precipitation/index.ts";
 
 /** vec3 + f32, vec3 + f32, mat3x3f, f32 padded to 16, vec3 + f32, vec3 + f32; then the air. */
 const AIR_AT = 32;
@@ -163,9 +164,9 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, shadow?: CloudField["shadow"]) {
+  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: Precipitation, shadow?: CloudField["shadow"]) {
     this.device = device;
-    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${lightingSrc}`;
+    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const transmittance = this.table("sky transmittance", 256, 64);
@@ -210,7 +211,13 @@ export class Sky {
         { binding: 12, visibility: stages, texture: { viewDimension: "3d" as const } },
         { binding: 13, visibility: stages, texture: { viewDimension: "2d-array" as const } },
         { ...uniformEntry, binding: 14 },
-      ].map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE })),
+      ].map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE }))
+        // Ground weather, declared in lighting.wgsl: vertex stages only.
+        .concat([
+          { ...uniformEntry, binding: 16 },
+          ...[17, 18, 19].map((binding) => ({ binding, texture: { viewDimension: "cube" as const } })),
+          { ...samplerEntry, binding: 20 },
+        ].map((entry) => ({ ...entry, visibility: GPUShaderStage.VERTEX }))),
     });
     this.lightingBindGroup = device.createBindGroup({
       layout: this.lightingLayout,
@@ -223,7 +230,12 @@ export class Sky {
         { binding: 11, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16 }) },
         { binding: 12, resource: createForestTables(device) },
         { binding: 13, resource: relief.map },
-        { binding: 14, resource: { buffer: relief.params } }],
+        { binding: 14, resource: { buffer: relief.params } },
+        { binding: 16, resource: { buffer: precipitation.buffer } },
+        { binding: 17, resource: precipitation.weatherView },
+        { binding: 18, resource: precipitation.climateView },
+        { binding: 19, resource: precipitation.historyView },
+        { binding: 20, resource: precipitation.sampler }],
     });
     // The sky's own passes render into the view table, so their group must not hold it.
     const commonLayout = device.createBindGroupLayout({ label: "sky common", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });

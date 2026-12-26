@@ -59,6 +59,21 @@ fn tree_quad(corner: u32, instance: u32) -> TreeQuad {
   return out;
 }
 
+// Wetness and share under fresh snow, in the bits of the light's views that are
+// free; the fragment stage has no varying to spare.
+fn pack_weather(weather: vec2f) -> u32 {
+  return (u32(saturate(weather.x) * 63.0 + 0.5) | (u32(saturate(weather.y / 5.0) * 255.0 + 0.5) << 6u)) << 18u;
+}
+
+fn unpack_weather(packed: u32) -> vec2f {
+  return vec2f(f32((packed >> 18u) & 63u) / 63.0, f32(packed >> 24u) / 255.0);
+}
+
+// Of the colour of a crown: snow lies where the sky is in sight.
+fn crown_albedo(albedo: vec3f, weather: vec2f, sky: f32) -> vec3f {
+  return sky_foliage(albedo, weather.x, 0.015, weather.y * smoothstep(0.35, 0.85, sky));
+}
+
 struct TreeLight {
   direct: vec3f,
   dome: vec3f,
@@ -67,7 +82,7 @@ struct TreeLight {
 
 // The light on a crown at the share `height` of its tree, fading toward the far
 // forest's averages with distance.
-fn tree_light(quad: TreeQuad, instance: u32, height: f32) -> TreeLight {
+fn tree_light(quad: TreeQuad, instance: u32, height: f32, weather: vec2f) -> TreeLight {
   let plant = quad.plant;
   let species = flora.species[quad.species];
   let radius = quad.varyings.info.z;
@@ -77,11 +92,11 @@ fn tree_light(quad: TreeQuad, instance: u32, height: f32) -> TreeLight {
   let v = -plant.base / plant.distance;
   let far = smoothstep(0.0, 0.8, plant.distance / cells.range);
   // The tables hold the trees' shadows: the lift leaves the shadow map behind.
-  let parts = forest_parts(quad.tree.density, species.tint.rgb, vec3f(0.0), 0.0, 1.0,
-    cells.list[instance / CAPACITY].normal.xyz, v, frame.sunDir, sky_lightLifted(at, 1e4));
+  let parts = forest_parts(quad.tree.density, species.tint.rgb, vec3f(0.0), 0.0, tinted(vec3f(1.0), quad.tree.tint),
+    cells.list[instance / CAPACITY].normal.xyz, v, frame.sunDir, sky_lightLifted(at, 1e4), weather);
   let glow = 3.14159265 * canopy_glow(light.muS, quad.tree.density / forest_MAX_DENSITY);
   return TreeLight(light.sun * tree_phase(v, frame.sunDir) * (1.0 - far),
-    (light.diffuse + sky_u.night + glow) * (1.0 - far), tinted(parts.crown, quad.tree.tint) * far);
+    (light.diffuse + sky_u.night + glow) * (1.0 - far), parts.crown * far);
 }
 
 @vertex
@@ -90,7 +105,9 @@ fn tree_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> tr
   var out = quad.varyings;
   if (out.info.z == 0.0) { return out; }
   // Two heights, so that a neighbour's shadow can end part of the way up.
-  let light = tree_light(quad, instance, select(0.3, 0.85, corner > 1u));
+  let weather = sky_weather(quad.plant.base);
+  let light = tree_light(quad, instance, select(0.3, 0.85, corner > 1u), weather);
+  out.layers.y |= pack_weather(weather);
   out.color = vec4f(light.direct, level_change(quad.plant.distance, flora.species[quad.species].size.w));
   out.extra = vec4f(light.dome, quad.tree.tint);
   out.layers.z = pack2x16float(light.average.rg);
@@ -113,7 +130,7 @@ fn tree_fs(in: tree_Varyings) -> @location(0) vec4f {
     + textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvA.zw + t * in.stepA.zw, views.y, view_COLOR, lod), slot, lod) * w.y
     + textureSampleLevel(tree_colors, view_sampler, view_uv(in.uvB.xy + t * in.stepB.xy, views.z, view_COLOR, lod), slot, lod) * w.z;
   let species = flora.species[u32(in.info.w)];
-  let albedo = view_albedo(sum, species.tint.rgb, in.extra.w);
+  let albedo = crown_albedo(view_albedo(sum, species.tint.rgb, in.extra.w), unpack_weather(in.layers.y), hit.sky);
 
   let low = unpack2x16float(in.layers.z);
   let high = unpack2x16float(in.layers.w);
@@ -135,7 +152,7 @@ struct SmallVaryings {
   @location(4) @interpolate(flat) dome: vec4f,    // w: tint
   @location(5) @interpolate(flat) average: vec4f, // w: trees per square metre around
   @location(6) @interpolate(flat) info: vec4f,    // as in tree_Varyings
-  @location(7) @interpolate(flat) look: vec3u,    // view, light's view, slot
+  @location(7) @interpolate(flat) look: vec4u,    // view, light's view, slot, weather
 }
 
 @vertex
@@ -157,10 +174,12 @@ fn small_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> S
   out.at = vec3f(full.viewAt[seen], full.lightAt[lit], (shape.z - shape.x) * full.info.z / shape.y - full.offset.w * full.info.z);
   out.along = vec4f(change[lit], full.viewStep[seen], full.lightStep[lit]);
   out.info = full.info;
-  out.look = vec3u(tree_views_of(full.layers.x)[seen], tree_views_of(full.layers.y)[lit], full.layers.x >> 18u);
+  out.look = vec4u(tree_views_of(full.layers.x)[seen], tree_views_of(full.layers.y)[lit], full.layers.x >> 18u, 0u);
   // Flat values come from a triangle's first corner: 0 or 1.
   if (corner < 2u) {
-    let light = tree_light(quad, instance, 0.6);
+    let weather = sky_weather(quad.plant.base);
+    out.look.w = pack_weather(weather);
+    let light = tree_light(quad, instance, 0.6, weather);
     out.direct = light.direct;
     out.dome = vec4f(light.dome, quad.tree.tint);
     out.average = vec4f(light.average, quad.tree.density);
@@ -183,7 +202,8 @@ fn small_fs(in: SmallVaryings) -> @location(0) vec4f {
   let colorLod = max(lod - log2(view_DEPTH / view_COLOR), 0.0);
   let sum = textureSampleLevel(tree_colors, view_sampler, view_uv(in.uv.xy, in.look.x, view_COLOR, colorLod), slot, colorLod);
   // Barely covered texels have no colour to speak of; the species' mean stands in.
-  let albedo = view_albedo(sum * step(0.2, sum.a), flora.species[u32(in.info.w)].tint.rgb, in.dome.w);
+  let albedo = crown_albedo(view_albedo(sum * step(0.2, sum.a), flora.species[u32(in.info.w)].tint.rgb, in.dome.w),
+    unpack_weather(in.look.w), seen.b / seen.a);
   let color = tree_shade(albedo, in.direct, in.dome.rgb, path, seen.b / seen.a, max(in.at.z, 0.0), in.average.w);
   return vec4f(color + in.average.rgb, 1.0);
 }
@@ -198,6 +218,8 @@ struct ShrubVaryings {
   @location(4) light: vec3f,
   // Species, tint, mip level and share drawn.
   @location(5) @interpolate(flat) look: vec4f,
+  // Wetness and cm of fresh snow.
+  @location(6) @interpolate(flat) weather: vec2f,
 }
 
 @vertex
@@ -246,6 +268,7 @@ fn shrub_vs(
   let texel = 2.0 * radius * plant.wide / view_SHRUB;
   let pixel = 2.0 * plant.distance / (length(row1) * frame.viewport.y);
   out.look = vec4f(f32(id), tree.tint, max(log2(pixel / texel), 0.0), fade);
+  out.weather = sky_weather(plant.base);
   return out;
 }
 
@@ -260,5 +283,8 @@ fn shrub_fs(in: ShrubVaryings) -> @location(0) vec4f {
   if (sum.a < 0.25 || fade_noise(in.position.xy) >= in.look.w) { discard; }
   // Darker below, as the meshes are inside and underneath, so that it stands as a volume.
   let shade = 0.85 + 0.35 * in.uvB.z;
-  return vec4f(view_albedo(sum, flora.species[u32(in.look.x)].tint.rgb, in.look.y) * in.light * shade, 1.0);
+  // Snow from the top down.
+  let albedo = sky_foliage(view_albedo(sum, flora.species[u32(in.look.x)].tint.rgb, in.look.y), in.weather.x, 0.015,
+    saturate(in.weather.y / 5.0) * smoothstep(-0.3, 0.7, in.uvB.z));
+  return vec4f(albedo * in.light * shade, 1.0);
 }

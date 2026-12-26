@@ -19,6 +19,8 @@ struct Varyings {
   @location(3) @interpolate(flat) tile: u32,
   // Pixels whose noise is in [x, y) are drawn.
   @location(4) @interpolate(flat) keep: vec2f,
+  // Wetness, gloss and share under fresh snow.
+  @location(5) weather: vec3f,
 }
 
 struct Vertex {
@@ -66,6 +68,14 @@ fn vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Varyings {
 
   let up = plant.up;
   var n = normalize(axes * vertex.normal.xyz);
+  let weather = sky_weather(plant.base);
+  // Snow settles on what faces up, and on trees where the sky is in sight, on
+  // lower plants at their tips.
+  var top = smoothstep(-0.2, 0.8, dot(n, up));
+  if (TREES) { top *= smoothstep(0.1, 0.7, vertex.position.w); }
+  else { top = max(top, smoothstep(0.4, 1.0, vertex.position.y / species.size.x)); }
+  let grazing = 1.0 - abs(dot(n, normalize(world)));
+  out.weather = vec3f(weather.x, 0.01 + 0.03 * grazing * grazing * grazing, saturate(weather.y / 5.0) * top);
   if (TREES) {
     // The same model as the views, so that the two levels match.
     let sky = vertex.position.w;
@@ -103,7 +113,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let texel = textureSample(atlas, atlas_sampler, in.uv, in.tile);
   let noise = fade_noise(in.position.xy);
   if (texel.a < 0.5 || noise < in.keep.x || noise >= in.keep.y) { discard; }
-  return vec4f(texel.rgb * in.color * in.light, 1.0);
+  return vec4f(sky_foliage(texel.rgb * in.color, in.weather.x, in.weather.y, in.weather.z) * in.light, 1.0);
 }
 
 // Shadows of near trees into one cascade.

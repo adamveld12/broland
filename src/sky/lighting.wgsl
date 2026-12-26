@@ -12,6 +12,13 @@
 @group(2) @binding(11) var sky_skyMapSampler: sampler;
 @group(2) @binding(13) var sky_reliefMap: texture_2d_array<f32>;
 @group(2) @binding(14) var<uniform> sky_relief: relief_Params;
+// src/precipitation's, for sky_weather: vertex stages only, so that they do not
+// count against the textures a fragment stage may sample.
+@group(2) @binding(16) var<uniform> precip_params: precip_Params;
+@group(2) @binding(17) var precip_weather: texture_cube<f32>;
+@group(2) @binding(18) var precip_climate: texture_cube<f32>;
+@group(2) @binding(19) var precip_history: texture_cube<f32>;
+@group(2) @binding(20) var precip_sampler: sampler;
 
 const sky_GROUND = vec3f(0.22, 0.22, 0.14);
 
@@ -24,6 +31,10 @@ const sky_GROUND = vec3f(0.22, 0.22, 0.14);
 const sky_SEA = vec3f(10.0, 40.0, 120.0) / 255.0 * 0.1;
 const sky_SHALLOW = vec3f(0.03, 0.13, 0.12);
 const sky_FOAM = 0.55;
+// Fresh snow, the colour of the terrain's permanent snow.
+const sky_SNOW = vec3f(0.74, 0.76, 0.8);
+// The least share of the light on a cloud deck that reaches the ground below.
+const sky_DECK = 0.17;
 
 // Assumes x > 0.
 fn sky_erfc(x: f32) -> f32 {
@@ -191,14 +202,18 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   let muS = dot(up, sky_u.sunDir);
   // x: straight through, y: straight or scattered.
   let cloud = cloud_light(sky_cloudMap, sky_sampler, sky_cloud, offset, h * 1000.0);
+  // The ground is lit by the whole deck around, its thinner parts too, not only
+  // by the column above: without this it is several times darker than the drawn
+  // clouds would light it. Thin and broken cloud is all but unaffected.
+  let deck = sqrt(sqrt(pow(cloud.y, 4.0) + pow(sky_DECK, 4.0)));
   let relief = relief_light(sky_reliefMap, sky_sampler, sky_relief, p);
   // Trees and terrain block the sun outright.
   let solid = shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift) * relief.x;
   let clearSun = sky_SUN_E * sky_sunTransmittance(h, muS);
   let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb * relief.y;
   // What clouds scatter on to the ground comes from the whole sky, like skylight.
-  let scattered = clearSun * (max(muS, 0.0) * (cloud.y - cloud.x) * relief.y);
-  let diffuse = skyE * cloud.y + scattered;
+  let scattered = clearSun * (max(muS, 0.0) * (deck - cloud.x) * relief.y);
+  let diffuse = skyE * deck + scattered;
   return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE, diffuse);
 }
 
@@ -214,8 +229,59 @@ fn shade_surface(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f) ->
   return shade_occluded(albedo, roughness, normal, offset, 1.0, 0.0);
 }
 
+// Wetness, 0 to 1, and fresh snow, cm, on the ground at camera + offset. Vertex
+// stages only.
+fn sky_weather(offset: vec3f) -> vec2f {
+  let base = frame.camUp * frame.camRadius;
+  let p = base + offset;
+  let radius = length(p);
+  let height = frame.camAltitude + dot(offset, 2.0 * base + offset) / (radius + frame.camRadius);
+  return precip_ground(p / radius, height);
+}
+
+// Water shows on everything but snow and ice, which only their brightness tells.
+fn sky_soaked(albedo: vec3f, wet: f32) -> f32 {
+  return wet * (1.0 - smoothstep(0.5, 0.65, dot(albedo, vec3f(0.3, 0.6, 0.1))));
+}
+
+// Porous ground soaks water up and turns darker and richer in colour; rock and
+// paving, `porous` near 0, darken less.
+fn sky_wetAlbedo(albedo: vec3f, wet: f32, porous: f32) -> vec3f {
+  let w = sky_soaked(albedo, wet);
+  let rich = max(mix(vec3f(dot(albedo, vec3f(0.3, 0.6, 0.1))), albedo, 1.0 + 0.25 * w * porous), vec3f(0.0));
+  return rich * (1.0 - w * mix(0.2, 0.45, porous));
+}
+
+// Share of the ground under fresh snow: thin at 1 cm, whole at 5 cm, none on
+// steep faces. `flatness` is the normal's cosine from the vertical; `patchy`, 0
+// to 1, breaks up a thin cover where `resolved` says the patches can be seen.
+fn sky_snowCover(cm: f32, flatness: f32, patchy: f32, resolved: f32) -> f32 {
+  let amount = saturate(cm / 5.0) * smoothstep(0.55, 0.85, flatness);
+  let edge = 0.1 + 0.8 * patchy;
+  return mix(amount, smoothstep(edge - 0.25, edge + 0.05, amount), resolved);
+}
+
+// Leaves and bark, the same at every level of detail: darker when wet, with a
+// share `gloss` of white, and under the share `snow` of fresh snow.
+fn sky_foliage(albedo: vec3f, wet: f32, gloss: f32, snow: f32) -> vec3f {
+  return mix(albedo * (1.0 - 0.2 * wet) + gloss * wet, sky_SNOW, snow);
+}
+
+// Sky radiance seen in a mirror at camera + offset, under the clouds there are.
+fn sky_mirrored(dir: vec3f, light: sky_Light, offset: vec3f, sigma: f32) -> vec3f {
+  let clear = sky_reflection(dir, light.up, light.muS, sigma);
+  let cover = sky_cloudCover(sky_cloudMap, sky_sampler, sky_cloud, offset, light.up, dir);
+  return mix(clear, light.diffuse / sky_PI, cover) + sky_u.night * 0.06;
+}
+
 // shade_surface with only the share `open` of the sky in sight.
 fn shade_occluded(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, open: f32, lift: f32) -> vec3f {
+  return shade_filmed(albedo, roughness, normal, offset, open, lift, 0.0);
+}
+
+// shade_occluded under a film of water that mirrors the sky: `film` 0 when dry,
+// 1 for standing water.
+fn shade_filmed(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, open: f32, lift: f32, film: f32) -> vec3f {
   let light = sky_lightLifted(offset, lift);
   let n = normalize(normal);
   let l = sky_u.sunDir;
@@ -237,5 +303,18 @@ fn shade_occluded(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, o
   let D = a * a / (sky_PI * q * q);
   let V = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a * a) + a * a) + nv * sqrt(nl * nl * (1.0 - a * a) + a * a), 1e-5);
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(v, half), 0.0), 5.0);
-  return albedo / sky_PI * (light.sun * nl + ambient) + min(light.clearSun * (light.shadow * nl * D * V * F), vec3f(2000.0));
+  var diffuse = albedo / sky_PI * (light.sun * nl + ambient);
+  let glint = min(light.clearSun * (light.shadow * nl * D * V * F), vec3f(2000.0));
+  if (film > 0.0) {
+    // Roughness blurs away the mirror at grazing angles.
+    let mirrored = 0.02 + (max(1.0 - roughness, 0.02) - 0.02) * pow(1.0 - nv, 5.0);
+    let share = film * mirrored - 0.008;
+    if (share > 0.0) {
+      // Among trees the mirror shows them, dark, above all in its low rays.
+      let mirror = reflect(-v, n);
+      let seen = pow(open, 1.0 + 0.6 / max(dot(mirror, light.up), 0.1));
+      diffuse = diffuse * (1.0 - share) + sky_mirrored(mirror, light, offset, roughness * roughness) * (share * seen);
+    }
+  }
+  return diffuse + glint;
 }

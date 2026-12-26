@@ -63,7 +63,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const air = new Air();
   const wind = new Wind(device, cloudField.weather, air, (dir) => bare.heightAt(dir));
   const precipitation = new Precipitation(device, cloudField.weather, wind, (dir, height) => climateAt(dir, height, paint.at(dir)));
-  const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, cloudField.shadow);
+  const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);

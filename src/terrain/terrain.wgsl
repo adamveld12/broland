@@ -59,6 +59,8 @@ struct Varyings {
   @location(4) @interpolate(flat) ids: vec4u,
   // The mesh without waves or terrain height, camera to sea level.
   @location(5) sea: vec3f,
+  // Wetness and cm of fresh snow.
+  @location(6) weather: vec2f,
 }
 
 fn load_height(v: vec2i, slot: u32) -> vec2f {
@@ -184,6 +186,7 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
   out.heightMorph = vec2f(raw, morph);
   out.ids = vec4u(slot, (draw >> 12u) & 511u, quadrant);
   out.sea = at.base + at.m * ((at.sag - morph * chordSag) / at.k);
+  out.weather = sky_weather(position);
   return out;
 }
 
@@ -321,6 +324,36 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, offset: 
   return Ground(color, normalize(normal - gradient));
 }
 
+// Metres within which standing water is drawn.
+const PUDDLE_RANGE = 60.0;
+
+// Value noise in [0, 1] on a lattice of 4 m cells fixed to the ground.
+fn broad_noise(offset: vec3f) -> f32 {
+  let q = (vec3f(detail.cell & vec3i(3)) + detail.fraction + offset) * 0.25;
+  let low = floor(q);
+  let c = (detail.cell >> vec3u(2u)) + vec3i(low);
+  let t = q - low;
+  let u = t * t * (3.0 - 2.0 * t);
+  var sum = 0.0;
+  for (var i = 0u; i < 8u; i++) {
+    let step = vec3u(i, i >> 1u, i >> 2u) & vec3u(1u);
+    let w = select(1.0 - u, u, step == vec3u(1u));
+    sum += w.x * w.y * w.z * hash(c + vec3i(step));
+  }
+  return sum;
+}
+
+// Share of a pixel under standing water: it gathers in patches on level,
+// soaked ground and spreads as the ground gets wetter.
+fn puddle(offset: vec3f, wet: f32, flatness: f32, footprint: f32) -> f32 {
+  let may = smoothstep(0.6, 0.8, wet) * smoothstep(0.985, 0.998, flatness)
+    * (1.0 - smoothstep(0.5 * PUDDLE_RANGE, PUDDLE_RANGE, length(offset))) * (1.0 - smoothstep(0.3, 1.0, footprint));
+  if (may <= 0.0) { return 0.0; }
+  let n = 0.75 * broad_noise(offset) + 0.25 * (0.5 + 0.5 * detail_noise(offset, 1).x);
+  let level = mix(0.85, 0.63, saturate((wet - 0.6) * 2.5));
+  return may * smoothstep(level, level + 0.04, n);
+}
+
 // Water depth over which the edge of the water fades in, in metres.
 const SHORE_DEPTH = 0.2;
 
@@ -388,10 +421,43 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
     textureSampleLevel(coverTex, linearClamp, parentUv + 0.5 * sunStep, in.ids.y, 0.0),
     morph,
   ).x;
-  let color = shade_occluded(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset, open, 0.0);
+  var surfaced = Ground(ground.albedo * (1.0 - 0.35 * wet), ground.normal);
+  var gloss = roughness;
+  var film = 0.0;
+  // The ground between the trees of the far forest, without its snow.
+  var bare = ground.albedo;
+  // None under water.
+  let weather = in.weather * step(0.0, h);
+  if (weather.x > 0.001 || weather.y > 0.05) {
+    let up = normalize(in.vertical);
+    let flatness = dot(normal, up);
+    let porous = 1.0 - smoothstep(0.06, 0.2, slope);
+    let soaked = sky_soaked(ground.albedo, weather.x);
+    surfaced.albedo = sky_wetAlbedo(surfaced.albedo, weather.x, porous);
+    bare = sky_wetAlbedo(bare, weather.x, porous);
+    gloss = mix(gloss, gloss * mix(0.4, 0.65, porous), soaked);
+    film = soaked * mix(0.8, 0.4, porous);
+    var snow = 0.0;
+    if (weather.y > 0.05) {
+      let resolved = 1.0 - smoothstep(0.1, 0.5, footprint);
+      var patchy = 0.5;
+      if (resolved > 0.0) { patchy += 0.5 * detail_noise(in.offset, 1).x + 0.2 * detail_noise(in.offset, 4).x; }
+      snow = sky_snowCover(weather.y, flatness, saturate(patchy), resolved);
+      surfaced = Ground(mix(surfaced.albedo, sky_SNOW, snow), normalize(mix(surfaced.normal, normal, 0.7 * snow)));
+      gloss = mix(gloss, 0.7, snow);
+      film *= 1.0 - snow;
+    }
+    let pool = puddle(in.offset, soaked, flatness, footprint) * (1.0 - snow);
+    if (pool > 0.0) {
+      surfaced = Ground(surfaced.albedo * (1.0 - 0.3 * pool), normalize(mix(surfaced.normal, up, pool)));
+      gloss = mix(gloss, 0.04, pool);
+      film = mix(film, 1.0, pool);
+    }
+  }
+  let color = shade_filmed(surfaced.albedo, gloss, surfaced.normal, in.offset, open, 0.0, film);
   // The blue is there where crowns are drawn: see the end of the tile's shade pass.
   let tint = 0.25 * vec3f(surfaceTexel.w, cover.yw);
-  return forest_shade(color, vec4f(tint, cover.x), sunward, ground.albedo, ground.normal, in.offset, detail.treeRange);
+  return forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather);
 }
 
 @fragment

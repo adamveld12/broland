@@ -48,6 +48,8 @@ struct Varyings {
   @location(3) lane: f32,
   @location(4) @interpolate(flat) code: u32,
   @location(5) @interpolate(flat) stop: vec2f,
+  // Wetness and cm of fresh snow.
+  @location(6) weather: vec2f,
 }
 
 @vertex
@@ -66,6 +68,7 @@ fn vs(in: Vertex) -> Varyings {
   out.lane = in.extra.x;
   out.code = u32(in.extra.y);
   out.stop = in.extra.zw;
+  out.weather = sky_weather(p);
   return out;
 }
 
@@ -231,5 +234,29 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   alpha *= 1.0 - smoothstep(profile.fade.x, 2.0 * profile.fade.x, length(in.offset));
   // Or what frays away would still hide the arm beneath.
   if (alpha <= 0.0) { discard; }
-  return vec4f(shade_surface(albedo, rough, normal, in.offset) * alpha, alpha);
+  var gloss = rough;
+  var film = 0.0;
+  let wet = in.weather.x;
+  if (wet > 0.001 || in.weather.y > 0.05) {
+    let up = normalize(frame.camUp * frame.camRadius + in.offset);
+    let flatness = dot(normal, up);
+    let porous = select(0.15, 0.8, profile.fade.z > 0.0);
+    albedo = sky_wetAlbedo(albedo, wet, porous);
+    gloss = mix(rough, rough * mix(0.35, 0.65, porous), wet);
+    film = wet * mix(0.8, 0.4, porous);
+    let patches = 0.7 * grain(in.coords, vec2f(1.1, 3.5), f) + 0.3 * grain(in.coords, vec2f(0.4), f);
+    let snow = sky_snowCover(in.weather.y, flatness, saturate(0.5 + 0.7 * patches), 1.0 - smoothstep(0.1, 0.5, f));
+    albedo = mix(albedo, sky_SNOW, snow);
+    gloss = mix(gloss, 0.7, snow);
+    film *= 1.0 - snow;
+    // Standing water in the dips of the surface.
+    let level = mix(0.8, 0.2, saturate((wet - 0.6) * 2.5));
+    let pool = smoothstep(level, level + 0.1, patches) * smoothstep(0.6, 0.8, wet) * smoothstep(0.985, 0.998, flatness)
+      * (1.0 - smoothstep(30.0, 60.0, length(in.offset))) * (1.0 - snow);
+    albedo *= 1.0 - 0.3 * pool;
+    normal = normalize(mix(normal, up, pool));
+    gloss = mix(gloss, 0.04, pool);
+    film = mix(film, 1.0, pool);
+  }
+  return vec4f(shade_filmed(albedo, gloss, normal, in.offset, 1.0, 0.0, film) * alpha, alpha);
 }

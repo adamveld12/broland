@@ -18,9 +18,10 @@ fn forest_sunPixels(dx: vec3f, dy: vec3f, up: vec3f, reach: f32) -> vec2f {
 
 // `near` is the plain ground's radiance, `cover` the tile's crown tint and the
 // share of ground under crowns, `sunward` that share a little towards the sun,
-// `albedo` the bare ground's, `range` how far trees are drawn one by one.
+// `albedo` the bare ground's, `range` how far trees are drawn one by one,
+// `weather` the wetness and cm of fresh snow.
 fn forest_shade(near: vec3f, cover: vec4f, sunward: f32, albedo: vec3f, normal: vec3f, offset: vec3f,
-    range: f32) -> vec3f {
+    range: f32, weather: vec2f) -> vec3f {
   let distance = length(offset);
   // Ground beside a crown stands in the forest too.
   let around = max(cover.a, sunward);
@@ -39,7 +40,7 @@ fn forest_shade(near: vec3f, cover: vec4f, sunward: f32, albedo: vec3f, normal: 
   let light = sky_lightLifted(offset, 1e4);
   // A crown's sunward side has open ground beyond it, its far side more crown.
   let relief = max(1.0 + 0.9 * (cover.a - sunward), 0.35);
-  let parts = forest_parts(stand * forest_MAX_DENSITY, cover.rgb, albedo, stand, relief, n, v, frame.sunDir, light);
+  let parts = forest_parts(stand * forest_MAX_DENSITY, cover.rgb, albedo, stand, vec3f(relief), n, v, frame.sunDir, light, weather);
   // Seen from above, the discs themselves; at a slant the crowns close up.
   let crowns = 1.0 - pow(max(1.0 - cover.a, 1e-4), 1.0 / max(dot(v, n), 0.3));
   return mix(mix(near, parts.ground, toAverage), parts.crown, crowns * canopy);
