@@ -50,8 +50,8 @@ fn system_at(i: i32) -> System {
 // Mean height of the ground over tens of kilometres, in the units of the cloud base.
 @group(0) @binding(11) var ground_height: texture_cube<f32>;
 
-// The player's start, 34.87 S 166.02 W, is given fair weather.
-const START = vec3f(-0.79614, -0.19813, -0.57172);
+// The player's start is given fair weather.
+const START = vec3f(${START});
 // Mean of the stored cell pattern.
 const CELLS = 0.45;
 

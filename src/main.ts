@@ -23,6 +23,7 @@ import { WorldTab } from "./studio/world.ts";
 import { Rivers } from "./rivers/index.ts";
 import { Roads } from "./roads/index.ts";
 import { Terrain } from "./terrain/index.ts";
+import { Wind } from "./wind/index.ts";
 import { Vectors } from "./vector/index.ts";
 import { featureSection } from "./vector/section.ts";
 import { World } from "./world/index.ts";
@@ -58,6 +59,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const relief = new Relief(device, producer, paint);
   paint.onChange(({ regions }) => relief.invalidate(regions));
   const air = new Air();
+  const wind = new Wind(device, cloudField.weather, air, (dir) => bare.heightAt(dir));
   const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
@@ -79,9 +81,25 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const hud = new Hud(ui);
   const timeControl = new TimeControl(ui);
   new PlacesMenu(ui, (place) => {
-    navigator.goTo(place);
+    if (place === "storm") goToStorm();
+    else navigator.goTo(place);
     clearView();
   });
+  /** Flies 10 m above the sea in the strong winds of the strongest low. */
+  const goToStorm = (): void => {
+    const dir = wind.stormAtSea();
+    if (!dir) return;
+    navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
+    const height = PLANET.radius + 10;
+    navigator.loadState({ ...navigator.saveState(), walking: false, position: [dir[0] * height, dir[1] * height, dir[2] * height] });
+  };
+  const windHere: [number, number, number] = [0, 0, 0];
+  /** East, north and up at the camera; null where there is no air to speak of. */
+  const windAtCamera = (): typeof windHere | null => {
+    const { altitudeSea, surfacePos } = navigator.view;
+    if (air.settings.density === 0 || altitudeSea === null || altitudeSea > 50_000) return null;
+    return wind.local(normalize(surfacePos), altitudeSea, undefined, windHere);
+  };
   const studio = new Studio({ canvas, ui, corner: hud.corner, navigator });
   const editor = new Editor({
     device, format, canvas, ui, features: vectors, heightField, bare, paint, history: studio.history, frameLayout: uniforms.layout,
@@ -144,6 +162,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     shadows.update(view, encoder, plants);
     cloudField.present = air.settings.clouds;
     cloudField.update(view, encoder);
+    wind.update(view.surfacePos);
     relief.update(view, encoder);
     // How humid the air around the camera is, for the haze.
     const under = normalize(view.surfacePos);
@@ -186,9 +205,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes,
+      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size,
     };
-    hud.update(view, stats, timeControl.timeScale, cursor.distance);
+    hud.update(view, stats, timeControl.timeScale, cursor.distance, windAtCamera);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };

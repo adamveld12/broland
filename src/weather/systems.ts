@@ -8,8 +8,17 @@ import { PLANET, type Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 
 /** Lows of the mid-latitudes, half in each hemisphere, then tropical clusters. */
-const LOWS = 20;
+export const LOWS = 20;
 export const SYSTEMS = 32;
+/**
+ * Numbers of one system in `Systems.state`: centre x y z, radius in planet
+ * radii, strength, twist, phase, kind (the hemisphere's sign, twice that for a
+ * tropical cluster), and its travel east and north in metres a second of weather
+ * time at normal wind.
+ */
+export const STATE = 10;
+/** Generations of a slot whose birthplaces are remembered, for looks back in time. */
+const REMEMBERED = 8;
 /** Words of one system: eight snorm16. */
 export const SYSTEM_WORDS = 4;
 const DAY = PLANET.dayLength;
@@ -39,17 +48,34 @@ interface Birth {
 }
 
 export class Systems {
-  private readonly births: Birth[] = Array.from({ length: SYSTEMS }, () => ({ seed: NaN, generation: NaN, lat: 0, lon: 0 }));
+  private readonly births: Birth[] = Array.from({ length: SYSTEMS * REMEMBERED }, () => ({ seed: NaN, generation: NaN, lat: 0, lon: 0 }));
+  private readonly packing = new Float64Array(SYSTEMS * STATE);
+  /** Counts resets, for those who keep a state. */
+  version = 0;
 
   constructor(private readonly climateAt: Climate) {}
 
   /** Forgets where tropical clusters were born, as the climate changed. */
   reset(): void {
     for (const birth of this.births) birth.generation = NaN;
+    this.version++;
   }
 
   /** Writes map.wgsl's systems as they are once the winds have blown for `time` seconds. */
   write(out: Uint32Array, seed: number, time: number, warmth: number): void {
+    const s = this.packing;
+    this.state(s, seed, time, warmth);
+    for (let i = 0; i < SYSTEMS; i++) {
+      const at = i * SYSTEM_WORDS, from = i * STATE;
+      out[at] = pack(s[from], s[from + 1]);
+      out[at + 1] = pack(s[from + 2], s[from + 3]);
+      out[at + 2] = pack(s[from + 4] / 4, s[from + 5] / 4);
+      out[at + 3] = pack(s[from + 6] / 8, s[from + 7] / 4);
+    }
+  }
+
+  /** Every system once the winds have blown for `time` seconds, STATE numbers each. */
+  state(out: Float64Array, seed: number, time: number, warmth: number): void {
     for (let i = 0; i < SYSTEMS; i++) {
       const tropical = i >= LOWS;
       const life = DAY * (3 + 5 * hash(seed, i, 0, 0));
@@ -60,8 +86,10 @@ export class Systems {
       const hemisphere = Math.sign(birth.lat) || 1;
       const seconds = age * life;
       // Trades carry tropical clusters west, westerlies carry lows east; both drift poleward.
-      const lat = birth.lat + (hemisphere * seconds * (tropical ? 0.5 : 1.5)) / PLANET.radius;
-      const lon = birth.lon + ((tropical ? -6 : 11) * seconds) / (PLANET.radius * Math.cos(birth.lat));
+      const north = hemisphere * (tropical ? 0.5 : 1.5);
+      const east = tropical ? -6 : 11;
+      const lat = birth.lat + (north * seconds) / PLANET.radius;
+      const lon = birth.lon + (east * seconds) / (PLANET.radius * Math.cos(birth.lat));
       const size = hash(seed, i, generation, 2);
       const radius = (tropical ? 0.06 + 0.07 * size : 0.1 + 0.13 * size) * (0.7 + 0.4 * smoothstep(0, 0.7, age));
       const envelope = smoothstep(0, 0.25, age) * (1 - smoothstep(0.65, 1, age));
@@ -72,16 +100,22 @@ export class Systems {
       const twist = (0.4 + 0.5 * smoothstep(0, 0.8, age)) * smoothstep(0, 0.15, age) * (1 - smoothstep(0.7, 1, age));
       // The arms go round once in about five days.
       const phase = ((seconds * 2 * Math.PI) / (2.5 * DAY) + 2 * Math.PI * size) % (2 * Math.PI);
-      const at = i * SYSTEM_WORDS;
-      out[at] = pack(Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon));
-      out[at + 1] = pack(Math.sin(lat), radius);
-      out[at + 2] = pack(strength / 4, twist / 4);
-      out[at + 3] = pack(phase / 8, (hemisphere * (tropical ? 2 : 1)) / 4);
+      const at = i * STATE;
+      out[at] = Math.cos(lat) * Math.cos(lon);
+      out[at + 1] = Math.cos(lat) * Math.sin(lon);
+      out[at + 2] = Math.sin(lat);
+      out[at + 3] = radius;
+      out[at + 4] = strength;
+      out[at + 5] = twist;
+      out[at + 6] = phase;
+      out[at + 7] = hemisphere * (tropical ? 2 : 1);
+      out[at + 8] = (east * Math.cos(lat)) / Math.cos(birth.lat);
+      out[at + 9] = north;
     }
   }
 
   private birth(seed: number, i: number, generation: number): Birth {
-    const birth = this.births[i];
+    const birth = this.births[i * REMEMBERED + (((generation % REMEMBERED) + REMEMBERED) % REMEMBERED)];
     if (birth.seed === seed && birth.generation === generation) return birth;
     birth.seed = seed;
     birth.generation = generation;

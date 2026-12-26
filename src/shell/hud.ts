@@ -74,6 +74,15 @@ declare global {
 
 const mebibytes = (bytes: number): string => `${(bytes / 2 ** 20).toFixed(0)} MiB`;
 
+const POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+
+/** The wind's speed along the ground and the compass point it comes from. */
+function windText([east, north]: Vec3): string {
+  const speed = Math.hypot(east, north);
+  if (speed < 0.05) return "Calm";
+  return `${speed.toFixed(1)} m/s ${POINTS[Math.round(Math.atan2(-east, -north) * (8 / Math.PI) + 16) % 16]}`;
+}
+
 function latLongText([x, y, z]: Vec3): string {
   const lat = Math.atan2(z, Math.hypot(x, y)) * DEG;
   const lon = Math.atan2(y, x) * DEG;
@@ -106,6 +115,7 @@ export class Hud {
       position: "Position",
       altitude: "Altitude",
       ground: "Above ground",
+      wind: "Wind",
       cursor: "Distance to cursor",
       mode: "Mode",
       time: "Time",
@@ -156,8 +166,9 @@ export class Hud {
   /**
    * Call once per rendered frame; the frame rate is measured from these calls.
    * `cursor` is the distance to what is under the cursor, null for nothing.
+   * `wind` gives east, north and up at the camera, null without any.
    */
-  update(view: ViewState, stats: EngineStats, timeScale: number, cursor: number | null): void {
+  update(view: ViewState, stats: EngineStats, timeScale: number, cursor: number | null, wind: () => Vec3 | null): void {
     const now = performance.now();
     const interval = now - this.lastFrame;
     // Longer gaps are a hidden tab, not a slow frame.
@@ -187,6 +198,9 @@ export class Hud {
     const ground = view.altitudeGround;
     showRow(r.ground, ground !== null && ground < 10_000);
     if (ground !== null) setText(r.ground.value, distanceText(ground));
+    const blowing = wind();
+    showRow(r.wind, blowing !== null);
+    if (blowing !== null) setText(r.wind.value, windText(blowing));
     setText(r.cursor.value, cursor === null ? "N/A" : distanceText(cursor));
     setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");
     setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);

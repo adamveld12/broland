@@ -57,6 +57,8 @@ const JUMP = 6 * 3600;
 /** How long a background pattern lives before the next has replaced it. */
 const CYCLE = 4 * PLANET.dayLength;
 const GOLDEN_ANGLE = 2.39996;
+/** The player's start, 34.87 S 166.02 W, where the systems are held off for the first day. */
+export const START: Vec3 = [-0.79614, -0.19813, -0.57172];
 /** Takes off the cover the moving systems add, so that the average stays the painted map's. */
 const BIAS = 0.008;
 const SWEEP_FLOATS = 16;
@@ -81,7 +83,8 @@ export class Weather {
   private share = 1;
   private changed: () => void = () => {};
 
-  private readonly systems: Systems;
+  /** The moving lows and clusters, as of `drift`. */
+  readonly systems: Systems;
   private readonly moisture = new Uint8Array(6 * MOIST * MOIST);
   private readonly ground = new Uint8Array(6 * GROUND * GROUND);
   /** Where the ground's height is still to be read, at first everywhere, and the next texel to look at. */
@@ -134,6 +137,7 @@ export class Weather {
     const code = noiseSource + patternSource + mapSource
       .replaceAll("${SYSTEMS}", String(SYSTEMS))
       .replace("${BIAS}", BIAS.toFixed(3))
+      .replace("${START}", START.join(", "))
       .replace("${HALF}", `${WEATHER / 2}u`);
     const module = device.createShaderModule({ label: "weather map", code });
     const visibility = GPUShaderStage.COMPUTE;
@@ -206,7 +210,17 @@ export class Weather {
 
   /** Seconds of normal wind that have carried the small clouds. */
   get drift(): number {
-    return this.windShift + this.settingsNow.wind * this.time;
+    return this.driftAt(this.time);
+  }
+
+  /** `drift` as it was, or will be, at a weather time under the present controls. */
+  driftAt(time: number): number {
+    return this.windShift + this.settingsNow.wind * time;
+  }
+
+  /** How much the player's start is still given fair weather at a drift, 0 to 1. */
+  fairAt(drift: number): number {
+    return this.settingsNow.seed === 0 ? Math.max(0, 1 - Math.abs(drift) / PLANET.dayLength) : 0;
   }
 
   /** The map is being renewed for a change, so what was on screen is out of date. */
@@ -330,7 +344,7 @@ export class Weather {
     }
     s[8] = 1 / PLANET.radius;
     s[9] = share;
-    s[10] = seed === 0 ? Math.max(0, 1 - Math.abs(drift) / PLANET.dayLength) : 0;
+    s[10] = this.fairAt(drift);
     // Moist air fills the sky sooner than dry air empties it.
     s[11] = Math.exp(-(humidity > 0 ? 1.2 : 0.7) * humidity);
     s[12] = stability;
