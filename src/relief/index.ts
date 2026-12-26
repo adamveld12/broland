@@ -144,7 +144,7 @@ export class Relief implements ReliefMap {
       device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
     const texels = device.createBuffer({ label: "relief texels", size: SLOTS * TEXELS * 8, usage: GPUBufferUsage.STORAGE });
     const light = device.createTexture({
-      label: "relief light", size: [SIDE, SIDE, SLOTS], format: "rgba8unorm",
+      label: "relief light", size: [SIDE, SIDE, SLOTS], format: "rgba16float",
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
     });
     this.map = light.createView({ dimension: "2d-array" });
@@ -153,7 +153,7 @@ export class Relief implements ReliefMap {
     this.fill = buffer("relief fill", 16, GPUBufferUsage.UNIFORM);
     this.painted = buffer("relief paint", this.paintData.byteLength, GPUBufferUsage.STORAGE);
     this.march = buffer("relief march", MARCH * 4, GPUBufferUsage.UNIFORM);
-    this.gpuBytes = texels.size + SLOTS * TEXELS * 4 + this.painted.size + this.tile.size + this.params.size + this.march.size;
+    this.gpuBytes = texels.size + SLOTS * TEXELS * 8 + this.painted.size + this.tile.size + this.params.size + this.march.size;
 
     const pipeline = (code: string, entryPoint: string): GPUComputePipeline => device.createComputePipeline({
       label: entryPoint, layout: "auto", compute: { module: device.createShaderModule({ label: entryPoint, code }), entryPoint },

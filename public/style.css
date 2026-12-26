@@ -60,7 +60,7 @@ legend {
 }
 
 #ui {
-  --dock: 464px;
+  --dock: 528px;
   pointer-events: none;
   user-select: none;
 }
@@ -402,6 +402,18 @@ kbd {
 
 .h-scale span {
   white-space: nowrap;
+}
+
+.studio h3 {
+  margin: 8px 0 0;
+  padding-bottom: 8px;
+  color: var(--ink);
+  border-bottom: 1px solid var(--line);
+}
+
+.h-field input[type=color] {
+  padding: 8px 12px;
+  cursor: pointer;
 }
 
 .h-choice i {

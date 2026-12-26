@@ -15,6 +15,8 @@
 @group(2) @binding(6) var sky_cloudSpan: texture_2d<f32>;
 @group(2) @binding(7) var sky_cloudDistance: texture_2d<f32>;
 @group(2) @binding(8) var sky_cloudColor: texture_2d<f32>;
+// See shafts.wgsl.
+@group(2) @binding(14) var sky_shaftLight: texture_2d<f32>;
 
 override sky_CLOUDS: bool = false;
 // Stands for the distance of open sky, in km.
@@ -96,6 +98,14 @@ fn sky_sampleView(dir: vec3f, mu: f32, sinv: f32, h: f32) -> vec3f {
   return textureSampleLevel(sky_view, sky_sampler, vec2f(u, v), 0.0).rgb;
 }
 
+// From high up the full haze washes the ground out (orbital photographs are
+// corrected for it). Thinned where the surface is seen steeply only, so the
+// limb still meets the sky without a step.
+fn sky_thinned(ray: sky_Ray, h: f32, end: f32) -> f32 {
+  let steep = -end / max(length(vec2f(ray.perp, end)), 1.0);
+  return sky_u.thin * smoothstep(8.0, 150.0, h) * smoothstep(0.05, 0.6, steep);
+}
+
 // Air between the camera and a surface `dist` kilometres along dir.
 fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   let h = max(frame.camAltitude * 0.001, 0.0005);
@@ -109,12 +119,7 @@ fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   let end = min(dist + ray.r * mu, top);
   if (end <= ray.s0) { return result; }
   var light = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, steps, select(1, 2, mu < 0.0));
-  // From high up the full haze washes the ground out (orbital photographs are
-  // corrected for it). Thinned where the surface is seen steeply only, so the
-  // limb still meets the sky without a step.
-  let t = end - ray.r * mu;
-  let steep = -(ray.r * mu + t) / max(length(vec2f(ray.perp, end)), 1.0);
-  let thin = sky_u.thin * smoothstep(8.0, 150.0, h) * smoothstep(0.05, 0.6, steep);
+  let thin = sky_thinned(ray, h, end);
   light.L *= 1.0 - thin;
   light.T = pow(light.T, vec3f(1.0 - thin));
   return light;
@@ -237,6 +242,27 @@ fn sky_applyAerial(pixel: vec2u, uv: vec2f, depth: f32, color: vec3f) -> vec3f {
   return color * light.T + light.L;
 }
 
+// The light that shadows in the air take off a pixel whose surface is `dist` km away.
+fn sky_shaftsAt(pixel: vec2f, dist: f32) -> vec3f {
+  if (sky_u.shafts == 0.0) { return vec3f(0.0); }
+  let x = pixel * 0.5 - 0.5;
+  let base = vec2i(floor(x));
+  let f = x - floor(x);
+  let last = vec2i(textureDimensions(sky_shaftLight)) - 1;
+  var sum = vec3f(0.0);
+  var total = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let o = vec2i(i & 1, i >> 1);
+    let w2 = mix(1.0 - f, f, vec2f(o));
+    let tap = textureLoad(sky_shaftLight, clamp(base + o, vec2i(0), last), 0);
+    let rel = abs(tap.a - dist) / max(dist, 0.01);
+    let w = (w2.x * w2.y + 0.001) / (0.01 + rel * rel);
+    sum += tap.rgb * w;
+    total += w;
+  }
+  return sum / total;
+}
+
 fn sky_hash(p: vec3u) -> vec3f {
   var v = p * 1664525u + 1013904223u;
   v.x += v.y * v.z;
@@ -287,11 +313,12 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
   if (depth > 0.0) {
     let color = textureSampleLevel(sky_scene, sky_sampler, in.uv, 0.0).rgb;
     var lit = sky_applyAerial(vec2u(in.position.xy), in.uv, depth, color);
+    let dist = min(length(sky_unproject(in.uv, depth)) * 0.001, sky_FAR);
     if (sky_CLOUDS) {
-      let cloud = sky_cloudAt(in.position.xy, min(length(sky_unproject(in.uv, depth)) * 0.001, sky_FAR));
+      let cloud = sky_cloudAt(in.position.xy, dist);
       lit = lit * cloud.a + cloud.rgb;
     }
-    return vec4f(lit, 1.0);
+    return vec4f(max(lit - sky_shaftsAt(in.position.xy, dist), vec3f(0.0)), 1.0);
   }
 
   let h = max(frame.camAltitude * 0.001, 0.0005);
@@ -343,5 +370,5 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
     let skyLum = dot(L, vec3f(0.2126, 0.7152, 0.0722));
     color += sky_stars(sky_u.toInertial * dir, pixel) * T * exp(-skyLum * 40.0) * (1.0 - disc);
   }
-  return vec4f(color * cloud.a + cloud.rgb, 1.0);
+  return vec4f(max(color * cloud.a + cloud.rgb - sky_shaftsAt(in.position.xy, sky_FAR), vec3f(0.0)), 1.0);
 }

@@ -11,7 +11,7 @@ struct March {
 
 @group(0) @binding(0) var<uniform> march: March;
 @group(0) @binding(1) var<storage, read_write> texels: array<vec2f>;
-@group(0) @binding(2) var lightOut: texture_storage_2d_array<rgba8unorm, write>;
+@group(0) @binding(2) var lightOut: texture_storage_2d_array<rgba16float, write>;
 
 const RADIUS = 6360000.0;
 const SIDE = ${SIDE}u;
@@ -70,7 +70,9 @@ fn openness(@builtin(global_invocation_id) id: vec3u) {
   texels[at].y = 1.0 - hidden / 8.0;
 }
 
-// The share of the sun that passes the terrain, stored beside the openness.
+// The share of the sun that passes the terrain, stored beside the openness, and
+// for the air above the altitude where half the sun is out and the metres over
+// which it rises.
 @compute @workgroup_size(8, 8)
 fn sun(@builtin(global_invocation_id) id: vec3u) {
   let texel = vec2u(id.x, id.y + march.row);
@@ -86,15 +88,20 @@ fn sun(@builtin(global_invocation_id) id: vec3u) {
   let here = texels[at];
   let own = here.x + 0.1 * w.spacing;
   var visible = 1.0;
+  var edge = -10000.0;
+  var soft = 1.0;
   var d = w.spacing;
   for (var n = 0; n < 96; n++) {
     let ray = own + d * slope + d * d / (2.0 * RADIUS);
     if (ray - 0.5 * PENUMBRA * d > HIGHEST) { break; }
-    let clearance = (ray - height_at(normalize(q + along * (d / RADIUS)))) / d;
-    visible = min(visible, saturate(0.5 + clearance / PENUMBRA));
-    if (visible <= 0.0) { break; }
+    let over = ray - height_at(normalize(q + along * (d / RADIUS)));
+    visible = min(visible, saturate(0.5 + over / (d * PENUMBRA)));
+    if (own - over > edge) {
+      edge = own - over;
+      soft = d * PENUMBRA;
+    }
     d += max(0.8 * w.spacing, 0.09 * d);
   }
   visible = visible * visible * (3.0 - 2.0 * visible);
-  textureStore(lightOut, texel, w.slot, vec4f(visible, here.y, 0.0, 0.0));
+  textureStore(lightOut, texel, w.slot, vec4f(visible, here.y, min(edge, 60000.0), min(soft, 60000.0)));
 }

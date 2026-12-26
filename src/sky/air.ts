@@ -32,6 +32,8 @@ export interface AirSettings {
   /** Share of light the ground returns to the air. */
   readonly ground: number;
   readonly clouds: boolean;
+  /** Mountains and clouds cast their shadows through the air. */
+  readonly shafts: boolean;
 }
 
 /** Earth's strongest scattering and absorption per kilometre: Hillaire 2020, table 1. */
@@ -43,7 +45,7 @@ const EARTH: AirSettings = {
   density: 1, colour: [5.802 / 33.1, 13.558 / 33.1, 1], falloff: 8,
   dust: 1, dustColour: [1, 1, 1], dustAbsorption: 0.1, dustFalloff: 1.2, glow: 0.8, glowTint: 0,
   absorb: 1, absorbColour: [0.65 / 1.881, 1, 0.085 / 1.881], absorbAltitude: 25, absorbThickness: 30,
-  height: 100, ground: 0.3, clouds: true,
+  height: 100, ground: 0.3, clouds: true, shafts: true,
 };
 
 export const PRESETS = {
@@ -53,7 +55,8 @@ export const PRESETS = {
     glow: 0.72, glowTint: 0.12, absorb: 0, height: 120, ground: 0.2, clouds: false,
   },
   dense: {
-    ...EARTH, density: 5, falloff: 12, dust: 40, dustColour: [1, 0.86, 0.58], dustAbsorption: 0.01, dustFalloff: 8,
+    // Dust above the gas: blue gas on top would turn it grey from space.
+    ...EARTH, density: 1.5, dust: 40, dustColour: [1, 0.82, 0.46], dustAbsorption: 0.02, dustFalloff: 12,
     glow: 0.7, absorb: 0, height: 150, clouds: false,
   },
   none: { ...EARTH, density: 0, dust: 0, absorb: 0, clouds: false },
@@ -123,12 +126,13 @@ export class Air {
     out[at + 23] = air.absorbThickness / 2;
     // See sky_aerial: thick air hides the ground from orbit too.
     out[at + 24] = 0.7 * Math.min(1, 1 / Math.max(share, 1e-3));
+    // out[at + 25] says whether there are light shafts this frame: see Sky.
   }
 
   private load(json: Json): void {
     const next: Record<string, unknown> = { ...EARTH };
     if (json !== null) {
-      const saved = json as Record<string, unknown>;
+      const saved: Record<string, unknown> = { shafts: true, ...(json as object) };
       for (const [key, usual] of Object.entries(EARTH)) {
         const value = saved[key];
         const id = key as keyof AirSettings;

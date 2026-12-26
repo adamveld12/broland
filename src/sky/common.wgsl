@@ -35,6 +35,7 @@ struct sky_Uniforms {
   night: vec3f, // light on the ground at night
   absorptionReach: f32,
   thin: f32, // share of the haze left out over ground seen from orbit
+  shafts: f32, // 1 while mountains and clouds shade the air
 }
 
 // Bruneton's (altitude, zenith cosine) mapping, written in terms of altitude so

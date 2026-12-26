@@ -121,6 +121,35 @@ export function sliderRow(
   };
 }
 
+const toByte = (x: number): number => Math.round(255 * (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055));
+const toLinear = (byte: number): number => (byte <= 10 ? byte / 3294.6 : ((byte / 255 + 0.055) / 1.055) ** 2.4);
+
+/** A colour as linear red, green and blue, 0 to 1. */
+export function colourRow(
+  parent: HTMLElement,
+  label: string,
+  onValue: (colour: readonly [number, number, number]) => void,
+): Control<readonly [number, number, number]> {
+  const { row, box, id } = field(parent, label);
+  const node = input(box, "color", id);
+  const text = element(box, "output", "h-label");
+  const show = (): void => {
+    text.textContent = node.value;
+  };
+  node.addEventListener("input", () => {
+    show();
+    const [r, g, b] = [1, 3, 5].map((at) => toLinear(parseInt(node.value.slice(at, at + 2), 16)));
+    onValue([r, g, b]);
+  });
+  return {
+    row,
+    set: (colour) => {
+      node.value = `#${colour.map((x) => toByte(x).toString(16).padStart(2, "0")).join("")}`;
+      show();
+    },
+  };
+}
+
 /** A tick box or one of a group of round ones; `mark` goes between the box and its text. */
 function choice(parent: HTMLElement, type: "checkbox" | "radio", text: string, onChange: (on: boolean) => void, mark?: Node): HTMLInputElement {
   const label = element(parent, "label", "h-choice");

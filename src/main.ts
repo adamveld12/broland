@@ -16,6 +16,7 @@ import { Air } from "./sky/air.ts";
 import { Sky } from "./sky/index.ts";
 import { Editor } from "./editor/index.ts";
 import { Studio } from "./studio/index.ts";
+import { AirTab } from "./studio/air.ts";
 import { SettingsTab } from "./studio/settings.ts";
 import { SkyTab } from "./studio/sky.ts";
 import { WorldTab } from "./studio/world.ts";
@@ -96,6 +97,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   studio.add(new TerrainTab(brush), brush);
   studio.add(new BiomesTab(brush), brush);
   studio.add(new SkyTab(navigator, cloudField.weather, studio.history));
+  studio.add(new AirTab(air, studio.history));
   studio.add(new WorldTab(world, (load) => studio.replace(load)));
   const pacer = new FramePacer(device.queue);
   studio.add(new SettingsTab(pacer));

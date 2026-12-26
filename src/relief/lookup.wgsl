@@ -14,10 +14,10 @@ struct relief_Params {
   strength: f32,                    // 0 from orbit
 }
 
-// x: share of the sun that passes the terrain, y: share of the sky it leaves
-// open, at `p` metres from the planet's centre.
-fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f) -> vec2f {
-  var sum = vec2f(0.0);
+// The light map over `p`, metres from the planet's centre, blended between the
+// windows: xy as stored, z the share of the sun that reaches `altitude` metres.
+fn relief_sample(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f, altitude: f32) -> vec3f {
+  var sum = vec3f(0.0);
   var rest = params.strength;
   for (var k = 0; k < 4 && rest > 0.0; k++) {
     let w = params.windows[k];
@@ -27,8 +27,20 @@ fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params
     // Fades into the coarser window over the outer eighth.
     let share = rest * saturate((0.49 - max(abs(uv.x), abs(uv.y))) * 16.0);
     if (share <= 0.0) { continue; }
-    sum += share * textureSampleLevel(map, samp, uv + 0.5, w.slot, 0.0).xy;
+    let light = textureSampleLevel(map, samp, uv + 0.5, w.slot, 0.0);
+    sum += share * vec3f(light.xy, smoothstep(-0.5, 0.5, (altitude - light.z) / max(light.w, 1.0)));
     rest -= share;
   }
   return sum + (1.0 - params.strength + rest);
+}
+
+// x: share of the sun that passes the terrain, y: share of the sky it leaves
+// open, at `p` metres from the planet's centre.
+fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f) -> vec2f {
+  return relief_sample(map, samp, params, p, 0.0).xy;
+}
+
+// Share of the sun that passes the terrain in the air at `p`, `altitude` metres up.
+fn relief_air(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f, altitude: f32) -> f32 {
+  return relief_sample(map, samp, params, p, altitude).z;
 }

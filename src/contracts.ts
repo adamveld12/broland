@@ -228,9 +228,12 @@ export interface TreeShadowMap {
  * // x: share of sunlight that passes the terrain, y: share of the sky it leaves
  * // open, at `p` metres from the planet's centre.
  * fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f) -> vec2f
+ *
+ * // The same share of sunlight in the air at `p`, `altitude` metres above the sea.
+ * fn relief_air(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f, altitude: f32) -> f32
  */
 export interface ReliefMap {
-  /** Declares `struct relief_Params` and `relief_light`. */
+  /** Declares `struct relief_Params`, `relief_light` and `relief_air`. */
   readonly wgsl: string;
   readonly map: GPUTextureView;
   /** Uniform buffer holding one `relief_Params`. */
