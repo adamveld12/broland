@@ -1,6 +1,6 @@
 # Simulator API
 
-`window.broland.sim` gives the world at points you name (water, ground, surface, wind and air) and lets a simulator take the camera. It has no vehicle, physics or controls; those are yours. The code is in `src/sim/index.ts` and `src/sim/surface.ts`.
+`window.broland.sim` gives the world at points you name (water, ground, surface, wind and air) and lets a simulator take the camera. `window.broland.scene` lets it [draw its own things](#drawing-into-the-scene). The engine has no vehicle, physics or controls; those are yours. The code is in `src/sim/index.ts`, `src/sim/surface.ts` and `src/scene.ts`.
 
 ![A browser console reading samples from broland.sim beside the running world](../images/sim-console.webp)
 *The API is used from the page: the console is enough to try it.*
@@ -112,6 +112,37 @@ sim.look(null)
 | `paused` | True while `dt` is 0. |
 | `jumped` | The clock was set, the weather moved more than 30 minutes in a step, or the camera moved more than 1 km in a step. Reset your state: the sea may have changed. |
 
+### Drawing into the scene
+
+`window.broland.scene` is what a pipeline of your own needs, and a place to record its draws.
+
+```ts
+const { scene } = broland;
+const remove = scene.add((pass, view) => {
+  pass.setPipeline(pipeline);
+  pass.setBindGroup(1, mine);
+  pass.setBindGroup(2, scene.lighting.bindGroup);
+  pass.draw(3);
+});
+remove(); // stops it
+```
+
+| Field | Meaning |
+|---|---|
+| `scene.device` | The `GPUDevice`. |
+| `scene.frame` | `layout` of bind group 0 and the `wgsl` that declares it (`struct Frame`, `frame.viewProj`, `frame.viewport`, `frame.sunDir`). Group 0 is already bound when `draw` is called. |
+| `scene.lighting` | `wgsl`, `layout` and `bindGroup` of the sun and sky, group 2. Prepend `frame.wgsl`, then this, then your shader. |
+| `scene.colorFormat`, `scene.depthFormat` | Targets of the pass: linear HDR radiance and reversed depth (`depthCompare: "greater"`). |
+| `scene.add(draw)` | Calls `draw(pass, view)` every frame in the main pass, after the rivers. Returns a function that removes it. A `draw` that throws is removed and the error logged. |
+
+- **Positions are relative to the camera.** Planet coordinates do not fit in 32 bits. Subtract `view.surfacePos` from your positions on the CPU, then multiply by `frame.viewProj` in the shader.
+- **Light** with `shade_surface(albedo, roughness, normal, offset)`, `offset` being the camera-relative position. It returns radiance with the sun, the sky, and the shadows of clouds, trees and land. Write alpha 1. Exposure, air haze and tone mapping come after.
+- Your meshes cast no shadows, and do not shade themselves.
+- The sea is drawn before you, so it is hidden where your geometry is nearer. Nothing keeps it out of the inside of a hull that reaches below the water.
+- `add` in a step listener, or before: `draw` runs after the step of the same frame.
+
+[Sail a boat](../tutorials/sail-a-boat.md) uses it for a yacht and buoys.
+
 ## How it works
 
 `Simulators.update` runs once a frame after the ocean (`src/main.ts`). It calls the step listeners, then dispatches one compute pass for the points they sampled.
@@ -167,6 +198,17 @@ interface Sample {
   snow: number;
 }
 
+/** `src/scene.ts` */
+interface Scene {
+  readonly device: GPUDevice;
+  readonly frame: { readonly layout: GPUBindGroupLayout; readonly wgsl: string };
+  readonly lighting: { readonly wgsl: string; readonly layout: GPUBindGroupLayout; readonly bindGroup: GPUBindGroup };
+  readonly colorFormat: GPUTextureFormat;
+  readonly depthFormat: GPUTextureFormat;
+  add(draw: (pass: GPURenderPassEncoder, view: ViewState) => void): () => void;
+}
+/** `ViewState` is in `src/contracts.ts`: among others `surfacePos`, `orientation`, `fovY`, `sunOffset`. */
+
 interface Probe { sample(points: readonly Point[]): readonly Sample[]; close(): void }
 interface LocalFrame {
   origin: Vec3; east: Vec3; north: Vec3; up: Vec3;
@@ -189,7 +231,7 @@ interface LocalFrame {
 
 ## Cost
 
-With no probes and no listeners, nothing runs.
+With no probes, no listeners and nothing added to the scene, nothing runs.
 
 CPU time for one `probe.sample`, measured in the running page on land near the start point:
 

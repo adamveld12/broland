@@ -5,6 +5,7 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "bun scripts/build.ts",
+    "example": "bun scripts/build-example.ts",
     "serve": "bunx serve dist"
   },
   "devDependencies": {

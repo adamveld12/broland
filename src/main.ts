@@ -26,6 +26,7 @@ import { SettingsTab } from "./studio/settings.ts";
 import { SkyTab } from "./studio/sky.ts";
 import { WorldTab } from "./studio/world.ts";
 import { Rivers } from "./rivers/index.ts";
+import { Scene } from "./scene.ts";
 import { Simulators } from "./sim/index.ts";
 import { Roads } from "./roads/index.ts";
 import { Terrain } from "./terrain/index.ts";
@@ -80,7 +81,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
   const lightning = new Lightning(device, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
-  Object.assign(window, { broland: { sim, lightning } });
+  const scene = new Scene(device, uniforms, lighting);
+  const broland = { sim, lightning, scene };
+  Object.assign(window, { broland });
   const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
     lightingLayout: sky.lightingLayout,
@@ -188,6 +191,18 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const pacer = new FramePacer(device.queue);
   studio.add(new SettingsTab(pacer));
   await world.start();
+  // Now that the saved world has loaded, pages may look at it and replace it.
+  Object.defineProperties(broland, {
+    world: {
+      value: {
+        get name() {
+          return world.name;
+        },
+        load: (file: Blob) => studio.replace(() => world.import(file)),
+      },
+    },
+    editing: { get: () => studio.editing },
+  });
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
   const cursor = new CursorDistance(device, canvas);
@@ -258,6 +273,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     plants.draw(pass);
     roads.draw(pass);
     rivers.draw(pass);
+    scene.draw(pass, view);
     pass.end();
     cursor.record(encoder, view, targets);
 

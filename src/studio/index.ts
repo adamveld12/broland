@@ -16,7 +16,8 @@ export interface StudioOptions {
 
 export class Studio {
   readonly history: History;
-  private editing = false;
+  /** The editor is open. */
+  editing = false;
   /** The left button is down on the canvas. */
   private pressed = false;
   private replacing = false;
