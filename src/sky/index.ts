@@ -52,6 +52,12 @@ const VIEW_SIZE = [192, 108] as const;
 const SURFACE_SIZE = 32;
 /** Above this altitude the sky-view table is unused, per kilometre of the air's height; matches sky_MARCH_FULL. */
 const VIEW_TABLE_CEILING = 700;
+/**
+ * Clouds that let less than this share of the light through open the exposure,
+ * as an eye or a camera would, by this power of what is missing.
+ */
+const OVERCAST = 0.4;
+const OVERCAST_USED = 0.75;
 const BLOOM_LEVELS = 5;
 /** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
@@ -98,6 +104,15 @@ interface SkyMap {
   steps: MapStep[];
 }
 
+/** Measures the light under the clouds each time the sky map is built. */
+interface Meter {
+  readonly pipeline: GPUComputePipeline;
+  readonly group: GPUBindGroup;
+  readonly result: GPUBuffer;
+  readonly readback: GPUBuffer;
+  state: "idle" | "copied" | "mapping";
+}
+
 /** The passes that make the tables of the air, and the ground's brightness read back from them. */
 interface Tables {
   steps: { pipeline: GPUComputePipeline; group: GPUBindGroup; size: readonly [number, number, number] }[];
@@ -120,6 +135,9 @@ export class Sky {
   private readonly sampler: GPUSampler;
   private readonly viewTable: GPUTextureView;
   private readonly skyMap: SkyMap;
+  private readonly meter: Meter;
+  /** Share of the light that the clouds around the camera let through. */
+  private metered = 1;
   /** What the sky map was built from. */
   private readonly mapSun: MVec3 = [0, 0, 0];
   private readonly mapCamera: MVec3 = [0, 0, 0];
@@ -199,8 +217,10 @@ export class Sky {
     const surfaceEntry: GPUBindGroupLayoutEntry = { binding: 4, visibility: stages, texture: { viewDimension: "3d" } };
     const cloudMap = shadow?.map ?? device.createTexture({ label: "sky no cloud shadow", size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
     const cloudParams = shadow?.params ?? device.createBuffer({ label: "sky no cloud shadow", size: 16, usage: GPUBufferUsage.UNIFORM });
-    this.skyMap = this.createSkyMap(shadow?.wgsl ?? NO_SHADOW_WGSL, [...shared, { binding: 3, resource: multi }],
-      [{ binding: 4, resource: irradiance }, { binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }]);
+    const skyMapModule = device.createShaderModule({ label: "sky map", code: `${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${cloudSkySrc}\n${skyMapSrc}` });
+    const cloudEntries = [{ binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }];
+    this.skyMap = this.createSkyMap(skyMapModule, [...shared, { binding: 3, resource: multi }], [{ binding: 4, resource: irradiance }, ...cloudEntries]);
+    this.meter = this.createMeter(skyMapModule, [...shared.slice(0, 2), ...cloudEntries]);
     // Compute too: the cloud march lights itself with these bindings.
     this.lightingLayout = device.createBindGroupLayout({
       label: "sky lighting",
@@ -307,6 +327,7 @@ ${postSrc}` });
   /** `dampness` is how humid the camera's surroundings are: about 0 dry, 1 or more very humid. */
   prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, dampness: number): void {
     this.readCurve(encoder);
+    this.readMeter();
     const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
     const { settings } = this.air;
     this.easeHaze(view, altitude, dampness);
@@ -426,9 +447,44 @@ ${postSrc}` });
     this.fullscreen(encoder, output, own.tonemapPipeline, own.tonemap, "clear", timestampWrites);
   }
 
-  private createSkyMap(shadowWgsl: string, common: GPUBindGroupEntry[], lit: GPUBindGroupEntry[]): SkyMap {
+  private createMeter(module: GPUShaderModule, entries: GPUBindGroupEntry[]): Meter {
     const device = this.device;
-    const module = device.createShaderModule({ label: "sky map", code: `${commonSrc}\n${marchSrc}\n${shadowWgsl}\n${cloudSkySrc}\n${skyMapSrc}` });
+    const visibility = GPUShaderStage.COMPUTE;
+    // Its own layout: without clouds the shader leaves some of these out.
+    const layout = device.createBindGroupLayout({
+      entries: [
+        { binding: 0, visibility, buffer: {} }, { binding: 1, visibility, sampler: {} }, { binding: 5, visibility, texture: {} },
+        { binding: 6, visibility, buffer: {} }, { binding: 9, visibility, buffer: { type: "storage" } },
+      ],
+    });
+    const result = device.createBuffer({ label: "sky meter", size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    return {
+      pipeline: device.createComputePipeline({
+        label: "sky_meter", layout: device.createPipelineLayout({ bindGroupLayouts: [layout] }), compute: { module, entryPoint: "sky_meter" },
+      }),
+      group: device.createBindGroup({ layout, entries: [...entries, { binding: 9, resource: { buffer: result } }] }),
+      result,
+      readback: device.createBuffer({ label: "sky meter readback", size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST }),
+      state: "idle",
+    };
+  }
+
+  /** Maps the last frame's copy, which has been submitted by now. */
+  private readMeter(): void {
+    const { meter } = this;
+    if (meter.state !== "copied") return;
+    meter.state = "mapping";
+    meter.readback.mapAsync(GPUMapMode.READ).then(() => {
+      this.metered = new Float32Array(meter.readback.getMappedRange())[0];
+      meter.readback.unmap();
+      meter.state = "idle";
+    }, () => {
+      // Only a lost device rejects, and main reports that.
+    });
+  }
+
+  private createSkyMap(module: GPUShaderModule, common: GPUBindGroupEntry[], lit: GPUBindGroupEntry[]): SkyMap {
+    const device = this.device;
     const pipeline = (entryPoint: string): GPURenderPipeline => device.createRenderPipeline({
       label: entryPoint,
       layout: "auto",
@@ -488,6 +544,15 @@ ${postSrc}` });
 
   private drawSkyMap(encoder: GPUCommandEncoder): void {
     for (const { target, pipeline, group } of this.skyMap.steps) this.fullscreen(encoder, target, pipeline, group);
+    const { meter } = this;
+    if (meter.state !== "idle") return;
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(meter.pipeline);
+    pass.setBindGroup(0, meter.group);
+    pass.dispatchWorkgroups(1);
+    pass.end();
+    encoder.copyBufferToBuffer(meter.result, 0, meter.readback, 0, 4);
+    meter.state = "copied";
   }
 
   private pass(encoder: GPUCommandEncoder, view: GPUTextureView, second?: GPUTextureView, loadOp: GPULoadOp = "clear", timestampWrites?: GPURenderPassTimestampWrites): GPURenderPassEncoder {
@@ -689,7 +754,8 @@ ${postSrc}` });
     const above = smoothstep(2_000, 10_000, altitude);
     // An eye gets used to most of the difference another air makes, not to all of it.
     const used = 0.75 * Math.log(this.dimming(muSun)) * (1 - smoothstep(10_000, 60_000, altitude));
-    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above), day) + used;
+    const clouded = OVERCAST_USED * Math.log(Math.max(1, OVERCAST / this.metered)) * day * (1 - above);
+    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above), day) + used + clouded;
     // From space the lit planet and sun dominate; lift only on the close night side.
     const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / PLANET.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);

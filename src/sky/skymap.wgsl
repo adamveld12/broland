@@ -67,6 +67,22 @@ fn sky_map(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   return vec4f(color, 1.0);
 }
 
+@group(0) @binding(9) var<storage, read_write> sky_metered: f32;
+
+// Share of the clear sky's light that reaches level ground around the camera,
+// within about a kilometre, for the exposure.
+@compute @workgroup_size(1)
+fn sky_meter() {
+  let y = cross(sky_u.mapUp, sky_u.mapX);
+  var sum = 0.0;
+  for (var i = 0; i < 16; i++) {
+    let angle = f32(i) * 2.399963;
+    let at = 1000.0 * sqrt((f32(i) + 0.5) / 16.0) * (cos(angle) * sky_u.mapX + sin(angle) * y);
+    sum += sky_deck(cloud_light(sky_cloudMap, sky_sampler, sky_cloud, at, sky_u.mapAltitude).y);
+  }
+  sky_metered = sum / 16.0;
+}
+
 @fragment
 fn sky_mapMip(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   // The centre of a half-size texel falls between four finer ones.

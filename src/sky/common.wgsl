@@ -8,6 +8,13 @@ const sky_SUN_E = vec3f(10.97, 9.77, 9.43);
 const sky_SUN_ALPHA = 0.00465;
 const sky_VIEW_SIZE = vec2f(192.0, 108.0);
 
+// The least share of the light on a cloud deck that reaches the ground below.
+const sky_DECK = 0.17;
+
+fn sky_deck(light: f32) -> f32 {
+  return sqrt(sqrt(pow(light, 4.0) + pow(sky_DECK, 4.0)));
+}
+
 struct sky_Uniforms {
   // Planet to sun. Differs from frame.sunDir away from the planet.
   sunDir: vec3f,

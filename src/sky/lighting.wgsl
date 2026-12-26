@@ -33,8 +33,6 @@ const sky_SHALLOW = vec3f(0.03, 0.13, 0.12);
 const sky_FOAM = 0.55;
 // Fresh snow, the colour of the terrain's permanent snow.
 const sky_SNOW = vec3f(0.74, 0.76, 0.8);
-// The least share of the light on a cloud deck that reaches the ground below.
-const sky_DECK = 0.17;
 
 // Assumes x > 0.
 fn sky_erfc(x: f32) -> f32 {
@@ -216,7 +214,7 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   // The ground is lit by the whole deck around, its thinner parts too, not only
   // by the column above: without this it is several times darker than the drawn
   // clouds would light it. Thin and broken cloud is all but unaffected.
-  let deck = sqrt(sqrt(pow(cloud.y, 4.0) + pow(sky_DECK, 4.0)));
+  let deck = sky_deck(cloud.y);
   let relief = relief_light(sky_reliefMap, sky_sampler, sky_relief, p);
   // Trees and terrain block the sun outright.
   let solid = shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift) * relief.x;
