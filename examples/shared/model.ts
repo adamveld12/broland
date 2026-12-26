@@ -9,6 +9,8 @@ export const VERTEX = 11;
 /** A named node: indexed triangles of `VERTEX` floats a vertex. A zero normal means flat faces. */
 export interface Part {
   name: string;
+  /** The node's translation in the model: its vertices are about this point. */
+  pivot?: Vec3;
   vertices: number[];
   indices: number[];
 }
@@ -18,8 +20,8 @@ type Vec3 = readonly [number, number, number];
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /**
- * The nodes of a GLB without textures or node transforms. Indices and normals
- * may be left out, as glTF allows.
+ * The nodes of a GLB without textures, node rotations or scales. Indices and
+ * normals may be left out, as glTF allows.
  */
 export async function loadGlb(url: string): Promise<Part[]> {
   const file = await (await fetch(url)).arrayBuffer();
@@ -44,8 +46,8 @@ export async function loadGlb(url: string): Promise<Part[]> {
       Array.from({ length: size }, (_, c) => get.call(data, i * stride + c * bytes, true)));
   };
 
-  return gltf.nodes.map((node: { name: string; mesh: number }) => {
-    const part: Part = { name: node.name, vertices: [], indices: [] };
+  return gltf.nodes.map((node: { name: string; mesh: number; translation?: Vec3 }) => {
+    const part: Part = { name: node.name, pivot: node.translation ?? [0, 0, 0], vertices: [], indices: [] };
     for (const primitive of gltf.meshes[node.mesh].primitives) {
       const material = gltf.materials[primitive.material].pbrMetallicRoughness;
       const colour = material.baseColorFactor.slice(0, 3);
@@ -87,7 +89,8 @@ export class Model {
 
   /**
    * Moves a node within the model, as a propeller turns: a column-major 4×4
-   * matrix in model space, rotation and translation only. It stays until set again.
+   * affine matrix in model space, which takes the place of the node's
+   * translation. It stays until set again.
    */
   move(name: string, matrix: Float32Array<ArrayBuffer>): void {
     for (const mesh of this.meshes) if (mesh.name === name) this.device.queue.writeBuffer(mesh.node, 0, matrix);
@@ -150,7 +153,10 @@ export function painter(scene: Scene): (parts: Part[]) => Model {
   return (parts) => {
     const uniform = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     return new Model(device, scene, pipeline, uniform, parts.map((part) => {
-      const node = upload(IDENTITY, GPUBufferUsage.UNIFORM);
+      // At rest, where the model has it.
+      const rest = new Float32Array(IDENTITY);
+      rest.set(part.pivot ?? [0, 0, 0], 12);
+      const node = upload(rest, GPUBufferUsage.UNIFORM);
       return {
         name: part.name,
         vertices: upload(new Float32Array(part.vertices), GPUBufferUsage.VERTEX),

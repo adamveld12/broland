@@ -15,10 +15,17 @@
 <div class="bottom"><article><div class="row"><h2>Vertical motion</h2><small>30 s</small></div><canvas id="trend"></canvas><div class="row sub"><span class="dot">● Hull origin</span><span class="orange">● Water at center</span><span id="scale"></span></div></article>
 <article><div class="row"><h2>Hull probes</h2><small id="count"></small></div><svg id="probe" viewBox="0 0 300 110"><path d="M18 22 Q165 -9 284 55 Q165 119 18 88Z" fill="#e8f0f0" stroke="#83a5ac"/><g id="spots"></g></svg><div class="row sub"><span>Surface height · m</span><span>Bow →</span></div></article></div>
 </section>
-<aside class="stack"><article><div class="row"><h2>Helm</h2><div><button id="pause">Pause</button> <button id="reset">Recenter</button></div></div><div id="helm"></div><div id="sails" class="row"><button id="mainBtn">Mainsail</button><button id="genBtn">Genoa</button><button id="straight">Center rudder</button></div></article>
+<aside class="stack"><article><div class="row"><h2>Helm</h2><div><button id="pause">Pause</button> <button id="reset">Recenter</button></div></div><div id="helm"></div><div class="line"><span>Engine</span><b id="engineRpm">0 rpm</b></div><div class="line"><span>Propeller</span><b id="propRpm">0 rpm</b></div><div id="sails" class="row"><button id="mainBtn">Mainsail</button><button id="genBtn">Genoa</button><button id="straight">Center rudder</button></div></article>
+<article><div class="row"><h2>Wind generator</h2><small>Estimated</small></div>
+<div class="line"><span>Hub wind · from</span><b id="hub"></b></div>
+<div class="line"><span>Apparent inflow</span><b id="inflow"></b></div>
+<div class="line"><span>Facing</span><b id="yaw"></b></div>
+<div class="line"><span>Rotor</span><b id="rpm"></b></div>
+<div class="line"><span>Output</span><b id="power"></b></div>
+<div class="line"><span>Since reset</span><b id="energy"></b></div></article>
 <article><div class="row"><h2>Conditions</h2><small id="weatherLabel">Demo inputs</small></div><div id="weather"></div>
 <div class="line"><span>Wind from</span><b id="from"></b></div><div class="line"><span>Apparent wind</span><b id="apparent"></b></div><div class="line"><span>Min. depth</span><b id="depth"></b></div><div class="line"><span>Air density</span><b id="density"></b></div></article>
-<article><h2>Motion</h2><div class="line"><span>Pitch</span><b id="pitch"></b></div><div class="line"><span>Heave</span><b id="heave"></b></div><div class="line"><span>East / North · m</span><b id="offset"></b></div><p class="sub">Boat-relative view. Green shows heading, orange shows incoming wind. Sail switches affect visibility and drive. Trim affects force only.</p></article>
-<details class="sub"><summary>Connecting to live samples</summary><p id="liveHelp">Serve this page on the same origin as Broland and open it in a same-origin iframe or popup from the simulator. Move the camera over water. The adapter uses 11 points. See README.md for the scene example.</p></details></aside></main>
+<article><h2>Motion</h2><div class="line"><span>Rudder / wheels</span><b id="linkage"></b></div><div class="line"><span>Main / genoa</span><b id="sheets"></b></div><div class="line"><span>Pitch</span><b id="pitch"></b></div><div class="line"><span>Heave</span><b id="heave"></b></div><div class="line"><span>East / North · m</span><b id="offset"></b></div><p class="sub">Boat-relative view. Green shows heading, orange shows incoming wind. Use Propeller, Turbine, Rudder, Cockpit and Deck to inspect movement. Interior removes the deck and rig. Positive sheet angles are to starboard.</p></article>
+<details class="sub"><summary>Connecting to live samples</summary><p id="liveHelp">Serve this page on the same origin as Broland and open it in a same-origin iframe or popup from the simulator. Move the camera over water. The adapter uses 12 points. See INTEGRATION.md for the scene example.</p></details></aside></main>
 <!--SCRIPTS-->
 </html>

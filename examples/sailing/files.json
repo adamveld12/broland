@@ -1,4 +1,5 @@
 {
-  "boreal.js": "boreal/boreal.js",
-  "Boreal-47-2.glb": "boreal/Boreal-47-2.glb"
+  "motion.js": "assets/motion.js",
+  "boreal.js": "assets/boreal.js",
+  "Boreal-47-2.glb": "assets/Boreal-47-2.glb"
 }

@@ -16,6 +16,7 @@ Also see Any game.
 - [ ] Surf, breaking waves and waves bent by the coast. Coasts have none. [`docs/reference/ocean.md`]
 - [ ] Wakes and other waves made by objects. The boat leaves the sea untouched. [`examples/sailing/README.md`, `docs/reference/ocean.md`]
 - [ ] Waves for winds above about 20 m/s. The waves are made only up to that wind. [`docs/reference/simulator-api.md`]
+- [ ] A view under water: the surface from beneath, dimmed light and no rain. A camera can go there, but nothing of the sea is drawn. [`examples/sailing/boat.ts`]
 - [ ] Reflections of game objects and land in the water. It reflects only sky and clouds. [`docs/reference/ocean.md`]
 
 ## Bush plane game

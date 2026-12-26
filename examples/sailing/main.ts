@@ -8,16 +8,16 @@ import type { Point, Pose, Simulators } from "../../src/sim/index.ts";
 import { card, element, onKey } from "../../src/shell/dom.ts";
 import { editing } from "../shared/editing.ts";
 import { painter } from "../shared/model.ts";
-import { HELM, loadBoat, SAILS } from "./boat.ts";
+import { CLOSE, HELM, loadBoat, type Motion } from "./boat.ts";
 import { buoyParts, flagParts } from "./buoys.ts";
 
-/** What boreal.js, loaded before this script, offers; see boreal/README.md. */
-interface Controls { rudder: number; power: number; trim: number; main: boolean; genoa: boolean }
+/** What boreal.js, loaded after motion.js and before this script, offers; see assets/INTEGRATION.md. */
+interface Controls { rudder: number; power: number; trim: number; genTrim: number; main: boolean; genoa: boolean }
 interface BoatState {
   east: number; north: number; height: number; speed: number;
   heading: number; awa: number; windFrom: number; windSpeed: number;
   depth: number | null; status: string; clock: number; heights: (number | null)[];
-  position: Vec3; worldAxes: number[][];
+  position: Vec3; worldAxes: number[][]; motion: Motion;
 }
 declare const Boreal: {
   attach(sim: Pick<Simulators, "frame" | "probe" | "onStep">, options: {
@@ -42,8 +42,8 @@ const SPOTS = [
 const COURSE = [[200, 0], [60, 180], [-160, 40], [-20, -90]];
 /** A buoy counts as rounded from this near, m. */
 const ROUNDED = 15;
-const VIEWS = ["Chase", "Helm", "Side"];
-const START: Controls = { rudder: 0, power: 0, trim: 50, main: true, genoa: true };
+const VIEWS = ["Chase", "Helm", "Side", ...Object.keys(CLOSE)];
+const START: Controls = { rudder: 0, power: 0, trim: 50, genTrim: 50, main: true, genoa: true };
 const DEG = Math.PI / 180;
 const clamp = (x: number, low: number, high: number): number => Math.min(high, Math.max(low, x));
 const degrees = (radians: number): string => `${String(Math.round((radians / DEG + 360) % 360) % 360).padStart(3, "0")}°`;
@@ -120,14 +120,15 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     };
   };
   const show = {
-    speed: row("Speed"), heading: row("Heading"), wind: row("True wind"), apparent: row("Apparent wind"),
-    trim: row("Sheet trim"), sails: row("Sails"), engine: row("Engine"), rudder: row("Rudder"),
-    depth: row("Depth"), status: row("Status"), mark: row("Next mark"), bearing: row("Bearing"), time: row("Course time"),
+    speed: row("Speed"), heading: row("Heading"), wind: row("True wind"), apparent: row("Apparent"),
+    sheets: row("Main, genoa"), engine: row("Engine"), propeller: row("Propeller"), turbine: row("Turbine"),
+    rudder: row("Rudder"), depth: row("Depth"), status: row("Status"), mark: row("Next mark"), time: row("Course time"),
   };
   const keys = element(body, "ul");
   for (const [key, what] of [
-    ["A D ← →", "Rudder"], ["W S", "Engine"], ["Q E ↑ ↓", "Sheets in, out"], ["1 2", "Mainsail, genoa"],
-    ["C", "Camera"], ["Drag", "Look around"], ["R", "Start over"], ["P", "Pause"],
+    ["A D ← →", "Rudder"], ["W S", "Engine"], ["Q E ↑ ↓", "Both sheets in, out"], ["Z X", "Mainsheet in, out"],
+    [", .", "Genoa sheet in, out"], ["1 2", "Mainsail, genoa"], ["C ⇧C", "Next, last camera"], ["Drag", "Look around"],
+    ["R P", "Start over, pause"],
   ]) {
     const item = element(keys, "li");
     element(item, "kbd", "", key);
@@ -180,22 +181,17 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
   );
   const { controls } = driver;
 
-  const toggle = (sail: keyof typeof SAILS): void => {
-    controls[sail] = !controls[sail];
-    if (controls[sail]) boat.hidden.delete(SAILS[sail]);
-    else boat.hidden.add(SAILS[sail]);
-  };
   onKey((code) => {
     if (edit.away) return;
-    if (code === "Digit1") toggle("main");
-    else if (code === "Digit2") toggle("genoa");
+    if (code === "Digit1") controls.main = !controls.main;
+    else if (code === "Digit2") controls.genoa = !controls.genoa;
     else if (code === "KeyC") {
-      view = (view + 1) % VIEWS.length;
+      const back = held.has("ShiftLeft") || held.has("ShiftRight");
+      view = (view + (back ? VIEWS.length - 1 : 1)) % VIEWS.length;
       yaw = pitch = 0;
     } else if (code === "KeyR") {
       driver.reset();
       Object.assign(controls, START);
-      boat.hidden.clear();
       next = finished = yaw = pitch = 0;
       eye = null;
     }
@@ -211,9 +207,11 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     const running = now.status === "Paused" ? 0 : elapsed;
     const turn = axis(["KeyD", "ArrowRight"], ["KeyA", "ArrowLeft"]);
     // Held over, the rudder turns; let go, it comes back.
-    controls.rudder += clamp(turn * 30 - controls.rudder, -60 * running, 60 * running);
+    controls.rudder += clamp(turn * 35 - controls.rudder, -60 * running, 60 * running);
     controls.power = clamp(controls.power + axis(["KeyW"], ["KeyS"]) * 40 * running, 0, 100);
-    controls.trim = clamp(controls.trim + axis(["KeyE", "ArrowDown"], ["KeyQ", "ArrowUp"]) * 20 * running, 5, 90);
+    const both = axis(["KeyE", "ArrowDown"], ["KeyQ", "ArrowUp"]);
+    controls.trim = clamp(controls.trim + (both + axis(["KeyX"], ["KeyZ"])) * 20 * running, 5, 90);
+    controls.genTrim = clamp(controls.genTrim + (both + axis(["Period"], ["Comma"])) * 20 * running, 5, 90);
 
     const samples = probe.sample([...markPoints, cameraPoint]);
     marks.forEach((mark, i) => {
@@ -234,17 +232,32 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     if (next < marks.length && distance < ROUNDED && ++next === marks.length) finished = now.clock;
 
     camera(now, elapsed, samples[marks.length]);
+    boat.pose(now.motion, controls, CLOSE[VIEWS[view]]?.cut === true);
     hud(now);
   }
+
+  /** A point of the model, x forward, y up, z starboard, in the world. */
+  const aboard = (now: BoatState, [x, y, z]: number[]): Vec3 =>
+    now.position.map((p, c) => p + now.worldAxes[0][c] * x + now.worldAxes[1][c] * y + now.worldAxes[2][c] * z) as unknown as Vec3;
 
   function camera(now: BoatState, elapsed: number, below: { ground: number; water: { height: number } | null }): void {
     // It follows the waves slowly, or the horizon would bob with the boat.
     level += (now.height - level) * (eye ? 1 - Math.exp(-elapsed * 1.5) : 1);
+    const close = CLOSE[VIEWS[view]];
     if (view === 1) {
       // Carried rigidly by the boat.
-      const [x, up, z] = HELM;
-      const position = now.position.map((p, c) => p + now.worldAxes[0][c] * x + now.worldAxes[1][c] * up + now.worldAxes[2][c] * z) as unknown as Vec3;
+      const position = aboard(now, HELM);
       pose = { position, forward: vector(...bearing(now.heading + yaw, -0.08 - pitch)), up: home.up };
+      cameraPoint = position;
+      eye = null;
+    } else if (close) {
+      // Carried too, on a ball round what it looks at; under water if that is where it lands.
+      const around = close.from * DEG + yaw;
+      const above = clamp(close.above * DEG + pitch, -0.3, 1.45);
+      const out = [Math.cos(around) * Math.cos(above), Math.sin(above), Math.sin(around) * Math.cos(above)];
+      const position = aboard(now, close.at.map((a, c) => a + out[c] * close.distance));
+      const forward = aboard(now, close.at).map((a, c) => a - position[c]) as unknown as Vec3;
+      pose = { position, forward, up: home.up };
       cameraPoint = position;
       eye = null;
     } else {
@@ -274,17 +287,22 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     show.heading(degrees(now.heading));
     show.wind(`${(now.windSpeed * 1.9438).toFixed(0)} kn from ${degrees(now.windFrom)}`);
     show.apparent(`${angle.toFixed(0)}° ${now.awa < 0 ? "port" : "starboard"}`);
-    show.trim(`${controls.trim.toFixed(0)}°, ${best}`);
-    show.sails([controls.main && "Main", controls.genoa && "Genoa"].filter(Boolean).join(" + ") || "None");
-    show.engine(`${controls.power.toFixed(0)}%`);
+    const sheet = (up: boolean, trim: number): string => (up ? `${trim.toFixed(0)}°` : "down");
+    show.sheets(`${sheet(controls.main, controls.trim)}, ${sheet(controls.genoa, controls.genTrim)} · ${best}`);
+    const { motion } = now;
+    show.engine(`${controls.power.toFixed(0)}% · ${motion.engineRpm.toFixed(0)} rpm`);
+    show.propeller(`${motion.propRpm.toFixed(0)} rpm`);
+    show.turbine(`${motion.watts.toFixed(0)} W · ${motion.wh.toFixed(2)} Wh`);
     const rudder = Math.round(controls.rudder);
     show.rudder(rudder === 0 ? "Centred" : `${Math.abs(rudder)}° ${rudder < 0 ? "port" : "starboard"}`);
     show.depth(now.depth === null ? "–" : `${now.depth.toFixed(0)} m`);
     const stuck = ["Dry land", "Shallow water", "Recenter required"].includes(now.status);
-    show.status(`${now.status}${stuck ? ": press R" : ""} · ${VIEWS[view]}`);
+    // One or the other: both do not fit the card.
+    show.status(stuck ? `${now.status}: press R` : `${now.status} · ${VIEWS[view]}`);
     const mark = marks[next];
-    show.mark(mark ? `${next + 1} of ${marks.length}, ${Math.hypot(mark.east - now.east, mark.north - now.north).toFixed(0)} m` : "Course done!");
-    show.bearing(mark ? degrees(Math.atan2(mark.east - now.east, mark.north - now.north)) : "–");
+    show.mark(mark
+      ? `${next + 1} of ${marks.length}, ${Math.hypot(mark.east - now.east, mark.north - now.north).toFixed(0)} m at ${degrees(Math.atan2(mark.east - now.east, mark.north - now.north))}`
+      : "Course done!");
     const seconds = Math.floor(finished || now.clock);
     show.time(`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`);
   }

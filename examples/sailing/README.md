@@ -7,6 +7,7 @@ It shows how to:
 - draw your own meshes into the scene, lit by the engine (`broland.scene`);
 - read water, wind and depth at points of your own (`broland.sim.probe`);
 - take the camera (`broland.sim.look`);
+- move the parts of a model: propeller, rudder, wheels, boom, sails, sheets and a wind turbine;
 - add a page of your own beside the engine, without copying it.
 
 ## Run
@@ -24,9 +25,11 @@ Open the address in a browser with WebGPU.
 |---|---|
 | `A` `D` or `←` `→` | Rudder; let go and it centres |
 | `W` `S` | Engine up, down |
-| `Q` `E` or `↑` `↓` | Sheets in, out |
+| `Q` `E` or `↑` `↓` | Both sheets in, out |
+| `Z` `X` | Mainsheet in, out |
+| `,` `.` | Genoa sheet in, out |
 | `1` `2` | Mainsail, genoa |
-| `C` | Chase, helm and side cameras |
+| `C`, `Shift`+`C` | Next, last camera: chase, helm, side, wheels, propeller, turbine, interior |
 | Drag | Look around |
 | `R` | Start over |
 | `P` | Pause |
@@ -38,14 +41,14 @@ Open the address in a browser with WebGPU.
 |---|---|
 | `index.html` | The page: the engine's script, then the kit's physics, then the game. |
 | `main.ts` | The game: where to start, keys, camera, buoys, readings. |
-| `boat.ts` | What is the boat's own: model, sails, helmsman's eye. |
+| `boat.ts` | What is the boat's own: model, moving parts, where the cameras aboard sit. |
 | `buoys.ts` | The shapes of the buoys and the flag. |
 | `style.css` | Where the card sits, and which of the engine's panels are hidden. |
 | `files.json` | What the build copies as it is. |
-| `boreal/` | The boat kit: model and sailing physics, [described there](boreal/README.md). |
+| `assets/` | The boat kit: model and sailing physics, [described there](assets/README.md). |
 | `../shared/model.ts`, `model.wgsl` | Reads a GLB and draws it lit; used by any example. |
 | `../../scripts/build-example.ts` | Builds the engine and an example into one folder. |
 
 ## What it leaves out
 
-The sails do not move, there is no wake, the boat casts no shadow, and nothing keeps waves out of the cockpit in a sea far rougher than the start's. The physics is a rough model: do not learn to sail from it.
+The sails do not fill or flap, there is no wake, the boat casts no shadow, and nothing keeps waves out of the cockpit in a sea far rougher than the start's. The engine draws nothing of the water from beneath, so the camera at the propeller sees an odd sea. The physics is a rough model: do not learn to sail from it.

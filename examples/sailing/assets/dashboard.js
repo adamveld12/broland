@@ -1,7 +1,7 @@
 (()=>{
 const $=id=>document.getElementById(id),txt=(id,t)=>$(id).textContent=t
 let boat,sim,live=false,view,last=-1,history=[],start=0
-const settings={rudder:0,power:0,trim:35,main:true,genoa:true},visible={Mainsail:true,Genoa:true}
+const settings={rudder:0,power:0,trim:35,genTrim:28,main:true,genoa:true},visible={Mainsail:true,Genoa:true}
 try{view=makeView($('c'),$('save'),$('views'),visible)}catch(e){txt('msg',e.message)}
 $('plus').onclick=()=>view?.zoom(1.2);$('minus').onclick=()=>view?.zoom(1/1.2)
 function slider(parent,obj,key,label,min,max,unit,step=1){
@@ -13,7 +13,8 @@ function slider(parent,obj,key,label,min,max,unit,step=1){
 }
 const rudder=slider('helm',settings,'rudder','Rudder · port / starboard',-35,35,'°')
 slider('helm',settings,'power','Engine',0,100,'%')
-slider('helm',settings,'trim','Sail trim',5,90,'°')
+slider('helm',settings,'trim','Mainsheet',5,90,'°')
+slider('helm',settings,'genTrim','Genoa sheet',5,90,'°')
 $('straight').onclick=()=>{rudder.value=0;rudder.oninput()}
 for(const [id,key,name] of [['mainBtn','main','Mainsail'],['genBtn','genoa','Genoa']]){
  const btn=$(id)
@@ -23,7 +24,7 @@ for(const [id,key,name] of [['mainBtn','main','Mainsail'],['genBtn','genoa','Gen
 }
 let latest=null
 const deg=180/Math.PI,bearing=v=>String((Math.round(v*deg)+360)%360).padStart(3,'0')+'°'
-const dots=Boreal.stations.slice(0,-1).map(([x,y])=>{
+const dots=Boreal.stations.slice(0,10).map(([x,y])=>{
  const g=document.createElementNS('http://www.w3.org/2000/svg','g')
  g.setAttribute('transform','translate('+(143+x*18)+' '+(55+y*21)+')')
  g.innerHTML='<circle r="13"/><text text-anchor="middle" y="3.5" fill="white" font-size="10"></text>'
@@ -48,9 +49,19 @@ function update(p){
   history=history.filter(q=>q[0]>=last-30);chart()
  }
  const now=performance.now()
- if(now-start<32)return
+ if(now-start<12)return
  start=now
  try{view?.render(p)}catch(e){view=null;txt('msg',e.message)}
+ const m=p.motion
+ txt('hub',m.trueSpeed.toFixed(1)+' m/s · '+(m.trueSpeed>.1?bearing(m.trueFrom):'—'))
+ txt('inflow',m.apparent.toFixed(1)+' m/s')
+ txt('engineRpm',Math.round(m.engineRpm)+' rpm');txt('propRpm',Math.round(m.propRpm)+' rpm')
+ txt('rpm',Math.round(m.rpm)+' rpm')
+ txt('power',Math.round(m.watts)+' W')
+ txt('energy',m.wh.toFixed(2)+' Wh')
+ txt('yaw',bearing(p.heading+m.yaw))
+ txt('linkage',Math.round(m.rudder*deg)+'° / '+Math.round(m.wheel*deg)+'°')
+ txt('sheets',Math.round(m.main*deg)+'° / '+Math.round(m.genoa*deg)+'°')
  txt('status',p.status);txt('clock',Math.floor(p.clock)+' s · '+(live?'Broland':'Local sea'))
  txt('heading',bearing(p.heading));txt('speed',(p.speed*1.94384).toFixed(1)+' kn')
  txt('heel',(p.roll*deg).toFixed(1)+'°');txt('pitch',(p.pitch*deg).toFixed(1)+'°')
