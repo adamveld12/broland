@@ -89,7 +89,12 @@ fn shape(@builtin(global_invocation_id) id: vec3u) {
 @compute @workgroup_size(8, 8)
 fn ease(@builtin(global_invocation_id) id: vec3u) {
   let texel = id.y * N + id.x;
-  shown[texel] = mix(shown[texel], wanted[texel], params.sea.x);
+  // After a jump nothing of the old sea is kept, not even a NaN.
+  if (params.sea.x >= 1.0) {
+    shown[texel] = wanted[texel];
+  } else {
+    shown[texel] = mix(shown[texel], wanted[texel], params.sea.x);
+  }
 }
 
 fn getSpectrum(turns: f32, s0: vec2f, s0c: vec2f) -> vec2f {

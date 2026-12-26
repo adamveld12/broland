@@ -458,7 +458,9 @@ export class Ocean implements OceanSurface {
     this.copied = null;
     buffer.mapAsync(GPUMapMode.READ).then(
       () => {
-        if (this.riding) this.heightAtCamera = new Float32Array(buffer.getMappedRange())[0];
+        const height = new Float32Array(buffer.getMappedRange())[0];
+        // Navigation smooths the height, and would never recover from a NaN.
+        if (this.riding && Number.isFinite(height)) this.heightAtCamera = height;
         buffer.unmap();
         this.free.push(buffer);
       },
