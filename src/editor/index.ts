@@ -190,6 +190,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   // Projection of the current frame.
   private width = 1;
   private height = 1;
+  /** Pixels at the right that the panel lies over. */
+  private covered = 0;
   private focal = 1;
   private readonly toCamera: MQuat = [0, 0, 0, 1];
   private readonly v: MVec3 = [0, 0, 0];
@@ -220,7 +222,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       reset: () => this.reset(),
       leave: () => this.leave(),
       key: (event) => this.key(event),
-      update: (view) => this.update(view),
+      update: (view, covered) => this.update(view, covered),
       draw: (encoder, output, depth, frameGroup) => this.draw(encoder, output, depth, frameGroup),
     };
   }
@@ -285,8 +287,9 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   }
 
   /** Call once per frame while active, after the camera has moved. */
-  update(view: ViewState): void {
+  update(view: ViewState, covered: number): void {
     this.view = view;
+    this.covered = covered;
     this.overlay.clear();
     this.width = this.canvas.clientWidth;
     this.height = this.canvas.clientHeight;
@@ -1007,16 +1010,17 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   /** Whether canvas pixels lie inside the margin that handles keep to. */
   private onScreen([x, y]: readonly [number, number]): boolean {
     const m = HANDLE_MARGIN - 0.5;
-    return x >= m && y >= m && x <= this.width - m && y <= this.height - m;
+    return x >= m && y >= m && x <= this.width - this.covered - m && y <= this.height - m;
   }
 
   /** How far along the way from one camera-relative place, on screen, to another stays on screen. */
   private leaves(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
     const a = rotate(this.toCamera, [ax, ay, az]), b = rotate(this.toCamera, [bx, by, bz]);
-    const across = (this.width / 2 - HANDLE_MARGIN) / this.focal, up = (this.height / 2 - HANDLE_MARGIN) / this.focal;
+    const left = (this.width / 2 - HANDLE_MARGIN) / this.focal, right = left - this.covered / this.focal;
+    const up = (this.height / 2 - HANDLE_MARGIN) / this.focal;
     let t = 1;
     // Each side of the view, and the near plane, as a sum that is positive beyond it.
-    for (const [x, y, z, w] of [[1, 0, across, 0], [-1, 0, across, 0], [0, 1, up, 0], [0, -1, up, 0], [0, 0, 1, 0.5]] as const) {
+    for (const [x, y, z, w] of [[1, 0, right, 0], [-1, 0, left, 0], [0, 1, up, 0], [0, -1, up, 0], [0, 0, 1, 0.5]] as const) {
       const from = x * a[0] + y * a[1] + z * a[2] + w, to = x * b[0] + y * b[1] + z * b[2] + w;
       if (to > 0) t = Math.min(t, from / (from - to));
     }

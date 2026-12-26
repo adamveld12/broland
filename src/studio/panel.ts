@@ -39,6 +39,8 @@ export class Panel {
   private page: Page | null = null;
   private popup: Window | null = null;
   private open = false;
+  /** Pixels of the page it covers at the right. */
+  covers = 0;
 
   constructor(private readonly ui: HTMLElement, private readonly events: PanelEvents) {
     this.root = element(ui, "aside", "h-card studio");
@@ -166,6 +168,7 @@ export class Panel {
     this.root.classList.toggle("open", this.open || !docked);
     this.root.inert = !this.open && docked;
     this.ui.classList.toggle("docked", this.open && docked);
+    this.covers = this.open && docked ? this.root.getBoundingClientRect().width : 0;
     this.move.textContent = docked ? "Own window" : "Dock";
     this.notice.textContent = !docked && !this.open ? "Edit mode is off; press V." : "";
   }

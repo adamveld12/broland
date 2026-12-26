@@ -54,7 +54,7 @@ export class Studio {
 
   /** Call once per frame, after the camera has moved. */
   update(view: ViewState): void {
-    this.tool?.update(view);
+    this.tool?.update(view, this.panel.covers);
     if (this.panel.visible) this.panel.refresh(view);
   }
 

@@ -37,8 +37,8 @@ export interface CanvasTool {
   leave(): void;
   /** Returns true if it used the key. */
   key(event: KeyboardEvent): boolean;
-  /** Once per frame while active, after the camera moved. */
-  update(view: ViewState): void;
+  /** Once per frame while active, after the camera moved; the panel covers `covered` pixels at the right. */
+  update(view: ViewState, covered: number): void;
   /** Once per frame while active, over the finished image; `depth` is the scene's. */
   draw(encoder: GPUCommandEncoder, output: GPUTextureView, depth: GPUTextureView, frameGroup: GPUBindGroup): void;
 }
