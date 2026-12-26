@@ -72,11 +72,13 @@ fn tree_light(quad: TreeQuad, instance: u32, height: f32) -> TreeLight {
   let species = flora.species[quad.species];
   let radius = quad.varyings.info.z;
   let size = radius / species.shape.y;
-  let light = sky_lightLifted(plant.base + plant.up * (species.shape.z * size * height), 1.2 * radius);
+  let at = plant.base + plant.up * (species.shape.z * size * height);
+  let light = sky_lightLifted(at, 1.2 * radius);
   let v = -plant.base / plant.distance;
   let far = smoothstep(0.0, 0.8, plant.distance / cells.range);
+  // The tables hold the trees' shadows: the lift leaves the shadow map behind.
   let parts = forest_parts(quad.tree.density, species.tint.rgb, vec3f(0.0), 0.0, 1.0,
-    cells.list[instance / CAPACITY].normal.xyz, v, frame.sunDir, light);
+    cells.list[instance / CAPACITY].normal.xyz, v, frame.sunDir, sky_lightLifted(at, 1e4));
   let glow = 3.14159265 * canopy_glow(light.muS, quad.tree.density / forest_MAX_DENSITY);
   return TreeLight(light.sun * tree_phase(v, frame.sunDir) * (1.0 - far),
     (light.dome + sky_NIGHT + glow) * (1.0 - far), tinted(parts.crown, quad.tree.tint) * far);

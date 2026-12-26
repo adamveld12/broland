@@ -6,9 +6,8 @@
 @group(1) @binding(2) var tree_views: texture_2d_array<f32>;
 @group(1) @binding(3) var view_sampler: sampler;
 
-// Foliage extinction per metre, and the hotspot's depth and narrowness.
+// Foliage extinction per metre; scripts/forest-tables.ts measures with the same.
 const tree_EXTINCTION = 1.3;
-const tree_HOTSPOT = vec2f(0.35, 3.0);
 struct tree_Varyings {
   @builtin(position) position: vec4f,
   // Texture coordinates on the centre plane: view 0 and 1; view 2 and light 0; light 1 and 2.
@@ -230,17 +229,6 @@ fn tree_path(slot: u32, p: vec3f, sun: vec3f, radius: f32) -> f32 {
     cover += s.a * lit.weights[i];
   }
   return max(through / max(cover, 1e-4), 0.0) * radius;
-}
-
-/**
- * The sun a crown reflects towards the eye, per unit of its irradiance:
- * `v` towards the eye. Backlit leaves pass light on, warmer than they reflect it.
- */
-fn tree_phase(v: vec3f, sunDir: vec3f) -> vec3f {
-  let cosine = clamp(dot(v, sunDir), -1.0, 1.0);
-  let hotspot = 1.0 - tree_HOTSPOT.x * (1.0 - exp(-tree_HOTSPOT.y * acos(cosine)));
-  let behind = max(-cosine, 0.0);
-  return 2.0 * hotspot + vec3f(2.2, 2.0, 0.7) * (behind * behind * behind * behind);
 }
 
 /**

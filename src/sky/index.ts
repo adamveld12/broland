@@ -1,4 +1,5 @@
 import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
+import { createForestTables } from "../forest/index.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
@@ -157,6 +158,8 @@ export class Sky {
         { binding: 8, visibility: stages, sampler: { type: "comparison" as const } },
         { ...uniformEntry, binding: 9 },
         lutEntry(10), { ...samplerEntry, binding: 11 },
+        // The far forest's, declared in forest/light.wgsl.
+        { binding: 12, visibility: stages, texture: { viewDimension: "3d" as const } },
         { binding: 13, visibility: stages, texture: { viewDimension: "2d-array" as const } },
         { ...uniformEntry, binding: 14 },
       ].map((entry) => ({ ...entry, visibility: stages | GPUShaderStage.COMPUTE })),
@@ -170,6 +173,7 @@ export class Sky {
         { binding: 9, resource: { buffer: trees.params } },
         { binding: 10, resource: this.skyMap.view },
         { binding: 11, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16 }) },
+        { binding: 12, resource: createForestTables(device) },
         { binding: 13, resource: relief.map },
         { binding: 14, resource: { buffer: relief.params } }],
     });

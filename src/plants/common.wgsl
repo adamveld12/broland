@@ -93,12 +93,6 @@ fn fade_noise(pixel: vec2f) -> f32 {
   return f32(h >> 8u) / 16777216.0;
 }
 
-// Sunlight thrown back and forth between leaves and ground, per unit of albedo,
-// for a sun `muS` high and a stand that is `cover` of the densest: warm and green.
-fn canopy_glow(muS: f32, cover: f32) -> vec3f {
-  return vec3f(0.13, 0.16, 0.055) * (max(muS, 0.0) * cover);
-}
-
 // Lighter plants are yellower.
 fn tinted(color: vec3f, tint: f32) -> vec3f {
   return color * (1.0 + 0.6 * tint) * mix(vec3f(1.0), vec3f(1.4, 1.15, 0.85), max(tint, 0.0));
