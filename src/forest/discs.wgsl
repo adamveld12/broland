@@ -15,8 +15,12 @@ struct forest_Tile {
   metric: vec3f,   // squared metres per candidate: xx, xy, yy
 }
 
-// Texel sizes in metres over which discs give way to the average.
-const forest_DISC_TEXELS = vec2f(9.0, 16.0);
+// Texel sizes in metres over which discs give way to the average. Tiles double
+// their texels at once, so this spans several of those steps.
+const forest_DISC_TEXELS = vec2f(20.0, 64.0);
+// Far crowns take their grove from up to half this many candidates away: seen
+// flat, a grove would have a hard edge that standing trees hide.
+const forest_RAGGED = 5.0;
 // The search for trees grows with the widest crown, so the few wider are cut.
 const forest_MAX_RADIUS = 7.0;
 
@@ -52,6 +56,10 @@ fn forest_discs(average: vec4f, vertex: vec2f, dir: vec3f, weights: array<vec2f,
   let low = vec2i(ceil(at - span - 0.9));
   let high = vec2i(floor(at + span - 0.1));
   let limits = forest_limits(weights, height, slope, temperature);
+  // The step in direction per candidate.
+  let here = directionDelta(vertex);
+  let along = (directionDelta(vertex + vec2f(1.0, 0.0)) - here) / t.per_quad.x;
+  let across = (directionDelta(vertex + vec2f(0.0, 1.0)) - here) / t.per_quad.y;
   var sum = vec4f(0.0);
   for (var i = low.x; i <= high.x; i++) {
     let column = forest_mix(t.hash, bitcast<u32>(t.base.x + i));
@@ -74,7 +82,12 @@ fn forest_discs(average: vec4f, vertex: vec2f, dir: vec3f, weights: array<vec2f,
       if (accept >= density || first == end) { continue; }
       let growth = forest_growth[b];
       let any_ = forest_unit(h, 11u);
-      var k = forest_pick(first, end, select(any_, forest_here.y, forest_unit(h, 10u) < growth.y));
+      var pick = any_;
+      if (forest_unit(h, 10u) < growth.y) {
+        let from_ = d + forest_RAGGED * (vec2f(forest_unit(h, 20u), forest_unit(h, 21u)) - 0.5);
+        pick = forest_grove(dir + along * from_.x + across * from_.y);
+      }
+      var k = forest_pick(first, end, pick);
       if (forest_crown[k].w > 0.0) { k = forest_pick(first, end, any_); }
       let crown = forest_crown[k];
       var chance = density * (1.0 - growth.x * (1.0 - painted.x) * 0.88 * (1.0 - forest_here.x)) * crown.y * limits;

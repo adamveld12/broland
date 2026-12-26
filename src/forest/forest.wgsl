@@ -1,19 +1,19 @@
 // Ground with forest on it: the far shader, after the trees' own averages near.
 // light.wgsl is prepended.
 
-// Metres towards the sun at which the cover map is read again, for the lit and
-// shaded sides of crowns and their shadows.
+// Least metres towards the sun at which the cover map is read again, for the lit
+// and shaded sides of crowns and their shadows.
 const forest_RELIEF_REACH = 6.0;
 
-// The step on the screen, in pixels, to the ground that far towards the sun;
-// `dx` and `dy` are the screen derivatives of the position.
-fn forest_sunPixels(dx: vec3f, dy: vec3f, up: vec3f) -> vec2f {
+// The step on the screen, in pixels, to the ground `reach` metres towards the
+// sun; `dx` and `dy` are the screen derivatives of the position.
+fn forest_sunPixels(dx: vec3f, dy: vec3f, up: vec3f, reach: f32) -> vec2f {
   let sun = frame.sunDir - up * dot(frame.sunDir, up);
   let xy = dot(dx, dy);
   let s = vec2f(dot(sun, dx), dot(sun, dy));
   let area = max(dot(dx, dx) * dot(dy, dy) - xy * xy, 1e-12);
   return vec2f(dot(dy, dy) * s.x - xy * s.y, dot(dx, dx) * s.y - xy * s.x)
-    * (forest_RELIEF_REACH / (area * max(length(sun), 0.3)));
+    * (reach / (area * max(length(sun), 0.3)));
 }
 
 // `near` is the plain ground's radiance, `cover` the tile's crown tint and the

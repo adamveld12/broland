@@ -834,7 +834,9 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(stand * 2.0) + 0.6 * shares[biome_BOREAL].x
     + shares[biome_WETLAND].x;
   let loose = sand - shares[biome_ALPINE].x * dry;
-  // The crown tint, four times over for precision: red with the normal, green with the cover.
+  // The crown tint, four times over for precision: red with the normal, green
+  // with the cover. Tiles too coarse for the detail close up hold its blue instead.
+  let last = select(0.5 + 0.5 * (cracked - organic) * dry, 4.0 * cover.b, spacings.x > 0.7);
   textureStore(normalOut, id.xy, tile.slot, vec4f(normal, 4.0 * cover.r));
-  textureStore(coverOut, id.xy, tile.slot, vec4f(cover.a, 4.0 * cover.g, 0.5 + 0.5 * loose, 0.5 + 0.5 * (cracked - organic) * dry));
+  textureStore(coverOut, id.xy, tile.slot, vec4f(cover.a, 4.0 * cover.g, 0.5 + 0.5 * loose, last));
 }

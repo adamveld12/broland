@@ -389,10 +389,9 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
     morph,
   ).x;
   let color = shade_occluded(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset, open, 0.0);
-  // The tile has no room for the tint's blue, which dark conifers have more of.
-  let tint = 0.25 * vec2f(surfaceTexel.w, cover.y);
-  let blue = tint.y * mix(0.2, 0.6, 1.0 - smoothstep(0.045, 0.09, tint.y));
-  return forest_shade(color, vec4f(tint, blue, cover.x), sunward, ground.albedo, ground.normal, in.offset, detail.treeRange);
+  // The blue is there where crowns are drawn: see the end of the tile's shade pass.
+  let tint = 0.25 * vec3f(surfaceTexel.w, cover.yw);
+  return forest_shade(color, vec4f(tint, cover.x), sunward, ground.albedo, ground.normal, in.offset, detail.treeRange);
 }
 
 @fragment
@@ -404,7 +403,11 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let seaDy = dpdy(in.sea);
   let gridDx = dpdx(in.grid);
   let gridDy = dpdy(in.grid);
-  let sunPixels = forest_sunPixels(dpdx(in.offset), dpdy(in.offset), normalize(in.vertical));
+  let dx = dpdx(in.offset);
+  let dy = dpdy(in.offset);
+  // At least a texel, which doubles as the tile turns into its parent.
+  let texel = sqrt((dot(dx, dx) + dot(dy, dy)) / max(dot(gridDx, gridDx) + dot(gridDy, gridDy), 1e-12)) / SPLIT;
+  let sunPixels = forest_sunPixels(dx, dy, normalize(in.vertical), max(forest_RELIEF_REACH, texel * (1.0 + in.heightMorph.y)));
   // The shore is cut per pixel from the interpolated height.
   let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
   var color = vec3f(0.0);
