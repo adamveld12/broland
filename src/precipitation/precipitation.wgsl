@@ -29,6 +29,7 @@ fn precip_weather_at(d: vec3f) -> vec4f {
   return textureSampleLevel(precip_weather, precip_sampler, precip_wind_coords(d), 0.0);
 }
 
+// The day's mean, so that lying snow does not melt and return every day.
 fn precip_temperature(d: vec3f, height: f32) -> f32 {
   return textureSampleLevel(precip_climate, precip_sampler, d, 0.0).r * 100.0 - 50.0
     - 0.0065 * clamp(height, 0.0, 11000.0) + precip_params.warm;

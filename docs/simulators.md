@@ -32,7 +32,8 @@ Each sample holds:
 | `water.rise` | How fast the surface rises at this fixed place, m/s. |
 | `ground`, `depth` | Height of the ground or sea bed, and still-water depth (0 on land). |
 | `wind` | Wind with gusts, m/s, the velocity of the air. |
-| `airDensity`, `pressure`, `temperature` | kg/m³, Pa, K. 6.5 K/km up to 11 km; no daily cycle. |
+| `airDensity`, `pressure`, `temperature` | kg/m³, Pa, K. 6.5 K/km up to 11 km. Near the ground the temperature swings over the day, most in dry places under a clear sky; the density allows for vapour. |
+| `humidity` | Relative, 0 to 1. The cloud and rain in it are the camera's. |
 | `rain`, `snow` | mm of water an hour, and the share of it that is snow. The camera's value for every point. |
 
 There is no visibility: the engine has none that matches the picture.

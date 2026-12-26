@@ -172,9 +172,9 @@ export class Hud {
    * Call once per rendered frame; the frame rate is measured from these calls.
    * `cursor` is the distance to what is under the cursor, null for nothing.
    * `hour` is the local time, null in space. `wind` gives east, north and up at
-   * the camera, null without air, `waves` the sea's, null away from it, and `air`
-   * the rest of the weather there: C, relative humidity 0 to 1, mm of water an
-   * hour and the share of it that is snow.
+   * the camera, null without air, and `waves` the sea's, null away from it. `air`
+   * is in C and relative humidity 0 to 1, `falling` in mm of water an hour and the
+   * share of it that is snow.
    */
   update(
     view: ViewState,
@@ -184,7 +184,8 @@ export class Hud {
     hour: number | null,
     wind: () => Vec3 | null,
     waves: () => { readonly significantHeight: number; readonly peakPeriod: number } | null,
-    air: { readonly temperature: number; readonly humidity: number; readonly rate: number; readonly snow: number } | null,
+    air: { readonly temperature: number; readonly humidity: number },
+    falling: { readonly rate: number; readonly snow: number } | null,
   ): void {
     const now = performance.now();
     const interval = now - this.lastFrame;
@@ -223,10 +224,11 @@ export class Hud {
     const sea = waves();
     showRow(r.waves, sea !== null);
     if (sea !== null) setText(r.waves.value, `${sea.significantHeight.toFixed(1)} m, ${sea.peakPeriod.toFixed(0)} s`);
-    const weather = blowing === null ? null : air;
-    for (const row of [r.temperature, r.humidity, r.fall]) showRow(row, weather !== null);
-    if (weather !== null) {
-      const { temperature, humidity, rate, snow } = weather;
+    const known = blowing !== null && falling !== null;
+    for (const row of [r.temperature, r.humidity, r.fall]) showRow(row, known);
+    if (known) {
+      const { temperature, humidity } = air;
+      const { rate, snow } = falling;
       // Adding 0 turns -0 into 0.
       setText(r.temperature.value, `${Math.round(temperature) + 0} °C`);
       setText(r.humidity.value, `${Math.round(humidity * 100)}%`);

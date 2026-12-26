@@ -28,6 +28,7 @@ import { Rivers } from "./rivers/index.ts";
 import { Simulators } from "./sim/index.ts";
 import { Roads } from "./roads/index.ts";
 import { Terrain } from "./terrain/index.ts";
+import { LocalAir, newPlace } from "./weather/local.ts";
 import { Wind } from "./wind/index.ts";
 import { Vectors } from "./vector/index.ts";
 import { featureSection } from "./vector/section.ts";
@@ -66,14 +67,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const air = new Air();
   const wind = new Wind(device, cloudField.weather, air, (dir) => bare.heightAt(dir));
   const precipitation = new Precipitation(device, cloudField.weather, wind, (dir, height) => climateAt(dir, height, paint.at(dir)));
+  const localAir = new LocalAir((dir, height) => climateAt(dir, height, paint.at(dir)), (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
+  const airPlace = newPlace();
   const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const fall = new Fall(device, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
-  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField,
-    (dir) => climateAt(dir, 0, paint.at(dir)).temperature, precipitation);
+  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation);
   const lightning = new Lightning(device, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
   Object.assign(window, { broland: { sim, lightning } });
   const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
@@ -218,6 +220,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     timer.begin(encoder);
     // Waves keep real time: at the planet's time scales they would only flicker.
     const waveStep = timeControl.timeScale === 0 ? 0 : Math.min(elapsed / 1000, 0.1);
+    localAir.update(view.sunOffset);
+    const airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
     ocean.update(view, waveStep, encoder);
     sim.update(view, waveStep, navigator.jumps, encoder);
     rivers.update(view, targets.width, targets.height, waveStep, encoder);
@@ -228,7 +232,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     cloudField.present = air.settings.clouds;
     cloudField.update(view, encoder);
     wind.update(view.surfacePos);
-    precipitation.update(view, encoder, cloudField.present);
+    precipitation.update(view, encoder, cloudField.present, airHere.temperature);
     fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, plants);
     relief.update(view, encoder);
     // How humid the air around the camera is, for the haze.
@@ -280,7 +284,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + fall.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size + precipitation.gpuBytes,
     };
     const hour = view.altitudeSea === null || view.altitudeSea > SPACE ? null : navigator.localTime;
-    hud.update(view, stats, timeControl.timeScale, cursor.distance, hour, windAtCamera, wavesNearby, precipitation.here);
+    hud.update(view, stats, timeControl.timeScale, cursor.distance, hour, windAtCamera, wavesNearby, airHere, precipitation.here);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };

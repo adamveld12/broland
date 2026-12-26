@@ -15,7 +15,7 @@
 @group(0) @binding(9) var<storage, read> points: array<vec4f>;
 struct Result {
   fall: vec4f,          // precip_at
-  extra: vec4f,         // flashes a minute, temperature, relative humidity, unused
+  extra: vec4f,         // flashes a minute, daily mean temperature, cloud cover, metres of the cloud's base above the sea
 }
 @group(0) @binding(10) var<storage, read_write> results: array<Result>;
 
@@ -77,28 +77,12 @@ fn history(@builtin(global_invocation_id) id: vec3u) {
     vec4f(1.0 - exp(-soaked), sqrt(vec2f(recent, older) / ${DEPTH_SPAN}), 0.0));
 }
 
-// Relative humidity, 0 to 1, from the gap between temperature and dew point that
-// the weather map puts the cloud base by. The gap closes up to the base, opens
-// again above it, and all but closes in rain.
-fn humidity(d: vec3f, height: f32, weather: vec4f, temperature: f32, rate: f32) -> f32 {
-  let moist = textureSampleLevel(precip_climate, precip_sampler, d, 0.0).g;
-  let gap = 10.4 - 6.0 * (moist - 0.65) - 3.0 * (min(weather.r, 0.6) - 0.1) - 4.0 * precip_params.humid;
-  let above = clamp(125.0 * gap, 1200.0, 2800.0);
-  let ground = 1200.0 + 4800.0 * weather.a - above;
-  let here = min(gap * abs(1.0 - max(height - ground, 0.0) / above), 25.0) * (1.0 - 0.85 * smoothstep(0.0, 2.0, rate));
-  // Magnus' formula for the pressure of saturated vapour.
-  let dew = temperature - here;
-  return exp(17.62 * dew / (243.1 + dew) - 17.62 * temperature / (243.1 + temperature));
-}
-
 @compute @workgroup_size(64)
 fn probe(@builtin(global_invocation_id) id: vec3u) {
   if (id.x >= arrayLength(&points)) { return; }
   let point = points[id.x];
   let d = point.xyz;
   let weather = precip_weather_at(d);
-  let falling = precip_at(d, point.w);
-  let temperature = precip_temperature(d, point.w);
-  results[id.x] = Result(falling,
-    vec4f(precip_lightning(d), temperature, humidity(d, point.w, weather, temperature, falling.x), 0.0));
+  results[id.x] = Result(precip_at(d, point.w),
+    vec4f(precip_lightning(d), precip_temperature(d, point.w), weather.r, 1200.0 + 4800.0 * weather.a));
 }

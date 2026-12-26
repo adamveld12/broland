@@ -15,6 +15,7 @@ import type { SeaState } from "../ocean/state.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import type { Air } from "../sky/air.ts";
 import type { Weather } from "../weather/index.ts";
+import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/local.ts";
 import type { Wind } from "../wind/index.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
 
@@ -81,6 +82,8 @@ export interface Sample {
   pressure: number;
   /** Of the air, kelvin. */
   temperature: number;
+  /** Relative, 0 to 1. */
+  humidity: number;
   /** Falling at the camera, mm of water an hour, and the share of it that is snow. */
   rain: number;
   snow: number;
@@ -107,11 +110,9 @@ const FAR = 100;
 const STALE = 0.5;
 /** A weather clock that moved further than this in one step (s) has jumped. */
 const TIME_JUMP = 1800;
-/** Metres a point moves before the ground, and the climate, are looked up again. */
+/** Metres a point moves before the ground is looked up again. */
 const GROUND_STEP = 1;
-const CLIMATE_STEP = 200;
 const GAS = 287.05;
-const LAPSE = 0.0065;
 const R = PLANET.radius;
 const DEG = Math.PI / 180;
 
@@ -134,14 +135,13 @@ interface Slot {
   ground: number;
   inland: number;
   readonly groundAt: Float64Array;
-  climate: number;
-  readonly climateAt: Float64Array;
+  readonly place: Place;
 }
 
 const newSlot = (): Slot => ({
   asked: new Float64Array(3), next: new Float64Array(3), at: new Float64Array(3), time: -Infinity, height: 0, rise: 0,
   normal: [0, 0, 0], velocity: [0, 0, 0], dispatched: -Infinity, camera: new Float64Array(3),
-  ground: 0, inland: 0, groundAt: new Float64Array([NaN, 0, 0]), climate: 0, climateAt: new Float64Array([NaN, 0, 0]),
+  ground: 0, inland: 0, groundAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
 });
 
 class PointProbe implements Probe {
@@ -203,11 +203,10 @@ export class Simulators {
     private readonly device: GPUDevice,
     private readonly ocean: Ocean,
     private readonly wind: Wind,
-    private readonly weather: Pick<Weather, "settings" | "time">,
+    private readonly weather: Pick<Weather, "time">,
     private readonly air: Pick<Air, "settings">,
     private readonly field: { heightAt(dir: Vec3): number; waterAt(dir: Vec3): number },
-    /** Sea-level temperature of the climate at a direction, C. */
-    private readonly climate: (dir: Vec3) => number,
+    private readonly localAir: LocalAir,
     private readonly precipitation: Pick<Precipitation, "here">,
   ) {}
 
@@ -336,7 +335,7 @@ export class Simulators {
     for (let i = 0; i < points.length; i++) {
       const slot = (slots[i] ??= newSlot());
       const sample = (samples[i] ??= {
-        ready: false, water: null, ground: 0, depth: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, rain: 0, snow: 0,
+        ready: false, water: null, ground: 0, depth: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
       });
       const p = position(points[i]);
       const radius = Math.hypot(p[0], p[1], p[2]);
@@ -347,10 +346,6 @@ export class Simulators {
         slot.groundAt.set(dir);
         slot.ground = this.field.heightAt(dir);
         slot.inland = this.field.waterAt(dir);
-      }
-      if (!(distance(dir, slot.climateAt) * R < CLIMATE_STEP)) {
-        slot.climateAt.set(dir);
-        slot.climate = this.climate(dir);
       }
 
       // Read where the point will be by the time the answer arrives.
@@ -364,9 +359,12 @@ export class Simulators {
       this.fillWater(slot, sample, p, dir);
       this.wind.at(dir, altitude, undefined, sample.wind);
       const { density, falloff } = this.air.settings;
-      sample.temperature = 273.15 + slot.climate + this.weather.settings.temperature - LAPSE * Math.min(11_000, Math.max(0, altitude));
+      const { temperature, dewPoint, humidity } = this.localAir.at(dir, altitude, slot.place);
+      sample.temperature = 273.15 + temperature;
+      sample.humidity = humidity;
       sample.pressure = 101_325 * density * Math.exp(-Math.max(0, altitude) / (falloff * 1000));
-      sample.airDensity = sample.pressure / (GAS * sample.temperature);
+      // Vapour is lighter than the air it displaces.
+      sample.airDensity = Math.max(0, sample.pressure - 0.378 * density * vapourPressure(dewPoint)) / (GAS * sample.temperature);
       sample.rain = here?.rate ?? 0;
       sample.snow = here?.snow ?? 0;
     }

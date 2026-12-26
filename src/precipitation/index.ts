@@ -24,12 +24,13 @@
  * fn precip_ground(d: vec3f, height: f32) -> vec2f      // wetness, fresh snow cm
  * fn precip_at(d: vec3f, height: f32) -> vec4f          // rate, snow share, wetness, cm
  * fn precip_lightning(d: vec3f) -> f32                  // flashes a minute within 10 km
- * fn precip_temperature(d: vec3f, height: f32) -> f32   // C
+ * fn precip_temperature(d: vec3f, height: f32) -> f32   // C, the day's mean
  */
 import { windAngle } from "../clouds/field/index.ts";
 import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
 import { dot, normalize, rotate } from "../nav/math.ts";
 import { cubeDirection, type Weather } from "../weather/index.ts";
+import { snowShare } from "../weather/local.ts";
 import type { Climate } from "../weather/systems.ts";
 import type { Wind } from "../wind/index.ts";
 import passesSource from "./passes.wgsl" with { type: "text" };
@@ -46,10 +47,10 @@ export interface Precipitating {
   readonly depth: number;
   /** Flashes a minute within 10 km. */
   readonly lightning: number;
-  /** Of the air, C. */
-  readonly temperature: number;
-  /** Relative, 0 to 1. */
-  readonly humidity: number;
+  /** Of the sky with cloud, 0 to 1. */
+  readonly cover: number;
+  /** Of the clouds, metres above the sea. */
+  readonly base: number;
 }
 
 export interface Flash {
@@ -125,6 +126,8 @@ export class Precipitation {
   /** At the camera; null before the first answer and away from the air. */
   here: Precipitating | null = null;
 
+  /** Of the air at the camera, C. */
+  private temperature = 0;
   private readonly params = new Float32Array(PARAMS_FLOATS);
   private readonly climate: GPUTexture;
   private readonly climateData = new Uint8Array(6 * CLIMATE * CLIMATE * 2);
@@ -195,20 +198,22 @@ export class Precipitation {
 
   /**
    * Call once a frame, after the weather map's and the wind's: repaints a band of
-   * the history when due and asks for the values around the camera.
+   * the history when due and asks for the values around the camera, where the air
+   * has `temperature`, C.
    */
-  update(view: ViewState, encoder: GPUCommandEncoder, clouds: boolean): void {
+  update(view: ViewState, encoder: GPUCommandEncoder, clouds: boolean, temperature: number): void {
+    this.temperature = temperature;
     this.collect();
     const weather = this.weather;
     if (weather.systems.version !== this.version) {
       this.version = weather.systems.version;
       this.sampleClimate();
     }
-    const { temperature, humidity } = weather.settings;
+    const { temperature: warm, humidity } = weather.settings;
     const drift = weather.drift;
     const angle = windAngle(drift);
     this.params.set([
-      Math.cos(angle), Math.sin(angle), temperature, clouds ? 1 : 0, (drift / SHOWER_LIFE) % 4096, humidity,
+      Math.cos(angle), Math.sin(angle), warm, clouds ? 1 : 0, (drift / SHOWER_LIFE) % 4096, humidity,
     ]);
     this.device.queue.writeBuffer(this.buffer, 0, this.params);
 
@@ -389,9 +394,9 @@ export class Precipitation {
         const results = new Float32Array(probe.readback.getMappedRange());
         // What falls is the camera's, the wetness and lying snow the ground's.
         this.here = high ? null : {
-          rate: results[0], snow: results[1],
+          rate: results[0], snow: snowShare(this.temperature),
           wetness: results[RESULT + 2], depth: results[RESULT + 3], lightning: results[4],
-          temperature: results[5], humidity: results[6],
+          cover: results[6], base: results[7],
         };
         this.cells = cells;
         for (let i = 0; i < cells.length; i++) this.rates[i] = results[(i + 2) * RESULT + 4];
