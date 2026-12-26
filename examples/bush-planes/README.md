@@ -37,3 +37,7 @@ mise exec -- bun examples/bush-planes/airfields.ts
 ```
 
 It prints each runway's grade. A visitor who has the earlier world keeps it until **Restore airfields**.
+
+## Motion blur
+
+The plane and its panel ride with the camera (`ridesCamera`), so motion blur leaves them sharp. Above idle the propeller's blades give way to a translucent disc (`../shared/spin.ts`). See the [Simulator API](../../docs/reference/simulator-api.md#what-rides-with-the-camera).

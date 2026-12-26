@@ -9,6 +9,7 @@ struct motion_Uniforms {
 @group(1) @binding(1) var motion_sampler: sampler;
 @group(1) @binding(2) var motion_image: texture_2d<f32>;
 @group(1) @binding(3) var motion_depth: texture_depth_2d;
+@group(1) @binding(4) var motion_riding: texture_depth_2d; // of what the camera travels with
 
 override motion_NEAR: f32;
 
@@ -21,6 +22,12 @@ fn motion_fullscreen(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f 
   return vec4f(f32((i << 1u) & 2u) * 2.0 - 1.0, 1.0 - f32(i & 2u) * 2.0, 0.0, 1.0);
 }
 
+// Seen, and travelling with the camera: nearer than the scene's depth counts too.
+fn motion_rides(at: vec2i) -> bool {
+  let riding = textureLoad(motion_riding, at, 0);
+  return riding > 0.0 && riding >= textureLoad(motion_depth, at, 0) * 0.999;
+}
+
 @fragment
 fn motion_blur(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let size = vec2f(textureDimensions(motion_image));
@@ -29,6 +36,7 @@ fn motion_blur(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let here = textureLoad(motion_image, at, 0);
   let ndc = vec2f(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
   let ray = frame.invViewProj[0].xyz * ndc.x + frame.invViewProj[1].xyz * ndc.y + frame.invViewProj[3].xyz;
+  if (motion_rides(at)) { return here; }
   let depth = textureLoad(motion_depth, at, 0);
   // The sky is so far that only turning moves it.
   var point = vec4f(ray, 0.0);
@@ -44,9 +52,15 @@ fn motion_blur(@builtin(position) position: vec4f) -> @location(0) vec4f {
   // Shifted by pixel, so that the steps show as grain rather than copies.
   let shift = fract(52.9829189 * fract(dot(position.xy, vec2f(0.06711056, 0.00583715))));
   var sum = vec3f(0.0);
+  var taken = 0.0;
   for (var i = 0; i < motion_SAMPLES; i++) {
     let along = (f32(i) + shift) / f32(motion_SAMPLES) - 0.5;
-    sum += textureSampleLevel(motion_image, motion_sampler, uv + smear * along / size, 0.0).rgb;
+    let from_ = uv + smear * along / size;
+    // What rides with the camera does not smear into what passes it.
+    if (motion_rides(vec2i(clamp(from_ * size, vec2f(0.0), size - 1.0)))) { continue; }
+    sum += textureSampleLevel(motion_image, motion_sampler, from_, 0.0).rgb;
+    taken += 1.0;
   }
-  return vec4f(sum / f32(motion_SAMPLES), here.a);
+  if (taken == 0.0) { return here; }
+  return vec4f(sum / taken, here.a);
 }

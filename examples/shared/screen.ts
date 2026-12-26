@@ -58,6 +58,8 @@ export interface Screen {
   /** Copies the canvas, which has the size given when the screen was made. */
   show(canvas: HTMLCanvasElement): void;
   draw(pass: GPURenderPassEncoder, view: ViewState, position: Vec3, axes: readonly (readonly number[])[]): void;
+  /** True for a screen that the camera travels with, so that motion blur leaves it sharp. */
+  ridesCamera: boolean;
   destroy(): void;
 }
 
@@ -72,24 +74,37 @@ export function screens(scene: Scene): (vertices: Float32Array<ArrayBuffer>, wid
     ],
   });
   const module = device.createShaderModule({ label: "screen", code: `${scene.frame.wgsl}\n${scene.lighting.wgsl}\n${shader}` });
+  const vertex: GPUVertexState = {
+    module,
+    entryPoint: "vs",
+    buffers: [{
+      arrayStride: VERTEX * 4,
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x3" },
+        { shaderLocation: 1, offset: 12, format: "float32x2" },
+      ],
+    }],
+  };
+  const primitive: GPUPrimitiveState = { topology: "triangle-list", cullMode: "none" };
+  const depthStencil: GPUDepthStencilState = { format: scene.depthFormat, depthWriteEnabled: true, depthCompare: "greater" };
   const pipeline = device.createRenderPipeline({
     label: "screen",
     layout: device.createPipelineLayout({ bindGroupLayouts: [scene.frame.layout, layout, scene.lighting.layout] }),
-    vertex: {
-      module,
-      entryPoint: "vs",
-      buffers: [{
-        arrayStride: VERTEX * 4,
-        attributes: [
-          { shaderLocation: 0, offset: 0, format: "float32x3" },
-          { shaderLocation: 1, offset: 12, format: "float32x2" },
-        ],
-      }],
-    },
+    vertex,
     fragment: { module, entryPoint: "fs", targets: [{ format: scene.colorFormat }] },
-    primitive: { topology: "triangle-list", cullMode: "none" },
-    depthStencil: { format: scene.depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
+    primitive,
+    depthStencil,
   });
+  const depthPipeline = device.createRenderPipeline({
+    label: "screen depth",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [scene.frame.layout, layout] }),
+    vertex,
+    primitive,
+    depthStencil,
+  });
+  // Screens that ride with the camera and were drawn this frame.
+  const riders = new Set<(pass: GPURenderPassEncoder) => void>();
+  scene.add(() => riders.clear(), { ridesCamera: (pass) => riders.forEach((draw) => draw(pass)) });
   const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
 
   return (vertices, width, height) => {
@@ -110,7 +125,17 @@ export function screens(scene: Scene): (vertices: Float32Array<ArrayBuffer>, wid
       ],
     });
     const matrix = new Float32Array(16);
+    const mesh = (pass: GPURenderPassEncoder): void => {
+      pass.setBindGroup(1, bindGroup);
+      pass.setVertexBuffer(0, buffer);
+      pass.draw(vertices.length / VERTEX);
+    };
+    const depth = (pass: GPURenderPassEncoder): void => {
+      pass.setPipeline(depthPipeline);
+      mesh(pass);
+    };
     return {
+      ridesCamera: false,
       seen(view, position, axes, range) {
         const toCamera = view.surfacePos.map((c, i) => c - position[i]);
         // Along the model's z, the camera is beyond the screen's first corner.
@@ -126,11 +151,10 @@ export function screens(scene: Scene): (vertices: Float32Array<ArrayBuffer>, wid
         for (let c = 0; c < 3; c++) matrix[12 + c] = position[c] - view.surfacePos[c];
         matrix[15] = 1;
         device.queue.writeBuffer(uniform, 0, matrix);
+        if (this.ridesCamera) riders.add(depth);
         pass.setPipeline(pipeline);
-        pass.setBindGroup(1, bindGroup);
         pass.setBindGroup(2, scene.lighting.bindGroup);
-        pass.setVertexBuffer(0, buffer);
-        pass.draw(vertices.length / VERTEX);
+        mesh(pass);
       },
       destroy() {
         buffer.destroy();

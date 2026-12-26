@@ -2,8 +2,21 @@
 import { DEPTH_FORMAT, HDR_FORMAT, type Lighting, type ViewState } from "./contracts.ts";
 import frameShader from "./frame.wgsl" with { type: "text" };
 
-/** Records draws in the main render pass. Group 0 holds the frame uniform. */
+/** Records draws in a render pass of the engine's. Group 0 holds the frame uniform. */
 export type Draw = (pass: GPURenderPassEncoder, view: ViewState) => void;
+
+/** What else a thing added to the scene may draw. */
+export interface Also {
+  /**
+   * For what the camera travels with, as a cockpit: the same meshes, depth only,
+   * from a pipeline with no fragment stage. Motion blur leaves them sharp.
+   */
+  readonly ridesCamera?: Draw;
+  /** What is seen through, drawn over the finished scene: test depth, do not write it. */
+  readonly transparent?: Draw;
+}
+
+type Entry = Also & { readonly draw: Draw };
 
 export class Scene {
   /** `struct Frame` and its binding, group 0: prepend `frame.wgsl` to your shader. */
@@ -11,7 +24,7 @@ export class Scene {
   readonly colorFormat = HDR_FORMAT;
   /** Reversed depth: compare "greater". */
   readonly depthFormat = DEPTH_FORMAT;
-  private readonly draws = new Set<Draw>();
+  private readonly entries = new Set<Entry>();
 
   constructor(
     readonly device: GPUDevice,
@@ -22,20 +35,43 @@ export class Scene {
     this.frame = { layout: uniforms.layout, wgsl: frameShader };
   }
 
-  /** Calls `draw` every frame until the returned function is called. */
-  add(draw: Draw): () => void {
-    this.draws.add(draw);
-    return () => void this.draws.delete(draw);
+  /** Calls `draw`, and what is in `also`, every frame until the returned function is called. */
+  add(draw: Draw, also: Also = {}): () => void {
+    const entry: Entry = { ...also, draw };
+    this.entries.add(entry);
+    return () => void this.entries.delete(entry);
   }
 
   /** Call in the scene pass after everything of the engine's own. */
   draw(pass: GPURenderPassEncoder, view: ViewState): void {
-    for (const draw of this.draws) {
+    this.each("draw", pass, view);
+  }
+
+  /** Call in a depth-only pass of its own. */
+  drawRiding(pass: GPURenderPassEncoder, view: ViewState): void {
+    this.each("ridesCamera", pass, view);
+  }
+
+  /** Draws what is seen through onto the finished scene, in a pass of its own if there is any. */
+  drawTransparent(encoder: GPUCommandEncoder, color: GPUTextureView, depth: GPUTextureView, view: ViewState): void {
+    if (![...this.entries].some((entry) => entry.transparent)) return;
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: color, loadOp: "load", storeOp: "store" }],
+      depthStencilAttachment: { view: depth, depthReadOnly: true },
+    });
+    this.each("transparent", pass, view);
+    pass.end();
+  }
+
+  private each(kind: keyof Entry, pass: GPURenderPassEncoder, view: ViewState): void {
+    for (const entry of this.entries) {
+      const draw = entry[kind];
+      if (!draw) continue;
       try {
         pass.setBindGroup(0, this.uniforms.bindGroup);
         draw(pass, view);
       } catch (error) {
-        this.draws.delete(draw);
+        this.entries.delete(entry);
         console.error(error);
       }
     }

@@ -81,11 +81,15 @@ export class Model {
   /** Names of nodes that are not drawn. */
   readonly hidden = new Set<string>();
   private readonly matrix = new Float32Array(16);
+  /** True for what the camera travels with, so that motion blur leaves it sharp. */
+  ridesCamera = false;
 
   constructor(
     private readonly device: GPUDevice,
     private readonly scene: Scene,
     private readonly pipeline: GPURenderPipeline,
+    private readonly depthPipeline: GPURenderPipeline,
+    private readonly riders: Set<Model>,
     private readonly uniform: GPUBuffer,
     private readonly meshes: readonly Mesh[],
   ) {}
@@ -107,8 +111,19 @@ export class Model {
     for (let c = 0; c < 3; c++) m[12 + c] = position[c] - view.surfacePos[c];
     m[15] = 1;
     this.device.queue.writeBuffer(this.uniform, 0, m);
+    if (this.ridesCamera) this.riders.add(this);
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(2, this.scene.lighting.bindGroup);
+    this.meshDraws(pass);
+  }
+
+  /** The depth of it, where `draw` last placed it. */
+  drawDepth(pass: GPURenderPassEncoder): void {
+    pass.setPipeline(this.depthPipeline);
+    this.meshDraws(pass);
+  }
+
+  private meshDraws(pass: GPURenderPassEncoder): void {
     for (const mesh of this.meshes) {
       if (this.hidden.has(mesh.name)) continue;
       pass.setBindGroup(1, mesh.bindGroup);
@@ -126,25 +141,40 @@ export function painter(scene: Scene): (parts: Part[]) => Model {
     entries: [0, 1].map((binding) => ({ binding, visibility: GPUShaderStage.VERTEX, buffer: {} })),
   });
   const module = device.createShaderModule({ label: "model", code: `${scene.frame.wgsl}\n${scene.lighting.wgsl}\n${shader}` });
+  const vertex: GPUVertexState = {
+    module,
+    entryPoint: "vs",
+    buffers: [{
+      arrayStride: VERTEX * 4,
+      attributes: [
+        { shaderLocation: 0, offset: 0, format: "float32x3" },
+        { shaderLocation: 1, offset: 12, format: "float32x3" },
+        { shaderLocation: 2, offset: 24, format: "float32x3" },
+        { shaderLocation: 3, offset: 36, format: "float32x2" },
+      ],
+    }],
+  };
+  const primitive: GPUPrimitiveState = { topology: "triangle-list", cullMode: "none" };
+  const depthStencil: GPUDepthStencilState = { format: scene.depthFormat, depthWriteEnabled: true, depthCompare: "greater" };
   const pipeline = device.createRenderPipeline({
     label: "model",
     layout: device.createPipelineLayout({ bindGroupLayouts: [scene.frame.layout, layout, scene.lighting.layout] }),
-    vertex: {
-      module,
-      entryPoint: "vs",
-      buffers: [{
-        arrayStride: VERTEX * 4,
-        attributes: [
-          { shaderLocation: 0, offset: 0, format: "float32x3" },
-          { shaderLocation: 1, offset: 12, format: "float32x3" },
-          { shaderLocation: 2, offset: 24, format: "float32x3" },
-          { shaderLocation: 3, offset: 36, format: "float32x2" },
-        ],
-      }],
-    },
+    vertex,
     fragment: { module, entryPoint: "fs", targets: [{ format: scene.colorFormat }] },
-    primitive: { topology: "triangle-list", cullMode: "none" },
-    depthStencil: { format: scene.depthFormat, depthWriteEnabled: true, depthCompare: "greater" },
+    primitive,
+    depthStencil,
+  });
+  const depthPipeline = device.createRenderPipeline({
+    label: "model depth",
+    layout: device.createPipelineLayout({ bindGroupLayouts: [scene.frame.layout, layout] }),
+    vertex,
+    primitive,
+    depthStencil,
+  });
+  // Models that ride with the camera and were drawn this frame.
+  const riders = new Set<Model>();
+  scene.add(() => riders.clear(), {
+    ridesCamera: (pass) => riders.forEach((model) => model.drawDepth(pass)),
   });
 
   const upload = (data: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>, usage: number): GPUBuffer => {
@@ -155,7 +185,7 @@ export function painter(scene: Scene): (parts: Part[]) => Model {
 
   return (parts) => {
     const uniform = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    return new Model(device, scene, pipeline, uniform, parts.map((part) => {
+    return new Model(device, scene, pipeline, depthPipeline, riders, uniform, parts.map((part) => {
       // At rest, where the model has it.
       const rest = new Float32Array(IDENTITY);
       rest.set(part.pivot ?? [0, 0, 0], 12);

@@ -34,6 +34,8 @@ export function cockpits(scene: Scene): (id: PlaneId) => Promise<Cockpit> {
   const load = async (id: PlaneId): Promise<Cockpit> => {
     const { vertices, nodes } = await loadScreen(`${id}.glb`, "InstrumentPanel");
     const panel: Screen = screen(vertices, canvas.width, canvas.height);
+    // Every view of the game travels with the plane.
+    panel.ridesCamera = true;
     const config = nodes.find((node) => node.name === "Aircraft")!.extras!.broland as object;
     const { translation, rotation } = nodes.find((node) => node.name === "PilotEye")!;
     let painted = -Infinity;

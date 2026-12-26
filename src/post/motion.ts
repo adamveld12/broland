@@ -1,5 +1,5 @@
 /** Motion blur of the camera's movement; what moves by itself is not blurred. */
-import { HDR_FORMAT, type Vec3 } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";
 import { NEAR, type FrameUniforms } from "../frame.ts";
 import frameSrc from "../frame.wgsl" with { type: "text" };
 import type { PostFrame, PostStage } from "./index.ts";
@@ -22,8 +22,15 @@ export class MotionBlur implements PostStage {
   private readonly sampler: GPUSampler;
   private readonly layout: GPUBindGroupLayout;
   private readonly pipeline: GPURenderPipeline;
+  /** Depth of what the camera travels with. */
+  private riding: GPUTexture | null = null;
+  private ridingView!: GPUTextureView;
 
-  constructor(private readonly device: GPUDevice, private readonly frame: FrameUniforms) {
+  constructor(
+    private readonly device: GPUDevice,
+    private readonly frame: FrameUniforms,
+    private readonly drawRiding: (pass: GPURenderPassEncoder, view: ViewState) => void,
+  ) {
     this.uniforms = device.createBuffer({ label: "motion blur", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const visibility = GPUShaderStage.FRAGMENT;
@@ -31,6 +38,7 @@ export class MotionBlur implements PostStage {
       entries: [
         { binding: 0, visibility, buffer: {} }, { binding: 1, visibility, sampler: {} },
         { binding: 2, visibility, texture: {} }, { binding: 3, visibility, texture: { sampleType: "depth" } },
+        { binding: 4, visibility, texture: { sampleType: "depth" } },
       ],
     });
     const module = device.createShaderModule({ label: "motion blur", code: `${frameSrc}\n${motionSrc}` });
@@ -51,7 +59,8 @@ export class MotionBlur implements PostStage {
     if (!on) this.last = null;
   }
 
-  encode({ encoder, frameBindGroup, depth, view, elapsed, jumps }: PostFrame, source: GPUTextureView, target: GPUTextureView): void {
+  encode({ encoder, frameBindGroup, depth, width, height, view, elapsed, jumps }: PostFrame, source: GPUTextureView, target: GPUTextureView): void {
+    this.maskRiding(encoder, frameBindGroup, width, height, view);
     const { data, last } = this;
     const position: Vec3 = [...view.surfacePos];
     // Without a last frame to go by, the shutter stays shut.
@@ -72,7 +81,7 @@ export class MotionBlur implements PostStage {
       layout: this.layout,
       entries: [
         { binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: this.sampler },
-        { binding: 2, resource: source }, { binding: 3, resource: depth },
+        { binding: 2, resource: source }, { binding: 3, resource: depth }, { binding: 4, resource: this.ridingView },
       ],
     });
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: target, loadOp: "clear", storeOp: "store" }] });
@@ -80,6 +89,24 @@ export class MotionBlur implements PostStage {
     pass.setBindGroup(0, frameBindGroup);
     pass.setBindGroup(1, group);
     pass.draw(3);
+    pass.end();
+  }
+
+  private maskRiding(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, width: number, height: number, view: ViewState): void {
+    if (this.riding?.width !== width || this.riding.height !== height) {
+      this.riding?.destroy();
+      this.riding = this.device.createTexture({
+        label: "motion blur riding", size: [width, height], format: DEPTH_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      this.ridingView = this.riding.createView();
+    }
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: this.ridingView, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+    });
+    pass.setBindGroup(0, frameBindGroup);
+    this.drawRiding(pass, view);
     pass.end();
   }
 }

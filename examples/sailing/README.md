@@ -52,3 +52,7 @@ Open the address in a browser with WebGPU.
 ## What it leaves out
 
 The sails do not fill or flap, and the boat casts no shadow. The engine draws nothing of the water from beneath, so the camera at the propeller sees an odd sea. The physics is a rough model: do not learn to sail from it.
+
+## Motion blur
+
+The boat rides with the camera (`ridesCamera`), so motion blur leaves it sharp. In a fresh breeze the wind turbine's blades give way to a translucent disc (`../shared/spin.ts`). See the [Simulator API](../../docs/reference/simulator-api.md#what-rides-with-the-camera).

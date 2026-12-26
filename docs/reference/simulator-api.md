@@ -137,7 +137,9 @@ remove(); // stops it
 | `scene.frame` | `layout` of bind group 0 and the `wgsl` that declares it (`struct Frame`, `frame.viewProj`, `frame.viewport`, `frame.sunDir`). Group 0 is already bound when `draw` is called. |
 | `scene.lighting` | `wgsl`, `layout` and `bindGroup` of the sun and sky, group 2. Prepend `frame.wgsl`, then this, then your shader. |
 | `scene.colorFormat`, `scene.depthFormat` | Targets of the pass: linear HDR radiance and reversed depth (`depthCompare: "greater"`). |
-| `scene.add(draw)` | Calls `draw(pass, view)` every frame in the main pass, after the rivers. Returns a function that removes it. A `draw` that throws is removed and the error logged. |
+| `scene.add(draw, also?)` | Calls `draw(pass, view)` every frame in the main pass, after the rivers. Returns a function that removes it and what is in `also`. A callback that throws removes them all and the error is logged. |
+| `also.ridesCamera(pass, view)` | For meshes the camera travels with: see below. |
+| `also.transparent(pass, view)` | For what is seen through: see below. |
 
 - **Positions are relative to the camera.** Planet coordinates do not fit in 32 bits. Subtract `view.surfacePos` from your positions on the CPU, then multiply by `frame.viewProj` in the shader.
 - **Light** with `shade_surface(albedo, roughness, normal, offset)`, `offset` being the camera-relative position. It returns radiance with the sun, the sky, and the shadows of clouds, trees and land. Write alpha 1. Exposure, air haze and tone mapping come after.
@@ -146,6 +148,37 @@ remove(); // stops it
 - `add` in a step listener, or before: `draw` runs after the step of the same frame.
 
 [Sail a boat](../tutorials/sail-a-boat.md) uses it for a yacht and buoys.
+
+#### What rides with the camera
+
+Motion blur knows only that the camera moves, so a cockpit, which moves with it, would be smeared. Draw such meshes a second time in `ridesCamera`: depth only, with a pipeline that has the same vertex stage, no fragment stage and no colour target. The pass has a `depth32float` target; write depth and compare `"greater"`. It runs only while motion blur is on. Those pixels stay sharp and do not smear into what is behind them.
+
+```ts
+scene.add(drawCockpit, {
+  ridesCamera(pass) {
+    pass.setPipeline(cockpitDepth); // the vertex stage of drawCockpit's pipeline alone
+    drawCockpitMeshes(pass);
+  },
+});
+```
+
+With the examples' `shared/model.ts` and `shared/screen.ts`, set `ridesCamera = true` on the model or screen instead. `draw` it in `scene.add` as before.
+
+#### What is seen through
+
+`transparent` draws after the sky, clouds and rain, before post-processing, into `scene.colorFormat` with the scene's depth attached read-only. Blend as you like, compare `"greater"` and set `depthWriteEnabled: false`. Draws are not sorted, and air haze is not applied to them, so keep them near the camera. Motion blur treats them as what is behind them.
+
+#### Spin blur
+
+`examples/shared/spin.ts` draws a fast propeller or rotor as a translucent disc with a trace of its blades. The bush plane uses it for its propeller and the sailing game for its wind turbine:
+
+```ts
+const disc = discs(scene)(propellerPart, "z", 2); // a Part of loadGlb, its axis and blades
+// in `transparent`, with the matrix last given to model.move and 0 to 1 for how far to take over
+disc.draw(pass, view, position, axes, matrix, fade);
+```
+
+Hide the blades once `fade` passes a half, as the examples do.
 
 ### World and editor
 

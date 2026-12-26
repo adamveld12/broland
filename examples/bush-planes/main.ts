@@ -7,6 +7,7 @@ import type { Vec3 } from "../../src/contracts.ts";
 import type { Broland } from "../shared/broland.ts";
 import { editing } from "../shared/editing.ts";
 import { loadGlb, painter, type Model, type Part } from "../shared/model.ts";
+import { discs, type Disc } from "../shared/spin.ts";
 import airfieldList from "./airfields.json";
 import { along, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 import { Camera, VIEWS } from "./camera.ts";
@@ -41,6 +42,9 @@ async function start(broland: Broland): Promise<void> {
   const ui = document.querySelector<HTMLElement>("#ui")!;
   const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
   const paint = painter(scene);
+  const disc = discs(scene);
+  /** The propeller's disc, and how far it has taken over from the blades. */
+  let spun: Disc | null = null, spin = 0;
   const parts = new Map<PlaneId, Part[]>();
   const cockpit = cockpits(scene);
   const camera = new Camera(sim);
@@ -104,6 +108,8 @@ async function start(broland: Broland): Promise<void> {
     if (chosen !== id || field !== home) return;
     plane?.close();
     model = paint(meshes);
+    model.ridesCamera = true;
+    spun = disc(meshes.find((part) => part.name === "Propeller")!, "z", 2);
     seat = loaded;
     camera.eye = loaded.eye;
     pose = null;
@@ -258,6 +264,9 @@ async function start(broland: Broland): Promise<void> {
     const c = Math.cos(now.state.prop), s = Math.sin(now.state.prop);
     propeller.set([c, s, 0, 0, -s, c]);
     model?.move("Propeller", propeller);
+    // As fast as the kit turns it, radians a second.
+    spin = clamp((8 + 30 * now.state.power - 10) / 12, 0, 1);
+    model?.hidden[spin > 0.5 ? "add" : "delete"]("Propeller");
     score(now);
     camera.follow(now, elapsed);
     hud(now);
@@ -273,6 +282,10 @@ async function start(broland: Broland): Promise<void> {
     const axes = [pose.right, pose.up, pose.forward.map((c) => -c)];
     model.draw(pass, view, pose.position, axes);
     seat?.draw(pass, view, pose.position, axes, pose.state);
+  }, {
+    transparent(pass, view) {
+      if (pose) spun?.draw(pass, view, pose.position, [pose.right, pose.up, pose.forward.map((c) => -c)], propeller, spin);
+    },
   });
 
   // The engine says when the saved world is in; load the game's only if it is another.

@@ -8,6 +8,7 @@ import type { Point, Pose, Simulators } from "../../src/sim/index.ts";
 import { card, element, onKey } from "../../src/shell/dom.ts";
 import { editing } from "../shared/editing.ts";
 import { painter } from "../shared/model.ts";
+import { discs } from "../shared/spin.ts";
 import "../shared/broland.ts";
 import { CLOSE, HELM, HULL, loadBoat, type Motion } from "./boat.ts";
 import { buoyParts, flagParts } from "./buoys.ts";
@@ -47,6 +48,7 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
   const paint = painter(scene);
   const boat = await loadBoat(paint);
+  const turbine = discs(scene)(boat.turbine.part, "x", 3);
   const buoys = COURSE.map(() => paint(buoyParts()));
   const flag = paint(flagParts());
 
@@ -313,6 +315,10 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     boat.draw(pass, from, state.position, state.worldAxes);
     buoys.forEach((buoy, i) => buoy.draw(pass, from, floating[i].position, floating[i].axes));
     if (next < marks.length) flag.draw(pass, from, floating[next].position, floating[next].axes);
+  }, {
+    transparent(pass, from) {
+      if (state) turbine.draw(pass, from, state.position, state.worldAxes, boat.turbine.node, boat.turbine.spin);
+    },
   });
 }
 

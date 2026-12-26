@@ -203,7 +203,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const bloom = new Bloom(passes);
   const fxaa = new Fxaa(passes, format);
   const ssao = new Ssao(device, uniforms.layout);
-  const motionBlur = new MotionBlur(device, uniforms);
+  const motionBlur = new MotionBlur(device, uniforms, (pass, view) => scene.drawRiding(pass, view));
   const post = new PostPipeline(passes, format, [ssao, motionBlur, bloom, fxaa]);
   studio.add(new SettingsTab(video, pacer, canvas, targets));
   await world.start();
@@ -319,6 +319,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const image = sky.composite(frameTargets, { color: solid, depth: targets.depth }, cloudField.present ? clouds : undefined,
       (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup),
       cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
+    scene.drawTransparent(encoder, image, targets.depth, view);
     const output = context.getCurrentTexture().createView();
     post.present(postFrame, image, sky.exposure * 2 ** settings.brightness, output, timer.endWrites);
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);

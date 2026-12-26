@@ -4,7 +4,7 @@ import { loadGlb, type Model, type Part } from "../shared/model.ts";
 /** What motion.js, loaded before this script, offers; see assets/INTEGRATION.md. */
 export interface Motion {
   engineRpm: number; propRpm: number; propAngle: number; rudder: number; wheel: number;
-  main: number; genoa: number; yaw: number; rotor: number; watts: number; wh: number;
+  main: number; genoa: number; yaw: number; rotor: number; rpm: number; watts: number; wh: number;
 }
 declare const BorealMotion: {
   matrix(name: string, pivot: readonly number[], motion: Motion): number[];
@@ -40,13 +40,18 @@ export const HULL = { length: 14.4, beam: 4.4, draught: 2.5 };
 export async function loadBoat(paint: (parts: Part[]) => Model) {
   const parts = await loadGlb("Boreal-47-2.glb");
   const model = paint(parts);
+  // Every view of the game travels with the boat.
+  model.ridesCamera = true;
   const matrix = new Float32Array(16);
+  /** The wind turbine's rotor, as it is turned now, and how far a disc has taken over from its blades. */
+  const turbine = { part: parts.find((part) => part.name === "TurbineRotor")!, node: new Float32Array(16), spin: 0 };
   // `was` holds the readings of the matrix in place.
   const moving = parts.flatMap(({ name, pivot }) => {
     const by = MOVES[name];
     return by ? [{ name, pivot: pivot!, by, was: [] as number[] }] : [];
   });
   return Object.assign(model, {
+    turbine,
     /** Puts every part where the driver's `motion` and `controls` have it. */
     pose(motion: Motion, controls: object, cut: boolean): void {
       for (const part of moving) {
@@ -54,11 +59,14 @@ export async function loadBoat(paint: (parts: Part[]) => Model) {
         part.by.forEach((key, i) => (part.was[i] = motion[key]));
         matrix.set(BorealMotion.matrix(part.name, part.pivot, motion));
         model.move(part.name, matrix);
+        if (part.name === "TurbineRotor") turbine.node.set(matrix);
       }
       for (const { name } of parts) {
         if (BorealMotion.shown(name, controls, cut)) model.hidden.delete(name);
         else model.hidden.add(name);
       }
+      turbine.spin = Math.min(1, Math.max(0, (motion.rpm - 90) / 120));
+      if (turbine.spin > 0.5) model.hidden.add("TurbineRotor");
     },
   });
 }

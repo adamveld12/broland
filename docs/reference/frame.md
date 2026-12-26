@@ -88,7 +88,7 @@ On the CPU, in order: choose the render scale, size the canvas and targets, move
 | 16 | **Scene pass** | terrain, plants, roads, rivers into colour and depth |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | SSAO, then `clouds.render` | half-resolution march, then temporal resolve |
-| 19 | `sky.composite` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt |
+| 19 | `sky.composite`, then `scene.drawTransparent` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt; games' see-through draws |
 | 20 | `post.present` | motion blur, bloom, tone mapping, FXAA, to the canvas |
 | 21 | `studio.draw` | editor overlay on the canvas |
 | 22 | Timer resolve, submit | |
@@ -114,7 +114,7 @@ The order matters: ocean before simulators and terrain, plants before shadows, c
 
 ### Motion blur
 
-`src/post/motion.ts` smears each pixel along the way its point has moved on screen since the last frame, found from the depth and the last frame's view. The shutter is open for 1/120 s, the same at any frame rate, and the smear is at most 4 % of the image's height. Only the camera's movement is blurred: waves, rain, swaying plants and a game's moving objects are not, and an object that travels with the camera (a cockpit) is blurred as if it stood still. Across a camera jump nothing is blurred. Off by default.
+`src/post/motion.ts` smears each pixel along the way its point has moved on screen since the last frame, found from the depth and the last frame's view. The shutter is open for 1/120 s, the same at any frame rate, and the smear is at most 4 % of the image's height. What a game marks as riding with the camera is left sharp ([Simulator API](simulator-api.md#what-rides-with-the-camera)). Otherwise only the camera's movement is blurred: waves, rain, swaying plants and a game's moving objects are not. Across a camera jump nothing is blurred. Off by default.
 
 To add a stage:
 
