@@ -40,6 +40,7 @@ A lost device stops the loop and shows the reason with a Reload button.
 | Spare images for stages that cannot draw in place, when needed | `rgba16float` or canvas format | scene (tone mapped: scene) | `src/post/` |
 | Aerial perspective, hazed clouds, shafts | `rgba16float` (cloud span `rg16float`) | half | `src/sky/` |
 | Bloom, up to 5 levels | `rgba16float` | half and down | `src/post/` |
+| Ambient occlusion and its distance | `rg16float` | half | `src/post/` |
 
 The canvas has one pixel per device pixel, but at most as wide as **Largest width** in the Settings tab (1920 by default). The **scene** size is the canvas size times **Scene resolution**, which by default follows the GPU's load. **Half** is half the scene size, rounded up. Targets are recreated only when the size changes.
 
@@ -86,7 +87,7 @@ On the CPU, in order: choose the render scale, size the canvas and targets, move
 | 15 | `sky.prepare` | atmosphere tables when the air changes; sky map when stale and below 10 km; view table |
 | 16 | **Scene pass** | terrain, plants, roads, rivers into colour and depth |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
-| 18 | `clouds.render` | half-resolution march, then temporal resolve |
+| 18 | SSAO, then `clouds.render` | half-resolution march, then temporal resolve |
 | 19 | `sky.composite` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt |
 | 20 | `post.present` | bloom, tone mapping, FXAA, to the canvas |
 | 21 | `studio.draw` | editor overlay on the canvas |
@@ -102,10 +103,14 @@ The order matters: ocean before simulators and terrain, plants before shadows, c
 
 | Point | When | Image | Stages now | Meant for |
 |---|---|---|---|---|
-| `scene` | after the scene pass, before clouds and air | linear | none | ambient occlusion (SSAO) |
+| `scene` | after the scene pass, before clouds and air | linear | [SSAO](#ambient-occlusion) | |
 | `hdr` | after the composite | linear | bloom | motion blur, before bloom |
 | (tone mapping) | always | linear to encoded | | |
 | `display` | after tone mapping | encoded | FXAA | sharpening, grading |
+
+### Ambient occlusion
+
+`src/post/ssao.ts` darkens creases and the foot of things, from the depth alone. A half-size pass takes 12 samples around each pixel, within 3 % of its distance (0.4 to 6 m). A second pass averages 4 × 4 of those results at a like distance and multiplies the scene by them. It fades out between 300 and 800 m. It darkens direct sunlight as well as skylight, because the scene holds only their sum. Rain, snow and clouds are drawn after it.
 
 To add a stage:
 

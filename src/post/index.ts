@@ -6,6 +6,7 @@ import tonemapSrc from "./tonemap.wgsl" with { type: "text" };
 export { Bloom } from "./bloom.ts";
 export { Fxaa } from "./fxaa.ts";
 export { PostPasses } from "./passes.ts";
+export { Ssao } from "./ssao.ts";
 
 /**
  * `scene`: linear light of the solid scene and water, before air and clouds, as for ambient occlusion.

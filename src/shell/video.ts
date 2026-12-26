@@ -7,6 +7,7 @@ const DEFAULTS = {
   /** Share of the canvas's resolution the scene is drawn at; 0 to follow the GPU's load. */
   renderScale: 0,
   fxaa: true,
+  ssao: true,
   bloom: true,
   /** Share of the image that is bloom. */
   bloomStrength: 0.04,
@@ -26,6 +27,7 @@ const VALID: { readonly [K in keyof VideoSettings]: (value: unknown) => boolean 
   maxWidth: (value) => MAX_WIDTHS.some((width) => width === value),
   renderScale: (value) => RENDER_SCALES.some((scale) => scale === value),
   fxaa: (value) => typeof value === "boolean",
+  ssao: (value) => typeof value === "boolean",
   bloom: (value) => typeof value === "boolean",
   bloomStrength: (value) => typeof value === "number" && value >= 0 && value <= BLOOM_MOST,
   brightness: (value) => typeof value === "number" && Math.abs(value) <= BRIGHTNESS_MOST,

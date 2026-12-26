@@ -246,6 +246,7 @@ All are kept in this browser, not in the world, and apply at once.
 | Scene resolution | 100, 75 or 50 % of the canvas, or Automatic, which follows the GPU's load ([frame.md](frame.md#quality-scaling)) | Automatic |
 | (text) | The canvas and scene sizes in pixels | |
 | Smooth edges (FXAA), a toggle switch | Smooths jagged edges | on |
+| Ambient occlusion (SSAO), a toggle switch | Darkens creases and the foot of things ([frame.md](frame.md#ambient-occlusion)) | on |
 | Bloom, a toggle switch | Light spreads around bright things | on |
 | Bloom strength | 0 to 20 % of the image | 4 % |
 | Brightness | −2 to +2 EV over the automatic exposure | 0 |
