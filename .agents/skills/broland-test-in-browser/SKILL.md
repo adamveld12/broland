@@ -36,6 +36,10 @@ await shut();
 - `inside` saves the canvas alone. For the interface use `tab.screenshot({ selector })`.
 - `stand(lat, lon, up, down, heading)` takes the camera anywhere. Give it back with `broland.sim.look(null)` before using the editor or the keys.
 
+- Tern takes the focus from the page about 45 ms after an injected key press. The window's `blur` then releases held keys, so a key cannot be held down. Leave out the `blur` listener in the test build only.
+- An example game is built with `mise exec -- bun run example <name> <folder>`, and opened the same way.
+- One browser for each agent. Close it when done: each one runs a whole planet and slows the others.
+
 ## Before believing a picture
 
 - Wait until terrain and plants have loaded and the exposure is still: 5 to 10 seconds after a jump.

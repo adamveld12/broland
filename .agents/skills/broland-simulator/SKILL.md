@@ -10,6 +10,7 @@ Read `docs/reference/simulator-api.md` first, then the guide that fits:
 - Car: `docs/tutorials/drive-a-car.md`
 - Airplane: `docs/tutorials/fly-an-airplane.md`
 - Boat: `docs/how-to/float-a-boat.md`
+- Boat with its own page, model and moving parts: `docs/tutorials/sail-a-boat.md`
 - Weather at a point: `docs/how-to/look-up-weather.md`
 - Dirt, road, water, snow or ice: `docs/how-to/sample-the-ground.md`
 
@@ -22,6 +23,8 @@ Read `docs/reference/simulator-api.md` first, then the guide that fits:
 - `wind` is where the air moves to. The wind on a vehicle is `wind` less its own velocity.
 - All probes hold 128 points together. Close a probe when done.
 - Give the camera back with `sim.look(null)` when the simulator stops.
-- Trees are not reported, and there are no bridges.
+- A point on or above a bridge, or up to 0.8 m below its road, stands on the deck: `ground` is the deck and `water` is null. Lower points get the ground or water beneath.
+- Trees, plants and guardrails are not reported, and nothing stops a vehicle at them.
+- While `broland.editing` is true the player has the editor open: stand still and leave the camera alone.
 
-The engine supplies the world. Physics, controls, sound and the picture of the vehicle are the simulator's own.
+The engine supplies the world. Physics, controls, sound and the picture of the vehicle are the simulator's own; `broland.scene` draws them with the engine's light. For a game with a page of its own see the `broland-example-game` skill. What the API cannot do yet is in `TODO.md`.
