@@ -3,7 +3,8 @@
 /* The engine's panels that would cover the view or do nothing while the game has the camera, and the
    game's cards while the player has it. The engine's card stays without its readings, at the bottom
    left: it opens the world editor and sets the time. */
-#ui:not(.editing) > :is(.debug, .places, .help, .crosshair, .markers),
+#ui:not(.editing) > :is(.debug, .help, .crosshair, .markers),
+#ui:not(.editing) .places,
 #ui:not(.editing) > .readout dl,
 #ui:not(.editing) .corner > button:first-child,
 #ui.editing > :is(.cards, .start) {

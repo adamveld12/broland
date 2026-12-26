@@ -110,7 +110,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   clearView();
   const hud = new Hud(ui);
   const timeControl = new TimeControl(hud.controls);
-  const places = new PlacesMenu(ui, (place) => {
+  const places = new PlacesMenu(hud.controls, (place) => {
     if (place === "storm") goToStorm();
     else if (place === "rain") void goToRain();
     else if (place === "thunder") void goToThunder();

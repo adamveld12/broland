@@ -211,12 +211,6 @@ dd {
 
 /* Controls around the edge */
 
-.places {
-  right: 12px;
-  bottom: 12px;
-  width: 256px;
-}
-
 /* Centred by margins: half a pixel of translation would blur the text. */
 .help {
   right: 0;
@@ -412,7 +406,7 @@ kbd {
   width: calc(var(--dock) * var(--scale));
 }
 
-#ui.docked .debug, #ui.docked .places {
+#ui.docked .debug {
   right: calc(var(--dock) + 12px);
 }
 

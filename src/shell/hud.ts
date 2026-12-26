@@ -93,7 +93,7 @@ function latLongText([x, y, z]: Vec3): string {
 export class Hud {
   /** The row of buttons at the top of the flight data's card. */
   readonly corner: HTMLElement;
-  /** Under it, for the time controls. */
+  /** Under it, for the time controls and the places menu. */
   readonly controls: HTMLElement;
   private readonly markers: Markers;
   private readonly readout;
@@ -114,7 +114,7 @@ export class Hud {
     readout.parentElement!.setAttribute("aria-label", "Flight data");
     // Above the readings, whose lines come and go.
     this.corner = element(readout, "div", "actions corner");
-    this.controls = element(readout, "div");
+    this.controls = element(readout, "div", "rows");
     this.readout = rows(readout, {
       speed: "Speed",
       frame: "Coordinates",

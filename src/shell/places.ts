@@ -1,6 +1,6 @@
 /** Menu of places to jump to: one per biome, a storm, the rain and a thunderstorm. */
 import { selectRow } from "../studio/controls";
-import { card, element } from "./dom";
+import { element } from "./dom";
 
 /** Degrees north and east; null is the start, "storm" wherever the sea is rough just now, "rain" where it pours, "thunder" near the tower that flashes most. */
 export type Place = { readonly lat: number; readonly lon: number } | "storm" | "rain" | "thunder" | null;
@@ -25,9 +25,9 @@ const PLACES: readonly (readonly [string, Place])[] = [
 export class PlacesMenu {
   private readonly note: HTMLElement;
 
-  constructor(root: HTMLElement, go: (place: Place) => void) {
+  constructor(parent: HTMLElement, go: (place: Place) => void) {
     const places = new Map(PLACES);
-    const { body } = card(root, "places");
+    const body = element(parent, "div", "places");
     const menu = selectRow(body, "Go to", [["", "Choose a place"], ...PLACES.map(([name]) => [name, name] as const)], (name) => {
       const place = places.get(name);
       this.say("");

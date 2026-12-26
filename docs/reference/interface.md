@@ -14,10 +14,9 @@ It is part of `public/index.html`: title, subtitle, percentage and bar. It stays
 
 | Card | Place | Content |
 |---|---|---|
-| BROLAND | top left | A folding card: **Help (/)** and **Edit world (V)** on one row, under them **Pause**, **1×**, **60×**, **600×**, **3600×**, then the flight data. Its title folds it away |
+| BROLAND | top left | A folding card: **Help (/)** and **Edit world (V)** on one row, under them **Pause**, **1×**, **60×**, **600×**, **3600×**, then the **Go to** places menu and the flight data. Its title folds it away |
 | Debug | top right | Performance, hidden until G |
 | Help | bottom centre | Key summary; open at every start. **/**, **Help (/)** or **Got it** closes it |
-| Go to | bottom right | Places menu |
 
 A small round crosshair marks the centre; it is hidden in edit mode. H hides everything except a failure message.
 
