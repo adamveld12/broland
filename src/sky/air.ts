@@ -106,16 +106,17 @@ export class Air {
     this.changed();
   }
 
-  /** Writes the end of sky_Uniforms in common.wgsl. */
-  pack(out: Float32Array, at: number): void {
+  /** Writes the end of sky_Uniforms in common.wgsl, with `haze` times the dust of the settings. */
+  pack(out: Float32Array, at: number, haze = 1): void {
     const air = this.now;
+    const dust = air.dust * haze * DUST;
     const share = thickness(air) / thickness(EARTH);
     const night = 0.15 + 0.85 * Math.min(1, share);
     out.set(air.colour.map((c) => air.density * GAS * c), at);
     out[at + 3] = air.falloff;
-    out.set(air.dustColour.map((c) => air.dust * DUST * c * (1 - air.dustAbsorption)), at + 4);
+    out.set(air.dustColour.map((c) => dust * c * (1 - air.dustAbsorption)), at + 4);
     out[at + 7] = air.dustFalloff;
-    out.fill(air.dust * DUST, at + 8, at + 11);
+    out.fill(dust, at + 8, at + 11);
     out[at + 11] = air.height;
     out.set([-1, 0, 1].map((side) => Math.min(0.95, Math.max(0, air.glow + side * air.glowTint))), at + 12);
     out[at + 15] = air.ground;

@@ -23,6 +23,16 @@ const UNIFORM_FLOATS = AIR_AT + AIR_FLOATS;
 const SHAFT_CEILING = 200_000;
 /** Cosine of the sun from the vertical below which no air in reach of a shadow is lit. */
 const SHAFT_DARK = -0.2;
+/** Damp air holds more haze: none extra up to the first dampness, this many times the dust from the second. */
+const HAZE_DAMP = [0.4, 1] as const;
+const HAZE_MOST = 5;
+/** Altitudes, metres, between which the extra haze is left behind. */
+const HAZE_FADE = [3000, 20_000] as const;
+/** Seconds the haze takes to follow, and the change in it that is worth remaking the tables. */
+const HAZE_SECONDS = 3;
+const HAZE_STEP = 0.03;
+/** A camera that moves this far in one frame, metres, has changed place. */
+const HAZE_JUMP = 10_000;
 /** Sun angles of the brightness curve; matches sky_computeCurve. */
 const CURVE = 64;
 /** Matches sky_MAP_SIZE and sky_STRIP_SIZE. */
@@ -131,6 +141,10 @@ export class Sky {
   private readonly tables: Tables;
   /** Version of the air the tables show. */
   private airShown: number;
+  /** Times the dust of the settings: what it is easing through, and what the tables show. */
+  private haze = 1;
+  private hazeShown = 1;
+  private readonly hazeCamera: MVec3 = [0, 0, 0];
   /** Brightness of level ground by the sun's cosine: the Earth's, and this air's. */
   private earthCurve: Float32Array | null = null;
   private curve: Float32Array | null = null;
@@ -274,17 +288,20 @@ ${postSrc}` });
     }
   }
 
-  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState): void {
+  /** `dampness` is how humid the camera's surroundings are: about 0 dry, 1 or more very humid. */
+  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, dampness: number): void {
     this.readCurve(encoder);
-    const renewed = this.airShown !== this.air.version;
+    const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
+    const { settings } = this.air;
+    this.easeHaze(view, altitude, dampness);
+    const renewed = this.airShown !== this.air.version || Math.abs(this.haze / this.hazeShown - 1) > HAZE_STEP;
     if (renewed) {
       this.airShown = this.air.version;
-      this.air.pack(this.data, AIR_AT);
+      this.hazeShown = this.haze;
+      this.air.pack(this.data, AIR_AT, this.haze);
       this.mapBuilt = -Infinity;
     }
     this.writeUniforms(view);
-    const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
-    const { settings } = this.air;
     const muSun = (view.surfacePos[0] * this.data[0] + view.surfacePos[1] * this.data[1] + view.surfacePos[2] * this.data[2]) / Math.hypot(...view.surfacePos);
     this.data[SHAFTS_AT] = settings.shafts && settings.density + settings.dust > 0 && altitude < SHAFT_CEILING && muSun > SHAFT_DARK ? 1 : 0;
     const rebuild = altitude < MAP_CEILING && this.frameSkyMap(view, altitude);
@@ -627,6 +644,19 @@ ${postSrc}` });
     surfaceRotation(view.time, rotation);
     for (let i = 0; i < 3; i++) data.set(rotate(rotation, AXES[i], column), 8 + i * 4);
     data[20] = this.adapt(view, data[0], data[1], data[2], alpha);
+  }
+
+  /** Moves the haze towards what the surroundings call for; call before `adapt` marks the frame's time. */
+  private easeHaze(view: ViewState, altitude: number, dampness: number): void {
+    const p = view.surfacePos;
+    const last = this.hazeCamera;
+    const jumped = this.lastPrepare < 0 || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) > HAZE_JUMP;
+    for (let i = 0; i < 3; i++) last[i] = p[i];
+    // A sky without clouds has no water in it.
+    const damp = this.air.settings.clouds ? smoothstep(...HAZE_DAMP, dampness) : 0;
+    const target = 1 + (HAZE_MOST - 1) * damp * (1 - smoothstep(...HAZE_FADE, altitude));
+    const dt = (performance.now() - this.lastPrepare) / 1000;
+    this.haze = jumped ? target : mix(this.haze, target, 1 - Math.exp(-dt / HAZE_SECONDS));
   }
 
   /** Exposure from where the camera and sun are; no image readback. */

@@ -147,7 +147,11 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     cloudField.present = air.settings.clouds;
     cloudField.update(view, encoder);
     relief.update(view, encoder);
-    sky.prepare(encoder, uniforms.bindGroup, view);
+    // How humid the air around the camera is, for the haze.
+    const under = normalize(view.surfacePos);
+    const ground = view.altitudeSea === null || view.altitudeGround === null ? 0 : view.altitudeSea - view.altitudeGround;
+    const dampness = climateAt(under, ground, paint.at(under)).moisture + cloudField.weather.settings.humidity;
+    sky.prepare(encoder, uniforms.bindGroup, view, dampness);
 
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
