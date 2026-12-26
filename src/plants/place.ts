@@ -311,7 +311,7 @@ export class CellBuilder {
     const dir = this.direction(fx, fy);
     const paint = this.heightField.paint?.at(dir);
     // Painted share of this form's density and of the trees', and each times its density.
-    const own = DENSITY + 2 * (LAYER_TREE - spec.id);
+    const own = DENSITY + 3 * (LAYER_TREE - spec.id);
     const painted = paint ? paint[own] : 0, density = growth[form] * (1 - painted) + (paint ? paint[own + 1] : 0);
     const trees = paint ? paint[DENSITY] : 0, treeShare = paint ? paint[DENSITY + 1] : 0;
     if (accept >= density * boost + (spec.id === LAYER_GRASS ? weights[WETLAND] : 0)) return;
