@@ -30,7 +30,11 @@ export class Input {
     window.addEventListener("keydown", (e) => {
       const target = e.target as { tagName?: string } | null;
       if (e.metaKey || e.ctrlKey || target?.tagName === "INPUT" || target?.tagName === "SELECT") return;
-      if (e.code === "Space") e.preventDefault();
+      if (e.code === "Space") {
+        // It presses what the keyboard has reached; the mouse leaves no focus behind.
+        if (target?.tagName === "BUTTON" || target?.tagName === "SUMMARY") return;
+        e.preventDefault();
+      }
       if (e.code === "KeyF" && !e.repeat) this.toggles++;
       const digit = /^(?:Digit|Numpad)([123])$/.exec(e.code);
       if (digit && !e.repeat) this.followKey = Number(digit[1]);
