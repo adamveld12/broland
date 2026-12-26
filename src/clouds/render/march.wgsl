@@ -18,7 +18,7 @@ const OCTAVE_SHARE = 0.2;
 const ORBIT_DEPTH = 28.0;
 // Share of a flat layer's transmitted light that a heap loses through its sides
 // before it reaches the far one.
-const HEAP_LEAK = 0.7;
+const HEAP_LEAK = 0.8;
 
 struct Marched {
   @location(0) color: vec4f,
@@ -99,16 +99,18 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
   // The map is dropped on the way up; fade from it first.
   column.y *= 1.0 - smoothstep(30000.0, 60000.0, frame.camAltitude);
   let total = max(mix(mix(depth + own, ORBIT_DEPTH, cloud_params.orbit), column.x, column.y), depth);
-  // 1 on the face towards the light, 0 on the far side.
-  let below = 1.0 - depth / max(total, 1e-3);
+  let through = cloud_share(total);
 
   // A flat layer sends 1 - T back and lets T through, less what crosses it
   // unscattered, which the view ray sees for itself. Where the weather leaves
   // gaps, or the air builds heaps, less gets through than in a layer.
   let q = cloud_params.camQ + cloud_params.spin * offset;
   let cover = textureSampleLevel(cloud_weather, cloud_sampler, q, max(log2(footprint / cloud_WEATHER_TEXEL), 0.0)).r;
-  let kept = 1.0 - HEAP_LEAK * (1.0 - smoothstep(0.4, 0.9, cover)) * (1.0 - cloud_params.stable);
-  let through = cloud_share(total);
+  let heap = (1.0 - smoothstep(0.4, 0.9, cover)) * (1.0 - cloud_params.stable) * (1.0 - cloud_params.orbit);
+  let kept = 1.0 - HEAP_LEAK * heap;
+  // 1 on the face towards the light, 0 on the far side. Falls off fastest near
+  // the lit face, and faster in a heap, whose sides let light out on the way.
+  let below = pow(saturate((cloud_share(depth) - through) / max(1.0 - through, 1e-4)), 1.0 + 1.5 * heap);
   let sunShare = mix((through - exp(-min(total, 60.0))) * kept, 1.0 - through, below);
   // Sky and ground light come from all round: a thin cloud returns as much as it passes.
   let vertical = total * steep;

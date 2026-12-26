@@ -156,7 +156,7 @@ fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
     let shape = smoothstep(0.0, 0.07, y) * (1.0 - smoothstep(mix(0.6, 0.2, smoothstep(0.1, 0.45, kind)), 1.0, y));
     let coverage = weather.r * shape;
     if (coverage > 0.004) {
-      let thickness = mix(0.014, 0.028, smoothstep(0.1, 0.5, kind));
+      let thickness = mix(0.036, 0.046, smoothstep(0.1, 0.5, kind));
       extinction = cloud_low(offset, coverage, footprint) * thickness * smoothstep(0.0, 0.1, coverage);
     }
   }
@@ -187,7 +187,7 @@ fn cloud_bound(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
   var bound = 0.0;
   // Under the highest base a heap can stand on.
   let top = select(cloud_top(min(weather.g + 0.2, 1.0), cloud_base(1.0)), cloud_CEILING, orbit > 0.0);
-  if (weather.a > 0.004 && lowest < top) { bound = 0.028; }
+  if (weather.a > 0.004 && lowest < top) { bound = 0.046; }
   if (highest > cloud_CIRRUS && weather.b > 0.002) { bound += 0.002; }
   return bound;
 }

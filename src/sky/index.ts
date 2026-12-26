@@ -12,7 +12,6 @@ import lightingSrc from "./lighting.wgsl" with { type: "text" };
 import lutSrc from "./luts.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
 import postSrc from "./post.wgsl" with { type: "text" };
-import probeSrc from "./probe.wgsl" with { type: "text" };
 import shaftSrc from "./shafts.wgsl" with { type: "text" };
 import skyMapSrc from "./skymap.wgsl" with { type: "text" };
 
@@ -87,15 +86,6 @@ interface SkyMap {
   steps: MapStep[];
 }
 
-/** Reads back the sunlight at the camera, one request at a time. */
-interface Probe {
-  pipeline: GPUComputePipeline;
-  group: GPUBindGroup;
-  result: GPUBuffer;
-  readback: GPUBuffer;
-  state: "idle" | "copied" | "mapping";
-}
-
 /** The passes that make the tables of the air, and the ground's brightness read back from them. */
 interface Tables {
   steps: { pipeline: GPUComputePipeline; group: GPUBindGroup; size: readonly [number, number, number] }[];
@@ -144,9 +134,6 @@ export class Sky {
   /** Brightness of level ground by the sun's cosine: the Earth's, and this air's. */
   private earthCurve: Float32Array | null = null;
   private curve: Float32Array | null = null;
-  private readonly probe: Probe | null;
-  /** Fraction of sunlight reaching the camera through the clouds. */
-  private sunlit = 1;
   private readonly downPipeline: GPURenderPipeline;
   private readonly upPipeline: GPURenderPipeline;
   private readonly tonemapPipelines: GPURenderPipeline[] = [];
@@ -224,7 +211,6 @@ export class Sky {
         { binding: 13, resource: relief.map },
         { binding: 14, resource: { buffer: relief.params } }],
     });
-    this.probe = shadow ? this.createProbe(frameLayout, shadow) : null;
     // The sky's own passes render into the view table, so their group must not hold it.
     const commonLayout = device.createBindGroupLayout({ label: "sky common", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });
     this.commonGroup = device.createBindGroup({ layout: commonLayout, entries: [...shared, { binding: 3, resource: multi }] });
@@ -289,7 +275,6 @@ ${postSrc}` });
   }
 
   prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState): void {
-    this.readProbe();
     this.readCurve(encoder);
     const renewed = this.airShown !== this.air.version;
     if (renewed) {
@@ -306,7 +291,6 @@ ${postSrc}` });
     this.device.queue.writeBuffer(this.uniforms, 0, this.data);
     if (renewed) this.computeTables(encoder);
     if (rebuild) this.drawSkyMap(encoder);
-    if (this.probe?.state === "idle") this.recordProbe(this.probe, encoder, frameBindGroup);
     if (altitude >= VIEW_TABLE_CEILING * this.air.settings.height) return;
     const pass = this.pass(encoder, this.viewTable);
     pass.setPipeline(this.viewPipeline);
@@ -468,62 +452,6 @@ ${postSrc}` });
 
   private drawSkyMap(encoder: GPUCommandEncoder): void {
     for (const { target, pipeline, group } of this.skyMap.steps) this.fullscreen(encoder, target, pipeline, group);
-  }
-
-  private createProbe(frameLayout: GPUBindGroupLayout, shadow: CloudField["shadow"]): Probe {
-    const device = this.device;
-    const entry = { visibility: GPUShaderStage.COMPUTE };
-    const layout = device.createBindGroupLayout({
-      entries: [
-        { ...entry, binding: 0, texture: {} },
-        { ...entry, binding: 1, sampler: {} },
-        { ...entry, binding: 2, buffer: {} },
-        { ...entry, binding: 3, buffer: { type: "storage" } },
-      ],
-    });
-    const module = device.createShaderModule({ label: "sky probe", code: `${frameShader}\n${shadow.wgsl}\n${probeSrc}` });
-    const pipeline = device.createComputePipeline({
-      label: "sky_probe",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout] }),
-      compute: { module, entryPoint: "sky_probe" },
-    });
-    const result = device.createBuffer({ label: "sky probe", size: 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    const readback = device.createBuffer({ label: "sky probe readback", size: 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const group = device.createBindGroup({
-      layout,
-      entries: [
-        { binding: 0, resource: shadow.map },
-        { binding: 1, resource: this.sampler },
-        { binding: 2, resource: { buffer: shadow.params } },
-        { binding: 3, resource: { buffer: result } },
-      ],
-    });
-    return { pipeline, group, result, readback, state: "idle" };
-  }
-
-  private recordProbe(probe: Probe, encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup): void {
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(probe.pipeline);
-    pass.setBindGroup(0, frameBindGroup);
-    pass.setBindGroup(1, probe.group);
-    pass.dispatchWorkgroups(1);
-    pass.end();
-    encoder.copyBufferToBuffer(probe.result, 0, probe.readback, 0, 4);
-    probe.state = "copied";
-  }
-
-  /** Mapping waits for the next frame: the copy has to be submitted first. */
-  private readProbe(): void {
-    const probe = this.probe;
-    if (probe?.state !== "copied") return;
-    probe.state = "mapping";
-    probe.readback.mapAsync(GPUMapMode.READ).then(() => {
-      this.sunlit = new Float32Array(probe.readback.getMappedRange())[0];
-      probe.readback.unmap();
-      probe.state = "idle";
-    }, () => {
-      // Only a lost device rejects, and main reports that.
-    });
   }
 
   private pass(encoder: GPUCommandEncoder, view: GPUTextureView, second?: GPUTextureView, loadOp: GPULoadOp = "clear", timestampWrites?: GPURenderPassTimestampWrites): GPURenderPassEncoder {
@@ -710,11 +638,9 @@ ${postSrc}` });
     const day = smoothstep(-0.18, 0.2, muSun);
     // Above the cloud tops, leave headroom so their shape shows.
     const above = smoothstep(2_000, 10_000, altitude);
-    // Open the aperture under cloud, as an eye does.
-    const shade = (1 - this.sunlit) * (1 - smoothstep(9_000, 20_000, altitude));
     // An eye gets used to most of the difference another air makes, not to all of it.
     const used = 0.75 * Math.log(this.dimming(muSun)) * (1 - smoothstep(10_000, 60_000, altitude));
-    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above) + Math.log(1.5) * shade, day) + used;
+    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above), day) + used;
     // From space the lit planet and sun dominate; lift only on the close night side.
     const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / PLANET.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);
