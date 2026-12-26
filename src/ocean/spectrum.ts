@@ -6,6 +6,8 @@
  * direction; here it is integrated over all directions.
  */
 export const N = 256;
+/** Horizontal displacement over that of linear waves: sharper crests, short of the surface crossing itself. */
+export const CHOP = 1.25;
 /** Sides of the four grids, metres. */
 export const GRIDS = [5488, 392, 28, 2];
 /** Each grid starts, in rad/m, where the one before it runs out of frequencies. */
@@ -49,20 +51,24 @@ function spectrum(k: number, wind: number, age: number): number {
 export interface Bands {
   /** Variance of the surface height, m². */
   readonly height: number;
+  /** Height variance times wavenumber, m: how far unit chop lowers the mean surface. */
+  readonly lift: number;
   /** Variance of the surface slope held by each grid; the finest also holds the rest. */
   readonly slopes: number[];
 }
 
 export function bands(wind: number, age: number): Bands {
   let height = 0;
+  let lift = 0;
   const slopes = [0, 0, 0, 0];
   for (let k = K_MIN[0], g = 0; k < 1e3; k *= 1.02) {
     while (g < 3 && k >= K_MIN[g + 1]) g++;
     const share = spectrum(k * 1.01, wind, age) * k * 0.02;
     height += share;
+    lift += k * 1.01 * share;
     slopes[g] += sqr(k * 1.01) * share;
   }
-  return { height, slopes };
+  return { height, lift, slopes };
 }
 
 export interface Reference {

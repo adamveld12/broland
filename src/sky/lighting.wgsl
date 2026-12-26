@@ -74,7 +74,9 @@ fn sky_mapPoint(zeta: vec2f, v: vec3f, n: vec3f, tx: vec3f, ty: vec3f) -> vec2f 
   let f = normalize(vec3f(-zeta, 1.0));
   let facet = f.x * tx + f.y * ty + f.z * n;
   let r = 2.0 * dot(facet, v) * facet - v;
-  return r.xy / max(1.0 + r.z, 1e-3);
+  // A ray sent below the horizon meets another wave, which sends it up again.
+  // The map is dark there, and would speckle steep water.
+  return r.xy / (1.0 + abs(r.z));
 }
 
 // Sky radiance over the directions the slopes reflect to, by anisotropic

@@ -1,6 +1,6 @@
-// `ocean_N` is prepended by the Ocean class. Contract: see OceanSurface in contracts.ts.
-// Wave displacement, slopes and slope variance follow ocean.glsl of Bruneton,
-// Neyret and Holzschuch 2010 (see LICENSE).
+// The Ocean class prepends ocean_N, ocean_TRAINS, ocean_RADIUS and ocean_MAP.
+// Contract: see OceanSurface in contracts.ts. Wave displacement, slopes and slope
+// variance follow ocean.glsl of Bruneton, Neyret and Holzschuch 2010 (see LICENSE).
 
 struct ocean_Params {
   // xyz: pattern x axis (the wind) in surface axes, w: 0 when no wave is resolved
@@ -13,15 +13,26 @@ struct ocean_Params {
   more: vec4f,
   // y: significant wave height, z: longest peak wavelength, w: slope variance over the table's
   sea: vec4f,
+  // zw: direction of the wind sea in the pattern
+  wind: vec4f,
+  swell: array<vec4f, ocean_TRAINS>,
+  // x: breaking threshold, y: wind speed, z: spread of grid 2's folding, w: of grid 1's
+  foam: vec4f,
+  // xy: foam's drift in sides of grid 1, z: share of the foam kept, w: lift of the mean height
+  drift: vec4f,
+  // xyz: camera in surface axes over the planet's radius
+  eye: vec4f,
 }
 
 @group(3) @binding(0) var<uniform> ocean_params: ocean_Params;
-// Layers as written by simulate.wgsl.
+// Layers as written by simulate.wgsl and foam.wgsl.
 @group(3) @binding(1) var ocean_waves: texture_2d_array<f32>;
 // xy: filtered slope variance along and across the wind
 @group(3) @binding(2) var ocean_slopeVariance: texture_3d<f32>;
 @group(3) @binding(3) var ocean_repeat: sampler;
 @group(3) @binding(4) var ocean_clamp: sampler;
+// The smooth wind at 10 m, baked by windmap.wgsl.
+@group(3) @binding(5) var<storage, read> ocean_windMap: array<vec4f>;
 
 const ocean_TAU = 6.283185307;
 // Typical wavelength in each grid, for shallow water; the sea's peak stands in for the first.
@@ -78,7 +89,9 @@ fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> 
     let uv = ocean_uv(offset, g);
     let height = textureSampleLevel(ocean_waves, ocean_repeat, uv, 0, lod)[g];
     let chop = textureSampleLevel(ocean_waves, ocean_repeat, uv, 3 + g / 2, lod);
-    d += weight * vec3f(select(chop.xy, chop.zw, g % 2 == 1), height);
+    // Chop gathers water into the crests, which lowers the mean over the ground.
+    let lift = select(0.0, ocean_params.drift.w, g == 0);
+    d += weight * vec3f(select(chop.xy, chop.zw, g % 2 == 1), height + lift);
   }
   let basis = ocean_basis(vertical);
   let bound = ocean_params.more.x;
@@ -121,9 +134,65 @@ fn ocean_lace(uv: vec2f) -> f32 {
   return smoothstep(0.45, 1.05, 0.55 * ridge + 0.65 * broad);
 }
 
+// Metres a second of the smooth wind at unit direction d.
+fn ocean_windAt(d: vec3f) -> vec3f {
+  let a = abs(d);
+  var axis = 0u;
+  if (a.y > a.x && a.y >= a.z) { axis = 1u; }
+  if (a.z > a.x && a.z > a.y) { axis = 2u; }
+  let major = d[axis];
+  let face = axis * 2u + select(0u, 1u, major < 0.0);
+  let uv = vec2f(d[(axis + 1u) % 3u], d[(axis + 2u) % 3u]) / abs(major);
+  let p = (uv * 0.5 + 0.5) * f32(ocean_MAP - 1);
+  let low = min(vec2u(p), vec2u(ocean_MAP - 2));
+  let t = p - vec2f(low);
+  let i = (face * ocean_MAP + low.y) * ocean_MAP + low.x;
+  return mix(mix(ocean_windMap[i].xyz, ocean_windMap[i + 1u].xyz, t.x),
+    mix(ocean_windMap[i + ocean_MAP].xyz, ocean_windMap[i + ocean_MAP + 1u].xyz, t.x), t.y);
+}
+
+// Whole slope variance of a sea under a wind of u m/s, by the spectrum of spectrum.ts.
+fn ocean_roughness(u: f32) -> f32 {
+  let by5 = array<f32, 5>(0.004, 0.032, 0.061, 0.084, 0.100);
+  let x = clamp(u / 5.0, 0.0, 4.0);
+  let i = min(u32(x), 3u);
+  return mix(by5[i], by5[i + 1u], x - f32(i));
+}
+
+// Share of the sea under whitecaps (Monahan and O'Muircheartaigh 1980), none in light wind.
+fn ocean_coverage(u: f32) -> f32 {
+  return 3.84e-6 * pow(max(u, 0.0), 3.41) * smoothstep(3.5, 5.5, u);
+}
+
+// Thin, broken and wavering lines of old foam along the wind, 1 on average. Integer
+// axes keep the noise periodic in the first grid's coordinate.
+fn ocean_streaks(uv: vec2f) -> f32 {
+  let k = round(8.0 * ocean_params.wind.zw);
+  let w = fract(uv);
+  let q = vec2f(k.x * w.x + k.y * w.y, k.x * w.y - k.y * w.x);
+  let waver = 1.5 * ocean_noise(q * vec2f(28.0), vec2i(28));
+  let line = ocean_noise(q * vec2f(28.0, 448.0) + vec2f(0.0, waver), vec2i(28, 448));
+  let gap = ocean_noise(q * vec2f(56.0, 112.0), vec2i(56, 112));
+  return smoothstep(0.74, 0.92, line) * smoothstep(0.25, 0.85, gap) * 34.0;
+}
+
 fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f32) -> ocean_Surface {
   let ux = ocean_plane(dx);
   let uy = ocean_plane(dy);
+
+  // The camera's own sea near by, the wind of each place further out.
+  let blown = ocean_windAt(normalize(ocean_params.eye.xyz + offset / ocean_RADIUS));
+  let flow = blown - vertical * dot(blown, vertical);
+  let speed = length(flow);
+  let near = ocean_params.e1.w * (1.0 - smoothstep(5000.0, 60000.0, length(offset)));
+  var axis = flow / max(speed, 1e-4);
+  let own = ocean_params.e1.xyz * ocean_params.wind.z + ocean_params.e2.xyz * ocean_params.wind.w;
+  // Slopes spread alike both ways along an axis.
+  axis = mix(axis, own * select(-1.0, 1.0, dot(own, axis) >= 0.0), near);
+  axis -= vertical * dot(axis, vertical);
+  axis = normalize(axis + 1e-4 * ocean_basis(vertical).x);
+  let across = cross(vertical, axis);
+
   var slope = vec2f(0.0);
   // Slopes of the two finest grids, which tear the shore wash.
   var grain = 0.0;
@@ -141,12 +210,76 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     }
   }
 
-  let a = dot(ux, ux);
-  let b = dot(ux, uy);
-  let c = dot(uy, uy);
-  let at = vec3f(pow(a / 10.0, 0.25), 0.5 + 0.5 * b * inverseSqrt(max(a * c, 1e-20)), pow(c / 10.0, 0.25));
-  let variance = max(kept * ocean_params.sea.w * textureSampleLevel(ocean_slopeVariance, ocean_clamp, at, 0.0).xy, vec2f(2e-5));
+  // The chop squeezes the slopes into the crests and stretches them in the troughs.
+  var fold0 = vec3f(0.0);
+  if (ocean_params.e1.w > 0.0) {
+    let g0 = ocean_params.grid[0];
+    let g1 = ocean_params.grid[1];
+    fold0 = textureSampleGrad(ocean_waves, ocean_repeat, ocean_uv(offset, 0), 6, ux / g0.z, uy / g0.z).xyz;
+    let fold1 = textureSampleGrad(ocean_waves, ocean_repeat, ocean_uv(offset, 1), 5, ux / g1.z, uy / g1.z).xyz;
+    let fold = ocean_shallow(0, depth) * fold0 + ocean_shallow(1, depth) * fold1;
+    let j = vec3f(1.0 + fold.x, 1.0 + fold.y, fold.z);
+    slope = vec2f(j.y * slope.x - j.z * slope.y, j.x * slope.y - j.z * slope.x) / max(j.x * j.y - j.z * j.z, 0.35);
+  }
 
+  // The pixel's footprint along and across the wind.
+  let sx = vec2f(dot(dx, axis), dot(dy, axis));
+  let sy = vec2f(dot(dx, across), dot(dy, across));
+  let a = dot(sx, sx);
+  let b = dot(sx, sy);
+  let c = dot(sy, sy);
+  let at = vec3f(pow(a / 10.0, 0.25), 0.5 + 0.5 * b * inverseSqrt(max(a * c, 1e-20)), pow(c / 10.0, 0.25));
+  // The table is for 5 m/s, scaled to the whole variance of each sea.
+  let far_scale = ocean_roughness(speed) / ocean_roughness(5.0);
+  let scale = mix(far_scale, kept * ocean_params.sea.w, near);
+  // The table stops at pixels of a few metres, where the longest waves still count as drawn: far
+  // beyond that, its last entry is brought up to the whole variance.
+  let footprint = sqrt(length(cross(dx, dy)));
+  var whole = 1.0;
+  if (footprint > 3.0) {
+    let last = textureSampleLevel(ocean_slopeVariance, ocean_clamp, vec3f(1.0, 0.5, 1.0), 0.0).xy;
+    whole = mix(1.0, ocean_roughness(5.0) / max(last.x + last.y, 1e-4), smoothstep(3.0, 100.0, footprint));
+  }
+  let variance = max(scale * whole * textureSampleLevel(ocean_slopeVariance, ocean_clamp, at, 0.0).xy, vec2f(2e-5));
+
+  // Whitecaps: the drawn ones, and their mean where they are smaller than a pixel.
+  let coverage = ocean_coverage(mix(speed, ocean_params.foam.y, near));
+  let beyond = max(1.0 - ocean_params.e1.w, smoothstep(1.5, 12.0, footprint));
+  var caps = coverage;
+  if (beyond < 1.0 && coverage > 0.0) {
+    let side = ocean_params.grid[1].z;
+    let uv = ocean_uv(offset, 1) - ocean_params.drift.xy;
+    let left = textureSampleGrad(ocean_waves, ocean_repeat, uv, 5, ux / side, uy / side).a;
+    // More break on the crests of the long waves, which also hides that the second grid repeats.
+    let crest = max(1.0 - 0.8 * (fold0.x + fold0.y) / max(ocean_params.foam.w, 1e-3), 0.0);
+    let old = 0.25 * smoothstep(11.0, 16.0, ocean_params.foam.y);
+    let fine = 1.0 - smoothstep(1.0, 8.0, footprint);
+    var drawn = min(left * crest, 1.0);
+    var tear = 0.5;
+    var bubbles = 1.0;
+    // The noise is worth its cost only where there is foam to tear.
+    if (fine > 0.0 && (drawn > 0.01 || old > 0.0)) {
+      let w = fract(uv);
+      let small = ocean_noise(w * 1024.0, vec2i(1024));
+      let n = 0.6 * ocean_noise(w * 256.0, vec2i(256)) + 0.4 * small;
+      // Clumps and dark water between them, down to a hand's breadth.
+      let clumps = small + ocean_noise(w * 4096.0, vec2i(4096)) - 1.0;
+      bubbles = 1.0 + 0.8 * clumps * (1.0 - smoothstep(0.05, 0.5, footprint));
+      // Close to evenly spread, so that foam eaten away by it keeps its share on average.
+      tear = smoothstep(0.2, 0.8, n);
+      // Thick where fresh, holes and then shreds as it fades.
+      drawn = mix(drawn, saturate((1.3 * drawn - 0.15 - tear) / 0.3 + 0.5), fine);
+    }
+    drawn = min(0.9 * drawn * bubbles, 0.95);
+    if (old > 0.0) {
+      var lines = 1.0;
+      if (footprint < 6.0) {
+        lines = mix(ocean_streaks(ocean_uv(offset, 0) - ocean_params.drift.xy / 14.0), 1.0, smoothstep(1.0, 6.0, footprint));
+      }
+      drawn = mix(drawn, min(coverage * lines, 0.4) * mix(1.0, 2.0 * tear, fine), old);
+    }
+    caps = mix(drawn, coverage, beyond);
+  }
   var foam = 0.0;
   if (depth < 1.2) {
     // The wash runs up and draws back, out of step along the shore.
@@ -159,8 +292,9 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     let behind = 0.3 * (1.0 - smoothstep(0.0, reach, depth));
     foam = clamp(max(front + behind, 0.0) * max(torn, 0.0), 0.0, 1.0);
   }
+  foam = max(foam, caps * smoothstep(4.0, 30.0, depth));
 
   let basis = ocean_basis(vertical);
   let normal = normalize(vertical - basis.x * slope.x - basis.y * slope.y);
-  return ocean_Surface(normal, basis.x, variance, foam);
+  return ocean_Surface(normal, axis, variance, foam);
 }

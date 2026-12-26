@@ -126,7 +126,7 @@ fn spectrum(@builtin(global_invocation_id) id: vec3u) {
     let s0c = sizec[g] * select(sc[g / 2u].xy, sc[g / 2u].zw, g % 2u == 1u);
     h[g] = getSpectrum(turns[g], s0, s0c);
     slope[g] = i(k.x * h[g]) - k.y * h[g];
-    chop[g] = slope[g] * select(1.0 / len, 0.0, len == 0.0);
+    chop[g] = slope[g] * select(${CHOP} / len, 0.0, len == 0.0);
   }
   phases[texel] = turns;
 

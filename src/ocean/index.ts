@@ -1,14 +1,24 @@
 import { PLANET, type HeightField, type OceanSurface, type Vec3, type ViewState } from "../contracts.ts";
 import type { Wind } from "../wind/index.ts";
+import foamSource from "./foam.wgsl" with { type: "text" };
 import heightSource from "./height.wgsl" with { type: "text" };
 import mipsSource from "./mips.wgsl" with { type: "text" };
 import simulateSource from "./simulate.wgsl" with { type: "text" };
-import { buildReference, GRIDS, K_MIN, N, type Reference } from "./spectrum.ts";
+import { bands, buildReference, CHOP, GRIDS, K_MIN, N, type Reference } from "./spectrum.ts";
 import { seaAt, TRAINS, type Sea, type SeaState, type SeaWeather, type WaveTrain } from "./state.ts";
 import surfaceSource from "./surface.wgsl" with { type: "text" };
 import variancesSource from "./variances.wgsl" with { type: "text" };
+import windMapSource from "./windmap.wgsl" with { type: "text" };
 
+/** Layers the transforms fill, and those of the waves with foam.wgsl's two. */
 const LAYERS = 5;
+const WAVE_LAYERS = LAYERS + 2;
+/** Texels along a face of the wind map, and frames between bakes of it. */
+const MAP = 96;
+const MAP_FRAMES = 30;
+/** Seconds in which foam fades to 1/e, and its drift as a share of the wind. */
+const FOAM_LIFE = 3.5;
+const DRIFT = 0.02;
 const LEVELS = Math.log2(N) + 1;
 /** Side of the table of filtered slope variances. */
 const VARIANCES = 10;
@@ -24,13 +34,13 @@ const TIME_JUMP = 1800;
 const PLACE_JUMP = 20_000;
 /** Milliseconds a frame spent on the sea state. */
 const BUDGET = 1;
-const PARAMS_BYTES = 144 + 16 * TRAINS;
+const PARAMS_BYTES = 192 + 16 * TRAINS;
 const READBACKS = 3;
 /** Above this the camera cannot be riding the waves. */
 const RIDE_ALTITUDE = 100;
 
 export class Ocean implements OceanSurface {
-  readonly wgsl = `const ocean_N = ${N};\n${surfaceSource}`;
+  readonly wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_RADIUS = ${PLANET.radius.toFixed(1)};\nconst ocean_MAP = ${MAP}u;\n${surfaceSource}`;
   readonly layout: GPUBindGroupLayout;
   readonly bindGroup: GPUBindGroup;
   readonly gpuBytes: number;
@@ -55,9 +65,14 @@ export class Ocean implements OceanSurface {
   /** Set when `sea` has not yet reached the GPU. */
   private fresh = false;
   /** As the surface has them now: standard deviation of height, longest peak, slope variance per grid. */
-  private readonly eased = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0, 0, 0, 0] };
+  private readonly eased = { deviation: 0, longest: SHORTEST_PEAK, slopes: bands(5, 0.84).slopes, lift: 0, speed: 0 };
   private readonly referenceSlopes: number;
-  private readonly wanted: { deviation: number; longest: number; slopes: number[] } = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0, 0, 0, 0] };
+  private readonly wanted = { deviation: 0, longest: SHORTEST_PEAK, slopes: bands(5, 0.84).slopes, lift: 0, speed: 0 };
+  /** How far the foam has drifted, in sides of the first grid. */
+  private readonly drift = [0, 0];
+  private readonly foam: { pipeline: GPUComputePipeline; group: GPUBindGroup };
+  private readonly windMap: { pipeline: GPUComputePipeline; group: GPUBindGroup };
+  private mapAge = MAP_FRAMES;
 
   private readonly params = new Float32Array(PARAMS_BYTES / 4);
   private readonly paramsBuffer: GPUBuffer;
@@ -103,13 +118,14 @@ export class Ocean implements OceanSurface {
     const fields = buffer(LAYERS * N * N * 16, GPUBufferUsage.STORAGE);
 
     const waves = device.createTexture({
-      size: [N, N, LAYERS],
+      size: [N, N, WAVE_LAYERS],
       format: "rgba16float",
       mipLevelCount: LEVELS,
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
     });
     const level = (mip: number) => waves.createView({ dimension: "2d-array", baseMipLevel: mip, mipLevelCount: 1 });
     const variances = this.filterSlopes(reference);
+    const windMap = buffer(6 * MAP * MAP * 16, GPUBufferUsage.STORAGE);
 
     const all = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layout = device.createBindGroupLayout({
@@ -119,6 +135,7 @@ export class Ocean implements OceanSurface {
         { binding: 2, visibility: all, texture: { viewDimension: "3d" } },
         { binding: 3, visibility: all, sampler: {} },
         { binding: 4, visibility: all, sampler: {} },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
       ],
     });
     this.bindGroup = device.createBindGroup({
@@ -135,12 +152,29 @@ export class Ocean implements OceanSurface {
           }),
         },
         { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
+        { binding: 5, resource: { buffer: windMap } },
       ],
     });
 
+    const compute = (label: string, code: string, resources: GPUBindingResource[]) => {
+      const pipeline = device.createComputePipeline({ label, layout: "auto", compute: { module: device.createShaderModule({ label, code }) } });
+      const group = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: resources.map((resource, binding) => ({ binding, resource })),
+      });
+      return { pipeline, group };
+    };
+    const foam = buffer(N * N * 4, GPUBufferUsage.STORAGE);
+    const layers = (baseArrayLayer: number) =>
+      waves.createView({ dimension: "2d-array", baseArrayLayer, arrayLayerCount: 2, baseMipLevel: 0, mipLevelCount: 1 });
+    this.foam = compute("ocean foam", foamSource.replaceAll("${N}", `${N}`).replaceAll("${TRAINS}", `${TRAINS}`),
+      [{ buffer: this.paramsBuffer }, layers(3), { buffer: foam }, layers(LAYERS)]);
+    this.windMap = compute("ocean wind map", wind.wgsl + windMapSource.replaceAll("${MAP}", `${MAP}`),
+      [{ buffer: wind.buffer }, { buffer: windMap }]);
+
     const simulateModule = device.createShaderModule({
       code: simulateSource.replaceAll("${N}", `${N}`).replaceAll("${N2}", `${2 * N}`)
-        .replaceAll("${TRAINS}", `${TRAINS}`).replace("${K_MIN}", K_MIN.join(", ")),
+        .replaceAll("${TRAINS}", `${TRAINS}`).replace("${K_MIN}", K_MIN.join(", ")).replace("${CHOP}", `${CHOP}`),
     });
     const pass = (entryPoint: string, bindings: [number, GPUBindingResource][]) => {
       const pipeline = device.createComputePipeline({
@@ -202,8 +236,8 @@ export class Ocean implements OceanSurface {
     };
 
     const texels = (4 ** LEVELS - 1) / 3;
-    this.gpuBytes = phasors.size + wanted.size + shown.size + phases.size + fields.size + texels * LAYERS * 8 + VARIANCES ** 3 * 8
-      + PARAMS_BYTES + 16 + 4 + READBACKS * 4;
+    this.gpuBytes = phasors.size + wanted.size + shown.size + phases.size + fields.size + texels * WAVE_LAYERS * 8 + VARIANCES ** 3 * 8
+      + foam.size + windMap.size + PARAMS_BYTES + 16 + 4 + READBACKS * 4;
   }
 
   /** The table of slope variances left once a pixel has filtered the waves, computed once. */
@@ -284,6 +318,8 @@ export class Ocean implements OceanSurface {
     const wanted = this.wanted;
     wanted.slopes = [...bands.slopes];
     wanted.longest = SHORTEST_PEAK;
+    wanted.lift = bands.lift;
+    wanted.speed = state.windSpeed;
     let variance = bands.height;
     const length = (period: number) => (9.81 * period * period) / (2 * Math.PI);
     if (state.windSea.height > 0.3) wanted.longest = Math.max(wanted.longest, length(state.windSea.period));
@@ -293,6 +329,7 @@ export class Ocean implements OceanSurface {
       const share = (swell.height / 4) ** 2;
       p.set([k, share, ...inPattern(swell)], 36 + 4 * i);
       variance += share;
+      wanted.lift += k * share;
       wanted.slopes[0] += k * k * share;
       if (swell.height > 0.3) wanted.longest = Math.max(wanted.longest, length(swell.period));
     });
@@ -331,6 +368,8 @@ export class Ocean implements OceanSurface {
     eased.deviation += (wanted.deviation - eased.deviation) * ease;
     eased.longest += (wanted.longest - eased.longest) * ease;
     wanted.slopes.forEach((slope, g) => (eased.slopes[g] += (slope - eased.slopes[g]) * ease));
+    eased.lift += (wanted.lift - eased.lift) * ease;
+    eased.speed += (wanted.speed - eased.speed) * ease;
     const slopes = eased.slopes.reduce((a, b) => a + b);
     eased.slopes.forEach((slope, g) => (p[11 + 4 * g] = slope / Math.max(slopes, 1e-9)));
     // A field this size holds crests of about five deviations.
@@ -339,10 +378,20 @@ export class Ocean implements OceanSurface {
     p[3] = active ? 1 : 0;
     p[7] = this.washTime;
     this.anchors.forEach((anchor, g) => p.set(anchor, 8 + 4 * g));
+    // Breaking where the second grid folds this many spreads or more: fitted by measurement so that
+    // the foam covers what ocean_coverage in surface.wgsl says. Light wind breaks nothing.
+    const threshold = eased.speed > 4 ? Math.max(1.2, 2.87 - 0.062 * eased.speed) : 100;
+    p.set([threshold, eased.speed, CHOP * Math.sqrt(eased.slopes[1]), CHOP * Math.sqrt(eased.slopes[0])], 48);
     if (run) {
       p[25] = this.elapsed;
+      const step = (DRIFT * eased.speed * this.elapsed) / GRIDS[0];
+      this.drift[0] = (this.drift[0] + step * p[34] + 1) % 1;
+      this.drift[1] = (this.drift[1] + step * p[35] + 1) % 1;
+      const across = GRIDS[0] / GRIDS[1];
+      p.set([(this.drift[0] * across) % 1, (this.drift[1] * across) % 1, jump ? 0 : Math.exp(-this.elapsed / FOAM_LIFE), CHOP * eased.lift], 52);
       this.elapsed = 0;
     }
+    p.set(view.surfacePos.map((x) => x / PLANET.radius), 56);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, p);
 
     let depth = 0;
@@ -354,9 +403,16 @@ export class Ocean implements OceanSurface {
     this.riding = depth > 0;
     if (!this.riding) this.heightAtCamera = 0;
     const readback = this.riding ? this.free.pop() : undefined;
-    if (!run && !readback) return;
+    const bake = ++this.mapAge >= MAP_FRAMES;
+    if (!run && !readback && !bake) return;
 
     const pass = encoder.beginComputePass();
+    if (bake) {
+      this.mapAge = 0;
+      pass.setPipeline(this.windMap.pipeline);
+      pass.setBindGroup(0, this.windMap.group);
+      pass.dispatchWorkgroups(MAP / 8, MAP / 8, 6);
+    }
     if (run) {
       const { spectrum, rows, columns } = this.simulate;
       const dispatch = (stage: typeof spectrum, x: number, y: number, z: number) => {
@@ -369,11 +425,12 @@ export class Ocean implements OceanSurface {
       dispatch(spectrum, N / 8, N / 8, 1);
       dispatch(rows, N, LAYERS, 1);
       dispatch(columns, N, LAYERS, 1);
+      dispatch(this.foam, N / 8, N / 8, 1);
       pass.setPipeline(this.mips.pipeline);
       this.mips.groups.forEach((group, mip) => {
         const size = Math.ceil((N >> (mip + 1)) / 8);
         pass.setBindGroup(0, group);
-        pass.dispatchWorkgroups(size, size, LAYERS);
+        pass.dispatchWorkgroups(size, size, WAVE_LAYERS);
       });
     }
     if (readback) {
