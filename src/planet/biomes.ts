@@ -67,6 +67,10 @@ function climateNoise(dir: Vec3): number {
   return wet;
 }
 
+/** `Air.breakup` of terrain.wgsl where the climate was last sampled: what makes snow lines ragged. */
+export const lastBreakup = (): number =>
+  noises[2] + 0.8 * noises[3] + 0.6 * noises[4] + 0.5 * noises[5] + 0.4 * noises[6];
+
 /**
  * Temperature in degrees Celsius and moisture in [0, 1]. +z is the spin axis.
  * `paint` is the painted sample at `dir`, if any.

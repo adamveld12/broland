@@ -12,7 +12,7 @@ import { buildArea, CHUNK, Network, type AreaRecord, type CurveRecord, type Node
 import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
 import { Releveller } from "./relevel.ts";
 import { FINEST, pack, seaPoint, THINNEST } from "./shape.ts";
-import { FeatureCells, type FeatureData } from "./snapshot.ts";
+import { FeatureCells, type FeatureData, type GroundEdges } from "./snapshot.ts";
 import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type ResolvedArea, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
 import type { BasinRequest } from "./worker.ts";
 
@@ -130,7 +130,8 @@ export class Vectors implements VectorFeatures {
     const altitude = r - R;
     for (let c = 0; c < 3; c++) this.camera[c] = (surfacePos[c] / r) * R;
     this.loadRadius = altitude > MAX_LOAD_ALTITUDE ? 0 : Math.max(MIN_LOAD, Math.min(MAX_LOAD, 3 * altitude));
-    this.band = BANDS.findLastIndex((b) => altitude >= b.altitude);
+    // A camera in a wave's trough is below sea level, and still low.
+    this.band = Math.max(0, BANDS.findLastIndex((b) => altitude >= b.altitude));
     this.coarse = Math.max(0, BANDS.findLastIndex((b) => altitude >= b.altitude * BAND_HYSTERESIS));
     this.thin();
     this.releveller.work((key) => this.basinDistance(
@@ -426,6 +427,11 @@ export class Vectors implements VectorFeatures {
   /** Inland water surface above sea level at a direction, or -Infinity. */
   waterAt(dir: Vec3): number {
     return this.cells.waterAt(dir);
+  }
+
+  /** Metres to the nearest water and roadway, negative inside. */
+  edges(dir: Vec3): GroundEdges {
+    return this.cells.edges(dir);
   }
 
   /** A copy of the features around a region, for a worker: see snapshot.ts. */

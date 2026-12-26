@@ -74,6 +74,13 @@ export interface CameraState {
   readonly weatherTime: number;
 }
 
+/** A view from a position, along `forward`, surface frame; `up` is the planet's vertical if left out. */
+export interface CameraPose {
+  readonly position: Vec3;
+  readonly forward: Vec3;
+  readonly up?: Vec3;
+}
+
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export class Navigator {
@@ -99,6 +106,10 @@ export class Navigator {
   /** `Rivers.iceAt`; nothing freezes until it is set. */
   iceAt: (dir: Vec3) => number = () => -Infinity;
   private followed: Target | null = null;
+  /** Where someone else has put the camera: see `hold`. */
+  private held: { position: MVec3; orientation: MQuat } | null = null;
+  /** Seconds of the frame in which the held pose was last moved to; 0 before the first. */
+  private heldDt = 0;
   private followAge = 0;
   private followMouse = 0;
   /** The spawn point on the ground, surface frame. */
@@ -173,7 +184,17 @@ export class Navigator {
     this.water.step(dt);
     this.weatherTime += dt * timeScale;
 
-    if (this.input.takeToggle()) this.toggleWalk();
+    const toggled = this.input.takeToggle();
+    if (this.held) {
+      // Keys pressed meanwhile are dropped, not kept for later.
+      this.input.takeFollow();
+      this.carry(dt);
+      this.time = t1;
+      this.input.consume();
+      this.publish();
+      return this.state;
+    }
+    if (toggled) this.toggleWalk();
     this.selectTarget(dt);
     if (this.walking) {
       this.look(1, dt);
@@ -188,6 +209,46 @@ export class Navigator {
     this.input.consume();
     this.publish();
     return this.state;
+  }
+
+  /**
+   * Takes the camera from the player and puts it at `pose` at the next update;
+   * null gives it back, flying, where it then is.
+   */
+  hold(pose: CameraPose | null): void {
+    if (!pose) {
+      this.held = null;
+      this.heldDt = 0;
+      this.rest();
+      return;
+    }
+    const up = pose.up ?? normalize(pose.position);
+    const forward = normalize(pose.forward);
+    let right = cross(forward, up);
+    // Looking straight along `up` leaves the roll open.
+    if (length(right) < 1e-9) right = cross(forward, [0, 0, 1]);
+    normalize(right, right);
+    this.held = {
+      position: copy(pose.position),
+      orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
+    };
+  }
+
+  /**
+   * Moves the held camera, with the velocity of the move, so that the rest sees
+   * flight and not a jump. A pose is given during one frame and shown in the
+   * next, so the move belongs to the earlier frame's time.
+   */
+  private carry(dt: number): void {
+    const { position, orientation } = this.held!;
+    this.frame = "surface";
+    this.walking = false;
+    this.swim = false;
+    this.followed = null;
+    if (this.heldDt > 0) scale(sub(position, this.pos, this.vel), 1 / this.heldDt, this.vel);
+    this.heldDt = dt;
+    copy(position, this.pos);
+    quatCopy(orientation, this.orient);
   }
 
   /** Stands the player on the ground at a place in degrees, or at the start. */

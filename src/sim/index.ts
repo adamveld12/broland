@@ -1,7 +1,8 @@
 /**
- * What a sailing or flight simulator needs from the world, at points it names:
- * the water, the ground under it, the wind and the air. `window.broland.sim` is
- * the one instance; docs/simulators.md explains it.
+ * What a sailing, driving or flight simulator needs from the world, at points it
+ * names: the water, the ground and what it is made of, the wind and the air; and
+ * the camera, which it may take. `window.broland.sim` is the one instance;
+ * docs/reference/simulator-api.md explains it.
  *
  * SI units. Vectors are in surface axes: planet-centred, turning with the
  * planet, z along the spin axis. Heights are metres above sea level.
@@ -10,8 +11,10 @@
  * or two late, and is carried forward to the present with its velocity.
  */
 import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import type { Navigator } from "../nav/index.ts";
 import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
+import type { CpuHeightField } from "../planet/terrain.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import { iceCover } from "../rivers/ice.ts";
 import type { Air } from "../sky/air.ts";
@@ -19,6 +22,9 @@ import type { Weather } from "../weather/index.ts";
 import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/local.ts";
 import type { Wind } from "../wind/index.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
+import { landAt, surfaceAt, type Land, type Surface } from "./surface.ts";
+
+export type { GroundKind, Surface, SurfaceKind } from "./surface.ts";
 
 /** Latitude and longitude in degrees, height in metres above sea level. */
 export interface Geographic {
@@ -67,13 +73,24 @@ export interface Water {
   rise: number;
 }
 
+/** Where a simulator puts the camera. */
+export interface Pose {
+  readonly position: Point;
+  /** Direction of view, surface axes; any length. */
+  readonly forward: Vec3;
+  /** What is up in the picture; the planet's vertical if left out. */
+  readonly up?: Vec3;
+}
+
 export interface Sample {
   /** False for the first few steps of a point, until its water has been read. */
   ready: boolean;
   /** Null over dry land, and while not `ready`. */
   water: Water | null;
-  /** Height of the ground or sea bed. */
+  /** Height of the ground or sea bed, roads, river beds and painting included. */
   ground: number;
+  /** What the ground is, or what lies on it. */
+  surface: Surface;
   /** Still-water depth, 0 on dry land. */
   depth: number;
   /** Share of a river or lake under ice here, 0 to 1; 0 elsewhere. */
@@ -113,8 +130,10 @@ const FAR = 100;
 const STALE = 0.5;
 /** A weather clock that moved further than this in one step (s) has jumped. */
 const TIME_JUMP = 1800;
-/** Metres a point moves before the ground is looked up again. */
-const GROUND_STEP = 1;
+/** Metres a point moves before the ground is looked up again: too little for a wheel to feel. */
+const GROUND_STEP = 0.01;
+/** Metres a point moves before what the land is made of is looked up again, and over which its slope is taken. */
+const LAND_STEP = 1;
 const GAS = 287.05;
 const R = PLANET.radius;
 const DEG = Math.PI / 180;
@@ -137,14 +156,21 @@ interface Slot {
   /** Cached lookups, and where they were made. */
   ground: number;
   inland: number;
+  road: number;
+  shore: number;
+  pond: number;
+  loose: number;
   readonly groundAt: Float64Array;
+  readonly land: Land;
+  readonly landAt: Float64Array;
   readonly place: Place;
 }
 
 const newSlot = (): Slot => ({
   asked: new Float64Array(3), next: new Float64Array(3), at: new Float64Array(3), time: -Infinity, height: 0, rise: 0,
   normal: [0, 0, 0], velocity: [0, 0, 0], dispatched: -Infinity, camera: new Float64Array(3),
-  ground: 0, inland: 0, groundAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
+  ground: 0, inland: 0, road: Infinity, shore: Infinity, pond: 0, loose: 0, groundAt: new Float64Array([NaN, 0, 0]),
+  land: { kind: "grass", flat: 1, snowfield: false }, landAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
 });
 
 class PointProbe implements Probe {
@@ -208,11 +234,29 @@ export class Simulators {
     private readonly wind: Wind,
     private readonly weather: Pick<Weather, "time">,
     private readonly air: Pick<Air, "settings">,
-    private readonly field: { heightAt(dir: Vec3): number; waterAt(dir: Vec3): number },
+    private readonly field: CpuHeightField,
     private readonly localAir: LocalAir,
     private readonly precipitation: Pick<Precipitation, "here">,
     private readonly iceAt: (dir: Vec3) => number,
+    private readonly navigator: Pick<Navigator, "hold">,
   ) {}
+
+  /**
+   * Takes the camera and puts it at `pose`, from the next frame on, until called
+   * with null. Call it every step: the engine's keys and mouse no longer move it.
+   */
+  look(pose: Pose | null): void {
+    this.navigator.hold(pose && { position: position(pose.position), forward: pose.forward, up: pose.up });
+  }
+
+  /** Call when the ground has changed, so that points that stand still look again. */
+  invalidate(): void {
+    for (const { slots } of this.probes) {
+      for (const slot of slots) {
+        slot.groundAt[0] = slot.landAt[0] = NaN;
+      }
+    }
+  }
 
   /** The sea around the camera, on which all the waves rest; null before the first frame and far above it. */
   get sea(): SeaState | null {
@@ -339,7 +383,8 @@ export class Simulators {
     for (let i = 0; i < points.length; i++) {
       const slot = (slots[i] ??= newSlot());
       const sample = (samples[i] ??= {
-        ready: false, water: null, ground: 0, depth: 0, ice: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
+        ready: false, water: null, ground: 0, surface: { kind: "grass", under: "grass", snow: 0, wetness: 0 },
+        depth: 0, ice: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
       });
       const p = position(points[i]);
       const radius = Math.hypot(p[0], p[1], p[2]);
@@ -349,7 +394,14 @@ export class Simulators {
       if (!(distance(dir, slot.groundAt) * R < GROUND_STEP)) {
         slot.groundAt.set(dir);
         slot.ground = this.field.heightAt(dir);
+        slot.pond = this.field.pond;
+        slot.loose = Math.max(this.field.sand, this.field.wash);
         slot.inland = this.field.waterAt(dir);
+        ({ road: slot.road, water: slot.shore } = this.field.edges(dir));
+      }
+      if (!(distance(dir, slot.landAt) * R < LAND_STEP)) {
+        slot.landAt.set(dir);
+        landAt(dir, slot.ground, this.rise(dir, slot.ground), slot.loose, this.field.paint?.at(dir) ?? null, slot.land);
       }
 
       // Read where the point will be by the time the answer arrives.
@@ -361,7 +413,12 @@ export class Simulators {
 
       sample.ground = slot.ground;
       this.fillWater(slot, sample, p, dir);
-      sample.ice = slot.inland > Math.max(slot.ground, 0) ? iceCover(this.iceAt(dir)) : 0;
+      const ice = slot.inland > Math.max(slot.ground, 0) ? this.iceAt(dir) : -Infinity;
+      sample.ice = iceCover(ice);
+      surfaceAt(slot.land, {
+        road: slot.road, water: slot.shore, flooded: sample.depth > 0 || slot.pond > 0.5, ice,
+        snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
+      }, sample.surface);
       this.wind.at(dir, altitude, undefined, sample.wind);
       const { density, falloff } = this.air.settings;
       const { temperature, dewPoint, humidity } = this.localAir.at(dir, altitude, slot.place);
@@ -373,6 +430,15 @@ export class Simulators {
       sample.rain = here?.rate ?? 0;
       sample.snow = here?.snow ?? 0;
     }
+  }
+
+  /** Slope of the ground at a direction where it is `height`, rise over run. */
+  private rise(dir: Vec3, height: number): number {
+    const { east, north } = this.frame(scaled(dir, R));
+    const k = LAND_STEP / R;
+    const beside = (v: Vec3): number =>
+      this.field.heightAt(scaled([dir[0] + k * v[0], dir[1] + k * v[1], dir[2] + k * v[2]], 1)) - height;
+    return Math.hypot(beside(east), beside(north)) / LAND_STEP;
   }
 
   release(probe: PointProbe): void {

@@ -1,0 +1,103 @@
+/**
+ * What a wheel or foot touches: the CPU's reading of the colours that
+ * surface() of src/planet/terrain.wgsl mixes. It leaves out that shader's
+ * patches of a few metres, and its crests and scree.
+ */
+import type { Vec3 } from "../contracts.ts";
+import { BIOMES, biomeAt, climateAt, lastBreakup, smoothstep } from "../planet/biomes.ts";
+import { iceCarries } from "../rivers/ice.ts";
+
+/** What can lie under something else. */
+export type GroundKind = "ice" | "road" | "grass" | "dirt" | "sand" | "rock";
+export type SurfaceKind = GroundKind | "water" | "snow";
+
+export interface Surface {
+  /** What is on top, and so what a wheel or foot touches. */
+  kind: SurfaceKind;
+  /** What lies under snow or water; under ice and on bare ground, the same as `kind`, the bed for water. */
+  under: GroundKind;
+  /** Depth of fresh snow, metres. Lasting snow fields have none of their own. */
+  snow: number;
+  /** 0 dry to 1 soaked or under water. */
+  wetness: number;
+}
+
+/** The land of a place, apart from roads, water and weather. */
+export interface Land {
+  kind: "grass" | "dirt" | "sand" | "rock";
+  /** Cosine of the slope. */
+  flat: number;
+  /** Snow that the climate keeps there all year. */
+  snowfield: boolean;
+}
+
+/** Metres from a river or lake that its bank of sand and stones reaches. */
+const BANK = 2;
+/** Metres above the sea that a warm coast is beach. */
+const BEACH = 4;
+/** One less the cosine of the slope past which ground shows rock, and how much more of it rainforest covers. */
+const STEEP = 0.135;
+const COVERED = 0.12;
+/** Centimetres of fresh snow that hide half of level ground: sky_snowCover. */
+const HIDDEN = 2.5;
+const [RAINFOREST, DESERT, SHRUBLAND, TEMPERATE, WETLAND, TUNDRA, ALPINE] =
+  (["rainforest", "desert", "shrubland", "temperateForest", "wetland", "tundra", "alpine"] as const).map((b) => BIOMES.indexOf(b));
+const shares = new Float32Array(BIOMES.length);
+
+/**
+ * The land at a unit direction. `height` is metres above the sea, `rise` the
+ * slope as rise over run, `loose` the share of dune sand or dry wash there.
+ */
+export function landAt(dir: Vec3, height: number, rise: number, loose: number, paint: Float32Array | null, out: Land): Land {
+  const flat = 1 / Math.hypot(1, rise), steep = 1 - flat;
+  const { temperature, moisture } = climateAt(dir, height, paint);
+  const breakup = lastBreakup();
+  biomeAt(dir, height, rise, shares, paint);
+  const alpine = shares[ALPINE], wet = shares[WETLAND] > 0.5;
+  let biome = 0;
+  for (let i = 1; i < shares.length; i++) if (shares[i] > shares[biome]) biome = i;
+  out.flat = flat;
+  out.kind = height < 0 ? (height > -100 && !wet ? "sand" : "dirt")
+    : alpine > 0.5 || steep > STEEP + COVERED * shares[RAINFOREST] ? "rock"
+    : height < BEACH && temperature > 2 && !wet ? "sand"
+    : biome === DESERT ? (loose > 0.5 ? "sand" : "dirt")
+    : biome === SHRUBLAND || (biome === TEMPERATE && moisture < 0.31) ? "dirt"
+    : "grass";
+  const cold = temperature + 4 * breakup + 7 * shares[TUNDRA];
+  out.snowfield = height >= 0
+    && (1 - smoothstep(-12 + alpine, -5 + 3 * alpine, cold)) * (1 - smoothstep(0.08, 0.3 - 0.11 * alpine, steep)) > 0.5;
+  return out;
+}
+
+/** What is at a point besides its land. */
+export interface Cover {
+  /** Signed metres to the nearest roadway and river or lake, negative inside. */
+  readonly road: number;
+  readonly water: number;
+  /** Still water stands over the ground: the sea, a river or lake, or a thaw pond. */
+  readonly flooded: boolean;
+  /** `Rivers.iceAt`, -Infinity where no ice can be. */
+  readonly ice: number;
+  /** Fresh snow, cm, and wetness of level ground here. */
+  readonly snow: number;
+  readonly wetness: number;
+}
+
+export function surfaceAt(land: Land, { road, water, flooded, ice, snow, wetness }: Cover, out: Surface): Surface {
+  const ground = road <= 0 ? "road" : water < BANK && land.kind !== "rock" ? "sand" : land.kind;
+  const frozen = flooded && iceCarries(ice);
+  if (flooded && !frozen) {
+    out.kind = "water";
+    out.under = ground;
+    out.snow = 0;
+    out.wetness = 1;
+    return out;
+  }
+  const top = frozen ? "ice" : ground;
+  const lying = snow * (frozen ? 1 : smoothstep(0.55, 0.85, land.flat));
+  out.kind = lying >= HIDDEN || (land.snowfield && top !== "road" && !frozen) ? "snow" : top;
+  out.under = top;
+  out.snow = lying / 100;
+  out.wetness = wetness;
+  return out;
+}
