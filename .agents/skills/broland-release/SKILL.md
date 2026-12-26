@@ -22,7 +22,8 @@ Only the main agent releases, and only after the change was looked at in the run
    ```
    When something in `examples/` or `examples/shared/` changed, build each game that uses it too: `mise exec -- bun run example <name>`.
 3. Remove the branch and its worktree.
-4. Report what changed for the user, and what was not checked.
+4. The push publishes the documentation site, with the engine and the games (`.gitea/workflows/docs.yml`). For a version that others can import, tag it: `git tag -s v0.2.0 -m v0.2.0 && git push origin v0.2.0`. Never move a tag: pages rely on it.
+5. Report what changed for the user, and what was not checked.
 
 The docs and `.agents/skills` go in the same commit as the change that makes them wrong: search both for the old behaviour ("there are no …").
 

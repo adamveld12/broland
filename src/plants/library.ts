@@ -2,6 +2,7 @@
  * The main thread's side of the flora: receives it from its worker, uploads it
  * over a few frames and keeps the species table the shaders read.
  */
+import { startWorker } from "../shell/worker.ts";
 import { createAtlas, type AtlasTexture } from "../flora/upload.ts";
 import commonShader from "./common.wgsl" with { type: "text" };
 import type { Flora, SpeciesModel } from "./flora-worker.ts";
@@ -53,7 +54,7 @@ export class Library {
       this.data.set(right, BASIS_AT + view * 8);
       this.data.set(toEye, BASIS_AT + view * 8 + 4);
     });
-    const worker = new Worker(FLORA_WORKER_URL, { type: "module" });
+    const worker = startWorker(FLORA_WORKER_URL);
     worker.onmessage = ({ data }: MessageEvent<Flora | number>) => {
       if (typeof data === "number") {
         this.built = data;

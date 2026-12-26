@@ -1,0 +1,48 @@
+name: docs
+
+# The documentation site, with the engine and the games: main at broland-docs.surge.sh, and a preview of each pull request.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DOMAIN: ${{ github.event_name == 'pull_request' && format('broland-docs-pr-{0}', github.event.number) || 'broland-docs' }}.surge.sh
+    steps:
+      # Not actions/checkout: it cannot fetch from a repository with SHA-256 object names.
+      - name: Check out, with all tags, as each is a version of the engine
+        run: |
+          git clone --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+
+      # From npm: the runner takes over 15 minutes to clone mise's own action.
+      - name: Install Bun, as mise.toml names it
+        run: npm install --global "bun@$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
+
+      - name: Build
+        env:
+          DOCS_NOTE: ${{ github.event_name == 'pull_request' && format('Preview of pull request {0}', github.event.number) || '' }}
+          # The runner knows the server by a name of the home network only.
+          DOCS_SOURCE: https://git.vdhsn.com/${{ github.repository }}/src/commit/${{ github.event.pull_request.head.sha || github.sha }}
+        run: bun run docs
+
+      - name: Publish to surge.sh
+        env:
+          SURGE_TOKEN: ${{ secrets.SURGE_TOKEN }}
+        run: npx --yes surge ./dist-docs "$DOMAIN"
+
+      - name: Link the preview on the pull request
+        if: github.event_name == 'pull_request' && github.event.action == 'opened'
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fsS -X POST \
+            -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
+            -d "{\"body\":\"Documentation preview: https://$DOMAIN\"}" \
+            "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/issues/${{ github.event.number }}/comments"

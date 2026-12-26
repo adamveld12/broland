@@ -4,6 +4,7 @@
  * updates whose cost follows the size of the edit (Bruneton and Neyret 2008,
  * sections 4 and 6).
  */
+import { startWorker } from "../shell/worker.ts";
 import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
 import { faceOf, project } from "../cube.ts";
 import type { PaintStore } from "../paint/store.ts";
@@ -72,7 +73,7 @@ export class Vectors implements VectorFeatures {
   /** Loaded basins and the band they are filtered for. */
   private readonly loaded = new Map<number, number>();
   private readonly listeners = new Set<(regions: readonly ChangedRegion[]) => void>();
-  private readonly worker = new Worker(VECTOR_WORKER_URL, { type: "module" });
+  private readonly worker = startWorker(VECTOR_WORKER_URL);
   private busy = false;
   private failed = false;
   /** The band wanted at the camera's altitude, and the one to thin down to. */

@@ -5,7 +5,7 @@ This page follows the sailing game in [`examples/sailing/`](../../examples/saili
 ![A yacht under mainsail and genoa in the evening, with a card of readings](../images/sailing.webp)
 *The finished game, seen from the side in the evening.*
 
-Run it with `bun run example sailing`, then `bunx serve dist-examples/sailing`.
+[Play it](https://broland-docs.surge.sh/examples/sailing/), or run it with `bun run example sailing`, then `bunx serve dist-examples/sailing`.
 
 ## 1. A page beside the engine
 

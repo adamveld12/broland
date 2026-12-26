@@ -4,6 +4,16 @@ BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws o
 
 ![The planet from orbit](images/planet-orbit.webp)
 
+**[Open the engine](https://broland-docs.surge.sh/engine/)** in a browser with WebGPU: a current Chrome, Edge or Safari. Or play a game built on it: **[Sailing](https://broland-docs.surge.sh/examples/sailing/)** or **[Bush planes](https://broland-docs.surge.sh/examples/bush-planes/)**.
+
+To build on it, import it into [a page of your own](how-to/use-it-in-your-page.md):
+
+```html
+<script type="module">
+  import broland from "https://broland-docs.surge.sh/engine/VERSION/broland.js";
+</script>
+```
+
 ## Tutorials: learn by building
 
 - [Drive a car](tutorials/drive-a-car.md)
@@ -14,6 +24,7 @@ BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws o
 ## How-to guides: get one thing done
 
 **Simulators**
+- [Use the engine in your own page](how-to/use-it-in-your-page.md): one import, nothing to install
 - [Look up the weather](how-to/look-up-weather.md)
 - [Sample the ground](how-to/sample-the-ground.md): road, dirt, grass, sand, rock, snow, ice, water
 - [Float a boat](how-to/float-a-boat.md)

@@ -8,6 +8,7 @@ import { rotate, type MVec3 } from "../nav/math.ts";
 import type { PaintStore } from "../paint/index.ts";
 import type { FeatureData } from "../vector/snapshot.ts";
 import type { ChangedRegion, VectorRegion } from "../vector/types.ts";
+import { startWorker } from "../shell/worker.ts";
 import { splitPosition } from "../upload.ts";
 import { CELL_WORDS, HEADER_WORDS, Layer } from "./layer.ts";
 import { Library, MAX_SPECIES } from "./library.ts";
@@ -56,7 +57,7 @@ export class Plants implements ShadowCaster {
   private readonly scene: Scene;
   private drawing: Drawing | null = null;
   private readonly sway: Sway;
-  private readonly worker = new Worker(PLANTS_WORKER_URL, { type: "module" });
+  private readonly worker = startWorker(PLANTS_WORKER_URL);
   /** Messages from the worker not yet applied. */
   private readonly inbox: FromWorker[] = [];
   private inboxAt = 0;

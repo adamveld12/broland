@@ -1,4 +1,4 @@
-// Usage: bun scripts/build.ts [out directory] [page directory with index.html, style.css and the design system]
+// Usage: bun scripts/build.ts [out directory] [page directory with index.html, broland.js, style.css and the design system]
 //
 // Script and style names carry a content hash, so a browser that cached an
 // earlier version cannot run it against the new page.
@@ -33,9 +33,14 @@ const main = await bundle("src/main.ts", "main", {
 const css = `${await Bun.file(`${page}/hermes.css`).text()}\n${await Bun.file(`${page}/style.css`).text()}`;
 const style = `style-${Bun.hash(css).toString(36)}.css`;
 await Bun.write(`${out}/${style}`, css);
+// The engine's licence, and that of the ocean code it is partly ported from, which asks to go along.
+await Bun.write(`${out}/LICENSE.txt`, `${await Bun.file("LICENSE").text()}\n${"-".repeat(78)}\n\n${(await Bun.file("src/ocean/LICENSE").text()).replace("this directory", "src/ocean")}`);
 // The font goes with its licence, as that asks.
 for (const file of ["DMMono-Regular.woff2", "OFL.txt"]) await Bun.write(`${out}/${file}`, Bun.file(`${page}/${file}`));
 
 const html = await Bun.file(`${page}/index.html`).text();
 await Bun.write(`${out}/index.html`, html.replace('"main.js"', `"${main}"`).replace('"style.css"', `"${style}"`));
+const body = html.match(/<body[^>]*>([\s\S]*?)<script/)![1];
+const embed = { STYLE: style, BODY: body.replace(/\s*\n\s*/g, ""), MAIN: main };
+await Bun.write(`${out}/broland.js`, (await Bun.file(`${page}/broland.js`).text()).replace(/\b(STYLE|BODY|MAIN)\b/g, (name) => JSON.stringify(embed[name as keyof typeof embed])));
 console.log([main, worker, flora, vectors, style].join("\n"));

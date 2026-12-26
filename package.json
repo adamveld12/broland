@@ -1,11 +1,13 @@
 {
   "name": "planet-engine",
   "private": true,
+  "license": "Apache-2.0",
   "type": "module",
   "scripts": {
     "check": "tsc --noEmit",
     "build": "bun scripts/build.ts",
     "example": "bun scripts/build-example.ts",
+    "docs": "bun scripts/build-docs.ts",
     "serve": "bunx serve dist"
   },
   "devDependencies": {
