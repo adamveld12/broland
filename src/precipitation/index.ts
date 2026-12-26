@@ -270,6 +270,34 @@ export class Precipitation {
   }
 
   /**
+   * precip_temperature of precipitation.wgsl, C: the day's mean at a height above
+   * the sea, read from the same coarse map so that both agree. Infinity before the
+   * first frame.
+   */
+  temperatureAt(dir: Vec3, height: number): number {
+    if (Number.isNaN(this.version)) return Infinity;
+    const { face, u, v } = cubeFace(dir);
+    const x = ((u + 1) / 2) * CLIMATE - 0.5, y = ((v + 1) / 2) * CLIMATE - 0.5;
+    const i = Math.floor(x), j = Math.floor(y);
+    const texel = (a: number, b: number): number => {
+      let f = face, p = a, q = b;
+      // Past a face's edge this is a texel of the next face.
+      if (a < 0 || b < 0 || a >= CLIMATE || b >= CLIMATE) {
+        const next = cubeFace(cubeDirection(face, ((a + 0.5) / CLIMATE) * 2 - 1, ((b + 0.5) / CLIMATE) * 2 - 1));
+        f = next.face;
+        p = Math.min(CLIMATE - 1, Math.floor(((next.u + 1) / 2) * CLIMATE));
+        q = Math.min(CLIMATE - 1, Math.floor(((next.v + 1) / 2) * CLIMATE));
+      }
+      return this.climateData[2 * ((f * CLIMATE + q) * CLIMATE + p)];
+    };
+    const s = x - i, t = y - j;
+    const low = texel(i, j) * (1 - s) + texel(i + 1, j) * s;
+    const high = texel(i, j + 1) * (1 - s) + texel(i + 1, j + 1) * s;
+    const sea = ((low * (1 - t) + high * t) / 255) * 100 - 50;
+    return sea - 0.0065 * Math.min(11_000, Math.max(0, height)) + this.weather.settings.temperature;
+  }
+
+  /**
    * The place with the heaviest rain now among land in the direction of `sun`,
    * or failing that anywhere on land; null if it rains on none.
    */
@@ -510,14 +538,20 @@ export class Precipitation {
   }
 }
 
-/** The lightning cell that a direction lies in; the inverse of cubeDirection. */
-function cellOf([x, y, z]: Vec3): Cell {
+/** The face a direction lies on and where on it, -1 to 1: the inverse of cubeDirection. */
+function cubeFace([x, y, z]: Vec3): { face: number; u: number; v: number } {
   const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
   const [face, u, v] = ax >= ay && ax >= az
     ? (x > 0 ? [0, -z / ax, -y / ax] : [1, z / ax, -y / ax])
     : ay >= az
       ? (y > 0 ? [2, x / ay, z / ay] : [3, x / ay, -z / ay])
       : (z > 0 ? [4, x / az, -y / az] : [5, -x / az, -y / az]);
+  return { face, u, v };
+}
+
+/** The lightning cell that a direction lies in. */
+function cellOf(dir: Vec3): Cell {
+  const { face, u, v } = cubeFace(dir);
   const index = (t: number): number => Math.min(CELLS - 1, Math.max(0, Math.floor(((t + 1) / 2) * CELLS)));
   return { face, x: index(u), y: index(v) };
 }

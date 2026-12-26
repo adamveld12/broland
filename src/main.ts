@@ -76,7 +76,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const fall = new Fall(device, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
-  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation);
+  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir));
   const lightning = new Lightning(device, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
   Object.assign(window, { broland: { sim, lightning } });
   const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
@@ -86,7 +86,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   });
   vectors.onChange((regions) => terrain.invalidate(regions));
   paint.onChange(({ regions }) => terrain.invalidate(regions));
-  const rivers = new Rivers(device, vectors, uniforms.layout, lighting);
+  const rivers = new Rivers(device, vectors, uniforms.layout, lighting, precipitation);
+  navigator.iceAt = (dir) => rivers.iceAt(dir);
   const roads = new Roads(device, vectors, heightField, uniforms.layout, lighting);
   paint.onChange(({ regions }) => roads.invalidate(regions));
   const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);

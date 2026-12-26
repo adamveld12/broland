@@ -13,6 +13,7 @@ import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
 import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
 import type { Precipitation } from "../precipitation/index.ts";
+import { iceCover } from "../rivers/ice.ts";
 import type { Air } from "../sky/air.ts";
 import type { Weather } from "../weather/index.ts";
 import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/local.ts";
@@ -75,6 +76,8 @@ export interface Sample {
   ground: number;
   /** Still-water depth, 0 on dry land. */
   depth: number;
+  /** Share of a river or lake under ice here, 0 to 1; 0 elsewhere. */
+  ice: number;
   /** Wind with gusts, m/s. */
   wind: [number, number, number];
   /** kg/m³ and Pa; 0 without air. */
@@ -208,6 +211,7 @@ export class Simulators {
     private readonly field: { heightAt(dir: Vec3): number; waterAt(dir: Vec3): number },
     private readonly localAir: LocalAir,
     private readonly precipitation: Pick<Precipitation, "here">,
+    private readonly iceAt: (dir: Vec3) => number,
   ) {}
 
   /** The sea around the camera, on which all the waves rest; null before the first frame and far above it. */
@@ -335,7 +339,7 @@ export class Simulators {
     for (let i = 0; i < points.length; i++) {
       const slot = (slots[i] ??= newSlot());
       const sample = (samples[i] ??= {
-        ready: false, water: null, ground: 0, depth: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
+        ready: false, water: null, ground: 0, depth: 0, ice: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
       });
       const p = position(points[i]);
       const radius = Math.hypot(p[0], p[1], p[2]);
@@ -357,6 +361,7 @@ export class Simulators {
 
       sample.ground = slot.ground;
       this.fillWater(slot, sample, p, dir);
+      sample.ice = slot.inland > Math.max(slot.ground, 0) ? iceCover(this.iceAt(dir)) : 0;
       this.wind.at(dir, altitude, undefined, sample.wind);
       const { density, falloff } = this.air.settings;
       const { temperature, dewPoint, humidity } = this.localAir.at(dir, altitude, slot.place);

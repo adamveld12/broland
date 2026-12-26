@@ -1,5 +1,6 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
 import { LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
+import { iceCarries } from "../rivers/ice";
 import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
 import { route, type Target } from "./follow";
 import { convertOrientation, convertPosition, convertVelocity, planetPosition, surfaceRotation } from "./frames";
@@ -95,6 +96,8 @@ export class Navigator {
   /** Water depth under a walking player, 0 on land. */
   private depth = 0;
   private readonly water = new Water();
+  /** `Rivers.iceAt`; nothing freezes until it is set. */
+  iceAt: (dir: Vec3) => number = () => -Infinity;
   private followed: Target | null = null;
   private followAge = 0;
   private followMouse = 0;
@@ -533,9 +536,14 @@ export class Navigator {
     const radius = length(pos) + vertical * dt;
     addScaled(pos, horizontal, dt, pos);
     const dir = normalize(pos, this.b);
-    const terrain = this.field.heightAt(dir);
+    let terrain = this.field.heightAt(dir);
     // A river or lake replaces the sea's surface where it lies above it.
-    const inland = this.field.waterAt?.(dir) ?? -Infinity;
+    let inland = this.field.waterAt?.(dir) ?? -Infinity;
+    // Thick ice is ground.
+    if (inland > Math.max(terrain, 0) && iceCarries(this.iceAt(dir))) {
+      terrain = inland;
+      inland = -Infinity;
+    }
     this.depth = Math.max(0, Math.max(inland, 0) - terrain);
     // Stand on the ground or float, whichever holds the eye higher, without a corner between them.
     const standing = terrain + EYE_HEIGHT;

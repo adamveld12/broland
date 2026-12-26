@@ -35,6 +35,8 @@ struct Varyings {
   // On the still-water pattern, metres along the axes of a cube face.
   @location(3) still: vec2f,
   @location(4) @interpolate(flat) face: u32,
+  // The day's mean temperature at the surface, C, and fresh snow lying, cm.
+  @location(5) climate: vec2f,
 }
 
 // FACE_U and FACE_V of src/contracts.ts.
@@ -70,6 +72,8 @@ fn vs(in: Vertex) -> Varyings {
   out.face = u32(in.anchor.z);
   out.still = in.anchor.xy + vec2f(dot(local, FACE_U[out.face]), dot(local, FACE_V[out.face]));
   out.height = frame.camAltitude + dot(p, 2.0 * base + p) / (length(base + p) + frame.camRadius);
+  let d = normalize(base + p);
+  out.climate = vec2f(precip_temperature(d, out.height), precip_ground(d, out.height).y);
   return out;
 }
 
@@ -157,14 +161,32 @@ fn fs(in: Varyings) -> @location(0) vec4f {
 
   let base = frame.camUp * frame.camRadius;
   let up = normalize(base + in.offset);
+  let major = max(length(ddx), length(ddy));
+  let footprint = max(min(length(ddx), length(ddy)), major / 4.0);
+
+  // Ice, decided first: where it covers the water there is nothing else to draw,
+  // and where it is warm nothing of it is computed.
+  var ice = vec4f(0.0);
+  var frozen = 0.0;
+  let frost = ice_frost(in.climate.x, in.water.z, in.water.w);
+  if (frost > 0.0) {
+    var excess = ice_excess(frost, depth, up);
+    // Ragged at the edge of open water.
+    let ragged = 0.7 * ice_noise(in.still, 220.0, in.face) + 0.3 * ice_noise(in.still, 1100.0, in.face) - 0.5;
+    excess += 0.9 * ragged * (1.0 - smoothstep(0.5, 1.5, footprint));
+    frozen = ice_cover(excess);
+    if (frozen > 0.0) {
+      ice = ice_surface(excess, depth, in.climate.y, up, in.still, in.face, footprint, in.offset) * coverage;
+      if (frozen >= 1.0) { return ice; }
+    }
+  }
+
   // A wind from the west, along the ground.
   let wind = normalize(vec3f(-up.y, up.x, 1e-6));
   let cross_wind = cross(up, wind);
 
   // A layer is left to the roughness before its tile is small enough on screen
   // to show that it repeats.
-  let major = max(length(ddx), length(ddy));
-  let footprint = max(min(length(ddx), length(ddy)), major / 4.0);
   let keep = 1.0 - smoothstep(params.tiles / 96.0, params.tiles / 24.0, vec2f(footprint));
   var slope = vec2f(0.0);
   if (keep.x + keep.y > 0.0) {
@@ -222,5 +244,5 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let refracted = sqrt(1.0 - (1.0 - cosine * cosine) / (1.33 * 1.33));
   let through = exp(-EXTINCTION * depth * (0.5 + 0.5 / refracted)) * (1.0 - fresnel) * (1.0 - foam);
   let alpha = (1.0 - through) * coverage;
-  return vec4f(color * alpha, alpha);
+  return mix(vec4f(color * alpha, alpha), ice, frozen);
 }

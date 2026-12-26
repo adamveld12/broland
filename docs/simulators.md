@@ -31,6 +31,7 @@ Each sample holds:
 | `water.velocity` | Velocity of the water at the surface, m/s, for drag and added mass. |
 | `water.rise` | How fast the surface rises at this fixed place, m/s. |
 | `ground`, `depth` | Height of the ground or sea bed, and still-water depth (0 on land). |
+| `ice` | Share of a river or lake under ice here, 0 to 1; 0 elsewhere. The sea does not freeze. |
 | `wind` | Wind with gusts, m/s, the velocity of the air. |
 | `airDensity`, `pressure`, `temperature` | kg/m³, Pa, K. 6.5 K/km up to 11 km. Near the ground the temperature swings over the day, most in dry places under a clear sky; the density allows for vapour. |
 | `humidity` | Relative, 0 to 1. The cloud and rain in it are the camera's. |

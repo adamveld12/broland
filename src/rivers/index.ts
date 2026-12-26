@@ -4,11 +4,15 @@
  */
 import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Lighting, type Vec3, type ViewState } from "../contracts.ts";
 import { faceOf } from "../cube.ts";
+import { smoothstep } from "../planet/biomes.ts";
+import type { Precipitation } from "../precipitation/index.ts";
 import { FIRST_USER_ID } from "../vector/types.ts";
 import { rotate } from "../nav/math.ts";
 import { Mirror, splitPosition } from "../upload.ts";
 import type { ResolvedArea, ResolvedCurve, VectorFeatures } from "../vector/types.ts";
-import { Flow, toMetres } from "./flow.ts";
+import { Flow, Segments, toMetres } from "./flow.ts";
+import { iceConstants, iceExcess, iceFrost } from "./ice.ts";
+import iceSource from "./ice.wgsl" with { type: "text" };
 import { lakeMesh, riverMesh, VERTEX, type MeshData } from "./mesh.ts";
 import { Particles, PER_CELL } from "./particles.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
@@ -89,6 +93,9 @@ export class Rivers {
   private shaping: readonly Feature[] = [];
   private chosenAt: Vec3 | null = null;
   private readonly bounds = new WeakMap<Feature, Bounds>();
+  /** Centre lines of rivers and single lakes, for `iceAt`. */
+  private readonly lines = new WeakMap<Feature, Segments>();
+  private readonly pools = new WeakMap<Feature, Flow>();
   private queried: { version: number; position: Vec3; radius: number; time: number } | null = null;
   private pending = true;
   private flow = new Flow([], []);
@@ -108,6 +115,7 @@ export class Rivers {
     private readonly vectors: VectorFeatures,
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
+    private readonly precipitation: Pick<Precipitation, "temperatureAt">,
   ) {
     this.waves = new WaveTextures(device);
     this.params = new Mirror(device, device.createBuffer({
@@ -140,7 +148,8 @@ export class Rivers {
       ],
     });
 
-    const module = device.createShaderModule({ label: "rivers", code: `${frameShader}\n${lighting.wgsl}\n${spriteSource}\n${source}` });
+    const ice = `${iceConstants()}\nconst ice_PERIOD: f32 = ${PERIOD};\n${iceSource}`;
+    const module = device.createShaderModule({ label: "rivers", code: `${frameShader}\n${lighting.wgsl}\n${spriteSource}\n${ice}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const descriptor: GPURenderPipelineDescriptor = {
       label: "rivers",
@@ -280,6 +289,68 @@ export class Rivers {
         pass.drawIndexed(mesh.count, 1, 0, 0, mesh.slot);
       }
     }
+  }
+
+  /**
+   * How far past freezing over the water at `dir` is, degrees, for `iceCover`
+   * and `iceCarries`; -Infinity where there is no river or lake. Depth, speed
+   * and white water are those of the meshes: see mesh.ts.
+   */
+  iceAt(dir: Vec3): number {
+    const x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
+    let lakeDepth = 0, lakeLevel = 0;
+    for (const feature of this.shaping) {
+      if ("curve" in feature || !this.near(feature, x, y, z)) continue;
+      let pool = this.pools.get(feature);
+      if (!pool) {
+        // An island is looked up as the lake it would be.
+        const area = { ...feature.area, island: false };
+        this.pools.set(feature, (pool = new Flow([], [{ ...feature, area }])));
+      }
+      const depth = pool.lakeAt(x, y, z).depth;
+      if (depth <= 0) continue;
+      if (feature.area.island) return -Infinity;
+      if (depth > lakeDepth) {
+        lakeDepth = depth;
+        lakeLevel = feature.z;
+      }
+    }
+    // Where surfaces overlap the deepest is drawn. A lake stills the rivers that
+    // enter it, and well inside, it alone is there.
+    const moving = 1 - smoothstep(0, 1, lakeDepth);
+    const covered = smoothstep(2.5, 4, lakeDepth);
+    let best = lakeDepth, level = lakeLevel, speed = 0, foam = 0;
+    for (const feature of this.shaping) {
+      if (!("curve" in feature) || !this.near(feature, x, y, z)) continue;
+      let line = this.lines.get(feature);
+      if (!line) {
+        line = new Segments();
+        const points = feature.points.map(toMetres);
+        for (let i = 1; i < points.length; i++) line.add(points[i - 1], points[i]);
+        this.lines.set(feature, line);
+      }
+      const r = feature.curve.width / 2;
+      const d = line.distance(x, y, z, r);
+      if (d >= r) continue;
+      const { index: i, t } = line;
+      const depth = feature.depth * (1 - (d / r) ** 2) * (1 - covered);
+      if (depth <= best || feature.buried?.[i]) continue;
+      best = depth;
+      level = feature.z[i] + (feature.z[i + 1] - feature.z[i]) * t;
+      const own = feature.flow / Math.max(feature.depth * feature.curve.width * 0.67, 0.1);
+      const { u } = feature;
+      const slope = (feature.z[i] - feature.z[i + 1]) / Math.max(u[i + 1] - u[i], 1);
+      speed = own * moving;
+      foam = smoothstep(0.012, 0.08, slope) * smoothstep(0.6, 2.5, own)
+        * smoothstep(r, 4 * r, Math.min(u[i], u[u.length - 1] - u[i])) * moving;
+    }
+    if (best <= 0) return -Infinity;
+    return iceExcess(iceFrost(this.precipitation.temperatureAt(dir, level), speed, foam), best, dir);
+  }
+
+  private near(feature: Feature, x: number, y: number, z: number): boolean {
+    const { centre, reach } = this.boundsOf(feature);
+    return Math.hypot(centre[0] - x, centre[1] - y, centre[2] - z) < reach;
   }
 
   /** Frees everything that is kept for the water in view. */
