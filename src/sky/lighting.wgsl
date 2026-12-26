@@ -204,6 +204,11 @@ fn sky_lightAt(offset: vec3f) -> sky_Light {
 // The tree shadow is looked up `lift` metres towards the sun, past a crown that
 // would otherwise shade the surface standing in for it.
 fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
+  return sky_lightShaded(offset, lift, true);
+}
+
+// sky_lightLifted, without the tree shadow lookup where `trees` is false.
+fn sky_lightShaded(offset: vec3f, lift: f32, trees: bool) -> sky_Light {
   let base = frame.camUp * frame.camRadius;
   let p = base + offset;
   let radius = length(p);
@@ -218,7 +223,8 @@ fn sky_lightLifted(offset: vec3f, lift: f32) -> sky_Light {
   let deck = sky_deck(cloud.y);
   let relief = relief_light(sky_reliefMap, sky_sampler, sky_relief, p);
   // Trees and terrain block the sun outright.
-  let solid = shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift) * relief.x;
+  var solid = relief.x;
+  if (trees) { solid *= shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift); }
   let clearSun = sky_SUN_E * sky_sunTransmittance(h, muS);
   let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb * relief.y;
   // What clouds scatter on to the ground comes from the whole sky, like skylight.

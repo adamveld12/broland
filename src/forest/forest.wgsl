@@ -16,19 +16,26 @@ fn forest_sunPixels(dx: vec3f, dy: vec3f, up: vec3f, reach: f32) -> vec2f {
     * (reach / (area * max(length(sun), 0.3)));
 }
 
+// The share of the way from the plain ground to the forest's average between
+// the trees: at 1 the plain ground is not seen. `cover` and `sunward` as in
+// forest_shade.
+fn forest_toAverage(cover: f32, sunward: f32, offset: vec3f, range: f32) -> f32 {
+  // Ground beside a crown stands in the forest too.
+  let wooded = saturate(8.0 * max(cover, sunward));
+  return smoothstep(0.0, 0.8, length(offset) / range) * wooded;
+}
+
 // `near` is the plain ground's radiance, `cover` the tile's crown tint and the
 // share of ground under crowns, `sunward` that share a little towards the sun,
 // `albedo` the bare ground's, `range` how far trees are drawn one by one,
-// `weather` the wetness and cm of fresh snow, `lit` the light at `offset`.
+// `weather` the wetness and cm of fresh snow, `lit` the light at `offset`,
+// `toAverage` forest_toAverage().
 fn forest_shade(near: vec3f, cover: vec4f, sunward: f32, albedo: vec3f, normal: vec3f, offset: vec3f,
-    range: f32, weather: vec2f, lit: sky_Light) -> vec3f {
+    range: f32, weather: vec2f, lit: sky_Light, toAverage: f32) -> vec3f {
   let distance = length(offset);
-  // Ground beside a crown stands in the forest too.
   let around = max(cover.a, sunward);
-  let wooded = saturate(8.0 * around);
   // The ground between the trees turns into its average, then the crowns appear
   // on it as the trees themselves thin out.
-  let toAverage = smoothstep(0.0, 0.8, distance / range) * wooded;
   if (toAverage <= 0.02) { return near; }
   let canopy = smoothstep(0.73, 1.0, distance / range);
 

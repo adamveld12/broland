@@ -178,6 +178,7 @@ Haze and fog ease towards new values with a 3 s time constant and jump when the 
 | `shade_surface(albedo, roughness, normal, offset)` | Outgoing radiance of a surface |
 | `shade_occluded(…, open, lift)` | Same, with only the share `open` of the sky visible |
 | `shade_filmed(…, open, lift, film)` | Same, under a water film that mirrors the sky (`film` 0 to 1) |
+| `shade_lit(light, …, open, film)` | `shade_filmed` in a light already looked up at the point |
 | `shade_water(normal, vertical, wind, variance, foam, depth, offset)` | Water; see [ocean.md](ocean.md) |
 | `sky_lightAt(offset)`, `sky_lightLifted(offset, lift)` | The light at a point: sun, sky and cloud terms, shadows |
 | `sky_flash(offset)` | Light of a [lightning](lightning.md) flash |

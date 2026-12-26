@@ -501,6 +501,9 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   var sunStep = SPLIT * (sunPixels.x * gridDx + sunPixels.y * gridDy);
   sunStep *= min(1.0, 2.0 / max(length(sunStep), 1e-6)) / TEXELS;
   let sunward = tile_sample(coverTex, uv + sunStep, parentUv + 0.5 * sunStep, in.ids.xy, morph).x;
+  // Where the far forest covers the ground, it is not lit: only `bare` shows.
+  let toAverage = forest_toAverage(cover.x, sunward, in.offset, detail.treeRange);
+  let seen = toAverage < 1.0;
   var surfaced = Ground(ground.albedo * (1.0 - 0.35 * wet), ground.normal);
   var gloss = roughness;
   var film = 0.0;
@@ -519,33 +522,36 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
     let up = normalize(in.vertical);
     let flatness = dot(normal, up);
     let porous = 1.0 - smoothstep(0.06, 0.2, slope);
-    let soaked = sky_soaked(ground.albedo, weather.x);
-    surfaced.albedo = sky_wetAlbedo(surfaced.albedo, weather.x, porous);
     bare = sky_wetAlbedo(bare, weather.x, porous);
-    gloss = mix(gloss, gloss * mix(0.4, 0.65, porous), soaked);
-    film = soaked * mix(0.8, 0.4, porous);
-    var snow = 0.0;
-    if (weather.y > 0.05) {
-      let resolved = 1.0 - smoothstep(0.1, 0.5, footprint);
-      var patchy = 0.5;
-      if (resolved > 0.0) { patchy += 0.5 * detail_noise(in.offset, 1).x + 0.2 * detail_noise(in.offset, 4).x; }
-      snow = sky_snowCover(weather.y, flatness, saturate(patchy), resolved);
-      surfaced = Ground(mix(surfaced.albedo, sky_SNOW, snow), normalize(mix(surfaced.normal, normal, 0.7 * snow)));
-      gloss = mix(gloss, 0.7, snow);
-      film *= 1.0 - snow;
-    }
-    let pool = puddle(in.offset, soaked, flatness, footprint) * (1.0 - snow);
-    if (pool > 0.0) {
-      surfaced = Ground(surfaced.albedo * (1.0 - 0.3 * pool), normalize(mix(surfaced.normal, up, pool) + pool * rain_rings(in.offset, up, footprint)));
-      gloss = mix(gloss, 0.04, pool);
-      film = mix(film, 1.0, pool);
+    if (seen) {
+      let soaked = sky_soaked(ground.albedo, weather.x);
+      surfaced.albedo = sky_wetAlbedo(surfaced.albedo, weather.x, porous);
+      gloss = mix(gloss, gloss * mix(0.4, 0.65, porous), soaked);
+      film = soaked * mix(0.8, 0.4, porous);
+      var snow = 0.0;
+      if (weather.y > 0.05) {
+        let resolved = 1.0 - smoothstep(0.1, 0.5, footprint);
+        var patchy = 0.5;
+        if (resolved > 0.0) { patchy += 0.5 * detail_noise(in.offset, 1).x + 0.2 * detail_noise(in.offset, 4).x; }
+        snow = sky_snowCover(weather.y, flatness, saturate(patchy), resolved);
+        surfaced = Ground(mix(surfaced.albedo, sky_SNOW, snow), normalize(mix(surfaced.normal, normal, 0.7 * snow)));
+        gloss = mix(gloss, 0.7, snow);
+        film *= 1.0 - snow;
+      }
+      let pool = puddle(in.offset, soaked, flatness, footprint) * (1.0 - snow);
+      if (pool > 0.0) {
+        surfaced = Ground(surfaced.albedo * (1.0 - 0.3 * pool), normalize(mix(surfaced.normal, up, pool) + pool * rain_rings(in.offset, up, footprint)));
+        gloss = mix(gloss, 0.04, pool);
+        film = mix(film, 1.0, pool);
+      }
     }
   }
-  let light = sky_lightAt(in.offset);
-  let color = shade_lit(light, surfaced.albedo, gloss, surfaced.normal, in.offset, open, film);
+  let light = sky_lightShaded(in.offset, 0.0, seen);
+  var color = vec3f(0.0);
+  if (seen) { color = shade_lit(light, surfaced.albedo, gloss, surfaced.normal, in.offset, open, film); }
   // The blue is there where crowns are drawn: see the end of the tile's shade pass.
   let tint = 0.25 * vec3f(max(surfaceTexel.w, 0.0), cover.yw);
-  return forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather, light);
+  return forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather, light, toAverage);
 }
 
 @fragment
