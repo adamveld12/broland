@@ -281,7 +281,7 @@ async function start(broland: Broland): Promise<void> {
     if (!pose || !model) return;
     const axes = [pose.right, pose.up, pose.forward.map((c) => -c)];
     model.draw(pass, view, pose.position, axes);
-    seat?.draw(pass, view, pose.position, axes, pose.state);
+    seat?.draw(pass, view, pose.position, axes, pose.state, VIEWS[camera.view] === "Pilot");
   }, {
     transparent(pass, view) {
       if (pose) spun?.draw(pass, view, pose.position, [pose.right, pose.up, pose.forward.map((c) => -c)], propeller, spin);

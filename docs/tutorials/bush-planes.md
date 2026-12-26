@@ -29,7 +29,7 @@ The kit (`assets/bush-planes.js`) is the flight model. Each step it samples the 
 
 Each model carries a camera node, `PilotEye`, and a mesh with texture coordinates, `InstrumentPanel`. The pilot's view is that eye, fixed in the plane, with its downward tilt; a drag turns the head.
 
-The gauges are a picture: `cockpit.ts` has the kit's `paintPanel` paint the flight's numbers on a canvas, and `examples/shared/screen.ts` copies the canvas to a texture and draws it on the panel. It does so only while the camera is near and on the panel's side, at most 30 times a second.
+The gauges are a picture: `cockpit.ts` has the kit's `paintPanel` paint the flight's numbers on a canvas, and `examples/shared/screen.ts` copies the canvas to a texture and draws it on the panel. It does so only in the pilot's view, at most 30 times a second; the other views show the panel's last picture.
 
 A screen gives its own light. The engine multiplies the scene by an exposure that changes about tenfold between day and night, so `screen.wgsl` divides it out, then dims the picture a little in the dark.
 

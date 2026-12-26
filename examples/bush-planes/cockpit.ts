@@ -12,15 +12,16 @@ import { fromFlight, paintPanel } from "./assets/instruments.mjs";
 /** The pilot's eye in the model: x right, y up, z aft, and how far it looks down, radians. */
 export interface Eye { at: Vec3; tilt: number }
 
-/** Metres within which the gauges are kept up to date. */
-const RANGE = 30;
 /** Milliseconds between paintings: 30 a second. */
 const AGAIN = 1000 / 30;
 
 export interface Cockpit {
   readonly eye: Eye;
-  /** Paints the gauges, if they can be seen and it is time, and draws them. */
-  draw(pass: GPURenderPassEncoder, view: ViewState, position: Vec3, axes: readonly (readonly number[])[], state: PlaneState): void;
+  /**
+   * Draws the panel. Its gauges are painted, when it is time, only for a `pilot`
+   * looking at them: from outside they keep their last picture.
+   */
+  draw(pass: GPURenderPassEncoder, view: ViewState, position: Vec3, axes: readonly (readonly number[])[], state: PlaneState, pilot: boolean): void;
 }
 
 /** Returns a function that loads the cockpit of a plane, once each. */
@@ -45,10 +46,10 @@ export function cockpits(scene: Scene): (id: PlaneId) => Promise<Cockpit> {
     return {
       // The camera of the file is turned about x only.
       eye: { at: translation!, tilt: -2 * Math.atan2(rotation![0], rotation![3]) },
-      draw(pass, view, position, axes, state) {
+      draw(pass, view, position, axes, state, pilot) {
         const time = performance.now();
         // A millisecond early, or a 60 Hz screen would get 20 a second.
-        if (time - painted > AGAIN - 1 && panel.seen(view, position, axes, RANGE)) {
+        if (pilot && time - painted > AGAIN - 1) {
           painted = time;
           paintPanel(canvas, fromFlight(state), config);
           panel.show(canvas);
