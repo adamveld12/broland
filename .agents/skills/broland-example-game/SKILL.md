@@ -51,4 +51,5 @@ Play it with real keys, as `broland-test-in-browser` says: the start, every key,
 ## With it
 
 - A tutorial in `docs/tutorials/`, listed in `docs/README.md`, with one picture (WebP, at most 1600 px wide and 250 KB).
+- The documentation site builds every game under `examples/` and links to it by the first heading of its README. Link to it from the tutorial and from `docs/README.md` as `https://broland-docs.surge.sh/examples/<name>/`.
 - What the engine could not do goes in `TODO.md`, under the game, with the file that works round it.

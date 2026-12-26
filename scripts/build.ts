@@ -1,4 +1,4 @@
-// Usage: bun scripts/build.ts [out directory] [page directory with index.html, style.css and the design system]
+// Usage: bun scripts/build.ts [out directory] [page directory with index.html, broland.js, style.css and the design system]
 //
 // Script and style names carry a content hash, so a browser that cached an
 // earlier version cannot run it against the new page.
@@ -38,4 +38,7 @@ for (const file of ["DMMono-Regular.woff2", "OFL.txt"]) await Bun.write(`${out}/
 
 const html = await Bun.file(`${page}/index.html`).text();
 await Bun.write(`${out}/index.html`, html.replace('"main.js"', `"${main}"`).replace('"style.css"', `"${style}"`));
+const body = html.match(/<body[^>]*>([\s\S]*?)<script/)![1];
+const embed = { STYLE: style, BODY: body.replace(/\s*\n\s*/g, ""), MAIN: main };
+await Bun.write(`${out}/broland.js`, (await Bun.file(`${page}/broland.js`).text()).replace(/\b(STYLE|BODY|MAIN)\b/g, (name) => JSON.stringify(embed[name as keyof typeof embed])));
 console.log([main, worker, flora, vectors, style].join("\n"));

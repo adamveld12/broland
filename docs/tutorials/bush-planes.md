@@ -1,6 +1,6 @@
 # Build a bush plane game
 
-`examples/bush-planes/` is a game beside the engine: three planes, airfields in every biome and hops between them. This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
+`examples/bush-planes/` is a game beside the engine: three planes, airfields in every biome and hops between them. [Play it](https://broland-docs.surge.sh/examples/bush-planes/). This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
 
 ![From the pilot's seat of a yellow bush plane: the gauges, and a runway in the forest ahead](../images/bush-planes.webp)
 

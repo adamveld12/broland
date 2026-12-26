@@ -41,7 +41,7 @@ There is no watch mode: after a change, build again and reload.
 
 ## Host it
 
-Upload the contents of `dist/` to any static host. Serve it over https: WebGPU needs a secure page.
+Upload the contents of `dist/` to any static host. The [documentation site](#build-the-documentation-site) has the engine and the games ready to open. Serve it over https: WebGPU needs a secure page.
 
 The build writes `index.html`, the font and its licence, and scripts and one style sheet with a content hash in their names, so a cached old script cannot run against a new page. It removes older hashed files from the output directory.
 
@@ -52,6 +52,19 @@ bun scripts/build.ts <out directory> [page directory]
 ```
 
 The defaults are `dist` and `public`. The page directory holds `index.html`, `style.css`, `hermes.css`, the font and `OFL.txt`.
+
+## Build the documentation site
+
+```sh
+bun run docs
+bunx serve dist-docs
+```
+
+`scripts/build-docs.ts` makes a page of each file in `docs/`, in the [design system](../reference/design-system.md). The menu is made from the lists in `docs/README.md`. The engine is built into `engine/` and each game of `examples/` into `examples/<name>/`, and the menu links to them.
+
+Each git tag such as `v0.1.0` becomes a version at `engine/<tag>/`, which pages elsewhere [import](use-it-in-your-page.md). To release one, tag a commit of `main`: `git tag -s v0.2.0 -m v0.2.0 && git push origin v0.2.0`. Never move a tag. The build fails when a link leads nowhere or when a page is not in those lists.
+
+`.gitea/workflows/docs.yml` publishes `main` at <https://broland-docs.surge.sh>, and each pull request at `broland-docs-pr-<number>.surge.sh`. It needs the secret `SURGE_TOKEN`, which `bunx surge token` prints.
 
 ## If it does not start
 
