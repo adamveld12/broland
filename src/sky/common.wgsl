@@ -1,7 +1,5 @@
 // Distances in the atmosphere code are kilometres.
 const sky_RG = 6360.0;
-const sky_HT = 100.0;
-const sky_RT = sky_RG + sky_HT;
 const sky_PI = 3.14159265359;
 const sky_SUN_E = 10.0;
 // Angular radius of the sun seen from the planet.
@@ -23,20 +21,35 @@ struct sky_Uniforms {
   mapMuS: f32,
   mapUp: vec3f,
   mapAltitude: f32,
+  // The air, as Air.pack writes it: per kilometre, and kilometres.
+  rayleigh: vec3f,
+  rayleighFalloff: f32,
+  mieScatter: vec3f,
+  mieFalloff: f32,
+  mieExtinction: vec3f,
+  height: f32, // top of the atmosphere
+  mieG: vec3f,
+  ground: f32, // albedo of the ground under the air
+  absorption: vec3f,
+  absorptionAltitude: f32,
+  night: vec3f, // light on the ground at night
+  absorptionReach: f32,
+  thin: f32, // share of the haze left out over ground seen from orbit
 }
 
 // Bruneton's (altitude, zenith cosine) mapping, written in terms of altitude so
 // that no large radii are subtracted.
 fn sky_transmittanceUv(h: f32, mu: f32) -> vec2f {
-  let alt = clamp(h, 0.0, sky_HT);
+  let ht = sky_u.height;
+  let alt = clamp(h, 0.0, ht);
   let r = sky_RG + alt;
-  let H = sqrt(sky_HT * (2.0 * sky_RG + sky_HT));
+  let H = sqrt(ht * (2.0 * sky_RG + ht));
   let rho = sqrt(alt * (2.0 * sky_RG + alt));
-  let top = (sky_HT - alt) * (2.0 * sky_RG + sky_HT + alt);
+  let top = (ht - alt) * (2.0 * sky_RG + ht + alt);
   let disc = sqrt(max(r * r * mu * mu + top, 0.0));
   var d = disc - r * mu;
   if (mu > 0.0) { d = top / max(r * mu + disc, 1e-6); }
-  let dmin = sky_HT - alt;
+  let dmin = ht - alt;
   let x = clamp((d - dmin) / max(rho + H - dmin, 1e-6), 0.0, 1.0);
   return (vec2f(x, rho / H) * vec2f(255.0, 63.0) + 0.5) / vec2f(256.0, 64.0);
 }
@@ -62,6 +75,6 @@ const sky_SURFACE_SIZE = vec3f(32.0, 32.0, 32.0);
 
 // (muS, altitude) mapping of the multiple-scattering and irradiance tables.
 fn sky_sunTableUv(h: f32, muS: f32, size: vec2f) -> vec2f {
-  let x = vec2f(muS * 0.5 + 0.5, h / sky_HT);
+  let x = vec2f(muS * 0.5 + 0.5, h / sky_u.height);
   return (clamp(x, vec2f(0.0), vec2f(1.0)) * (size - 1.0) + 0.5) / size;
 }

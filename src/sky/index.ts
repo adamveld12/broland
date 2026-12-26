@@ -4,6 +4,7 @@ import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
+import { AIR_FLOATS, type Air } from "./air.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
 import cloudSkySrc from "./cloudsky.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
@@ -14,8 +15,11 @@ import postSrc from "./post.wgsl" with { type: "text" };
 import probeSrc from "./probe.wgsl" with { type: "text" };
 import skyMapSrc from "./skymap.wgsl" with { type: "text" };
 
-/** vec3 + f32, vec3 + f32, mat3x3f, f32 padded to 16, vec3 + f32, vec3 + f32. */
-const UNIFORM_FLOATS = 32;
+/** vec3 + f32, vec3 + f32, mat3x3f, f32 padded to 16, vec3 + f32, vec3 + f32; then the air. */
+const AIR_AT = 32;
+const UNIFORM_FLOATS = AIR_AT + AIR_FLOATS;
+/** Sun angles of the brightness curve; matches sky_computeCurve. */
+const CURVE = 64;
 /** Matches sky_MAP_SIZE and sky_STRIP_SIZE. */
 const MAP_SIZE = 512;
 const STRIP_SIZE: [number, number] = [96, 64];
@@ -29,8 +33,8 @@ const MAP_AGE_MS = 1000;
 const VIEW_SIZE = [192, 108] as const;
 /** Matches sky_SURFACE_SIZE. */
 const SURFACE_SIZE = 32;
-/** Above this altitude the sky-view table is unused; matches sky_MARCH_FULL. */
-const VIEW_TABLE_CEILING = 70_000;
+/** Above this altitude the sky-view table is unused, per kilometre of the air's height; matches sky_MARCH_FULL. */
+const VIEW_TABLE_CEILING = 700;
 const BLOOM_LEVELS = 5;
 /** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
@@ -80,6 +84,15 @@ interface Probe {
   state: "idle" | "copied" | "mapping";
 }
 
+/** The passes that make the tables of the air, and the ground's brightness read back from them. */
+interface Tables {
+  steps: { pipeline: GPUComputePipeline; group: GPUBindGroup; size: readonly [number, number, number] }[];
+  result: GPUBuffer;
+  readback: GPUBuffer;
+  /** `stale`: made again since the last copy. */
+  state: "idle" | "stale" | "copied" | "mapping";
+}
+
 export class Sky {
   readonly lightingWgsl: string;
   readonly lightingLayout: GPUBindGroupLayout;
@@ -105,6 +118,12 @@ export class Sky {
   private readonly hazeLayout: GPUBindGroupLayout;
   private cloudColor: GPUTextureView | null = null;
   private hazeGroup: GPUBindGroup | null = null;
+  private readonly tables: Tables;
+  /** Version of the air the tables show. */
+  private airShown: number;
+  /** Brightness of level ground by the sun's cosine: the Earth's, and this air's. */
+  private earthCurve: Float32Array | null = null;
+  private curve: Float32Array | null = null;
   private readonly probe: Probe | null;
   /** Fraction of sunlight reaching the camera through the clouds. */
   private sunlit = 1;
@@ -115,6 +134,7 @@ export class Sky {
   private readonly aerialLayout: GPUBindGroupLayout;
   private readonly compositeLayout: GPUBindGroupLayout;
   private targets: Targets | null = null;
+  private curveMissed = false;
   private sceneColor: GPUTextureView | null = null;
   private sceneDepth: GPUTextureView | null = null;
   private aerialGroup: GPUBindGroup | null = null;
@@ -122,7 +142,7 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, trees: TreeShadowMap, relief: ReliefMap, shadow?: CloudField["shadow"]) {
+  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, shadow?: CloudField["shadow"]) {
     this.device = device;
     this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -131,7 +151,14 @@ export class Sky {
     const multi = this.table("sky multiple scattering", 32, 32);
     const irradiance = this.table("sky irradiance", 64, 16);
     const surfaceSky = device.createTexture({ label: "sky at sea level", size: [SURFACE_SIZE, SURFACE_SIZE, SURFACE_SIZE], dimension: "3d", format: HDR_FORMAT, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView();
-    this.computeTables(transmittance, multi, irradiance, surfaceSky);
+    this.tables = this.createTables(transmittance, multi, irradiance, surfaceSky);
+    // Before any world is loaded, so these are the Earth's, which the exposure is tuned to.
+    air.pack(this.data, AIR_AT);
+    this.airShown = air.version;
+    device.queue.writeBuffer(this.uniforms, 0, this.data);
+    const encoder = device.createCommandEncoder();
+    this.computeTables(encoder);
+    device.queue.submit([encoder.finish()]);
 
     const stages = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     const uniformEntry: GPUBindGroupLayoutEntry = { binding: 0, visibility: stages, buffer: {} };
@@ -227,13 +254,21 @@ ${postSrc}` });
 
   prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState): void {
     this.readProbe();
+    this.readCurve(encoder);
+    const renewed = this.airShown !== this.air.version;
+    if (renewed) {
+      this.airShown = this.air.version;
+      this.air.pack(this.data, AIR_AT);
+      this.mapBuilt = -Infinity;
+    }
     this.writeUniforms(view);
     const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
     const rebuild = altitude < MAP_CEILING && this.frameSkyMap(view, altitude);
     this.device.queue.writeBuffer(this.uniforms, 0, this.data);
+    if (renewed) this.computeTables(encoder);
     if (rebuild) this.drawSkyMap(encoder);
     if (this.probe?.state === "idle") this.recordProbe(this.probe, encoder, frameBindGroup);
-    if (altitude >= VIEW_TABLE_CEILING) return;
+    if (altitude >= VIEW_TABLE_CEILING * this.air.settings.height) return;
     const pass = this.pass(encoder, this.viewTable);
     pass.setPipeline(this.viewPipeline);
     pass.setBindGroup(0, frameBindGroup);
@@ -445,32 +480,82 @@ ${postSrc}` });
     return this.device.createTexture({ label, size: [width, height], format: HDR_FORMAT, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).createView();
   }
 
-  private computeTables(transmittance: GPUTextureView, multi: GPUTextureView, irradiance: GPUTextureView, surfaceSky: GPUTextureView): void {
+  private createTables(transmittance: GPUTextureView, multi: GPUTextureView, irradiance: GPUTextureView, surfaceSky: GPUTextureView): Tables {
     const device = this.device;
     const module = device.createShaderModule({ label: "sky tables", code: `${commonSrc}\n${marchSrc}\n${lutSrc}` });
-    const encoder = device.createCommandEncoder();
-    const run = (entryPoint: string, width: number, height: number, inputs: GPUBindGroupEntry[], out: GPUTextureView): void => {
+    const result = device.createBuffer({ label: "sky curve", size: CURVE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const readback = device.createBuffer({ label: "sky curve readback", size: CURVE * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const step = (entryPoint: string, size: readonly [number, number, number], entries: GPUBindGroupEntry[]): Tables["steps"][number] => {
       const pipeline = device.createComputePipeline({ label: entryPoint, layout: "auto", compute: { module, entryPoint } });
-      const pass = encoder.beginComputePass();
-      pass.setPipeline(pipeline);
-      pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [...inputs, { binding: 3, resource: out }] }));
-      pass.dispatchWorkgroups(Math.ceil(width / 8), Math.ceil(height / 8));
-      pass.end();
+      const group = device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [...entries, { binding: 5, resource: { buffer: this.uniforms } }],
+      });
+      return { pipeline, group, size };
     };
     const sampled = [{ binding: 0, resource: this.sampler }, { binding: 1, resource: transmittance }];
-    run("sky_computeTransmittance", 256, 64, [], transmittance);
-    run("sky_computeMulti", 32, 32, sampled, multi);
-    run("sky_computeIrradiance", 64, 16, [...sampled, { binding: 2, resource: multi }], irradiance);
-    const surface = device.createComputePipeline({ label: "sky_computeSurfaceSky", layout: "auto", compute: { module, entryPoint: "sky_computeSurfaceSky" } });
-    const pass = encoder.beginComputePass();
-    pass.setPipeline(surface);
-    pass.setBindGroup(0, device.createBindGroup({
-      layout: surface.getBindGroupLayout(0),
-      entries: [...sampled, { binding: 2, resource: multi }, { binding: 4, resource: surfaceSky }],
-    }));
-    pass.dispatchWorkgroups(SURFACE_SIZE / 4, SURFACE_SIZE / 4, SURFACE_SIZE / 4);
-    pass.end();
-    device.queue.submit([encoder.finish()]);
+    const lit = [...sampled, { binding: 2, resource: multi }];
+    const cube = SURFACE_SIZE / 4;
+    return {
+      steps: [
+        step("sky_computeTransmittance", [32, 8, 1], [{ binding: 3, resource: transmittance }]),
+        step("sky_computeMulti", [4, 4, 1], [...sampled, { binding: 3, resource: multi }]),
+        step("sky_computeIrradiance", [8, 2, 1], [...lit, { binding: 3, resource: irradiance }]),
+        step("sky_computeSurfaceSky", [cube, cube, cube], [...lit, { binding: 4, resource: surfaceSky }]),
+        step("sky_computeCurve", [1, 1, 1], [...sampled, { binding: 2, resource: irradiance }, { binding: 6, resource: { buffer: result } }]),
+      ],
+      result,
+      readback,
+      state: "idle",
+    };
+  }
+
+  /** The uniforms must hold the air already. */
+  private computeTables(encoder: GPUCommandEncoder): void {
+    const { tables } = this;
+    for (const { pipeline, group, size } of tables.steps) {
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(...size);
+      pass.end();
+    }
+    if (tables.state === "idle") tables.state = "stale";
+    else this.curveMissed = true;
+  }
+
+  /** Copies the brightness curve one frame, and maps it the next. */
+  private readCurve(encoder: GPUCommandEncoder): void {
+    const { tables } = this;
+    if (tables.state === "idle" && this.curveMissed) {
+      this.curveMissed = false;
+      tables.state = "stale";
+    }
+    if (tables.state === "stale") {
+      encoder.copyBufferToBuffer(tables.result, 0, tables.readback, 0, CURVE * 4);
+      tables.state = "copied";
+      return;
+    }
+    if (tables.state !== "copied") return;
+    tables.state = "mapping";
+    tables.readback.mapAsync(GPUMapMode.READ).then(() => {
+      const curve = new Float32Array(tables.readback.getMappedRange().slice(0));
+      tables.readback.unmap();
+      this.earthCurve ??= curve;
+      this.curve = curve;
+      tables.state = "idle";
+    }, () => {
+      // Only a lost device rejects, and main reports that.
+    });
+  }
+
+  /** How much darker level ground is than on the Earth under the same sun; 1 for the same. */
+  private dimming(muSun: number): number {
+    if (!this.curve || !this.earthCurve) return 1;
+    const at = Math.min(CURVE - 1.001, Math.max(0, (muSun * 0.5 + 0.5) * (CURVE - 1)));
+    const i = Math.floor(at);
+    const value = (curve: Float32Array): number => mix(curve[i], curve[i + 1], at - i) + 0.05;
+    return value(this.earthCurve) / value(this.curve);
   }
 
   private resize(width: number, height: number): Targets {
@@ -560,7 +645,9 @@ ${postSrc}` });
     const above = smoothstep(2_000, 10_000, altitude);
     // Open the aperture under cloud, as an eye does.
     const shade = (1 - this.sunlit) * (1 - smoothstep(9_000, 20_000, altitude));
-    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above) + Math.log(1.5) * shade, day);
+    // An eye gets used to most of the difference another air makes, not to all of it.
+    const used = 0.75 * Math.log(this.dimming(muSun)) * (1 - smoothstep(10_000, 60_000, altitude));
+    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above) + Math.log(1.5) * shade, day) + used;
     // From space the lit planet and sun dominate; lift only on the close night side.
     const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / PLANET.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);

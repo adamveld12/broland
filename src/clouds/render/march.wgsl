@@ -83,7 +83,7 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
   // Cloud towards the sun also hides much of the sky: creases are darker.
   let dome = skyE * (0.35 + 0.65 * height) * (0.4 + 0.6 * exp(-min(0.4 * depth, 60.0)));
   let bounce = sky_GROUND * (sun * max(muS, 0.0) + skyE) * (0.5 * (1.0 - height));
-  return 1.15 * sun * direct + (dome + bounce + sky_NIGHT * 0.05) / sky_PI;
+  return 1.15 * sun * direct + (dome + bounce + sky_u.night * 0.05) / sky_PI;
 }
 
 fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, end: f32, jitter: f32, cosSun: f32) {

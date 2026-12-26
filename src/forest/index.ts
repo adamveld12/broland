@@ -20,7 +20,7 @@ const CONSTANTS: Record<string, string> = {
 
 /**
  * forest_parts(), the far forest's light, with tree_phase() and canopy_glow()
- * that near trees share with it. Requires sky_Light, sky_NIGHT and sky_sampler
+ * that near trees share with it. Requires sky_Light, sky_u and sky_sampler
  * from the lighting code, and createForestTables() at group 2, binding 12.
  */
 export const FOREST_LIGHT_WGSL: string = lightSource.replace(/\$\{(\w+)\}/g, (_, name: string) => CONSTANTS[name]);

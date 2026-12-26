@@ -13,7 +13,6 @@
 @group(2) @binding(13) var sky_reliefMap: texture_2d_array<f32>;
 @group(2) @binding(14) var<uniform> sky_relief: relief_Params;
 
-const sky_NIGHT = vec3f(0.1, 0.14, 0.23);
 // Stands in for the light that bounces between terrain and foliage.
 const sky_AMBIENT = 1.8;
 const sky_GROUND = vec3f(0.22, 0.22, 0.14);
@@ -156,17 +155,17 @@ fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foa
     reflected += (1.0 - near) * mix(table, sky_cloudRadiance(light.clearSun, muS, light.skyE), cover);
   }
   // Starlight and airglow, which the sky tables lack.
-  reflected += sky_NIGHT * 0.06;
+  reflected += sky_u.night * 0.06;
 
   // Deep water is lit by the sky alone, dimmed in shadow; the shallows also by the sun.
-  let deep = sky_SEA * (light.skyE * mix(0.5, 1.0, light.shadow) + sky_NIGHT);
-  let shallow = sky_SHALLOW * (light.sun * max(muS, 0.0) + light.skyE + sky_cloudLight(light.clearSun, muS, light.shadow) + sky_NIGHT);
+  let deep = sky_SEA * (light.skyE * mix(0.5, 1.0, light.shadow) + sky_u.night);
+  let shallow = sky_SHALLOW * (light.sun * max(muS, 0.0) + light.skyE + sky_cloudLight(light.clearSun, muS, light.shadow) + sky_u.night);
   let body = mix(deep, shallow, exp(-max(depth, 0.0) / 6.0)) / sky_PI;
 
   let glitter = min(light.sun * sky_reflectedSun(l, v, n, tx, ty, s2), vec3f(2000.0));
   var color = mix(body, reflected, fresnel) + glitter;
   if (foam > 0.0) {
-    let white = sky_FOAM / sky_PI * (light.sun * max(dot(n, l), 0.0) * step(0.0, muS) + light.dome + sky_NIGHT);
+    let white = sky_FOAM / sky_PI * (light.sun * max(dot(n, l), 0.0) * step(0.0, muS) + light.dome + sky_u.night);
     color = mix(color, white, min(foam, 1.0));
   }
   return color;
@@ -230,7 +229,7 @@ fn shade_occluded(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, o
   let facing = dot(n, light.up);
   let dome = light.dome * (0.65 + 0.35 * facing);
   let bounce = sky_GROUND * (light.sun * max(light.muS, 0.0) + light.skyE) * (0.5 - 0.5 * facing);
-  let ambient = (dome + bounce) * open + sky_NIGHT;
+  let ambient = (dome + bounce) * open + sky_u.night;
 
   // GGX with a dielectric F0; the sun's size bounds the lobe from below.
   let half = normalize(l + v);

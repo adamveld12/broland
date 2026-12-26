@@ -12,6 +12,7 @@ import { Plants } from "./plants/index.ts";
 import { Relief } from "./relief/index.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
+import { Air } from "./sky/air.ts";
 import { Sky } from "./sky/index.ts";
 import { Editor } from "./editor/index.ts";
 import { Studio } from "./studio/index.ts";
@@ -57,7 +58,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const producer = new PlanetProducer(device, PLANET.seed, vectors, paint);
   const relief = new Relief(device, producer, paint);
   paint.onChange(({ regions }) => relief.invalidate(regions));
-  const sky = new Sky(device, uniforms.layout, format, shadows, relief, cloudField.shadow);
+  const air = new Air();
+  const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const ocean = new Ocean(device, heightField);
@@ -88,7 +90,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const brush = new BrushTool({
     device, format, canvas, ui, paint, heightField, bare, history: studio.history, frameLayout: uniforms.layout,
   });
-  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint), cloudField.weather.section], navigator });
+  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint), cloudField.weather.section, air.section], navigator });
   studio.add(editor.tab, editor.toolFor(false));
   studio.add(editor.roadsTab, editor.toolFor(true));
   studio.add(new TerrainTab(brush), brush);
@@ -140,6 +142,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     roads.update(view, targets.width / targets.height);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, plants);
+    cloudField.present = air.settings.clouds;
     cloudField.update(view, encoder);
     relief.update(view, encoder);
     sky.prepare(encoder, uniforms.bindGroup, view);
@@ -164,9 +167,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       width: targets.width,
       height: targets.height,
     };
-    clouds.render(frameTargets, view);
+    if (cloudField.present) clouds.render(frameTargets, view);
     const output = context.getCurrentTexture().createView();
-    sky.composite(frameTargets, targets, output, timer.endWrites, clouds);
+    sky.composite(frameTargets, targets, output, timer.endWrites, cloudField.present ? clouds : undefined);
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);

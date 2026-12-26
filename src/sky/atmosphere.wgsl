@@ -20,9 +20,10 @@ override sky_CLOUDS: bool = false;
 // Stands for the distance of open sky, in km.
 const sky_FAR = 60000.0;
 
-// Altitudes (km) between which the sky-view table gives way to per-pixel marching.
-const sky_LUT_END = 40.0;
-const sky_MARCH_FULL = 70.0;
+// Altitudes, as shares of the air's height, between which the sky-view table
+// gives way to per-pixel marching.
+const sky_LUT_END = 0.4;
+const sky_MARCH_FULL = 0.7;
 
 struct sky_Vertex { @builtin(position) position: vec4f, @location(0) uv: vec2f }
 
@@ -72,7 +73,8 @@ fn sky_viewTable(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let ground = min(sky_RG, ray.r - 0.0002);
     ray.s1 = max(ray.s0, -sqrt(max((ground - ray.perp) * (ground + ray.perp), 0.0)));
   } else {
-    ray.s1 = sqrt(max((sky_RT - ray.perp) * (sky_RT + ray.perp), 0.0));
+    let rt = sky_RG + sky_u.height;
+    ray.s1 = sqrt(max((rt - ray.perp) * (rt + ray.perp), 0.0));
   }
   return vec4f(sky_march(ray, nu, muS, ray.s0, ray.s1, 32, 1).L, 1.0);
 }
@@ -102,7 +104,8 @@ fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   var result = sky_Light(vec3f(0.0), vec3f(1.0));
   if (!ray.hit) { return result; }
   // Terrain below sea level and mesh sag may lie past the sea-level sphere.
-  let top = sqrt(max((sky_RT - ray.perp) * (sky_RT + ray.perp), 0.0));
+  let rt = sky_RG + sky_u.height;
+  let top = sqrt(max((rt - ray.perp) * (rt + ray.perp), 0.0));
   let end = min(dist + ray.r * mu, top);
   if (end <= ray.s0) { return result; }
   var light = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, steps, select(1, 2, mu < 0.0));
@@ -111,7 +114,7 @@ fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   // limb still meets the sky without a step.
   let t = end - ray.r * mu;
   let steep = -(ray.r * mu + t) / max(length(vec2f(ray.perp, end)), 1.0);
-  let thin = 0.7 * smoothstep(8.0, 150.0, h) * smoothstep(0.05, 0.6, steep);
+  let thin = sky_u.thin * smoothstep(8.0, 150.0, h) * smoothstep(0.05, 0.6, steep);
   light.L *= 1.0 - thin;
   light.T = pow(light.T, vec3f(1.0 - thin));
   return light;
@@ -299,9 +302,10 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
   var T = vec3f(1.0);
   var ground = ray.ground;
   // Sea-level hit by angle: exact near the ground, where radii round off.
-  if (h < sky_MARCH_FULL) { ground = atan2(mu, sinv) < -sky_dip(h); }
+  let full = sky_MARCH_FULL * sky_u.height;
+  if (h < full) { ground = atan2(mu, sinv) < -sky_dip(h); }
   if (ray.hit) {
-    let march = smoothstep(sky_LUT_END, sky_MARCH_FULL, h);
+    let march = smoothstep(sky_LUT_END * sky_u.height, full, h);
     if (march < 1.0) {
       L = sky_sampleView(dir, mu, sinv, h) * (1.0 - march);
       T = textureSampleLevel(sky_transmittance, sky_sampler, sky_transmittanceUv(h, mu), 0.0).rgb;

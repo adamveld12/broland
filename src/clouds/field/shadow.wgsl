@@ -14,10 +14,11 @@ struct cloud_Shadow {
   camQ: vec3f,        // camera in wind coordinates
   local: f32,         // 0 when there is no local map
   sunQ: vec3f,        // toward the sun, wind coordinates
+  present: f32,       // 0 on a planet without clouds
 }
 
 fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {
-  if (altitude >= 8800.0) { return 1.0; }
+  if (altitude >= 8800.0 || params.present == 0.0) { return 1.0; }
   let size = vec2f(textureDimensions(map));
   // Everything below is relative to the cloud base.
   let height = altitude - 1300.0;

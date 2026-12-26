@@ -1,17 +1,11 @@
-const sky_RAYLEIGH = vec3f(5.802e-3, 13.558e-3, 33.1e-3);
-const sky_MIE_SCATTER = 3.996e-3;
-const sky_MIE_EXTINCTION = 4.44e-3;
-const sky_OZONE = vec3f(0.650e-3, 1.881e-3, 0.085e-3);
-const sky_MIE_G = 0.8;
-
-struct sky_Medium { rayleigh: vec3f, mie: f32, extinction: vec3f }
+struct sky_Medium { rayleigh: vec3f, mie: vec3f, extinction: vec3f }
 
 fn sky_medium(h: f32) -> sky_Medium {
   let alt = max(h, 0.0);
-  let rayleigh = sky_RAYLEIGH * exp(-alt / 8.0);
-  let dm = exp(-alt / 1.2);
-  let ozone = sky_OZONE * max(0.0, 1.0 - abs(alt - 25.0) / 15.0);
-  return sky_Medium(rayleigh, sky_MIE_SCATTER * dm, rayleigh + vec3f(sky_MIE_EXTINCTION * dm) + ozone);
+  let rayleigh = sky_u.rayleigh * exp(-alt / sky_u.rayleighFalloff);
+  let dm = exp(-alt / sky_u.mieFalloff);
+  let absorption = sky_u.absorption * max(0.0, 1.0 - abs(alt - sky_u.absorptionAltitude) / sky_u.absorptionReach);
+  return sky_Medium(rayleigh, sky_u.mieScatter * dm, rayleigh + sky_u.mieExtinction * dm + absorption);
 }
 
 // A view ray through the atmosphere. s is distance from the point of closest
@@ -28,11 +22,12 @@ struct sky_Ray {
 
 // sinv is length(cross(up, dir)): well conditioned where 1 - mu * mu is not.
 fn sky_ray(h: f32, mu: f32, sinv: f32) -> sky_Ray {
+  let rt = sky_RG + sky_u.height;
   let r = sky_RG + h;
   let perp = r * sinv;
   var ray = sky_Ray(r, mu, perp, 0.0, 0.0, false, false);
-  if (perp >= sky_RT) { return ray; }
-  let top = sqrt((sky_RT - perp) * (sky_RT + perp));
+  if (perp >= rt) { return ray; }
+  let top = sqrt((rt - perp) * (rt + perp));
   ray.s0 = max(-top, r * mu);
   ray.s1 = top;
   if (ray.s1 <= ray.s0) { return ray; }
@@ -49,11 +44,12 @@ fn sky_phaseRayleigh(nu: f32) -> f32 {
   return 3.0 / (16.0 * sky_PI) * (1.0 + nu * nu);
 }
 
-// Cornette-Shanks.
-fn sky_phaseMie(nu: f32) -> f32 {
-  let g = sky_MIE_G;
+// Cornette-Shanks, per colour: dust that throws blue further forward than red
+// makes the blue sunsets of Mars.
+fn sky_phaseMie(nu: f32) -> vec3f {
+  let g = sky_u.mieG;
   let k = 3.0 / (8.0 * sky_PI) * (1.0 - g * g) / (2.0 + g * g);
-  return k * (1.0 + nu * nu) / pow(max(1.0 + g * g - 2.0 * g * nu, 1e-4), 1.5);
+  return k * (1.0 + nu * nu) / pow(max(1.0 + g * g - 2.0 * g * nu, vec3f(1e-4)), vec3f(1.5));
 }
 
 struct sky_Light { L: vec3f, T: vec3f }
@@ -89,8 +85,8 @@ fn sky_march(ray: sky_Ray, nu: f32, muS: f32, sStart: f32, sEnd: f32, steps: i32
     let muP = clamp((ray.r * muS + t * nu) / rp, -1.0, 1.0);
     let m = sky_medium(h);
     let multi = textureSampleLevel(sky_multi, sky_sampler, sky_sunTableUv(h, muP, vec2f(32.0)), 0.0).rgb;
-    let S = sky_SUN_E * (sky_sunTransmittance(h, muP) * (m.rayleigh * pr + vec3f(m.mie * pm))
-      + multi * (m.rayleigh + vec3f(m.mie)));
+    let S = sky_SUN_E * (sky_sunTransmittance(h, muP) * (m.rayleigh * pr + m.mie * pm)
+      + multi * (m.rayleigh + m.mie));
     let ext = max(m.extinction, vec3f(1e-9));
     let step = exp(-ext * dt);
     L += T * S * (1.0 - step) / ext;

@@ -90,6 +90,8 @@ export class Clouds implements CloudField {
   readonly shadow: CloudField["shadow"];
   readonly gpuBytes: number;
   readonly weather: Weather;
+  /** False on a planet without clouds, which then cast no shadow. */
+  present = true;
 
   private paintings = 0;
   private readonly planetShadow: { pipeline: GPUComputePipeline; group: GPUBindGroup };
@@ -269,7 +271,7 @@ export class Clouds implements CloudField {
     const t = Math.min(1, Math.max(0, (radius - PLANET.radius - ORBIT_FROM) / (ORBIT_FULL - ORBIT_FROM)));
     this.params[3] = t * t * (3 - 2 * t);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
-    if (radius - PLANET.radius > LOCAL_ALTITUDE) {
+    if (radius - PLANET.radius > LOCAL_ALTITUDE || !this.present) {
       this.front = this.pending = null;
     } else {
       // A set clock moves the sun at once, so the old map is no use. While it keeps
@@ -298,6 +300,7 @@ export class Clouds implements CloudField {
     d.set(camQ, 32);
     d[35] = map ? 1 : 0;
     d.set(sun, 36);
+    d[39] = this.present ? 1 : 0;
     this.device.queue.writeBuffer(this.shadowBuffer, 0, d);
   }
 
