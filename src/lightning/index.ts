@@ -29,6 +29,9 @@ const FAST_DIM = 0.3;
 /** Seconds in which a peak falls to 1/e, and in which the last one dies out. */
 const DECAY = 0.05;
 const TAIL = 0.15;
+/** Metres to the farthest flash worth showing from below the clouds, and times the altitude from above them. */
+const SEEN = 45_000;
+const SEEN_ABOVE = 10;
 /** Metres above the sea where a bolt leaves the cloud. */
 const BASE = 1600;
 /** Radiance of a bolt's core at full strength. */
@@ -167,9 +170,12 @@ export class Lightning {
   }
 
   private start(view: ViewState, due: readonly Flash[], now: number, fast: boolean): void {
-    if (this.current || due.length === 0) return;
+    // Farther ones would only take the place of those that can be seen.
+    const reach = Math.max(SEEN, SEEN_ABOVE * (view.altitudeSea ?? 0));
+    const near = due.filter(({ position }) => between(position, view.surfacePos) < reach);
+    if (this.current || near.length === 0) return;
     this.peaks = this.peaks.filter((at) => at > now - 1);
-    const flash = due.reduce((a, b) => (between(a.position, view.surfacePos) <= between(b.position, view.surfacePos) ? a : b));
+    const flash = near.reduce((a, b) => (between(a.position, view.surfacePos) <= between(b.position, view.surfacePos) ? a : b));
     const random = generator(flash.seed);
     const count = fast ? 1 : 2 + Math.floor(random() * 2);
     if (this.peaks.length + count > PEAKS_A_SECOND) return;

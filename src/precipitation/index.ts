@@ -28,7 +28,7 @@
  */
 import { windAngle } from "../clouds/field/index.ts";
 import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
-import { dot, normalize } from "../nav/math.ts";
+import { dot, normalize, rotate } from "../nav/math.ts";
 import { cubeDirection, type Weather } from "../weather/index.ts";
 import type { Climate } from "../weather/systems.ts";
 import type { Wind } from "../wind/index.ts";
@@ -83,6 +83,12 @@ const SHOWER_LIFE = 2400;
 const CELLS = 512;
 const REACH = 3;
 const AROUND = (2 * REACH + 1) ** 2;
+/** Above this many metres nothing falls around the camera, and up to this many lightning is looked for far below. */
+const AIR = 50_000;
+const SCOUTED = 4_000_000;
+/** Of the cells looked at from high up, those kept because they flash most, and how far out they lie at most, radians. */
+const KEPT = 24;
+const SCOUT_REACH = 0.4;
 /** The camera, the ground under it, and the cells. */
 const ASKED = 2 + AROUND;
 const PARAMS_FLOATS = 8;
@@ -123,7 +129,9 @@ export class Precipitation {
   private readonly bands: GPUBindGroup[];
   private readonly points = new Float32Array(ASKED * POINT);
   private readonly free: Probe[];
-  private copied: { probe: Probe; cells: readonly Cell[] } | null = null;
+  private copied: { probe: Probe; cells: readonly Cell[]; high: boolean } | null = null;
+  /** Cells looked at from high up so far, which spreads them. */
+  private scouts = 0;
   /** The cells around the camera and the flashes a minute within 10 km of each. */
   private cells: readonly Cell[] = [];
   private readonly rates = new Float32Array(AROUND);
@@ -343,17 +351,18 @@ export class Precipitation {
 
   private ask(view: ViewState, encoder: GPUCommandEncoder): void {
     const { altitudeSea, altitudeGround } = view;
-    if (altitudeSea === null || altitudeSea > 50_000) {
-      this.here = null;
+    const altitude = altitudeSea ?? Infinity;
+    if (altitude > AIR) this.here = null;
+    if (altitude > SCOUTED) {
       this.cells = [];
       return;
     }
     const probe = this.free.pop();
     if (!probe) return;
     const up = normalize(view.surfacePos);
-    const ground = altitudeGround === null ? 0 : Math.max(0, altitudeSea - altitudeGround);
-    const cells = this.around(up);
-    this.points.set([...up, altitudeSea, ...up, ground]);
+    const ground = altitudeGround === null ? 0 : Math.max(0, altitude - altitudeGround);
+    const cells = altitude > AIR ? this.scout(view, up, altitude) : this.around(up);
+    this.points.set([...up, altitude, ...up, ground]);
     const angle = windAngle(this.weather.drift);
     const c = Math.cos(angle), s = Math.sin(angle);
     cells.forEach(({ face, x, y }, i) => {
@@ -362,7 +371,7 @@ export class Precipitation {
     });
     this.device.queue.writeBuffer(probe.points, 0, this.points);
     this.run(probe, 2 + cells.length, encoder);
-    this.copied = { probe, cells };
+    this.copied = { probe, cells, high: altitude > AIR };
   }
 
   /** Maps the last frame's copy, which has been submitted by now. */
@@ -370,12 +379,12 @@ export class Precipitation {
     const copied = this.copied;
     if (!copied) return;
     this.copied = null;
-    const { probe, cells } = copied;
+    const { probe, cells, high } = copied;
     probe.readback.mapAsync(GPUMapMode.READ).then(
       () => {
         const results = new Float32Array(probe.readback.getMappedRange());
         // What falls is the camera's, the wetness and lying snow the ground's.
-        this.here = {
+        this.here = high ? null : {
           rate: results[0], snow: results[1],
           wetness: results[RESULT + 2], depth: results[RESULT + 3], lightning: results[4],
         };
@@ -387,6 +396,43 @@ export class Precipitation {
       // Mapping fails only when the device is lost, which is reported elsewhere.
       () => {},
     );
+  }
+
+  /**
+   * From high up: the cells that flashed most when last asked, and others spread
+   * over what the camera sees, so that in a second or two the storms there are found.
+   */
+  private scout(view: ViewState, up: Vec3, altitude: number): Cell[] {
+    const angle = windAngle(this.weather.drift);
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const inWind = (v: Vec3): Vec3 => [c * v[0] + s * v[1], c * v[1] - s * v[0], v[2]];
+    const [x, y, z] = inWind(up);
+    const forward = inWind(rotate(view.orientation, [0, 0, -1]));
+    const horizon = Math.acos(PLANET.radius / (PLANET.radius + altitude));
+    const reach = Math.min(SCOUT_REACH, horizon);
+    const height = 1 + altitude / PLANET.radius;
+    const inSight = ({ face, x: i, y: j }: Cell): boolean => {
+      const d = cubeDirection(face, ((i + 0.5) / CELLS) * 2 - 1, ((j + 0.5) / CELLS) * 2 - 1);
+      const to = normalize([d[0] - x * height, d[1] - y * height, d[2] - z * height]);
+      return dot(d, [x, y, z]) > Math.cos(horizon) && dot(to, forward) > Math.cos(0.75 * view.fovY);
+    };
+    const found = new Map<string, Cell>();
+    this.cells.map((cell, i) => ({ cell, rate: this.rates[i] }))
+      .filter(({ cell, rate }) => rate > 0 && inSight(cell))
+      .sort((a, b) => b.rate - a.rate)
+      .slice(0, KEPT)
+      .forEach(({ cell }) => found.set(`${cell.face} ${cell.x} ${cell.y}`, cell));
+    const flat = Math.hypot(x, y) || 1;
+    const east: Vec3 = [-y / flat, x / flat, 0];
+    const north: Vec3 = [-z * east[1], z * east[0], x * east[1] - y * east[0]];
+    for (let tries = 0; found.size < AROUND && tries < 20 * AROUND; tries++) {
+      const n = ++this.scouts;
+      const r = Math.sin(reach) * Math.sqrt((n * 0.7548776662) % 1), turn = 2 * Math.PI * ((n * 0.5698402910) % 1);
+      const e = r * Math.cos(turn), f = r * Math.sin(turn), h = Math.sqrt(1 - r * r);
+      const cell = cellOf([x * h + east[0] * e + north[0] * f, y * h + east[1] * e + north[1] * f, z * h + north[2] * f]);
+      if (inSight(cell)) found.set(`${cell.face} ${cell.x} ${cell.y}`, cell);
+    }
+    return [...found.values()];
   }
 
   /** The lightning cells around a surface direction, in wind coordinates, nearest first. */
