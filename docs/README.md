@@ -8,6 +8,7 @@ BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws o
 
 - [Drive a car](tutorials/drive-a-car.md)
 - [Fly an airplane](tutorials/fly-an-airplane.md)
+- [Sail a boat](tutorials/sail-a-boat.md): a game beside the engine, which draws its own boat
 
 ## How-to guides: get one thing done
 
