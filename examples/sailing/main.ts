@@ -8,6 +8,7 @@ import type { Point, Pose, Simulators } from "../../src/sim/index.ts";
 import { card, element, onKey } from "../../src/shell/dom.ts";
 import { editing } from "../shared/editing.ts";
 import { painter } from "../shared/model.ts";
+import "../shared/broland.ts";
 import { CLOSE, HELM, HULL, loadBoat, type Motion } from "./boat.ts";
 import { buoyParts, flagParts } from "./buoys.ts";
 
@@ -24,13 +25,6 @@ declare const Boreal: {
     heading: number; controls: Controls; onPose(state: BoatState): void; onError(error: unknown): void;
   }): { controls: Controls; reset(): void };
 };
-
-declare global {
-  interface Window {
-    /** `editing` is true while the world editor is open; absent until the saved world has loaded. */
-    broland?: { sim: Simulators; scene: Scene; readonly editing?: boolean };
-  }
-}
 
 /** Open water off a coast, spread round the planet so that some are always in daylight. */
 const SPOTS = [

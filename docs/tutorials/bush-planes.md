@@ -1,0 +1,50 @@
+# Build a bush plane game
+
+`examples/bush-planes/` is a game beside the engine: three planes, airfields in every biome and hops between them. This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
+
+![From the pilot's seat of a yellow bush plane: the gauges, and a runway in the forest ahead](../images/bush-planes.webp)
+
+```sh
+mise exec -- bun run example bush-planes
+mise exec -- bunx serve dist-examples/bush-planes
+```
+
+## 1. A page beside the engine
+
+The build (`scripts/build-example.ts`) builds the engine, then your `main.ts`, and writes your `index.html`, which loads the engine's script and then yours. Wait for `window.broland`, and import the engine's types with `import type`. `files.json` names what is copied as it is: the kit, its models and the world. What the game imports, such as `assets/instruments.mjs`, is bundled with it instead.
+
+## 2. Fly something
+
+The kit (`assets/bush-planes.js`) is the flight model. Each step it samples the ground, water, wind and air under the plane's points, moves the plane and hands you its position and axes. `flight.ts` gives it a simulator of its own making: `frame` puts the plane on a runway instead of under the camera, and `onStep` never reports a jump, which would start the plane over in the air.
+
+## 3. Draw it
+
+`examples/shared/model.ts` reads a GLB and draws it through `broland.scene`, lit by the engine's sun and sky. The propeller is a node turned with `model.move`. Nodes without a mesh are passed over, and glass is left out, so that the pilot can see out.
+
+## 4. Take the camera
+
+`camera.ts` calls `sim.look` every step, after the plane has moved. The eye's offset from the plane is smoothed, not the eye itself, so the camera does not lag at speed. A probe under the eye keeps it above the ground.
+
+## 5. Sit in it
+
+Each model carries a camera node, `PilotEye`, and a mesh with texture coordinates, `InstrumentPanel`. The pilot's view is that eye, fixed in the plane, with its downward tilt; a drag turns the head.
+
+The gauges are a picture: `cockpit.ts` has the kit's `paintPanel` paint the flight's numbers on a canvas, and `examples/shared/screen.ts` copies the canvas to a texture and draws it on the panel. It does so only while the camera is near and on the panel's side, at most 30 times a second.
+
+A screen gives its own light. The engine multiplies the scene by an exposure that changes about tenfold between day and night, so `screen.wgsl` divides it out, then dims the picture a little in the dark.
+
+## 6. Make the places
+
+Runways are made with the engine's own editor code, headless (`airfields.ts`): each is a road whose height profile is replaced by a straight grade, with the trees painted away around it. The script writes `airfields.planet`, a [world file](../reference/world-files.md). Water lanes and snow strips are the land as it is. The game loads the file with `broland.world.load`, only when the loaded world has another name, so that the player's edits stay.
+
+## 7. Mark them
+
+`markers.ts` makes cones, boards, buoys, windsocks and beacons from a few tapered tubes. It stands them on the ground with `sim.read`, and turns each windsock with the sample's `wind`.
+
+## 8. Keep score
+
+`main.ts` counts a flight from 3 m above the ground until the plane is at rest, keeps the sink speed of the touchdown, and names the airfield whose runway it stopped on. `surface.kind` tells whether the gear suits what it touched.
+
+## 9. Step aside for the editor
+
+`examples/shared/editing.ts` watches `broland.editing`, lifts the camera when the editor opens and flies it back afterwards. While `edit.away` the plane is not stepped, so it hangs where it was.

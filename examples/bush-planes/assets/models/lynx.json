@@ -1,0 +1,232 @@
+{
+  "id": "lynx",
+  "name": "Lynx",
+  "gear": "Skis",
+  "color": "#12b7ce",
+  "span": 11.8,
+  "mass": 910,
+  "area": 19,
+  "thrust": 3350,
+  "cd": 0.047,
+  "model": "models/lynx.glb",
+  "points": [
+    {
+      "name": "center",
+      "role": "air",
+      "fru": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "index": 0,
+      "node": "probe_00_center",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "LWing",
+      "role": "lift",
+      "fru": [
+        0.0,
+        -3.068,
+        1.0137
+      ],
+      "index": 1,
+      "node": "probe_01_LWing",
+      "xyz": [
+        -3.068,
+        1.0137,
+        -0.0
+      ]
+    },
+    {
+      "name": "LTip",
+      "role": "strike",
+      "fru": [
+        -0.218,
+        -5.9,
+        1.09
+      ],
+      "index": 2,
+      "node": "probe_02_LTip",
+      "xyz": [
+        -5.9,
+        1.09,
+        0.218
+      ]
+    },
+    {
+      "name": "L-0.45",
+      "role": "ski",
+      "fru": [
+        -0.4905,
+        -1.1772,
+        -1.530627
+      ],
+      "index": 3,
+      "node": "probe_03_Lminus0_45",
+      "xyz": [
+        -1.1772,
+        -1.530627,
+        0.4905
+      ]
+    },
+    {
+      "name": "L1.22",
+      "role": "ski",
+      "fru": [
+        1.3298,
+        -1.1772,
+        -1.552093
+      ],
+      "index": 4,
+      "node": "probe_04_L1_22",
+      "xyz": [
+        -1.1772,
+        -1.552093,
+        -1.3298
+      ]
+    },
+    {
+      "name": "RWing",
+      "role": "lift",
+      "fru": [
+        0.0,
+        3.068,
+        1.0137
+      ],
+      "index": 5,
+      "node": "probe_05_RWing",
+      "xyz": [
+        3.068,
+        1.0137,
+        -0.0
+      ]
+    },
+    {
+      "name": "RTip",
+      "role": "strike",
+      "fru": [
+        -0.218,
+        5.9,
+        1.09
+      ],
+      "index": 6,
+      "node": "probe_06_RTip",
+      "xyz": [
+        5.9,
+        1.09,
+        0.218
+      ]
+    },
+    {
+      "name": "R-0.45",
+      "role": "ski",
+      "fru": [
+        -0.4905,
+        1.1772,
+        -1.530627
+      ],
+      "index": 7,
+      "node": "probe_07_Rminus0_45",
+      "xyz": [
+        1.1772,
+        -1.530627,
+        0.4905
+      ]
+    },
+    {
+      "name": "R1.22",
+      "role": "ski",
+      "fru": [
+        1.3298,
+        1.1772,
+        -1.552093
+      ],
+      "index": 8,
+      "node": "probe_08_R1_22",
+      "xyz": [
+        1.1772,
+        -1.552093,
+        -1.3298
+      ]
+    },
+    {
+      "name": "tail",
+      "role": "ski",
+      "fru": [
+        -5.123,
+        0.0,
+        -0.455685
+      ],
+      "index": 9,
+      "node": "probe_09_tail",
+      "xyz": [
+        0.0,
+        -0.455685,
+        5.123
+      ]
+    },
+    {
+      "name": "stabilizer",
+      "role": "tail",
+      "fru": [
+        -4.796,
+        0.0,
+        0.2507
+      ],
+      "index": 10,
+      "node": "probe_10_stabilizer",
+      "xyz": [
+        0.0,
+        0.2507,
+        4.796
+      ]
+    },
+    {
+      "name": "prop",
+      "role": "strike",
+      "fru": [
+        2.071,
+        0.0,
+        -1.203388
+      ],
+      "index": 11,
+      "node": "probe_11_prop",
+      "xyz": [
+        0.0,
+        -1.203388,
+        -2.071
+      ]
+    }
+  ],
+  "units": "m",
+  "fruAxes": [
+    "forward",
+    "right",
+    "up"
+  ],
+  "xyzAxes": [
+    "right",
+    "up",
+    "aft"
+  ],
+  "propellerNode": "Propeller",
+  "propellerAxis": [
+    0,
+    0,
+    1
+  ],
+  "cockpit": {
+    "panel": "InstrumentPanel",
+    "eye": "PilotEye",
+    "telemetryModule": "../instruments.mjs",
+    "textureSize": [
+      1440,
+      640
+    ]
+  }
+}

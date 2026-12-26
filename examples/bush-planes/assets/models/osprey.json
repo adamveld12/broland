@@ -1,0 +1,280 @@
+{
+  "id": "osprey",
+  "name": "Osprey",
+  "gear": "Twin floats",
+  "color": "#f0422d",
+  "span": 13.4,
+  "mass": 1420,
+  "area": 24,
+  "thrust": 5300,
+  "cd": 0.058,
+  "model": "models/osprey.glb",
+  "points": [
+    {
+      "name": "center",
+      "role": "air",
+      "fru": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "index": 0,
+      "node": "probe_00_center",
+      "xyz": [
+        0.0,
+        0.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "LWing",
+      "role": "lift",
+      "fru": [
+        0.0,
+        -3.484,
+        1.1439
+      ],
+      "index": 1,
+      "node": "probe_01_LWing",
+      "xyz": [
+        -3.484,
+        1.1439,
+        -0.0
+      ]
+    },
+    {
+      "name": "LTip",
+      "role": "strike",
+      "fru": [
+        -0.246,
+        -6.7,
+        1.23
+      ],
+      "index": 2,
+      "node": "probe_02_LTip",
+      "xyz": [
+        -6.7,
+        1.23,
+        0.246
+      ]
+    },
+    {
+      "name": "L0",
+      "role": "float",
+      "fru": [
+        -2.829,
+        -1.3284,
+        -1.794263
+      ],
+      "index": 3,
+      "node": "probe_03_L0",
+      "xyz": [
+        -1.3284,
+        -1.794263,
+        2.829
+      ]
+    },
+    {
+      "name": "L1",
+      "role": "float",
+      "fru": [
+        -1.23,
+        -1.3284,
+        -2.0172
+      ],
+      "index": 4,
+      "node": "probe_04_L1",
+      "xyz": [
+        -1.3284,
+        -2.0172,
+        1.23
+      ]
+    },
+    {
+      "name": "L2",
+      "role": "float",
+      "fru": [
+        0.3198,
+        -1.3284,
+        -2.1279
+      ],
+      "index": 5,
+      "node": "probe_05_L2",
+      "xyz": [
+        -1.3284,
+        -2.1279,
+        -0.3198
+      ]
+    },
+    {
+      "name": "L3",
+      "role": "float",
+      "fru": [
+        2.6076,
+        -1.3284,
+        -1.968
+      ],
+      "index": 6,
+      "node": "probe_06_L3",
+      "xyz": [
+        -1.3284,
+        -1.968,
+        -2.6076
+      ]
+    },
+    {
+      "name": "RWing",
+      "role": "lift",
+      "fru": [
+        0.0,
+        3.484,
+        1.1439
+      ],
+      "index": 7,
+      "node": "probe_07_RWing",
+      "xyz": [
+        3.484,
+        1.1439,
+        -0.0
+      ]
+    },
+    {
+      "name": "RTip",
+      "role": "strike",
+      "fru": [
+        -0.246,
+        6.7,
+        1.23
+      ],
+      "index": 8,
+      "node": "probe_08_RTip",
+      "xyz": [
+        6.7,
+        1.23,
+        0.246
+      ]
+    },
+    {
+      "name": "R0",
+      "role": "float",
+      "fru": [
+        -2.829,
+        1.3284,
+        -1.794263
+      ],
+      "index": 9,
+      "node": "probe_09_R0",
+      "xyz": [
+        1.3284,
+        -1.794263,
+        2.829
+      ]
+    },
+    {
+      "name": "R1",
+      "role": "float",
+      "fru": [
+        -1.23,
+        1.3284,
+        -2.0172
+      ],
+      "index": 10,
+      "node": "probe_10_R1",
+      "xyz": [
+        1.3284,
+        -2.0172,
+        1.23
+      ]
+    },
+    {
+      "name": "R2",
+      "role": "float",
+      "fru": [
+        0.3198,
+        1.3284,
+        -2.1279
+      ],
+      "index": 11,
+      "node": "probe_11_R2",
+      "xyz": [
+        1.3284,
+        -2.1279,
+        -0.3198
+      ]
+    },
+    {
+      "name": "R3",
+      "role": "float",
+      "fru": [
+        2.6076,
+        1.3284,
+        -1.968
+      ],
+      "index": 12,
+      "node": "probe_12_R3",
+      "xyz": [
+        1.3284,
+        -1.968,
+        -2.6076
+      ]
+    },
+    {
+      "name": "stabilizer",
+      "role": "tail",
+      "fru": [
+        -5.412,
+        0.0,
+        0.2829
+      ],
+      "index": 13,
+      "node": "probe_13_stabilizer",
+      "xyz": [
+        0.0,
+        0.2829,
+        5.412
+      ]
+    },
+    {
+      "name": "prop",
+      "role": "strike",
+      "fru": [
+        2.337,
+        0.0,
+        -1.357952
+      ],
+      "index": 14,
+      "node": "probe_14_prop",
+      "xyz": [
+        0.0,
+        -1.357952,
+        -2.337
+      ]
+    }
+  ],
+  "units": "m",
+  "fruAxes": [
+    "forward",
+    "right",
+    "up"
+  ],
+  "xyzAxes": [
+    "right",
+    "up",
+    "aft"
+  ],
+  "propellerNode": "Propeller",
+  "propellerAxis": [
+    0,
+    0,
+    1
+  ],
+  "cockpit": {
+    "panel": "InstrumentPanel",
+    "eye": "PilotEye",
+    "telemetryModule": "../instruments.mjs",
+    "textureSize": [
+      1440,
+      640
+    ]
+  }
+}

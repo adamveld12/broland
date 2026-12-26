@@ -1,0 +1,200 @@
+{
+  "id": "kestrel",
+  "name": "Kestrel",
+  "gear": "Tundra tires",
+  "color": "#ffb016",
+  "span": 10.6,
+  "mass": 690,
+  "area": 16,
+  "thrust": 2550,
+  "cd": 0.039,
+  "model": "models/kestrel.glb",
+  "points": [
+    {
+      "name": "center",
+      "role": "air",
+      "fru": [
+        0,
+        0,
+        0
+      ],
+      "index": 0,
+      "node": "probe_00_center",
+      "xyz": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "LWing",
+      "role": "lift",
+      "fru": [
+        0,
+        -2.756,
+        0.93
+      ],
+      "index": 1,
+      "node": "probe_01_LWing",
+      "xyz": [
+        -2.756,
+        0.93,
+        0
+      ]
+    },
+    {
+      "name": "LTip",
+      "role": "strike",
+      "fru": [
+        -0.2,
+        -5.3,
+        1
+      ],
+      "index": 2,
+      "node": "probe_02_LTip",
+      "xyz": [
+        -5.3,
+        1,
+        0.2
+      ]
+    },
+    {
+      "name": "L",
+      "role": "wheel",
+      "fru": [
+        0.42,
+        -1.08,
+        -1.64
+      ],
+      "index": 3,
+      "node": "probe_03_L",
+      "xyz": [
+        -1.08,
+        -1.64,
+        -0.42
+      ]
+    },
+    {
+      "name": "RWing",
+      "role": "lift",
+      "fru": [
+        0,
+        2.756,
+        0.93
+      ],
+      "index": 4,
+      "node": "probe_04_RWing",
+      "xyz": [
+        2.756,
+        0.93,
+        0
+      ]
+    },
+    {
+      "name": "RTip",
+      "role": "strike",
+      "fru": [
+        -0.2,
+        5.3,
+        1
+      ],
+      "index": 5,
+      "node": "probe_05_RTip",
+      "xyz": [
+        5.3,
+        1,
+        0.2
+      ]
+    },
+    {
+      "name": "R",
+      "role": "wheel",
+      "fru": [
+        0.42,
+        1.08,
+        -1.64
+      ],
+      "index": 6,
+      "node": "probe_06_R",
+      "xyz": [
+        1.08,
+        -1.64,
+        -0.42
+      ]
+    },
+    {
+      "name": "tail",
+      "role": "wheel",
+      "fru": [
+        -4.7,
+        0,
+        -0.44
+      ],
+      "index": 7,
+      "node": "probe_07_tail",
+      "xyz": [
+        0,
+        -0.44,
+        4.7
+      ]
+    },
+    {
+      "name": "stabilizer",
+      "role": "tail",
+      "fru": [
+        -4.4,
+        0,
+        0.23
+      ],
+      "index": 8,
+      "node": "probe_08_stabilizer",
+      "xyz": [
+        0,
+        0.23,
+        4.4
+      ]
+    },
+    {
+      "name": "prop",
+      "role": "strike",
+      "fru": [
+        1.9,
+        0,
+        -1.104026
+      ],
+      "index": 9,
+      "node": "probe_09_prop",
+      "xyz": [
+        0,
+        -1.104026,
+        -1.9
+      ]
+    }
+  ],
+  "units": "m",
+  "fruAxes": [
+    "forward",
+    "right",
+    "up"
+  ],
+  "xyzAxes": [
+    "right",
+    "up",
+    "aft"
+  ],
+  "propellerNode": "Propeller",
+  "propellerAxis": [
+    0,
+    0,
+    1
+  ],
+  "cockpit": {
+    "panel": "InstrumentPanel",
+    "eye": "PilotEye",
+    "telemetryModule": "../instruments.mjs",
+    "textureSize": [
+      1440,
+      640
+    ]
+  }
+}

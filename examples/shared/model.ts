@@ -46,11 +46,14 @@ export async function loadGlb(url: string): Promise<Part[]> {
       Array.from({ length: size }, (_, c) => get.call(data, i * stride + c * bytes, true)));
   };
 
-  return gltf.nodes.map((node: { name: string; mesh: number; translation?: Vec3 }) => {
+  // Cameras and empty nodes have nothing to draw.
+  return gltf.nodes.filter((node: { mesh?: number }) => node.mesh !== undefined).map((node: { name: string; mesh: number; translation?: Vec3 }) => {
     const part: Part = { name: node.name, pivot: node.translation ?? [0, 0, 0], vertices: [], indices: [] };
     for (const primitive of gltf.meshes[node.mesh].primitives) {
+      // Glass is left out, so that one can see through it.
+      if (gltf.materials[primitive.material].alphaMode === "BLEND") continue;
       const material = gltf.materials[primitive.material].pbrMetallicRoughness;
-      const colour = material.baseColorFactor.slice(0, 3);
+      const colour = material.baseColorFactor?.slice(0, 3) ?? [1, 1, 1];
       const positions = read(primitive.attributes.POSITION);
       const normals = primitive.attributes.NORMAL === undefined ? null : read(primitive.attributes.NORMAL);
       const first = part.vertices.length / VERTEX;

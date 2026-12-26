@@ -147,6 +147,24 @@ remove(); // stops it
 
 [Sail a boat](../tutorials/sail-a-boat.md) uses it for a yacht and buoys.
 
+### World and editor
+
+For a game that brings its own [world file](world-files.md) and waits while the player edits. Both appear once the world saved in the browser has loaded, a little after `broland.sim`.
+
+| Member | Meaning |
+|---|---|
+| `broland.world.name` | The name of the world that is loaded. |
+| `broland.world.load(file)` | Replaces the world with the one in a `.planet` `Blob`, like Import on the World tab: the camera and clock are the file's, the undo history is cleared, and it replaces the world saved in the browser. Rejects with a message for the user and changes nothing if the file cannot be read. |
+| `broland.editing` | True while the editor is open. Hold your vehicle and give the camera back with `sim.look(null)`, so that the player can fly about and build. |
+
+```ts
+if (broland.world.name !== "My airfields") {
+  await broland.world.load(await (await fetch("airfields.planet")).blob());
+}
+```
+
+[Build a bush plane game](../tutorials/bush-planes.md) uses both.
+
 ## How it works
 
 `Simulators.update` runs once a frame after the ocean (`src/main.ts`). It calls the step listeners, then dispatches one compute pass for the points they sampled.
