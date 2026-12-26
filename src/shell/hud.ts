@@ -116,6 +116,7 @@ export class Hud {
       altitude: "Altitude",
       ground: "Above ground",
       wind: "Wind",
+      waves: "Waves",
       cursor: "Distance to cursor",
       mode: "Mode",
       time: "Time",
@@ -168,7 +169,14 @@ export class Hud {
    * `cursor` is the distance to what is under the cursor, null for nothing.
    * `wind` gives east, north and up at the camera, null without any.
    */
-  update(view: ViewState, stats: EngineStats, timeScale: number, cursor: number | null, wind: () => Vec3 | null): void {
+  update(
+    view: ViewState,
+    stats: EngineStats,
+    timeScale: number,
+    cursor: number | null,
+    wind: () => Vec3 | null,
+    waves: () => { significantHeight: number; peakPeriod: number } | null,
+  ): void {
     const now = performance.now();
     const interval = now - this.lastFrame;
     // Longer gaps are a hidden tab, not a slow frame.
@@ -201,6 +209,9 @@ export class Hud {
     const blowing = wind();
     showRow(r.wind, blowing !== null);
     if (blowing !== null) setText(r.wind.value, windText(blowing));
+    const sea = waves();
+    showRow(r.waves, sea !== null);
+    if (sea !== null) setText(r.waves.value, `${sea.significantHeight.toFixed(1)} m, ${sea.peakPeriod.toFixed(0)} s`);
     setText(r.cursor.value, cursor === null ? "N/A" : distanceText(cursor));
     setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");
     setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);

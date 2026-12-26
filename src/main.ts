@@ -63,7 +63,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
-  const ocean = new Ocean(device, heightField);
+  const ocean = new Ocean(device, heightField, wind, cloudField.weather);
   const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
     lightingLayout: sky.lightingLayout,
@@ -99,6 +99,12 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const { altitudeSea, surfacePos } = navigator.view;
     if (air.settings.density === 0 || altitudeSea === null || altitudeSea > 50_000) return null;
     return wind.local(normalize(surfacePos), altitudeSea, undefined, windHere);
+  };
+  /** The sea's state while the camera is near the sea. */
+  const wavesNearby = () => {
+    const { altitudeSea, surfacePos } = navigator.view;
+    if (altitudeSea === null || altitudeSea > 1000 || heightField.heightAt(normalize(surfacePos)) > 5) return null;
+    return ocean.state;
   };
   const studio = new Studio({ canvas, ui, corner: hud.corner, navigator });
   const editor = new Editor({
@@ -207,7 +213,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       renderScale,
       gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size,
     };
-    hud.update(view, stats, timeControl.timeScale, cursor.distance, windAtCamera);
+    hud.update(view, stats, timeControl.timeScale, cursor.distance, windAtCamera, wavesNearby);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };

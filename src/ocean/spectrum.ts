@@ -1,83 +1,95 @@
 /**
- * Wave spectrum, initial amplitudes and slope variance totals, ported from
+ * Wave spectrum, reference amplitudes and variance totals, ported from
  * Main.cpp of Bruneton, Neyret and Holzschuch 2010 (see LICENSE). The spectrum
  * is that of Elfouhaily et al. 1997, "A unified directional spectrum for long
- * and short wind-driven waves". The wind blows along x.
+ * and short wind-driven waves". simulate.wgsl has the same one with a
+ * direction; here it is integrated over all directions.
  */
 export const N = 256;
 /** Sides of the four grids, metres. */
 export const GRIDS = [5488, 392, 28, 2];
+/** Each grid starts, in rad/m, where the one before it runs out of frequencies. */
+export const K_MIN = GRIDS.map((_, g) => (g === 0 ? Math.PI / GRIDS[0] : (Math.PI * N) / GRIDS[g - 1]));
 
-const WIND = 5; // m/s, 10 m above the surface
-const OMEGA = 0.84; // inverse wave age
-const A = 1;
+/** The sea of the table of filtered slope variances: wind in m/s and inverse wave age. */
+const REFERENCE_WIND = 5;
+const REFERENCE_AGE = 0.84;
 const CM = 0.23;
 const KM = 370;
 
 const sqr = (x: number) => x * x;
 const omega = (k: number) => Math.sqrt(9.81 * k * (1 + sqr(k / KM)));
 
-/** Directional spectrum, or with `omni` the one integrated over all directions. kx, ky in rad/m. */
-export function spectrum(kx: number, ky: number, omni = false): number {
-  const U10 = WIND;
-  const k = Math.sqrt(kx * kx + ky * ky);
+/**
+ * Height spectrum over wavenumber `k` (rad/m), m² per rad/m, for a wind of
+ * `wind` m/s at 10 m and an inverse wave age `age` (0.84 fully grown, to 5).
+ */
+function spectrum(k: number, wind: number, age: number): number {
   const c = omega(k) / k;
-
-  const kp = 9.81 * sqr(OMEGA / U10);
+  const kp = 9.81 * sqr(age / wind);
   const cp = omega(kp) / kp;
 
-  const z0 = ((3.7e-5 * sqr(U10)) / 9.81) * Math.pow(U10 / cp, 0.9);
-  const uStar = (0.41 * U10) / Math.log(10 / z0);
+  const z0 = ((3.7e-5 * sqr(wind)) / 9.81) * Math.pow(wind / cp, 0.9);
+  const uStar = (0.41 * wind) / Math.log(10 / z0);
 
   const Lpm = Math.exp((-5 / 4) * sqr(kp / k));
-  const gamma = OMEGA < 1 ? 1.7 : 1.7 + 6 * Math.log(OMEGA);
-  const sigma = 0.08 * (1 + 4 / Math.pow(OMEGA, 3));
+  const gamma = age < 1 ? 1.7 : 1.7 + 6 * Math.log(age);
+  const sigma = 0.08 * (1 + 4 / Math.pow(age, 3));
   const Gamma = Math.exp((-1 / (2 * sqr(sigma))) * sqr(Math.sqrt(k / kp) - 1));
-  const Jp = Math.pow(gamma, Gamma);
-  const Fp = Lpm * Jp * Math.exp((-OMEGA / Math.sqrt(10)) * (Math.sqrt(k / kp) - 1));
-  const alphap = 0.006 * Math.sqrt(OMEGA);
-  let Bl = ((0.5 * alphap * cp) / c) * Fp;
+  const Fp = Lpm * Math.pow(gamma, Gamma) * Math.exp((-age / Math.sqrt(10)) * (Math.sqrt(k / kp) - 1));
+  const Bl = ((0.5 * 0.006 * Math.sqrt(age) * cp) / c) * Fp;
 
   const alpham = 0.01 * (uStar < CM ? 1 + Math.log(uStar / CM) : 1 + 3 * Math.log(uStar / CM));
   const Fm = Math.exp(-0.25 * sqr(k / KM - 1));
-  let Bh = ((0.5 * alpham * CM) / c) * Fm * Lpm;
+  const Bh = ((0.5 * Math.max(alpham, 0) * CM) / c) * Fm * Lpm;
 
-  if (omni) return (A * (Bl + Bh)) / (k * sqr(k));
-
-  const a0 = Math.log(2) / 4;
-  const am = (0.13 * uStar) / CM;
-  const Delta = Math.tanh(a0 + 4 * Math.pow(c / cp, 2.5) + am * Math.pow(CM / c, 2.5));
-  const phi = Math.atan2(ky, kx);
-
-  if (kx < 0) return 0;
-  Bl *= 2;
-  Bh *= 2;
-
-  return (A * (Bl + Bh) * (1 + Delta * Math.cos(2 * phi))) / (2 * Math.PI * sqr(sqr(k)));
+  return (Bl + Bh) / (k * sqr(k));
 }
 
-export interface Spectrum {
-  /** Per texel, h0(k) of grid 1, 2, 3 and 4 as complex numbers. */
+export interface Bands {
+  /** Variance of the surface height, m². */
+  readonly height: number;
+  /** Variance of the surface slope held by each grid; the finest also holds the rest. */
+  readonly slopes: number[];
+}
+
+export function bands(wind: number, age: number): Bands {
+  let height = 0;
+  const slopes = [0, 0, 0, 0];
+  for (let k = K_MIN[0], g = 0; k < 1e3; k *= 1.02) {
+    while (g < 3 && k >= K_MIN[g + 1]) g++;
+    const share = spectrum(k * 1.01, wind, age) * k * 0.02;
+    height += share;
+    slopes[g] += sqr(k * 1.01) * share;
+  }
+  return { height, slopes };
+}
+
+export interface Reference {
+  /** Per texel, the phase of grid 1, 2, 3 and 4 as unit complex numbers, kept for ever. */
+  readonly phasors: Float32Array<ArrayBuffer>;
+  /** Per texel, h0(k) of the reference sea. */
   readonly amplitudes: Float32Array<ArrayBuffer>;
   /** Added to each filtered slope variance, for the waves no grid holds. */
   readonly slopeVarianceDelta: number;
-  /** Share of the whole slope variance carried by each grid; the finest also carries the rest. */
-  readonly slopeShare: number[];
-  /** Standard deviation of the surface height, metres. */
-  readonly heightDeviation: number;
+  /** Whole slope variance of the reference sea. */
+  readonly slopeVariance: number;
 }
 
-export function buildSpectrum(): Spectrum {
+export function buildReference(): Reference {
+  const phasors = new Float32Array(N * N * 8);
   const amplitudes = new Float32Array(N * N * 8);
-  const slopes = [0, 0, 0, 0];
-  let heightVariance = 0;
+  let held = 0;
   let seed = 1234;
   const random = () => {
     seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
     return (seed >> 7) / (1 << 24);
   };
-  // Each grid starts where the one before it runs out of frequencies.
-  const kMin = GRIDS.map((_, g) => (g === 0 ? Math.PI / GRIDS[0] : (Math.PI * N) / GRIDS[g - 1]));
+
+  const peak = 9.81 * sqr(REFERENCE_AGE / REFERENCE_WIND);
+  const cp = omega(peak) / peak;
+  const z0 = ((3.7e-5 * sqr(REFERENCE_WIND)) / 9.81) * Math.pow(REFERENCE_WIND / cp, 0.9);
+  const am = (0.13 * ((0.41 * REFERENCE_WIND) / Math.log(10 / z0))) / CM;
 
   for (let y = 0; y < N; y++) {
     for (let x = 0; x < N; x++) {
@@ -87,30 +99,24 @@ export function buildSpectrum(): Spectrum {
         const dk = (2 * Math.PI) / GRIDS[g];
         const kx = i * dk;
         const ky = j * dk;
-        if (Math.abs(kx) < kMin[g] && Math.abs(ky) < kMin[g]) continue;
-        const h = Math.sqrt(spectrum(kx, ky) / 2) * dk;
         const phi = random() * 2 * Math.PI;
         const at = (x + y * N) * 8 + 2 * g;
-        amplitudes[at] = h * Math.cos(phi);
-        amplitudes[at + 1] = h * Math.sin(phi);
-        slopes[g] += (kx * kx + ky * ky) * h * h * 2;
-        heightVariance += h * h * 2;
+        phasors[at] = Math.cos(phi);
+        phasors[at + 1] = Math.sin(phi);
+        if (kx < 0 || (Math.abs(kx) < K_MIN[g] && Math.abs(ky) < K_MIN[g])) continue;
+        const k = Math.hypot(kx, ky);
+        // All waves in the half plane downwind, spread as cos 2φ about it.
+        const c = omega(k) / k;
+        const delta = Math.tanh(Math.log(2) / 4 + 4 * Math.pow(c / cp, 2.5) + am * Math.pow(CM / c, 2.5));
+        const density = (spectrum(k, REFERENCE_WIND, REFERENCE_AGE) * (1 + delta * Math.cos(2 * Math.atan2(ky, kx)))) / (Math.PI * k);
+        const h = Math.sqrt(density / 2) * dk;
+        amplitudes[at] = h * phasors[at];
+        amplitudes[at + 1] = h * phasors[at + 1];
+        held += k * k * h * h * 2;
       }
     }
   }
 
-  let theoretic = 0;
-  for (let k = 5e-3; k < 1e3; k *= 1.001) theoretic += k * k * spectrum(k, 0, true) * (k * 1.001 - k);
-  const total = slopes.reduce((a, b) => a + b);
-  const slopeVarianceDelta = 0.5 * (theoretic - total);
-  // The delta is added along and across the wind.
-  slopes[3] += 2 * slopeVarianceDelta;
-  const whole = total + 2 * slopeVarianceDelta;
-
-  return {
-    amplitudes,
-    slopeVarianceDelta,
-    slopeShare: slopes.map((s) => s / whole),
-    heightDeviation: Math.sqrt(heightVariance),
-  };
+  const slopeVariance = bands(REFERENCE_WIND, REFERENCE_AGE).slopes.reduce((a, b) => a + b);
+  return { phasors, amplitudes, slopeVarianceDelta: 0.5 * (slopeVariance - held), slopeVariance };
 }

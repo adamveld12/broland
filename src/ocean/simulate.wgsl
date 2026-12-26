@@ -13,10 +13,20 @@ struct Params {
   grid: array<vec4f, 4>,
   // x: height bound, y: seconds since the last simulation
   more: vec4f,
+  // x: share of the way to the new amplitudes
+  sea: vec4f,
+  // x: wind speed, y: inverse wave age, zw: direction in the pattern
+  wind: vec4f,
+  // x: peak wavenumber, y: height variance, zw: direction in the pattern
+  swell: array<vec4f, ${TRAINS}>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
-@group(0) @binding(1) var<storage, read> amplitudes: array<array<vec4f, 2>>;
+// Per texel, the unit phasor of each grid's h0(k).
+@group(0) @binding(1) var<storage, read> phasors: array<array<vec4f, 2>>;
+// Per texel, |h0(k)| of the four grids: of the sea wanted, and of the sea shown.
+@group(0) @binding(5) var<storage, read_write> wanted: array<vec4f>;
+@group(0) @binding(6) var<storage, read_write> shown: array<vec4f>;
 // Phase of each grid's frequency, in turns. Accumulated, so that it stays exact however long the run.
 @group(0) @binding(2) var<storage, read_write> phases: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> fields: array<vec4f>;
@@ -24,6 +34,63 @@ struct Params {
 
 const N = ${N}u;
 const TAU = 6.283185307;
+const K_MIN = vec4f(${K_MIN});
+
+// The spectrum of spectrum.ts with a direction, and a narrow peak for each swell train; m^4.
+fn density(k: vec2f) -> f32 {
+  let len = length(k);
+  let u = params.wind.x;
+  let age = params.wind.y;
+  let c = sqrt(9.81 * len * (1.0 + len * len / (370.0 * 370.0))) / len;
+  let kp = 9.81 * (age / u) * (age / u);
+  let cp = sqrt(9.81 * kp * (1.0 + kp * kp / (370.0 * 370.0))) / kp;
+  let z0 = (3.7e-5 * u * u / 9.81) * pow(u / cp, 0.9);
+  let ustar = 0.41 * u / log(10.0 / z0);
+  let lpm = exp(-1.25 * (kp / len) * (kp / len));
+  let gamma = 1.7 + 6.0 * max(log(age), 0.0);
+  let sigma = 0.08 * (1.0 + 4.0 / (age * age * age));
+  let off = sqrt(len / kp) - 1.0;
+  let fp = lpm * pow(gamma, exp(-off * off / (2.0 * sigma * sigma))) * exp(-age / sqrt(10.0) * off);
+  let bl = 0.5 * 0.006 * sqrt(age) * cp / c * fp;
+  let alpham = 0.01 * (1.0 + select(3.0, 1.0, ustar < 0.23) * log(ustar / 0.23));
+  let bh = 0.5 * max(alpham, 0.0) * 0.23 / c * exp(-0.25 * (len / 370.0 - 1.0) * (len / 370.0 - 1.0)) * lpm;
+  // Metal's tanh gives NaN for large arguments.
+  let delta = tanh(min(10.0, log(2.0) / 4.0 + 4.0 * pow(c / cp, 2.5) + 0.13 * ustar / 0.23 * pow(0.23 / c, 2.5)));
+  // cos 2φ about the wind, and a soft edge to the half plane downwind, so that a turning sea does not pop.
+  let along = dot(k, params.wind.zw) / len;
+  let spread = (1.0 + delta * (2.0 * along * along - 1.0)) * smoothstep(-0.2, 0.2, along) / (0.5 * TAU);
+  var sum = (bl + bh) * spread / (len * len * len * len);
+  for (var i = 0; i < ${TRAINS}; i++) {
+    let train = params.swell[i];
+    if (train.y <= 0.0) { continue; }
+    let lengths = log(len / train.x) / 0.12;
+    let angle = atan2(k.x * train.w - k.y * train.z, dot(k, train.zw)) / 0.14;
+    let square = lengths * lengths + angle * angle;
+    if (square < 30.0) {
+      sum += train.y * exp(-0.5 * square) / (TAU * 0.12 * 0.14 * len * len);
+    }
+  }
+  return sum;
+}
+
+@compute @workgroup_size(8, 8)
+fn shape(@builtin(global_invocation_id) id: vec3u) {
+  let n = vec2f(select(vec2i(id.xy), vec2i(id.xy) - i32(N), id.xy >= vec2u(N / 2u)));
+  var h = vec4f(0.0);
+  for (var g = 0u; g < 4u; g++) {
+    let dk = TAU / params.grid[g].z;
+    let k = n * dk;
+    if (all(abs(k) < vec2f(K_MIN[g]))) { continue; }
+    h[g] = sqrt(0.5 * density(k)) * dk;
+  }
+  wanted[id.y * N + id.x] = h;
+}
+
+@compute @workgroup_size(8, 8)
+fn ease(@builtin(global_invocation_id) id: vec3u) {
+  let texel = id.y * N + id.x;
+  shown[texel] = mix(shown[texel], wanted[texel], params.sea.x);
+}
 
 fn getSpectrum(turns: f32, s0: vec2f, s0c: vec2f) -> vec2f {
   let c = cos(TAU * turns);
@@ -41,8 +108,10 @@ fn spectrum(@builtin(global_invocation_id) id: vec3u) {
   let texel = id.y * N + id.x;
   let mirror = ((N - id.y) % N) * N + (N - id.x) % N;
   let n = vec2f(select(vec2i(id.xy), vec2i(id.xy) - i32(N), id.xy >= vec2u(N / 2u)));
-  let s = amplitudes[texel];
-  let sc = amplitudes[mirror];
+  let s = phasors[texel];
+  let sc = phasors[mirror];
+  let size = shown[texel];
+  let sizec = shown[mirror];
 
   var turns = phases[texel];
   var h: array<vec2f, 4>;
@@ -53,8 +122,8 @@ fn spectrum(@builtin(global_invocation_id) id: vec3u) {
     let len = length(k);
     let w = sqrt(9.81 * len * (1.0 + len * len / (370.0 * 370.0)));
     turns[g] = fract(turns[g] + w * params.more.y / TAU);
-    let s0 = select(s[g / 2u].xy, s[g / 2u].zw, g % 2u == 1u);
-    let s0c = select(sc[g / 2u].xy, sc[g / 2u].zw, g % 2u == 1u);
+    let s0 = size[g] * select(s[g / 2u].xy, s[g / 2u].zw, g % 2u == 1u);
+    let s0c = sizec[g] * select(sc[g / 2u].xy, sc[g / 2u].zw, g % 2u == 1u);
     h[g] = getSpectrum(turns[g], s0, s0c);
     slope[g] = i(k.x * h[g]) - k.y * h[g];
     chop[g] = slope[g] * select(1.0 / len, 0.0, len == 0.0);

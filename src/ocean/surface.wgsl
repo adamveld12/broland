@@ -11,6 +11,8 @@ struct ocean_Params {
   grid: array<vec4f, 4>,
   // x: height bound, y: seconds since the last simulation
   more: vec4f,
+  // y: significant wave height, z: longest peak wavelength, w: slope variance over the table's
+  sea: vec4f,
 }
 
 @group(3) @binding(0) var<uniform> ocean_params: ocean_Params;
@@ -22,7 +24,7 @@ struct ocean_Params {
 @group(3) @binding(4) var ocean_clamp: sampler;
 
 const ocean_TAU = 6.283185307;
-// Typical wavelength in each grid, for shallow water.
+// Typical wavelength in each grid, for shallow water; the sea's peak stands in for the first.
 const ocean_WAVELENGTH = array<f32, 4>(60.0, 20.0, 1.0, 0.15);
 
 struct ocean_Basis {
@@ -52,8 +54,15 @@ fn ocean_shallow(grid: i32, depth: f32) -> f32 {
   var shelter = 1.0;
   if (grid == 0) { shelter = mix(0.2, 1.0, open); }
   if (grid == 1) { shelter = mix(0.55, 1.0, open); }
+  var wavelength = ocean_WAVELENGTH[grid];
+  if (grid == 0) { wavelength = ocean_params.sea.z; }
+  if (grid < 2) {
+    // Waves break before they are much higher than 0.6 of the depth.
+    let room = max(0.6 * depth / max(ocean_params.sea.y, 0.1), 0.0);
+    shelter *= room / sqrt(sqrt(1.0 + room * room * room * room));
+  }
   // Metal's tanh gives NaN for large arguments, and deep water is thousands of wavelengths.
-  return shelter * tanh(clamp(ocean_TAU * depth / ocean_WAVELENGTH[grid], 0.0, 10.0));
+  return shelter * tanh(clamp(ocean_TAU * depth / wavelength, 0.0, 10.0));
 }
 
 fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f {
@@ -136,7 +145,7 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
   let b = dot(ux, uy);
   let c = dot(uy, uy);
   let at = vec3f(pow(a / 10.0, 0.25), 0.5 + 0.5 * b * inverseSqrt(max(a * c, 1e-20)), pow(c / 10.0, 0.25));
-  let variance = max(kept * textureSampleLevel(ocean_slopeVariance, ocean_clamp, at, 0.0).xy, vec2f(2e-5));
+  let variance = max(kept * ocean_params.sea.w * textureSampleLevel(ocean_slopeVariance, ocean_clamp, at, 0.0).xy, vec2f(2e-5));
 
   var foam = 0.0;
   if (depth < 1.2) {
