@@ -238,9 +238,18 @@ See [World files](world-files.md) and [Save and share a world](../how-to/save-an
 
 ### Settings
 
+All are kept in this browser, not in the world, and apply at once.
+
 | Row | Effect | Default |
 |---|---|---|
-| Save memory (60 fps), a toggle switch | At most 60 frames a second, each started after the GPU has finished the last. For browsers that reload the page after a while. Kept in this browser, not in the world | off |
+| Largest width | Greatest canvas width: 1280, 1920, 2560 or 3840 px, or the display's own | 1920 px |
+| Scene resolution | 100, 75 or 50 % of the canvas, or Automatic, which follows the GPU's load ([frame.md](frame.md#quality-scaling)) | Automatic |
+| (text) | The canvas and scene sizes in pixels | |
+| Smooth edges (FXAA), a toggle switch | Smooths jagged edges | on |
+| Bloom, a toggle switch | Light spreads around bright things | on |
+| Bloom strength | 0 to 20 % of the image | 4 % |
+| Brightness | −2 to +2 EV over the automatic exposure | 0 |
+| Save memory (60 fps), a toggle switch | At most 60 frames a second, each started after the GPU has finished the last. For browsers that reload the page after a while | off |
 
 ## Keys and mouse
 
@@ -308,7 +317,7 @@ If the device cannot start or is lost, a card "The planet engine stopped" shows 
 | `Studio.add(tab, tool?)`, `Studio.history`, `Studio.replace(load)` | `src/studio/index.ts` | New tabs, undo, loading another world |
 | `Tab`, `CanvasTool`, `Edit`, `Section` | `src/studio/types.ts` | Contracts for editor parts |
 
-Kept in `localStorage`: `studio.tab` and `save-memory`.
+Kept in `localStorage`: `studio.tab`, `save-memory` and `video`.
 
 ## Constants that matter
 

@@ -8,7 +8,7 @@ How one frame is made: the device, the targets, the order of passes, timing and 
 
 ## What it does
 
-- Draws the planet into an HDR target with a reversed depth buffer, adds clouds and atmosphere, and tonemaps to the canvas.
+- Draws the planet into an HDR target with a reversed depth buffer, adds clouds and atmosphere, then runs the [post-processing stages](#post-processing) to the canvas.
 - Lowers the scene resolution when the GPU takes too long.
 - Times the GPU and counts memory for the debug view ([Interface](interface.md)).
 - Stops with a message if the device cannot start or is lost.
@@ -37,10 +37,11 @@ A lost device stops the loop and shows the reason with a Reload button.
 | Cloud colour: scattered light, transmittance | `rgba16float` | half | `src/clouds/render/` |
 | Cloud distance | `r32float` | half | `src/clouds/render/` |
 | Sky colour after compositing | `rgba16float` | scene | `src/sky/` |
+| Spare images for stages that cannot draw in place, when needed | `rgba16float` or canvas format | scene (tone mapped: scene) | `src/post/` |
 | Aerial perspective, hazed clouds, shafts | `rgba16float` (cloud span `rg16float`) | half | `src/sky/` |
-| Bloom, up to 5 levels | `rgba16float` | half and down | `src/sky/` |
+| Bloom, up to 5 levels | `rgba16float` | half and down | `src/post/` |
 
-The canvas has one pixel per device pixel, but at most 1920 wide. The **scene** size is the canvas size times the render scale. **Half** is half the scene size, rounded up. Targets are recreated only when the size changes.
+The canvas has one pixel per device pixel, but at most as wide as **Largest width** in the Settings tab (1920 by default). The **scene** size is the canvas size times **Scene resolution**, which by default follows the GPU's load. **Half** is half the scene size, rounded up. Targets are recreated only when the size changes.
 
 **Depth** is reversed with an infinite far plane: depth is $0.1 / d$, where $d$ is the distance straight ahead in metres. It clears to 0 and compares "greater".
 
@@ -86,13 +87,34 @@ On the CPU, in order: choose the render scale, size the canvas and targets, move
 | 16 | **Scene pass** | terrain, plants, roads, rivers into colour and depth |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | `clouds.render` | half-resolution march, then temporal resolve |
-| 19 | `sky.composite` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt, bloom, tonemap to the canvas |
-| 20 | `studio.draw` | editor overlay on the canvas |
-| 21 | Timer resolve, submit | |
+| 19 | `sky.composite` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt |
+| 20 | `post.present` | bloom, tone mapping, FXAA, to the canvas |
+| 21 | `studio.draw` | editor overlay on the canvas |
+| 22 | Timer resolve, submit | |
 
 After submit: the read-backs are collected, the HUD is updated, and the pacer asks for the next frame.
 
 The order matters: ocean before simulators and terrain, plants before shadows, cloud field and relief before Sky, depth before clouds.
+
+## Post-processing
+
+`PostPipeline` (`src/post/index.ts`) runs the stages given to it in `src/main.ts`. A stage that is off records nothing. Stages of one point run in the order given.
+
+| Point | When | Image | Stages now | Meant for |
+|---|---|---|---|---|
+| `scene` | after the scene pass, before clouds and air | linear | none | ambient occlusion (SSAO) |
+| `hdr` | after the composite | linear | bloom | motion blur, before bloom |
+| (tone mapping) | always | linear to encoded | | |
+| `display` | after tone mapping | encoded | FXAA | sharpening, grading |
+
+To add a stage:
+
+1. Write a class that implements `PostStage`: `at`, `inPlace`, `enabled` and `encode(frame, source, target, timestampWrites)`.
+2. Set `inPlace` if it only blends or multiplies onto the image; `target` is then `source`. A stage that reads the whole image while writing sets it to false and draws into `target`. A `display` stage is never in place.
+3. A `display` stage passes `timestampWrites` to its last pass, for the GPU timer.
+4. `frame` gives depth, the frame uniform, the view, the frame time and the camera's jump count. A stage that needs the last frame's view keeps it itself, and drops it when `jumps` changes.
+5. A shader that only reads one image can use `PostPasses` (`src/post/passes.ts`). One that needs depth or more textures makes its own pipeline and bind groups.
+6. Add it to the list in `src/main.ts`, and its switch to `src/shell/video.ts` and the Settings tab.
 
 ## Timing
 
@@ -106,11 +128,11 @@ The order matters: ocean before simulators and terrain, plants before shadows, c
 
 **Frame pacing** (`src/shell/pacer.ts`). Normally the next frame is the next animation frame. With **Save memory (60 fps)** on, frames start at most 60 times a second and only after the GPU has finished the last one.
 
-**GPU timer** (`src/shell/gpu-timer.ts`). One timestamp at the start of a small compute pass, one at the end of the tonemap pass. It covers steps 1 to 19, not the editor overlay or queue uploads. Four read-back buffers; a frame is skipped when all are in flight. The value lags a few frames. It is null without `timestamp-query`.
+**GPU timer** (`src/shell/gpu-timer.ts`). One timestamp at the start of a small compute pass, one at the end of the last post-processing pass. It covers steps 1 to 20, not the editor overlay or queue uploads. Four read-back buffers; a frame is skipped when all are in flight. The value lags a few frames. It is null without `timestamp-query`.
 
 ## Quality scaling
 
-**Render scale** (`src/shell/adaptive.ts`). From 100% down to 50% in steps of 10%. The target is 16.6 ms. It decides every 30 frames, ignoring the 3 slowest, and skips 8 frames after a change.
+**Render scale** (`src/shell/adaptive.ts`), when **Scene resolution** is Automatic. From 100% down to 50% in steps of 10%. The target is 16.6 ms. It decides every 30 frames, ignoring the 3 slowest, and skips 8 frames after a change.
 
 - With GPU times: if the mean is over the target, drop at least one step, assuming cost is proportional to pixels. If the next step up is predicted under 90% of the target four windows in a row, go up.
 - Without them: drop a step when the frame interval is over 110% of the target. Try a step up after a run of good windows; each failed try doubles the wait, up to 96 windows.
@@ -156,7 +178,7 @@ Exported by `src/contracts.ts`:
 | Value | Unit | Meaning | File |
 |---|---|---|---|
 | 0.1 | m | Near plane | `src/frame.ts` |
-| 1920 | px | Greatest canvas width | `src/main.ts` |
+| 1920 | px | Default greatest canvas width | `src/shell/video.ts` |
 | 16.6 | ms | Render scale target | `src/shell/adaptive.ts` |
 | 0.5 to 1 | | Render scale range | `src/shell/adaptive.ts` |
 | 512 | layers | Required texture array layers | `src/shell/device.ts` |
@@ -179,6 +201,6 @@ The debug view's **GPU memory** leaves out Sky's textures, so it reads lower.
 
 ## Limits
 
-- No multisampling and no anti-aliasing pass.
+- No multisampling; edges are smoothed by FXAA only.
 - No WebGL fallback.
 - The GPU time is one total; passes are not timed separately.

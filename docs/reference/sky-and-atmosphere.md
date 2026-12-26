@@ -138,10 +138,10 @@ The water's sky map is a 512 × 512 stereographic map with mips (`src/sky/skymap
 | 7 | Light shafts, then a blur | half | `src/sky/shafts.wgsl` |
 | 8 | Composite: sky, aerial perspective, clouds, sun, stars, fog; then rain and snow drawn on top | full | `sky_composite` |
 | 9 | [Lightning](lightning.md) bolt | full | `src/lightning/bolt.wgsl` |
-| 10 | Bloom, up to 5 levels | half and down | `src/sky/post.wgsl` |
-| 11 | Tone mapping to the output | output | `sky_tonemap` |
+| 10 | Bloom, up to 5 levels | half and down | `src/post/bloom.wgsl` |
+| 11 | Tone mapping | scene | `src/post/tonemap.wgsl` |
 
-Passes 1 to 3 are recorded by `Sky.prepare`, 5 to 11 by `Sky.composite`. [frame.md](frame.md) has the whole frame.
+Passes 1 to 3 are recorded by `Sky.prepare`, 5 to 9 by `Sky.composite`, 10 and 11 by the [post-processing pipeline](frame.md#post-processing). [frame.md](frame.md) has the whole frame.
 
 **Sky pixels.** Below 0.4 × `height` the sky comes from the sky-view table. Above 0.7 × `height` each pixel is marched in 24 steps. In between the two are blended.
 
@@ -215,7 +215,7 @@ On the ground two corrections apply. If the air makes the ground darker than the
 
 ### Bloom and tone mapping
 
-Bloom is a down and up chain of up to 5 levels. It is mixed in at 4 %. Tone mapping is Stephen Hill's fit of ACES, then sRGB encoding and a triangular dither of one 8-bit step.
+Bloom is a down and up chain of up to 5 levels. It is mixed into the linear image at 4 % by default. Tone mapping is Stephen Hill's fit of ACES, then sRGB encoding and a triangular dither of one 8-bit step.
 
 ## Interfaces
 
@@ -234,7 +234,8 @@ Bloom is a down and up chain of up to 5 levels. It is mixed in at 4 %. Tone mapp
 | Name | Meaning |
 |---|---|
 | `Sky.prepare(encoder, frameBindGroup, view, ground)` | Before the scene is drawn |
-| `Sky.composite(targets, scene, output, timestampWrites?, clouds?, overlay?, glow?)` | After the scene and clouds |
+| `Sky.composite(targets, scene, clouds?, overlay?, glow?)` | After the scene and clouds; returns the finished linear image |
+| `Sky.exposure` | What that image is multiplied by before tone mapping |
 | `Sky.lightingWgsl`, `lightingLayout`, `lightingBindGroup` | What surface shaders need |
 | `Sky.flash` | Four floats: flash position in metres from the camera, brightness 0 to 1 |
 | `GroundAir` | `humidity` 0 to 1, `fog` 0 to 1, `height` and `low` in metres above sea level, `cover` 0 to 1 |
@@ -252,7 +253,7 @@ World files are covered in [world-files.md](world-files.md).
 | 0.03 | relative | Haze change that remakes the tables | `src/sky/index.ts` |
 | 10 000 | m | Above this the sky map is not rebuilt | `src/sky/index.ts` |
 | 200 000 | m | Above this there are no shafts | `src/sky/index.ts` |
-| 5 | levels | Bloom | `src/sky/index.ts` |
+| 5 | levels | Bloom | `src/post/bloom.ts` |
 
 ## Cost
 

@@ -11,7 +11,6 @@ import commonSrc from "./common.wgsl" with { type: "text" };
 import lightingSrc from "./lighting.wgsl" with { type: "text" };
 import lutSrc from "./luts.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
-import postSrc from "./post.wgsl" with { type: "text" };
 import shaftSrc from "./shafts.wgsl" with { type: "text" };
 import skyMapSrc from "./skymap.wgsl" with { type: "text" };
 import type { Precipitation } from "../precipitation/index.ts";
@@ -64,7 +63,6 @@ const VIEW_TABLE_CEILING = 700;
  */
 const OVERCAST = 0.4;
 const OVERCAST_USED = 0.75;
-const BLOOM_LEVELS = 5;
 /** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
 fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {
@@ -90,12 +88,6 @@ interface Targets {
   /** Raw, then averaged. */
   shafts: readonly [GPUTexture, GPUTexture];
   shaftViews: readonly [GPUTextureView, GPUTextureView];
-  bloom: GPUTexture;
-  bloomViews: GPUTextureView[];
-  down: GPUBindGroup[];
-  up: GPUBindGroup[];
-  tonemap: GPUBindGroup;
-  tonemapPipeline: GPURenderPipeline;
 }
 
 interface MapStep {
@@ -188,10 +180,6 @@ export class Sky {
   /** Brightness of level ground by the sun's cosine: the Earth's, and this air's. */
   private earthCurve: Float32Array | null = null;
   private curve: Float32Array | null = null;
-  private readonly downPipeline: GPURenderPipeline;
-  private readonly upPipeline: GPURenderPipeline;
-  private readonly tonemapPipelines: GPURenderPipeline[] = [];
-  private readonly postLayout: GPUBindGroupLayout;
   private readonly aerialLayout: GPUBindGroupLayout;
   private readonly compositeLayout: GPUBindGroupLayout;
   private targets: Targets | null = null;
@@ -203,7 +191,7 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, outputFormat: GPUTextureFormat, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: Precipitation, shadow?: CloudField["shadow"]) {
+  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: Precipitation, shadow?: CloudField["shadow"]) {
     this.device = device;
     this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -321,25 +309,11 @@ export class Sky {
     };
     this.compositePipeline = atmospherePipeline("sky_composite", this.compositeLayout, [HDR_FORMAT]);
     this.cloudCompositePipeline = atmospherePipeline("sky_composite", this.compositeLayout, [HDR_FORMAT], { sky_CLOUDS: 1 });
+  }
 
-    this.postLayout = device.createBindGroupLayout({ entries: [uniformEntry, samplerEntry, textureEntry(2), textureEntry(3)] });
-    const post = device.createShaderModule({ label: "sky post", code: `${commonSrc}
-${postSrc}` });
-    const postPipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [this.postLayout] });
-    const postPipeline = (entryPoint: string, format: GPUTextureFormat, constants?: Record<string, number>, blend?: GPUBlendState): GPURenderPipeline =>
-      device.createRenderPipeline({
-        label: entryPoint,
-        layout: postPipelineLayout,
-        vertex: { module: post, entryPoint: "sky_fullscreen" },
-        fragment: { module: post, entryPoint, constants, targets: [{ format, blend }] },
-      });
-    const add: GPUBlendComponent = { srcFactor: "one", dstFactor: "one" };
-    this.downPipeline = postPipeline("sky_down", HDR_FORMAT);
-    this.upPipeline = postPipeline("sky_up", HDR_FORMAT, undefined, { color: add, alpha: add });
-    const encode = outputFormat.endsWith("-srgb") ? 0 : 1;
-    for (let levels = 1; levels <= BLOOM_LEVELS; levels++) {
-      this.tonemapPipelines.push(postPipeline("sky_tonemap", outputFormat, { sky_ENCODE: encode, sky_LEVELS: levels }));
-    }
+  /** What the finished image is to be multiplied by before tone mapping. */
+  get exposure(): number {
+    return this.data[20];
   }
 
   /** `ground` tells of the air on the ground around the camera. */
@@ -373,8 +347,11 @@ ${postSrc}` });
     pass.end();
   }
 
-  /** `overlay` draws into the finished scene; `glow` then adds to it what should bloom. */
-  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, output: GPUTextureView, timestampWrites?: GPURenderPassTimestampWrites, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void, glow?: (color: GPUTextureView) => void): void {
+  /**
+   * The finished image, in linear light and not yet exposed. `overlay` draws into it;
+   * `glow` then adds to it what should bloom.
+   */
+  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void, glow?: (color: GPUTextureView) => void): GPUTextureView {
     const { encoder, frameBindGroup } = targets;
     const own = this.resize(targets.width, targets.height);
     if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || !this.aerialGroup) {
@@ -457,12 +434,7 @@ ${postSrc}` });
     overlay?.(sky);
     sky.end();
     glow?.(own.colorView);
-
-    const levels = own.bloomViews.length;
-    for (let i = 0; i < levels; i++) this.fullscreen(encoder, own.bloomViews[i], this.downPipeline, own.down[i]);
-    for (let i = levels - 2; i >= 0; i--) this.fullscreen(encoder, own.bloomViews[i], this.upPipeline, own.up[i], "load");
-    // Last pass recorded, so the caller's GPU timer covers the whole composite.
-    this.fullscreen(encoder, output, own.tonemapPipeline, own.tonemap, "clear", timestampWrites);
+    return own.colorView;
   }
 
   private createMeter(module: GPUShaderModule, entries: GPUBindGroupEntry[]): Meter {
@@ -573,14 +545,14 @@ ${postSrc}` });
     meter.state = "copied";
   }
 
-  private pass(encoder: GPUCommandEncoder, view: GPUTextureView, second?: GPUTextureView, loadOp: GPULoadOp = "clear", timestampWrites?: GPURenderPassTimestampWrites): GPURenderPassEncoder {
-    const colorAttachments: GPURenderPassColorAttachment[] = [{ view, loadOp, storeOp: "store" }];
-    if (second) colorAttachments.push({ view: second, loadOp, storeOp: "store" });
-    return encoder.beginRenderPass({ colorAttachments, timestampWrites });
+  private pass(encoder: GPUCommandEncoder, view: GPUTextureView, second?: GPUTextureView): GPURenderPassEncoder {
+    const colorAttachments: GPURenderPassColorAttachment[] = [{ view, loadOp: "clear", storeOp: "store" }];
+    if (second) colorAttachments.push({ view: second, loadOp: "clear", storeOp: "store" });
+    return encoder.beginRenderPass({ colorAttachments });
   }
 
-  private fullscreen(encoder: GPUCommandEncoder, view: GPUTextureView, pipeline: GPURenderPipeline, group: GPUBindGroup, loadOp?: GPULoadOp, timestampWrites?: GPURenderPassTimestampWrites): void {
-    const pass = this.pass(encoder, view, undefined, loadOp, timestampWrites);
+  private fullscreen(encoder: GPUCommandEncoder, view: GPUTextureView, pipeline: GPURenderPipeline, group: GPUBindGroup): void {
+    const pass = this.pass(encoder, view);
     pass.setPipeline(pipeline);
     pass.setBindGroup(0, group);
     pass.draw(3);
@@ -672,7 +644,7 @@ ${postSrc}` });
   private resize(width: number, height: number): Targets {
     const old = this.targets;
     if (old && old.width === width && old.height === height) return old;
-    if (old) for (const texture of [old.color, old.apLight, old.apTrans, old.cloudHazed, old.cloudSpan, ...old.shafts, old.bloom]) texture.destroy();
+    if (old) for (const texture of [old.color, old.apLight, old.apTrans, old.cloudHazed, old.cloudSpan, ...old.shafts]) texture.destroy();
     this.aerialGroup = null;
 
     const device = this.device;
@@ -681,33 +653,18 @@ ${postSrc}` });
       device.createTexture({ label, size: [w, h], format, usage, mipLevelCount });
     const hw = Math.ceil(width / 2);
     const hh = Math.ceil(height / 2);
-    const levels = Math.min(BLOOM_LEVELS, Math.floor(Math.log2(Math.max(1, Math.min(hw, hh)))) + 1);
     const color = make("sky hdr", width, height);
     const apLight = make("sky aerial light", hw, hh);
     const apTrans = make("sky aerial transmittance", hw, hh);
     const cloudHazed = make("sky hazed clouds", hw, hh);
     const cloudSpan = make("sky cloud span", hw, hh, 1, "rg16float");
     const shafts = [make("sky shafts raw", hw, hh), make("sky shafts", hw, hh)] as const;
-    const bloom = make("sky bloom", hw, hh, levels);
-    const colorView = color.createView();
-    const bloomViews = Array.from({ length: levels }, (_, i) => bloom.createView({ baseMipLevel: i, mipLevelCount: 1 }));
-    // Binding 3 is read only by tone mapping; elsewhere it must not alias the target.
-    const group = (source: GPUTextureView, second: GPUTextureView): GPUBindGroup =>
-      device.createBindGroup({
-        layout: this.postLayout,
-        entries: [
-          { binding: 0, resource: { buffer: this.uniforms } },
-          { binding: 1, resource: this.sampler },
-          { binding: 2, resource: source },
-          { binding: 3, resource: second },
-        ],
-      });
 
     return (this.targets = {
       width,
       height,
       color,
-      colorView,
+      colorView: color.createView(),
       apLight,
       apLightView: apLight.createView(),
       apTrans,
@@ -718,12 +675,6 @@ ${postSrc}` });
       cloudSpanView: cloudSpan.createView(),
       shafts,
       shaftViews: [shafts[0].createView(), shafts[1].createView()],
-      bloom,
-      bloomViews,
-      down: bloomViews.map((_, i) => group(i === 0 ? colorView : bloomViews[i - 1], colorView)),
-      up: bloomViews.slice(1).map((source) => group(source, colorView)),
-      tonemap: group(colorView, bloomViews[0]),
-      tonemapPipeline: this.tonemapPipelines[levels - 1],
     });
   }
 

@@ -6,6 +6,7 @@ import { Navigator, normalize } from "./nav/index.ts";
 import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
 import { Ocean } from "./ocean/index.ts";
 import { PaintStore, paintSection } from "./paint/index.ts";
+import { Bloom, Fxaa, PostPasses, PostPipeline } from "./post/index.ts";
 import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
 import { smoothstep } from "./planet/biomes.ts";
@@ -30,6 +31,7 @@ import { Scene } from "./scene.ts";
 import { Simulators } from "./sim/index.ts";
 import { Roads } from "./roads/index.ts";
 import { Terrain } from "./terrain/index.ts";
+import { Video } from "./shell/video.ts";
 import { LocalAir, newPlace } from "./weather/local.ts";
 import { Wind } from "./wind/index.ts";
 import { Vectors } from "./vector/index.ts";
@@ -71,7 +73,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const precipitation = new Precipitation(device, cloudField.weather, wind, (dir, height) => climateAt(dir, height, paint.at(dir)));
   const localAir = new LocalAir((dir, height) => climateAt(dir, height, paint.at(dir)), (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
   const airPlace = newPlace();
-  const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, precipitation, cloudField.shadow);
+  const sky = new Sky(device, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
   const fall = new Fall(device, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
@@ -196,7 +198,12 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   studio.add(new AirTab(air, studio.history));
   studio.add(new WorldTab(world, (load) => studio.replace(load)));
   const pacer = new FramePacer(device.queue);
-  studio.add(new SettingsTab(pacer));
+  const video = new Video();
+  const passes = new PostPasses(device);
+  const bloom = new Bloom(passes);
+  const fxaa = new Fxaa(passes, format);
+  const post = new PostPipeline(passes, format, [bloom, fxaa]);
+  studio.add(new SettingsTab(video, pacer, canvas, targets));
   await world.start();
   // Now that the saved world has loaded, pages may look at it and replace it.
   Object.defineProperties(broland, {
@@ -227,8 +234,13 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const elapsed = now - last;
     last = now;
 
-    const renderScale = resolution.update(elapsed, timer.ms);
-    const pixels = Math.min(devicePixelRatio, 1920 / Math.max(1, canvas.clientWidth));
+    const { settings } = video;
+    const adapted = resolution.update(elapsed, timer.ms);
+    const renderScale = settings.renderScale || adapted;
+    const pixels = video.pixelRatio(canvas.clientWidth, canvas.clientHeight, device.limits.maxTextureDimension2D);
+    bloom.enabled = settings.bloom;
+    bloom.strength = settings.bloomStrength;
+    fxaa.enabled = settings.fxaa;
     canvas.width = Math.max(1, Math.round(canvas.clientWidth * pixels));
     canvas.height = Math.max(1, Math.round(canvas.clientHeight * pixels));
     targets.resize(
@@ -287,19 +299,24 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     pass.end();
     cursor.record(encoder, view, targets);
 
-    const frameTargets: FrameTargets = {
+    const postFrame = {
       encoder,
       frameBindGroup: uniforms.bindGroup,
-      hdr: targets.color,
       depth: targets.depth,
       width: targets.width,
       height: targets.height,
+      view,
+      elapsed,
+      jumps: navigator.jumps,
     };
+    const solid = post.apply("scene", postFrame, targets.color);
+    const frameTargets: FrameTargets = { ...postFrame, hdr: solid };
     if (cloudField.present) clouds.render(frameTargets, view);
-    const output = context.getCurrentTexture().createView();
-    sky.composite(frameTargets, targets, output, timer.endWrites, cloudField.present ? clouds : undefined,
+    const image = sky.composite(frameTargets, { color: solid, depth: targets.depth }, cloudField.present ? clouds : undefined,
       (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup),
       cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
+    const output = context.getCurrentTexture().createView();
+    post.present(postFrame, image, sky.exposure * 2 ** settings.brightness, output, timer.endWrites);
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
