@@ -40,12 +40,20 @@ fn sky_shafts(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let ray = sky_ray(h, mu, length(cross(frame.camUp, dir)));
   let shell = sky_RG + sky_SHADOWED;
   if (!ray.hit || ray.perp >= shell) { return none; }
-  var stop = surface;
+  // The cloud on this pixel: its distance and the share of the light from behind
+  // it that gets through.
+  var cloud = sky_FAR;
+  var through = 1.0;
   if (sky_CLOUDS) {
-    // Only the air in front of a cloud is seen.
-    let cloud = textureLoad(sky_cloudDistance, at, 0).r * 0.001;
-    if (cloud > 0.0) { stop = mix(min(cloud, stop), min(stop, sky_SHAFT_REACH), textureLoad(sky_cloudColor, at, 0).a); }
+    let distance = textureLoad(sky_cloudDistance, at, 0).r * 0.001;
+    if (distance > 0.0) {
+      cloud = distance;
+      through = textureLoad(sky_cloudColor, at, 0).a;
+    }
   }
+  // Nothing is seen behind an opaque cloud, so no steps go there.
+  var stop = surface;
+  if (through < 0.01) { stop = min(stop, cloud); }
   let camera = ray.r * mu;
   let half = sqrt((shell - ray.perp) * (shell + ray.perp));
   let start = max(ray.s0, -half);
@@ -83,7 +91,8 @@ fn sky_shafts(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let shaded = sky_shaded(dir * (t * 1000.0), max(altitude, 0.0));
     if (shaded > 0.0) {
       let muP = clamp((ray.r * muS + t * nu) / rp, -1.0, 1.0);
-      missing += T * (1.0 - step) / ext * shaded * sky_SUN_E * sky_sunTransmittance(altitude, muP)
+      let seen = select(1.0, through, t > cloud);
+      missing += T * (1.0 - step) / ext * (shaded * seen) * sky_SUN_E * sky_sunTransmittance(altitude, muP)
         * (m.rayleigh * phaseR + m.mie * phaseM);
     }
     T *= step;

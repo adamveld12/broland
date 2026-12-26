@@ -18,6 +18,9 @@ const SIDE = ${SIDE}u;
 const HIGHEST = 9100.0;
 // Width of the penumbra in radians: the sun's, widened to hide the texels.
 const PENUMBRA = 0.04;
+// The sun's own width. The air's shadows are averaged along the view, so they
+// need only be as wide as a texel.
+const SUN_WIDTH = 0.0093;
 
 // Height in this window or, past its edge, in a coarser one; far below ground
 // past the last.
@@ -98,7 +101,7 @@ fn sun(@builtin(global_invocation_id) id: vec3u) {
     visible = min(visible, saturate(0.5 + over / (d * PENUMBRA)));
     if (own - over > edge) {
       edge = own - over;
-      soft = d * PENUMBRA;
+      soft = max(d * SUN_WIDTH, w.spacing);
     }
     d += max(0.8 * w.spacing, 0.09 * d);
   }
