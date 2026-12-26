@@ -1,5 +1,5 @@
 import { AU, LIGHT_SPEED, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
-import { button, card, element, onKey, press } from "./dom";
+import { button, card, clock, element, onKey, press } from "./dom";
 import { Markers } from "./markers";
 
 const TEXT_INTERVAL_MS = 100;
@@ -115,12 +115,15 @@ export class Hud {
       position: "Position",
       altitude: "Altitude",
       ground: "Above ground",
+      hour: "Time of day",
+      temperature: "Temperature",
+      humidity: "Humidity",
+      fall: "Precipitation",
       wind: "Wind",
       waves: "Waves",
-      fall: "Rain",
       cursor: "Distance to cursor",
       mode: "Mode",
-      time: "Time",
+      time: "Time speed",
     });
 
     const debug = card(root, "debug", "Debug");
@@ -168,17 +171,20 @@ export class Hud {
   /**
    * Call once per rendered frame; the frame rate is measured from these calls.
    * `cursor` is the distance to what is under the cursor, null for nothing.
-   * `wind` gives east, north and up at the camera, null without any; `falling`
-   * what falls there in mm of water an hour and the share of it that is snow.
+   * `hour` is the local time, null in space. `wind` gives east, north and up at
+   * the camera, null without air, `waves` the sea's, null away from it, and `air`
+   * the rest of the weather there: C, relative humidity 0 to 1, mm of water an
+   * hour and the share of it that is snow.
    */
   update(
     view: ViewState,
     stats: EngineStats,
     timeScale: number,
     cursor: number | null,
+    hour: number | null,
     wind: () => Vec3 | null,
     waves: () => { readonly significantHeight: number; readonly peakPeriod: number } | null,
-    falling: { readonly rate: number; readonly snow: number } | null,
+    air: { readonly temperature: number; readonly humidity: number; readonly rate: number; readonly snow: number } | null,
   ): void {
     const now = performance.now();
     const interval = now - this.lastFrame;
@@ -209,16 +215,23 @@ export class Hud {
     const ground = view.altitudeGround;
     showRow(r.ground, ground !== null && ground < 10_000);
     if (ground !== null) setText(r.ground.value, distanceText(ground));
+    showRow(r.hour, hour !== null);
+    if (hour !== null) setText(r.hour.value, clock(hour));
     const blowing = wind();
     showRow(r.wind, blowing !== null);
     if (blowing !== null) setText(r.wind.value, windText(blowing));
     const sea = waves();
     showRow(r.waves, sea !== null);
     if (sea !== null) setText(r.waves.value, `${sea.significantHeight.toFixed(1)} m, ${sea.peakPeriod.toFixed(0)} s`);
-    showRow(r.fall, falling !== null && falling.rate >= 0.05);
-    if (falling !== null) {
-      setText(r.fall.label, falling.snow > 0.9 ? "Snow" : falling.snow > 0.1 ? "Sleet" : "Rain");
-      setText(r.fall.value, `${falling.rate.toFixed(falling.rate < 0.95 ? 1 : 0)} mm/h`);
+    const weather = blowing === null ? null : air;
+    for (const row of [r.temperature, r.humidity, r.fall]) showRow(row, weather !== null);
+    if (weather !== null) {
+      const { temperature, humidity, rate, snow } = weather;
+      // Adding 0 turns -0 into 0.
+      setText(r.temperature.value, `${Math.round(temperature) + 0} °C`);
+      setText(r.humidity.value, `${Math.round(humidity * 100)}%`);
+      const kind = snow > 0.9 ? "Snow" : snow > 0.1 ? "Sleet" : "Rain";
+      setText(r.fall.value, rate < 0.05 ? "None" : `${kind}, ${rate.toFixed(rate < 0.95 ? 1 : 0)} mm/h`);
     }
     setText(r.cursor.value, cursor === null ? "N/A" : distanceText(cursor));
     setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");

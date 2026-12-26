@@ -149,17 +149,19 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     if (!dir) return places.say("There is no storm at sea just now.");
     hover(dir, 10);
   };
+  /** Above this many metres the camera is in space. */
+  const SPACE = 50_000;
   const windHere: [number, number, number] = [0, 0, 0];
   /** East, north and up at the camera; null where there is no air to speak of. */
   const windAtCamera = (): typeof windHere | null => {
     const { altitudeSea, surfacePos } = navigator.view;
-    if (air.settings.density === 0 || altitudeSea === null || altitudeSea > 50_000) return null;
+    if (air.settings.density === 0 || altitudeSea === null || altitudeSea > SPACE) return null;
     return wind.local(normalize(surfacePos), altitudeSea, undefined, windHere);
   };
-  /** The sea's state while the camera is near the sea. */
+  /** The sea's state while the camera is low over the sea. */
   const wavesNearby = () => {
     const { altitudeSea, surfacePos } = navigator.view;
-    if (altitudeSea === null || altitudeSea > 1000 || heightField.heightAt(normalize(surfacePos)) > 5) return null;
+    if (altitudeSea === null || altitudeSea > 1000 || heightField.heightAt(normalize(surfacePos)) >= 0) return null;
     return ocean.state;
   };
   const studio = new Studio({ canvas, ui, corner: hud.corner, navigator });
@@ -277,7 +279,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       renderScale,
       gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + fall.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size + precipitation.gpuBytes,
     };
-    hud.update(view, stats, timeControl.timeScale, cursor.distance, windAtCamera, wavesNearby, precipitation.here);
+    const hour = view.altitudeSea === null || view.altitudeSea > SPACE ? null : navigator.localTime;
+    hud.update(view, stats, timeControl.timeScale, cursor.distance, hour, windAtCamera, wavesNearby, precipitation.here);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };

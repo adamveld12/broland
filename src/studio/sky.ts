@@ -1,18 +1,13 @@
 /** The Sky tab: the local time of day, the season and the weather. */
 import { PLANET } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
-import { button, element, press } from "../shell/dom.ts";
+import { button, clock, element, press } from "../shell/dom.ts";
 import type { Weather, WeatherSettings } from "../weather/index.ts";
 import { sliderRow, type Control } from "./controls.ts";
 import type { EditHistory, Tab } from "./types.ts";
 
 /** Slider step, hours: one minute. */
 const MINUTE = 1 / 60;
-
-function clock(hours: number): string {
-  const minutes = Math.round(hours * 60) % 1440;
-  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-}
 
 type Slider = "humidity" | "temperature" | "stability" | "wind" | "speed";
 

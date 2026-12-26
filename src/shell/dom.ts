@@ -1,3 +1,9 @@
+/** Hours of the day as hh:mm. */
+export function clock(hours: number): string {
+  const minutes = Math.round(hours * 60) % 1440;
+  return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+}
+
 export function element<K extends keyof HTMLElementTagNameMap>(
   parent: HTMLElement,
   tag: K,

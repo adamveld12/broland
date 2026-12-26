@@ -46,6 +46,10 @@ export interface Precipitating {
   readonly depth: number;
   /** Flashes a minute within 10 km. */
   readonly lightning: number;
+  /** Of the air, C. */
+  readonly temperature: number;
+  /** Relative, 0 to 1. */
+  readonly humidity: number;
 }
 
 export interface Flash {
@@ -387,6 +391,7 @@ export class Precipitation {
         this.here = high ? null : {
           rate: results[0], snow: results[1],
           wetness: results[RESULT + 2], depth: results[RESULT + 3], lightning: results[4],
+          temperature: results[5], humidity: results[6],
         };
         this.cells = cells;
         for (let i = 0; i < cells.length; i++) this.rates[i] = results[(i + 2) * RESULT + 4];
