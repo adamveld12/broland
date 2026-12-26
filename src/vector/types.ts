@@ -89,6 +89,8 @@ export interface ChangedRegion extends VectorRegion {
 
 /** Everything here may be read every frame; results are cached until an edit changes them. */
 export interface VectorFeatures {
+  /** Runs `run`, then rebuilds the curves it moved and reshaped all at once. Nothing is up to date until it returns. */
+  batch(run: () => void): void;
   /** Increases with every change, including features that load as the camera moves. */
   readonly version: number;
   node(id: FeatureId): VectorNode | undefined;

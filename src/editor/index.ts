@@ -29,6 +29,8 @@ const DOUBLE_CLICK_MS = 350;
 const DOUBLE_CLICK_PX = 6;
 /** Handles closer than this to their joint on screen would only cover it. */
 const HANDLE_CLUTTER = 10;
+/** A handle beyond the screen is shown this far inside it, where its arm leaves. */
+const HANDLE_MARGIN = 16;
 /** Feature search radius: a share of the height above ground, within limits. */
 const REACH_PER_HEIGHT = 3;
 const REACH_MIN = 1_500;
@@ -40,6 +42,19 @@ const NODES_MIN_PX = 40;
 const PIECE_MIN_PX = 60;
 /** Lines and points sit this far above their surface. */
 const LIFT = 0.5;
+/**
+ * Marks are drawn at full size from FULL_AT metres away and at SMALLEST of it
+ * from SMALLEST_AT, so that close up the road stays visible under them. What
+ * takes a click does not shrink.
+ */
+const SMALLEST = 0.5;
+const SMALLEST_AT = 5;
+const FULL_AT = 400;
+/** The share of its full size a mark at this camera-relative place is drawn at. */
+function markScale(x: number, y: number, z: number): number {
+  const t = Math.max(0, Math.min(1, Math.log(Math.hypot(x, y, z) / SMALLEST_AT) / Math.log(FULL_AT / SMALLEST_AT)));
+  return SMALLEST + (1 - SMALLEST) * t * t * (3 - 2 * t);
+}
 const PREVIEW_STEPS = 24;
 /** The bank a road of this width gets unless one is chosen. */
 const bankFor = (width: number): number => Math.max(6, width / 4);
@@ -449,11 +464,16 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const ground = this.ground(this.bare, x, y);
     if (!ground) return;
     drag.moved = true;
-    const { members, node, index, origin } = drag;
-    const target = shifted(origin, drag.grab, ground);
+    const target = shifted(drag.origin, drag.grab, ground);
     // A centimetre on the ground.
     if (drag.applied && drag.applied.alt === this.alt && span(target, drag.applied.target) < 0.01 / PLANET.radius) return;
     drag.applied = { target, alt: this.alt };
+    // The node and every member move as one change, so the network is solved once.
+    this.features.batch(() => this.reshapeDrag(drag, target));
+  }
+
+  private reshapeDrag(drag: Drag, target: Vec3): void {
+    const { members, node, index, origin } = drag;
     const shapes = new Map<Member, Vec3[]>(members.map((m) => [m, m.points.slice()]));
     const own = shapes.get(members[0]!)!;
 
@@ -535,7 +555,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       }
     }
     const dir = this.ground(this.field, x, y);
-    if (dir) this.draft.push({ dir });
+    // Twice on one spot would make a piece of no length, which has no direction.
+    if (dir && !(last && span(dir, last.dir) * PLANET.radius < 1)) this.draft.push({ dir });
   }
 
   private nodeAt(x: number, y: number, kind: CurveKind): FeatureId | undefined {
@@ -925,7 +946,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       if (open && k < n - 1 && !buried?.[k + 1] && from && to && Math.hypot(to[0] - from[0], to[1] - from[1]) < 4) continue;
       const [bx, by, bz] = this.v;
       if (open && (from || to)) {
-        this.overlay.add(ax, ay, az, bx, by, bz, active === null ? 1.5 : 2.5, Shape.Line, active ?? color);
+        const size = markScale((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2);
+        this.overlay.add(ax, ay, az, bx, by, bz, size * (active === null ? 1.5 : 2.5), Shape.Line, active ?? color);
         if (from && to) this.lines.push({ kind, id, point: null, x: from[0], y: from[1], x2: to[0], y2: to[1] });
       }
       ax = bx;
@@ -960,15 +982,45 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
         const handle = points[i]!;
         // Finding the ground is costly, so only the feature in hand follows it; the rest take the joint's height.
         const hr = PLANET.radius + (active ? Math.max(z, this.heightOf(handle)) : z);
-        const at = this.project(handle[0] * hr, handle[1] * hr, handle[2] * hr);
+        let at = this.project(handle[0] * hr, handle[1] * hr, handle[2] * hr);
+        let [hx, hy, hz] = this.v;
+        let radius = 4.5, shape = Shape.Disc;
+        // An arm that runs off screen or behind the camera gets a hollow mark where it leaves, which
+        // drags the handle by as much as it is dragged itself.
+        if (this.onScreen(centre) && !(at && this.onScreen(at))) {
+          const t = this.leaves(ox, oy, oz, hx, hy, hz);
+          [hx, hy, hz] = [ox + (hx - ox) * t, oy + (hy - oy) * t, oz + (hz - oz) * t];
+          const camera = this.view!.surfacePos;
+          at = this.project(camera[0] + hx, camera[1] + hy, camera[2] + hz);
+          radius = 7;
+          shape = Shape.Ring;
+        }
         if (!at || Math.hypot(at[0] - centre[0], at[1] - centre[1]) < HANDLE_CLUTTER) continue;
-        const [hx, hy, hz] = this.v;
-        this.overlay.add(ox, oy, oz, hx, hy, hz, 0.75, Shape.Line, STEM);
-        this.point(kind, id, i, at, hx, hy, hz, 4.5, Shape.Disc, HANDLE);
+        this.overlay.add(ox, oy, oz, hx, hy, hz, 0.75 * markScale((ox + hx) / 2, (oy + hy) / 2, (oz + hz) / 2), Shape.Line, STEM);
+        this.point(kind, id, i, at, hx, hy, hz, radius, shape, HANDLE);
       }
       if (!centre) continue;
       this.point(kind, id, j, centre, ox, oy, oz, node ? 6 : 5.5, node ? Shape.Square : Shape.Disc, NODE);
     }
+  }
+
+  /** Whether canvas pixels lie inside the margin that handles keep to. */
+  private onScreen([x, y]: readonly [number, number]): boolean {
+    const m = HANDLE_MARGIN - 0.5;
+    return x >= m && y >= m && x <= this.width - m && y <= this.height - m;
+  }
+
+  /** How far along the way from one camera-relative place, on screen, to another stays on screen. */
+  private leaves(ax: number, ay: number, az: number, bx: number, by: number, bz: number): number {
+    const a = rotate(this.toCamera, [ax, ay, az]), b = rotate(this.toCamera, [bx, by, bz]);
+    const across = (this.width / 2 - HANDLE_MARGIN) / this.focal, up = (this.height / 2 - HANDLE_MARGIN) / this.focal;
+    let t = 1;
+    // Each side of the view, and the near plane, as a sum that is positive beyond it.
+    for (const [x, y, z, w] of [[1, 0, across, 0], [-1, 0, across, 0], [0, 1, up, 0], [0, -1, up, 0], [0, 0, 1, 0.5]] as const) {
+      const from = x * a[0] + y * a[1] + z * a[2] + w, to = x * b[0] + y * b[1] + z * b[2] + w;
+      if (to > 0) t = Math.min(t, from / (from - to));
+    }
+    return Math.max(0, t);
   }
 
   private point(
@@ -978,7 +1030,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const selected = this.is(this.selected, kind, id) && this.selected!.point === index;
     const hovered = this.is(this.hovered, kind, id) && this.hovered!.point === index;
     const fill = selected ? SELECTED : hovered ? HOVER : color;
-    this.overlay.add(x, y, z, x, y, z, selected || hovered ? radius + 2 : radius, shape, fill);
+    this.overlay.add(x, y, z, x, y, z, markScale(x, y, z) * (selected || hovered ? radius + 2 : radius), shape, fill);
     this.points.push({ kind, id, point: index, x: at[0], y: at[1], x2: at[0], y2: at[1] });
   }
 
@@ -1000,7 +1052,9 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
         const r = PLANET.radius + Math.max(0, this.field.heightAt(dir)) + LIFT;
         const at = this.project(dir[0] * r, dir[1] * r, dir[2] * r);
         const [bx, by, bz] = this.v;
-        if (k > 0 && (seen || at)) this.overlay.add(ax, ay, az, bx, by, bz, 1.5, Shape.Line, LINE_COLORS[tool]);
+        if (k > 0 && (seen || at)) {
+          this.overlay.add(ax, ay, az, bx, by, bz, 1.5 * markScale((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), Shape.Line, LINE_COLORS[tool]);
+        }
         [ax, ay, az] = [bx, by, bz];
         seen = at !== null;
       }
@@ -1008,7 +1062,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     for (const { dir } of this.draft) {
       if (!this.screenOf(dir)) continue;
       const [x, y, z] = this.v;
-      this.overlay.add(x, y, z, x, y, z, 5.5, Shape.Disc, SELECTED);
+      this.overlay.add(x, y, z, x, y, z, 5.5 * markScale(x, y, z), Shape.Disc, SELECTED);
     }
   }
 }

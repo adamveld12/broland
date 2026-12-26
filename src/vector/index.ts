@@ -8,7 +8,7 @@ import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
 import { faceOf, project } from "../cube.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
-import { buildArea, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
+import { buildArea, CHUNK, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
 import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
 import { Releveller } from "./relevel.ts";
 import { FINEST, pack, seaPoint, THINNEST } from "./shape.ts";
@@ -35,6 +35,8 @@ const MAX_LOAD_ALTITUDE = 100_000;
 const AREA_WIDTHS = 8;
 /** A basin keeps its detail until the camera is this much above the band's altitude. */
 const BAND_HYSTERESIS = 1.3;
+/** Segments of a road per changed region: short, so that an edit redoes little around what it did not move. */
+const STRETCH = CHUNK / 4;
 
 /** Every change by hand, resolved: what `Vectors.edits` gives and `restore` takes. */
 export interface Edits {
@@ -85,6 +87,8 @@ export class Vectors implements VectorFeatures {
   private readonly editListeners = new Set<() => void>();
   private readonly camera: [number, number, number] = [0, 0, 0];
   private loadRadius = 0;
+  /** Curves changed within `batch`, by id, still to be rebuilt. */
+  private batched: Map<FeatureId, VectorCurve> | null = null;
 
   constructor(private readonly seed: number, private readonly paint: PaintStore) {
     this.raw = new CpuHeightField(seed, undefined, paint);
@@ -449,29 +453,53 @@ export class Vectors implements VectorFeatures {
     const old = this.network.nodes.get(id);
     if (!old) return;
     this.network.nodes.set(id, { id, position, z: NaN, natural: NaN });
-    const curves = this.network.curvesAt(id);
-    this.apply(curves.map((c) => c.curve), curves.map((c) => region(c.bounds, c.curve.width)));
+    this.apply(this.network.curvesAt(id).map((c) => this.batched?.get(c.curve.id) ?? c.curve));
   }
 
   addCurve(curve: Omit<VectorCurve, "id">): FeatureId {
+    this.flush();
     const id = this.nextId++;
-    this.apply([{ ...curve, id }], []);
+    this.rebuild([{ ...curve, id }]);
     return id;
   }
 
   updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">>): void {
-    const old = this.network.curves.get(id);
-    if (old) this.apply([{ ...old.curve, ...change }], [region(old.bounds, old.curve.width)]);
+    const old = this.batched?.get(id) ?? this.network.curves.get(id)?.curve;
+    if (old) this.apply([{ ...old, ...change }]);
+  }
+
+  batch(run: () => void): void {
+    this.batched = new Map();
+    try {
+      run();
+    } finally {
+      this.flush();
+      this.batched = null;
+    }
+  }
+
+  private apply(curves: readonly VectorCurve[]): void {
+    if (!this.batched) return this.rebuild(curves);
+    for (const curve of curves) this.batched.set(curve.id, curve);
+  }
+
+  /** Rebuilds what a batch has gathered, before anything that reads the curves. */
+  private flush(): void {
+    if (!this.batched?.size) return;
+    const curves = [...this.batched.values()];
+    this.batched.clear();
+    this.rebuild(curves);
   }
 
   /** Rebuilds these curves, solves what they affect and reports what moved. */
-  private apply(curves: readonly VectorCurve[], regions: ChangedRegion[]): void {
+  private rebuild(curves: readonly VectorCurve[]): void {
+    const before = new Map(this.network.curves);
     const dirty: FeatureId[] = [];
     for (const curve of curves) {
       this.network.put(this.network.build(curve));
       dirty.push(curve.id);
     }
-    this.publish(this.network.solve(dirty), regions);
+    this.publish(this.network.solve(dirty), [], before);
   }
 
   /** Records a feature as changed: it is saved, and its basin stays loaded. */
@@ -480,13 +508,14 @@ export class Vectors implements VectorFeatures {
     this.buckets.get(this.home.get(id)!)!.edited = true;
   }
 
-  private publish(curves: readonly CurveRecord[], regions: ChangedRegion[]): void {
+  /** `before` holds the curves as they were. */
+  private publish(curves: readonly CurveRecord[], regions: ChangedRegion[], before: ReadonlyMap<FeatureId, CurveRecord>): void {
     for (const c of curves) {
       let key = this.home.get(c.curve.id);
       if (key === undefined) key = this.keyAt(c.bounds);
       this.file(c.curve.id, key);
       this.keep(c.curve.id);
-      regions.push(region(c.bounds, c.curve.width));
+      differences(before.get(c.curve.id), c, regions);
     }
     for (const id of this.network.relevelled) {
       const a = this.network.areas.get(id)!;
@@ -520,6 +549,7 @@ export class Vectors implements VectorFeatures {
   }
 
   private setArea(area: VectorArea, regions: ChangedRegion[]): void {
+    this.flush();
     this.network.areas.delete(area.id);
     const level = this.network.areaLevel(area);
     const record = buildArea(area.island ? { ...area, bankWidth: this.network.islandBank(area, level) } : area, level);
@@ -528,7 +558,8 @@ export class Vectors implements VectorFeatures {
     this.keep(area.id);
     regions.push(region(record.bounds, 2 * record.bounds[3]));
     // A lake sets the level of the river nodes inside it.
-    this.publish(area.island ? [] : this.network.solve(this.curveIdsNear(record.bounds)), regions);
+    const before = new Map(this.network.curves);
+    this.publish(area.island ? [] : this.network.solve(this.curveIdsNear(record.bounds)), regions, before);
   }
 
   private curveIdsNear(sphere: Float64Array): FeatureId[] {
@@ -538,6 +569,7 @@ export class Vectors implements VectorFeatures {
   }
 
   remove(id: FeatureId): void {
+    this.flush();
     const key = this.home.get(id);
     if (key === undefined) return;
     const bucket = this.buckets.get(key)!;
@@ -546,6 +578,7 @@ export class Vectors implements VectorFeatures {
     this.home.delete(id);
     this.touched.delete(id);
     if (id < FIRST_USER_ID) this.removed.add(id);
+    const before = new Map(this.network.curves);
     const curve = this.network.curves.get(id);
     if (curve) {
       const ends = [curve.curve.from, curve.curve.to];
@@ -554,14 +587,58 @@ export class Vectors implements VectorFeatures {
       const dirty = ends.flatMap((node) => this.network.curvesAt(node).map((c) => c.curve.id));
       // Roads that forded a river no longer have to.
       if (curve.curve.kind === "river") dirty.push(...this.curveIdsNear(curve.bounds));
-      this.publish(this.network.solve(dirty), [region(curve.bounds, curve.curve.width)]);
+      this.publish(this.network.solve(dirty), [region(curve.bounds, curve.curve.width)], before);
       return;
     }
     const area = this.network.areas.get(id)!;
     this.network.areas.delete(id);
     bucket.areas.delete(id);
     const regions = [region(area.bounds, 2 * area.bounds[3])];
-    this.publish(area.area.island ? [] : this.network.solve(this.curveIdsNear(area.bounds)), regions);
+    this.publish(area.area.island ? [] : this.network.solve(this.curveIdsNear(area.bounds)), regions, before);
+  }
+}
+
+/**
+ * Where the ground differs between two records of a curve. Of a road that is
+ * the stretch between the points both begin with and those both end with; a
+ * river also carries flow, so all of it is reported.
+ */
+function differences(old: CurveRecord | undefined, now: CurveRecord, out: ChangedRegion[]): void {
+  if (now.curve.kind !== "road") {
+    if (old) out.push(region(old.bounds, old.curve.width));
+    out.push(region(now.bounds, now.curve.width));
+    return;
+  }
+  let head = 0, tail = 0;
+  if (old && old.curve.width === now.curve.width && old.curve.footprintWidth === now.curve.footprintWidth && old.curve.profile === now.curve.profile) {
+    const n = now.points.length, was = old.points.length;
+    const same = (i: number, j: number): boolean =>
+      old.m[3 * i] === now.m[3 * j] && old.m[3 * i + 1] === now.m[3 * j + 1] && old.m[3 * i + 2] === now.m[3 * j + 2] &&
+      Math.abs(old.z[i] - now.z[j]) < 1e-3 && Math.abs((old.banks?.[i] ?? 0) - (now.banks?.[j] ?? 0)) < 1e-3;
+    while (head < Math.min(n, was) && same(head, head)) head++;
+    if (head === n && n === was) return;
+    while (tail < Math.min(n, was) - head && same(was - 1 - tail, n - 1 - tail)) tail++;
+  }
+  if (old) stretches(old, head, tail, out);
+  stretches(now, head, tail, out);
+}
+
+/** The regions of a road but for its first `head` and last `tail` points, and the segments that reach them. */
+function stretches(c: CurveRecord, head: number, tail: number, out: ChangedRegion[]): void {
+  const { m } = c;
+  const last = c.points.length - 1;
+  const end = Math.min(last, last + 1 - tail);
+  for (let from = Math.max(0, head - 1); from < end; from += STRETCH) {
+    const to = Math.min(end, from + STRETCH);
+    let x = 0, y = 0, z = 0;
+    for (let i = from; i <= to; i++) { x += m[3 * i]; y += m[3 * i + 1]; z += m[3 * i + 2]; }
+    x /= to - from + 1; y /= to - from + 1; z /= to - from + 1;
+    let radius = 0;
+    for (let i = from; i <= to; i++) {
+      radius = Math.max(radius, Math.hypot(m[3 * i] - x, m[3 * i + 1] - y, m[3 * i + 2] - z) + Math.max(c.curve.footprintWidth / 2, c.banks?.[i] ?? 0));
+    }
+    const l = Math.hypot(x, y, z);
+    out.push({ centre: [x / l, y / l, z / l], radius, width: c.curve.width });
   }
 }
 

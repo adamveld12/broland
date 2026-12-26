@@ -223,6 +223,8 @@ interface Around {
 export class Network {
   /** By the points of a road, for the length of one `solve`. */
   private readonly near = new Map<readonly Vec3[], Around[]>();
+  /** By what lies around a road, so for as long as that holds. */
+  private readonly beds = new WeakMap<Around[], { readonly ground: number[]; readonly fords: Float64Array }>();
   private readonly free = new Map<readonly Vec3[], Float64Array>();
   readonly nodes = new Map<FeatureId, NodeRecord>();
   readonly curves = new Map<FeatureId, CurveRecord>();
@@ -462,16 +464,17 @@ export class Network {
   }
 
   /**
-   * A road's profile: the land, cut and filled alike until no steeper than
-   * the road may be, then brought to the levels it must keep. `start` and `end`
-   * are NaN where the road may end as it comes.
+   * The land under a road, lightly smoothed, and its fords: what its profile
+   * starts from, and what the levels of its junctions are found from too.
    */
-  private grade(c: CurveRecord, start: number, end: number): Float64Array {
+  private bed(c: CurveRecord): { readonly ground: number[]; readonly fords: Float64Array } {
+    const around = this.around(c);
+    let found = this.beds.get(around);
+    if (found) return found;
     const { u } = c;
     const n = u.length;
-    const around = this.around(c);
     const raw = c.points.map((p, i) => this.land(p, around[Math.floor(i / CHUNK)]));
-    // Lightly smoothed, over a window that shrinks towards the ends.
+    // Smoothed over a window that shrinks towards the ends.
     const ground = raw.map((_, i) => {
       const half = Math.min(ROAD_SMOOTHING, u[i], u[n - 1] - u[i]) + 1e-3;
       let sum = raw[i], count = 1;
@@ -479,7 +482,20 @@ export class Network {
       for (let j = i + 1; j < n && u[j] - u[i] <= half; j++, count++) sum += raw[j];
       return sum / count;
     });
-    const fixed = this.fords(c);
+    this.beds.set(around, (found = { ground, fords: this.fords(c) }));
+    return found;
+  }
+
+  /**
+   * A road's profile: the land, cut and filled alike until no steeper than
+   * the road may be, then brought to the levels it must keep. `start` and `end`
+   * are NaN where the road may end as it comes.
+   */
+  private grade(c: CurveRecord, start: number, end: number): Float64Array {
+    const { u } = c;
+    const n = u.length;
+    const { ground, fords } = this.bed(c);
+    const fixed = fords.slice();
     if (!Number.isNaN(start) && Number.isNaN(fixed[0])) fixed[0] = start;
     if (!Number.isNaN(end) && Number.isNaN(fixed[n - 1])) fixed[n - 1] = end;
     let grade = gradeOf(c.curve);
@@ -652,9 +668,8 @@ export class Network {
       let alone = this.free.get(c.points);
       if (!alone) this.free.set(c.points, (alone = this.grade(c, NaN, NaN)));
       sum += alone[at];
-      const fords = this.fords(c);
       const grade = gradeOf(c.curve);
-      fords.forEach((level, i) => {
+      this.bed(c).fords.forEach((level, i) => {
         if (Number.isNaN(level)) return;
         const rise = grade * Math.abs(c.u[i] - c.u[at]);
         low = Math.max(low, level - rise);

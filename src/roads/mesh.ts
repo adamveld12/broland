@@ -2,7 +2,7 @@
 import { PLANET, type Vec3 } from "../contracts.ts";
 import { halfOf, type Cross } from "./profile.ts";
 import { addScaled, cross, dot, normalize, sub, type MVec3 } from "../nav/math.ts";
-import { columnCount, columns, frameAt, rightOf, type NodePlan, type Path } from "./plan.ts";
+import { columnCount, columns, frameAt, rightOf, type End, type NodePlan, type Path } from "./plan.ts";
 
 /** Floats per vertex: position 3, coords 2, section 4, extra 4. */
 export const VERTEX = 13;
@@ -18,6 +18,8 @@ export interface Heights {
   level(dir: Vec3): number;
   /** The same anywhere. */
   exact(dir: Vec3): number;
+  /** Inland water's surface there, or -Infinity. */
+  water(dir: Vec3): number;
 }
 
 export interface MeshData {
@@ -81,6 +83,20 @@ export function ribsOf(path: Path, plans: readonly [NodePlan, NodePlan], arms: r
   return ribs;
 }
 
+/** The cross-section at distance `s` along the path, between what its nodes taper it into. */
+export function sectionAt(path: Path, ends: readonly [End, End], s: number, out: Cross = { ...path.cross }): Cross {
+  Object.assign(out, path.cross);
+  for (let e = 0; e < 2; e++) {
+    const { taper } = ends[e];
+    const from = e === 0 ? s : path.length - s;
+    if (!taper || from >= taper.length) continue;
+    const x = Math.max(0, from / taper.length);
+    const keep = x * x * (3 - 2 * x);
+    for (const key of ["right", "left", "median", "shoulder", "lane"] as const) out[key] = taper.to[key] + (out[key] - taper.to[key]) * keep;
+  }
+  return out;
+}
+
 /** A mesh under way: it yields after each small step, so that building can stop for the frame. */
 export type Build = Generator<undefined, MeshData>;
 
@@ -122,16 +138,12 @@ export function* ribbonMesh(
     ends[1].stop ? path.length - ends[1].trim - 0.9 : -1e6,
   ];
   for (const s of lines) {
-    Object.assign(section, base);
+    sectionAt(path, ends, s, section);
     let open = 0;
     for (let e = 0; e < 2; e++) {
-      const { taper, open: merge } = ends[e];
+      const merge = ends[e].open;
       const from = e === 0 ? s : path.length - s;
       if (merge && from >= merge.from && from < merge.length) open = merge.side > 0 ? 1 : 2;
-      if (!taper || from >= taper.length) continue;
-      const x = Math.max(0, from / taper.length);
-      const keep = x * x * (3 - 2 * x);
-      for (const key of ["right", "left", "median", "shoulder", "lane"] as const) section[key] = taper.to[key] + (section[key] - taper.to[key]) * keep;
     }
     const frame = frameAt(path, s);
     const right = rightOf(frame);

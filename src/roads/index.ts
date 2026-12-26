@@ -1,9 +1,13 @@
 /** Draws the roads near the camera over the terrain, built a few meshes a frame. */
 import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type Lighting, type Vec3, type ViewState } from "../contracts.ts";
-import { rotate } from "../nav/math.ts";
+import { rotate, sub } from "../nav/math.ts";
+import { smoothstep } from "../planet/biomes.ts";
+import type { CurveRecord } from "../vector/network.ts";
+import { FINEST } from "../vector/shape.ts";
 import type { FeatureId, ResolvedCurve, VectorFeatures, VectorRegion } from "../vector/types.ts";
 import { nodeMesh, ribbonMesh, ribsOf, CHUNK_RIBS, VERTEX, type Build, type Heights, type MeshData } from "./mesh.ts";
 import { buildPath, frameAt, planNode, type NodePlan, type Path } from "./plan.ts";
+import { railMesh, RAIL_RANK, RAIL_REACH } from "./rails.ts";
 import { medianColour, PAINT_COLOUR, PATTERNS, SURFACE, SURFACES, totalWidth, type RoadProfile } from "./profile.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./roads.wgsl" with { type: "text" };
@@ -13,14 +17,19 @@ const MAX_MESHES = 1024;
 const MAX_PROFILES = 2 * MAX_MESHES;
 /** Floats per profile row, matching `Profile` in roads.wgsl. */
 const PROFILE = 32;
-/** Milliseconds of mesh building per frame. */
+/** Milliseconds of mesh building per frame, and while an edit goes on, when the road must keep up with the pointer. */
 const BUILD_BUDGET = 2;
+const EDIT_BUDGET = 4;
 /** The terrain takes over from the mesh between these distances at most, metres. */
 const MAX_FADE = 2500;
 /** Above this altitude nothing is drawn or kept. */
 const CEILING = 2 * MAX_FADE;
 /** Metres the camera moves before the pieces in range are chosen again. */
 const MOVE = 250;
+/** Milliseconds without a change before an edit counts as at rest. */
+const REST = 200;
+/** Metres beyond the stretch of its ribbon that a rail's mesh depends on its own path. */
+const RAIL_SPAN = 64;
 
 /** One mesh: a stretch of a ribbon, or a node's surface. */
 interface Piece {
@@ -31,6 +40,10 @@ interface Piece {
   readonly profile: RoadProfile;
   /** Higher covers lower where meshes overlap. */
   readonly rank: number;
+  /** Metres around the mesh's origin in which the ground matters to it, where that is more than it covers. */
+  readonly reach?: number;
+  /** Given for a mesh that can be built faster while its road is being edited, a little less exactly. */
+  rough?(row: number): Build;
   build(row: number): Build;
 }
 
@@ -40,6 +53,8 @@ interface Mesh {
   readonly radius: number;
   /** The ground under it has changed. */
   stale: boolean;
+  /** Built the fast way, to be built again once the edit rests. */
+  readonly rough: boolean;
   /** Counts up with every mesh made. */
   readonly serial: number;
   readonly rank: number;
@@ -51,6 +66,54 @@ interface Mesh {
 const fadeOf = (p: RoadProfile): number => Math.max(500, Math.min(MAX_FADE, 120 * totalWidth(p)));
 const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((v, i) => v === b[i]);
 
+/**
+ * Heights on a road's pavement as `shapeHeight` blends them from the roads
+ * around, without its filter or the ground beside: within a centimetre or so of
+ * the exact ones and far quicker, for a mesh that will be built again. Only
+ * points within `radius` of `centre` may be asked about.
+ */
+function pavementHeights(roads: readonly CurveRecord[], centre: Vec3, radius: number, exact: Heights): Heights {
+  const R = PLANET.radius, pad = Math.SQRT2 * FINEST;
+  const near: { a: Vec3; b: Vec3; za: number; zb: number; inner: number; outer: number }[] = [];
+  for (const { curve, points, z, banks } of roads) {
+    for (let i = 0; i + 1 < points.length; i++) {
+      const a = points[i], b = points[i + 1];
+      const outer = Math.max(curve.footprintWidth / 2, banks?.[i] ?? 0, banks?.[i + 1] ?? 0) + pad;
+      const length = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * R;
+      if (Math.hypot(a[0] * R - centre[0], a[1] * R - centre[1], a[2] * R - centre[2]) > radius + outer + length) continue;
+      near.push({ a, b, za: z[i], zb: z[i + 1], inner: curve.width / 2 + pad, outer });
+    }
+  }
+  return {
+    ...exact,
+    level: (dir) => {
+      let weight = 0, level = 0;
+      for (const { a, b, za, zb, inner, outer } of near) {
+        const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
+        const px = dir[0] - a[0], py = dir[1] - a[1], pz = dir[2] - a[2];
+        const length2 = x * x + y * y + z * z || 1;
+        const t = (px * x + py * y + pz * z) / length2;
+        const along = Math.max(0, Math.min(1, t));
+        const d = Math.hypot(px - along * x, py - along * y, pz - along * z) * R;
+        if (d >= outer) continue;
+        const bi = 1 - smoothstep(inner, outer, d);
+        // A segment that ends short of the point gives way to the one beside it.
+        const w = bi / (1.01 - bi) / (1 + 16 * (t - along) ** 2 * length2 * R * R);
+        weight += w;
+        level += w * (za + (zb - za) * along);
+      }
+      return weight > 0 ? level / weight : exact.level(dir);
+    },
+  };
+}
+
+/** Whether any region reaches within `radius` of a mesh's origin, both taken at sea level. */
+function touches(regions: readonly VectorRegion[], origin: Vec3, radius: number): boolean {
+  const [x, y, z] = origin;
+  const R = PLANET.radius, k = R / Math.hypot(x, y, z);
+  return regions.some((r) => Math.hypot(x * k - r.centre[0] * R, y * k - r.centre[1] * R, z * k - r.centre[2] * R) < r.radius + radius);
+}
+
 export class Roads {
   private readonly pipeline: GPURenderPipeline;
   private readonly bindGroup: GPUBindGroup;
@@ -61,8 +124,11 @@ export class Roads {
   private readonly paths = new WeakMap<ResolvedCurve, Path>();
   private readonly nodes = new Map<FeatureId, { deps: readonly ResolvedCurve[]; plan: NodePlan }>();
   private pieces: Piece[] = [];
-  /** The mesh under way. */
-  private job: { piece: Piece; steps: Build; stale: boolean } | null = null;
+  /** The mesh under way, and where the ground has changed since it was begun. */
+  private job: { piece: Piece; steps: Build; rough: boolean; changed: VectorRegion[] } | null = null;
+  /** When a feature was last changed by hand, and whether that was too recently to count as at rest. */
+  private editedAt = -Infinity;
+  private editing = false;
   private serial = 0;
   private readonly meshes = new Map<string, Mesh>();
   private readonly drawn: Mesh[] = [];
@@ -75,13 +141,18 @@ export class Roads {
 
   constructor(
     private readonly device: GPUDevice,
-    private readonly vectors: VectorFeatures & { shape(dir: Vec3, height: number, raw: () => number): number },
+    private readonly vectors: {
+      shape(dir: Vec3, height: number, raw: () => number): number;
+      waterAt(dir: Vec3): number;
+      onEdit(listener: () => void): void;
+      curvesNear(area: VectorRegion): readonly CurveRecord[];
+    } & VectorFeatures,
     ground: { heightAt(dir: Vec3): number },
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
   ) {
     const zero = (): number => 0;
-    this.heights = { level: (dir) => vectors.shape(dir, 0, zero), exact: (dir) => ground.heightAt(dir) };
+    this.heights = { level: (dir) => vectors.shape(dir, 0, zero), exact: (dir) => ground.heightAt(dir), water: (dir) => vectors.waterAt(dir) };
     this.profiles = device.createBuffer({ size: MAX_PROFILES * PROFILE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.instances = device.createBuffer({ size: this.instanceData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     const layout = device.createBindGroupLayout({
@@ -114,17 +185,20 @@ export class Roads {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
     });
     vectors.onChange((regions) => this.invalidate(regions));
+    vectors.onEdit(() => {
+      this.editedAt = performance.now();
+      this.editing = true;
+      // An exact mesh takes too long to hold up what has just moved.
+      if (this.job && !this.job.rough && this.job.piece.rough) this.job = null;
+    });
   }
 
   /** Call when the ground has changed in these places: the meshes over them are rebuilt. */
   invalidate(regions: readonly VectorRegion[]): void {
-    // The one under way may have read the ground as it was.
-    if (this.job) this.job.stale = true;
+    // The one under way may have read the ground as it was; its bounds are known when it is done.
+    if (this.job) for (const region of regions) this.job.changed.push(region);
     for (const mesh of this.meshes.values()) {
-      const [x, y, z] = mesh.origin;
-      const k = PLANET.radius / Math.hypot(x, y, z);
-      if (!regions.some(({ centre, radius }) =>
-        Math.hypot(x * k - centre[0] * PLANET.radius, y * k - centre[1] * PLANET.radius, z * k - centre[2] * PLANET.radius) < radius + mesh.radius)) continue;
+      if (!touches(regions, mesh.origin, mesh.radius)) continue;
       mesh.stale = true;
       this.pending = true;
     }
@@ -143,6 +217,7 @@ export class Roads {
       if (this.pieces.length > 0 || this.meshes.size > 0) this.release();
       return;
     }
+    this.editing = performance.now() - this.editedAt < REST;
     const moved = Math.hypot(camera[0] - this.chosenAt[0], camera[1] - this.chosenAt[1], camera[2] - this.chosenAt[2]);
     const edited = this.version !== this.vectors.version;
     const chose = edited || moved > MOVE;
@@ -164,6 +239,7 @@ export class Roads {
         const angle = Math.acos(Math.max(-1, Math.min(1, (x * forward[0] + y * forward[1] + z * forward[2]) / d)));
         if (angle > cone + Math.asin(mesh.radius / d)) continue;
       }
+      if (mesh.count === 0) continue;
       const o = 4 * (this.drawn.push(mesh) - 1);
       if (data[o] === Math.fround(x) && data[o + 1] === Math.fround(y) && data[o + 2] === Math.fround(z) && data[o + 3] === mesh.rank) continue;
       data[o] = x;
@@ -182,11 +258,15 @@ export class Roads {
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.setVertexBuffer(0, this.instances);
-    for (let i = 0; i < this.drawn.length; i++) {
-      const mesh = this.drawn[i];
-      pass.setVertexBuffer(1, mesh.vertices);
-      pass.setIndexBuffer(mesh.indices, "uint32");
-      pass.drawIndexed(mesh.count, 1, 0, 0, i);
+    // Rails after every road.
+    for (const rails of [false, true]) {
+      for (let i = 0; i < this.drawn.length; i++) {
+        const mesh = this.drawn[i];
+        if ((mesh.rank === RAIL_RANK) !== rails) continue;
+        pass.setVertexBuffer(1, mesh.vertices);
+        pass.setIndexBuffer(mesh.indices, "uint32");
+        pass.drawIndexed(mesh.count, 1, 0, 0, i);
+      }
     }
   }
 
@@ -213,6 +293,7 @@ export class Roads {
     const curves = this.vectors.curvesNear({ centre, radius: CEILING + MOVE }).filter((c) => c.curve.kind === "road");
     const pieces: Piece[] = [];
     const used = new Set<FeatureId>();
+    const paths = curves.map((record) => this.pathOf(record));
     // Road points lie on the sea-level sphere: measured over it, and then by the height above the ground.
     const R = PLANET.radius;
     const away = (p: Vec3): number => Math.hypot(Math.hypot(p[0] - centre[0] * R, p[1] - centre[1] * R, p[2] - centre[2] * R), height);
@@ -224,18 +305,67 @@ export class Roads {
       const arms = [from.deps.indexOf(record), to.deps.lastIndexOf(record)] as const;
       const ribs = ribsOf(path, plans, arms);
       const reach = 2 * fadeOf(path.profile) + MOVE;
+      const ends = [from.plan.ends[arms[0]], to.plan.ends[arms[1]]] as const;
+      /** The path's own points that lie between two distances along it, and the one before. */
+      const course = (deps: unknown[], low: number, high: number): void => {
+        const { frames } = path;
+        let lo = 0, hi = frames.length - 1;
+        while (hi - lo > 1) {
+          const mid = (lo + hi) >> 1;
+          if (frames[mid].s > low) hi = mid;
+          else lo = mid;
+        }
+        for (let i = lo; i < frames.length; i++) {
+          const { p, s } = frames[i];
+          deps.push(p[0], p[1], p[2]);
+          if (s >= high) break;
+        }
+      };
       for (let first = 0, k = 0; first + 1 < ribs.length; first += CHUNK_RIBS, k++) {
         const stretch = ribs.slice(first, first + CHUNK_RIBS + 1);
         const middle = frameAt(path, stretch[stretch.length >> 1]).p;
         const distance = away(middle) - (stretch[stretch.length - 1] - stretch[0]) / 2;
         if (distance > reach) continue;
+        // All that shapes the mesh but the ground, whose changes are reported
+        // by region: a stretch that an edit leaves alone keeps its mesh.
+        const deps: unknown[] = [path.profile];
+        for (const end of ends) {
+          deps.push(end.trim, end.extend, end.stop, end.rank, end.taper?.length, end.open?.side, end.open?.from, end.open?.length);
+          if (end.taper) deps.push(end.taper.to.right, end.taper.to.left, end.taper.to.median, end.taper.to.shoulder, end.taper.to.lane);
+        }
+        // What is measured from the far end moves with the length.
+        if (ends[1].stop || ends[1].taper || ends[1].open) deps.push(path.length);
+        for (const s of stretch) deps.push(s);
+        const shared = deps.length;
+        course(deps, stretch[0], stretch[stretch.length - 1]);
+        const span = (stretch[stretch.length - 1] - stretch[0]) / 2;
+        const ribbon = (row: number, heights: Heights): Build => ribbonMesh(path, plans, arms, stretch, row, heights);
         pieces.push({
           key: `${record.curve.id}:${k}`,
-          deps: [record, from.plan, to.plan],
+          deps,
           distance,
           profile: path.profile,
           rank: Math.max(from.plan.ends[arms[0]].rank, to.plan.ends[arms[1]].rank),
-          build: (row) => ribbonMesh(path, plans, arms, stretch, row, this.heights),
+          build: (row) => ribbon(row, this.heights),
+          rough: (row) => ribbon(row, pavementHeights(curves, middle, span + 30, this.heights)),
+        });
+        const rails = path.profile.rails ?? "none";
+        if (rails === "none" || distance > RAIL_REACH + MOVE) continue;
+        const start = first === 0 ? -Infinity : stretch[0];
+        const stop = first + CHUNK_RIBS + 1 >= ribs.length ? Infinity : stretch[stretch.length - 1];
+        // Posts are spaced over the whole length, and a rail looks past the
+        // ends of its stretch to agree with its neighbours.
+        const railDeps = deps.slice(0, shared);
+        railDeps.push(path.length);
+        course(railDeps, stretch[0] - RAIL_SPAN, stretch[stretch.length - 1] + RAIL_SPAN);
+        pieces.push({
+          key: `${record.curve.id}:${k}r`,
+          deps: railDeps,
+          distance,
+          reach: span + RAIL_SPAN,
+          profile: path.profile,
+          rank: RAIL_RANK,
+          build: () => railMesh(path, plans, arms, start, stop, this.heights, paths),
         });
       }
     }
@@ -243,18 +373,35 @@ export class Roads {
       const { plan } = this.nodes.get(id)!;
       const distance = away(plan.centre);
       if ((plan.outline.length === 0 && plan.gore.length < 2) || distance > 2 * fadeOf(plan.profile) + MOVE) continue;
+      const deps: unknown[] = [plan.profile, ...plan.centre];
+      for (const { p, edge, mouth, shoulder } of plan.outline) deps.push(p[0], p[1], p[2], edge, mouth, shoulder);
+      for (const [a, b] of plan.gore) deps.push(a[0], a[1], a[2], b[0], b[1], b[2]);
       pieces.push({
         key: `n${id}`,
-        deps: [plan],
+        deps,
         distance,
         profile: plan.profile,
         // Junctions lie on top.
         rank: 3,
         build: (row) => nodeMesh(plan, row, plan.profile.laneWidth, this.heights),
+        rough: (row) => {
+          let radius = 0;
+          for (const { p } of plan.outline) radius = Math.max(radius, Math.hypot(...sub(p, plan.centre)));
+          for (const [, p] of plan.gore) radius = Math.max(radius, Math.hypot(...sub(p, plan.centre)));
+          return nodeMesh(plan, row, plan.profile.laneWidth, pavementHeights(curves, plan.centre, radius + 10, this.heights));
+        },
       });
     }
     for (const id of this.nodes.keys()) if (!used.has(id)) this.nodes.delete(id);
     this.pieces = pieces.sort((a, b) => a.distance - b.distance).slice(0, MAX_MESHES);
+    // Rails wait for the edit to rest, and meanwhile may not stand where the road has left.
+    if (this.editing) {
+      for (const piece of this.pieces) {
+        if (piece.rank !== RAIL_RANK) continue;
+        const mesh = this.meshes.get(piece.key);
+        if (mesh && !same(mesh.deps, piece.deps)) this.destroy(piece.key);
+      }
+    }
     const keys = new Set(this.pieces.map((p) => p.key));
     for (const key of this.meshes.keys()) if (!keys.has(key)) this.destroy(key);
     if (this.job && !keys.has(this.job.piece.key)) this.job = null;
@@ -314,39 +461,54 @@ export class Roads {
     return row;
   }
 
-  /** The piece to build: a missing one, or the outdated one made longest ago, so that an edit reaches all in turn. */
+  /**
+   * The piece to build: a missing one, or the outdated one made longest ago, so
+   * that an edit reaches all in turn. Those whose ground moved come before those
+   * that only the road's own markings shifted along, then those built roughly,
+   * and rails last. While an edit goes on, only roads and junctions are built.
+   */
   private next(): Piece | null {
-    let next: Piece | null = null, oldest = Infinity;
+    let next: Piece | null = null, first = Infinity;
     for (const piece of this.pieces) {
+      const rails = piece.rank === RAIL_RANK;
+      if (rails && this.editing) continue;
       const mesh = this.meshes.get(piece.key);
-      if (mesh && !mesh.stale && same(mesh.deps, piece.deps)) continue;
-      const serial = mesh?.serial ?? -1;
-      if (serial < oldest) [next, oldest] = [piece, serial];
+      const current = mesh && !mesh.stale && same(mesh.deps, piece.deps);
+      if (current && (this.editing || !mesh.rough)) continue;
+      // Serials stay far below one class's width.
+      const kind = !mesh ? 0 : current ? 3 : mesh.stale ? 1 : 2;
+      const order = ((rails ? 4 : 0) + kind) * 2 ** 40 + (mesh?.serial ?? 0);
+      if (order < first) [next, first] = [piece, order];
     }
     return next;
   }
 
   /** Builds until the frame's time is used; the old mesh shows until its successor is whole. */
   private build(): void {
-    const until = performance.now() + BUILD_BUDGET;
+    const until = performance.now() + (this.editing ? EDIT_BUDGET : BUILD_BUDGET);
     do {
       if (!this.job) {
         const piece = this.next();
         if (!piece) {
-          this.pending = false;
+          // Rails and exact meshes may still be waiting for the edit to rest.
+          this.pending = this.editing;
           return;
         }
-        this.job = { piece, steps: piece.build(this.row(piece.profile)), stale: false };
+        const row = this.row(piece.profile);
+        const rough = this.editing && piece.rough !== undefined;
+        this.job = { piece, rough, steps: rough ? piece.rough!(row) : piece.build(row), changed: [] };
       }
-      const step = this.job.steps.next();
+      const { piece, rough, steps, changed } = this.job;
+      const step = steps.next();
       if (step.done) {
-        this.upload(this.job.piece, step.value, this.job.stale);
+        const radius = Math.max(step.value.radius, piece.reach ?? 0);
+        this.upload(piece, step.value, radius, rough, touches(changed, step.value.origin, radius));
         this.job = null;
       }
     } while (performance.now() < until);
   }
 
-  private upload(piece: Piece, data: MeshData, stale: boolean): void {
+  private upload(piece: Piece, data: MeshData, radius: number, rough: boolean, stale: boolean): void {
     if (this.meshes.has(piece.key)) this.destroy(piece.key);
     const buffer = (array: Float32Array<ArrayBuffer> | Uint32Array<ArrayBuffer>, usage: GPUBufferUsageFlags): GPUBuffer => {
       // Not mappedAtCreation: WebKit loses data written that way.
@@ -358,8 +520,9 @@ export class Roads {
     this.meshes.set(piece.key, {
       deps: piece.deps,
       origin: data.origin,
-      radius: data.radius,
+      radius,
       stale,
+      rough,
       serial: this.serial++,
       rank: piece.rank,
       vertices: buffer(data.vertices, GPUBufferUsage.VERTEX),

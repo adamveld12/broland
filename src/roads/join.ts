@@ -12,6 +12,8 @@ import type { FeatureId, VectorCurve, VectorFeatures } from "../vector/types.ts"
 export type JoinStep = Extract<Op, { type: "addCurve" | "removeCurve" }>;
 
 const R = PLANET.radius;
+/** A cut this close to a joint, metres, is made at the joint: beside it would leave a piece of no length. */
+const AT_JOINT = 1;
 
 /** A point of a curve's spline. */
 interface Sample {
@@ -172,8 +174,10 @@ class Joiner {
   /** Splits a curve at a sample and puts its two halves through `node`. */
   private cut(curve: VectorCurve, at: Sample, node: FeatureId): VectorCurve[] {
     const points = controlsOf(this.features, curve);
-    const out = split(points, at.piece, Math.max(0.001, Math.min(0.999, at.t)));
-    const joint = 3 * at.piece + 3;
+    const near = 3 * (at.piece + Math.round(at.t));
+    const existing = near > 0 && near < points.length - 1 && apart(points[near]!, at.p) < AT_JOINT;
+    const out = existing ? points : split(points, at.piece, Math.max(0.001, Math.min(0.999, at.t)));
+    const joint = existing ? near : 3 * at.piece + 3;
     const p = this.features.node(node)!.position;
     const first = out.slice(1, joint), second = out.slice(joint + 1, -1);
     first[first.length - 1] = shifted(first[first.length - 1], out[joint], p);

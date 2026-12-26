@@ -24,11 +24,15 @@ export class FeatureEdits {
   step(ops: Op[]): Edit {
     return {
       undo: () => {
-        for (let i = ops.length - 1; i >= 0; i--) this.apply(ops[i]!, false);
+        this.features.batch(() => {
+          for (let i = ops.length - 1; i >= 0; i--) this.apply(ops[i]!, false);
+        });
         this.applied();
       },
       redo: () => {
-        for (const op of ops) this.apply(op, true);
+        this.features.batch(() => {
+          for (const op of ops) this.apply(op, true);
+        });
         this.applied();
       },
     };

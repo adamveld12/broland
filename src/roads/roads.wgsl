@@ -26,6 +26,11 @@ const DOUBLE = 3;
 // src/roads/profile.ts
 const DASH = 3.0;
 const DASH_PERIOD = 9.0;
+// src/roads/rails.ts
+const RAIL_REACH = 500.0;
+const BEAM = 0.0;
+const POST = 1.0;
+const CONTACT = 2.0;
 
 struct Vertex {
   // Camera-relative origin of this mesh; w ranks overlapping meshes.
@@ -34,7 +39,9 @@ struct Vertex {
   // Across and along in a ribbon and a gore; a plane in a junction.
   @location(2) coords: vec2f,
   // Ribbon: right and left lane widths, half median, shoulder. Junction:
-  // distance inside the roadside, -, -, shoulder. Gore: width.
+  // distance inside the roadside, -, -, shoulder. Gore: width. Rail: normal
+  // (of a shadow, the direction along), part; its coords are up or across and
+  // along, and `extra` its height above ground, kind, side of its shadow.
   @location(3) section: vec4f,
   // lane width, profile * 16 + 4 * merge side + kind, stop lines
   @location(4) extra: vec4f,
@@ -54,20 +61,51 @@ struct Varyings {
 
 @vertex
 fn vs(in: Vertex) -> Varyings {
-  let p = in.origin.xyz + in.position;
+  var p = in.origin.xyz + in.position;
   // Towards the camera without moving on screen: over coarser terrain far off,
   // and over the lower of two arms.
   // The rank's share stays above 2 cm up close.
   let dist = length(p);
-  let pull = 0.0015 + 0.004 * smoothstep(100.0, 1000.0, dist) + max(4e-4, 0.02 / dist) * in.origin.w;
+  var pull = 0.0015 + 0.004 * smoothstep(100.0, 1000.0, dist) + max(4e-4, 0.02 / dist) * in.origin.w;
   var out: Varyings;
+  out.stop = in.extra.zw;
+  if ((u32(in.extra.y) & 3u) == 3u) {
+    let part = in.section.w;
+    // Metres a pixel spans there.
+    let pixel = 2.0 * dist / (frame.viewport.y * length(vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y)));
+    var fade = 1.0 - smoothstep(0.7 * RAIL_REACH, RAIL_REACH, dist);
+    let up = normalize(frame.camUp * frame.camRadius + p);
+    if (part == BEAM) {
+      // Never thinner than a pixel and a half, and fainter for what it gained: thinner, it would crawl.
+      let wide = max(1.0, 1.5 * pixel / 0.31);
+      p += up * (in.coords.x * (wide - 1.0));
+      fade /= wide;
+    } else if (part == POST) {
+      fade *= smoothstep(0.4, 1.2, 0.08 / pixel);
+    } else if (part == CONTACT) {
+      fade *= 1.0 - smoothstep(60.0, 150.0, dist);
+    } else {
+      // The shadow of a height `section.x` falls away from the sun, along the
+      // rail's slope; past the rail only so far, where the ground may drop.
+      let sun = frame.sunDir;
+      let muS = dot(sun, up);
+      var cast_ = -(sun - up * muS) * (in.extra.x / max(muS, 0.12));
+      let along = in.section.xyz;
+      let inward = normalize(cross(up, along)) * in.extra.z;
+      let across = dot(cast_, inward);
+      p += along * dot(cast_, along) + inward * max(across, -0.25);
+      fade *= smoothstep(0.02, 0.1, muS) * (1.0 - smoothstep(150.0, 300.0, dist));
+    }
+    // Solid parts lie where they are; their shadows are drawn like the road under them.
+    if (part < CONTACT) { pull = 3e-4 + 0.004 * smoothstep(100.0, 1000.0, dist); }
+    out.stop = vec2f(part, fade);
+  }
   out.position = frame.viewProj * vec4f(p * (1.0 - pull), 1.0);
   out.offset = p;
   out.coords = in.coords;
   out.section = in.section;
   out.lane = in.extra.x;
   out.code = u32(in.extra.y);
-  out.stop = in.extra.zw;
   out.weather = sky_weather(p);
   return out;
 }
@@ -124,6 +162,68 @@ fn paint(pattern: i32, x: f32, c: f32, w: f32, u: f32, fx: f32, fu: f32) -> f32 
   }
 }
 
+// Galvanised steel, weathered, and what it shades. `v` is up or across, `s` along.
+fn rail(in: Varyings, fu: f32, f: f32) -> vec4f {
+  let part = in.stop.x;
+  var alpha = in.stop.y;
+  if (alpha <= 0.0) { discard; }
+  let v = in.coords.x;
+  let s = in.coords.y;
+  if (part == CONTACT) { return vec4f(0.0, 0.0, 0.0, alpha * 0.45 * s * max(1.0 - v * v, 0.0)); }
+  // One lookup of the light for all of it: each costs several shadow maps.
+  let light = sky_lightAt(in.offset);
+  if (part > CONTACT) {
+    // The shadow takes away the sun's share of the light on level ground.
+    let sun = dot(light.sun, vec3f(0.3, 0.6, 0.1)) * max(light.muS, 0.0);
+    let share = sun / max(sun + dot(light.diffuse + sky_u.night, vec3f(0.3, 0.6, 0.1)), 1e-6);
+    // Open under the beam but for the posts.
+    return vec4f(0.0, 0.0, 0.0, alpha * 0.85 * share * smoothstep(1.0, 0.6, abs(v)));
+  }
+  let height = in.lane;
+  let normal = normalize(in.section.xyz);
+  var albedo = vec3f(0.31, 0.32, 0.33) * (1.0 + 0.22 * grain(in.coords, vec2f(0.03), f) + 0.16 * grain(in.coords, vec2f(0.5, 0.07), f)
+    + 0.18 * grain(in.coords, vec2f(0.4, 1.7), f));
+  // Rust in flecks, and the road's grime thrown up from below.
+  let rust = 0.7 * smoothstep(1.3, 1.6, grain(in.coords, vec2f(0.012), f) + grain(in.coords, vec2f(0.35, 0.8), f));
+  albedo = mix(albedo, vec3f(0.16, 0.07, 0.03), rust);
+  let grime = 0.6 * smoothstep(0.4, 0.0, height + 0.12 * grain(in.coords, vec2f(0.1), f));
+  albedo = mix(albedo, vec3f(0.11, 0.085, 0.055), grime);
+  var metal = (1.0 - grime) * (1.0 - rust);
+  if (part == BEAM) {
+    // Lapped joints every fourth metre, and a bolt at each post.
+    let lap = cover(s - 4.0 * round(s / 4.0), 0.16, 0.012, fu);
+    let bolt = saturate((0.016 - length(vec2f(v, s - 2.0 * round(s / 2.0)))) / max(f, 1e-4) + 0.5);
+    albedo *= (1.0 - 0.45 * lap) * (1.0 - 0.6 * bolt);
+  }
+  let wet = in.weather.x;
+  albedo *= 1.0 - 0.15 * wet;
+  // Far off a narrow highlight would sparkle.
+  let rough = mix(mix(0.5, 0.3, wet), 0.75, max(smoothstep(20.0, 150.0, length(in.offset)), grime));
+  // The ground and the rail itself hide part of the sky near the foot.
+  let open = mix(0.55, 1.0, smoothstep(0.0, 0.6, height));
+  let mirror = reflect(normalize(in.offset), normal);
+  let ground = sky_GROUND * (light.sun * max(light.muS, 0.0) + light.diffuse) / sky_PI;
+  // What stands in the sun's way, trees for the most part, hides sky as well.
+  let around = mix(ground, sky_mirrored(mirror, light, in.offset, rough * rough), smoothstep(-0.25, 0.25, dot(mirror, light.up)))
+    * mix(0.5, 1.0, light.solid);
+  // The sky and sunlit ground as shade_filmed takes them, and a highlight as a
+  // metal gives it: GGX with a high reflectance in its own colour.
+  let l = sky_u.sunDir;
+  let view = -normalize(in.offset);
+  let nl = max(dot(normal, l), 0.0);
+  let nv = max(dot(normal, view), 1e-3);
+  let facing = dot(normal, light.up);
+  let ambient = (light.diffuse * (0.65 + 0.35 * facing) + ground * (sky_PI * (0.5 - 0.5 * facing))) * open + sky_u.night;
+  let nh = max(dot(normal, normalize(l + view)), 0.0);
+  let a = rough * rough;
+  let q = nh * nh * (a * a - 1.0) + 1.0;
+  let gloss = a * a / (sky_PI * q * q) * 0.5 / max(nl * sqrt(nv * nv * (1.0 - a * a) + a * a) + nv * sqrt(nl * nl * (1.0 - a * a) + a * a), 1e-5);
+  let glint = min(light.clearSun * (light.shadow * nl * gloss), vec3f(2000.0));
+  let colour = albedo / sky_PI * (1.0 - 0.5 * metal) * (light.sun * nl + ambient)
+    + metal * albedo * (around * (1.1 * open) + glint * 0.8);
+  return vec4f(colour * alpha, alpha);
+}
+
 @fragment
 fn fs(in: Varyings) -> @location(0) vec4f {
   let x = in.coords.x;
@@ -139,6 +239,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
 
   let profile = profiles[in.code >> 4u];
   let kind = in.code & 3u;
+  if (kind == 3u) { return rail(in, fu, f); }
   let merge = (in.code >> 2u) & 3u;
   let surface = i32(profile.surface.w);
   let shoulderKind = i32(profile.shoulder.w);

@@ -2,7 +2,7 @@
 import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./overlay.wgsl" with { type: "text" };
 
-export const enum Shape { Line, Disc, Square }
+export const enum Shape { Line, Disc, Square, Ring }
 
 /** Two ends, radius, shape and colour. */
 const STRIDE = 36;

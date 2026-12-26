@@ -53,13 +53,16 @@ const FIELDS: readonly Field[] = [
   ...LINE_FIELDS("Lane", "lane"),
   ...LINE_FIELDS("Edge", "edge"),
   ["Drive on the", "drive", ["right", "left"]],
+  ["Guardrails", "rails", ["none", "auto", "both"]],
 ];
 
-const capital = (text: string): string => text[0].toUpperCase() + text.slice(1);
+const LABELS: Readonly<Record<string, string>> = { auto: "At drops", both: "Both sides" };
+const capital = (text: string): string => text.slice(0, 1).toUpperCase() + text.slice(1);
 
 const read = (p: RoadProfile, path: string): string | number => {
   const [a, b] = path.split(".");
-  const value = p[a as keyof RoadProfile];
+  // Only rails may be missing.
+  const value = p[a as keyof RoadProfile] ?? "none";
   return b ? (value as Line)[b as keyof Line] : (value as string | number);
 };
 
@@ -87,14 +90,14 @@ export class RoadsTab implements Tab {
     const preset = selectRow(body, "Preset", [["", "Custom"], ...Object.keys(PRESETS).map((name) => [name, name] as const)], (name) => {
       if (name) apply(PRESETS[name as keyof typeof PRESETS]);
     });
-    const fields = FIELDS.map(([label, path, values]): [Control<string> | Control<number>, string] => {
+    const fields = FIELDS.map(([name, path, values]): [Control<string> | Control<number>, string] => {
       if (values) {
-        const control = selectRow(body, label, values.map((v) => [String(v), capital(String(v))] as const),
+        const control = selectRow(body, name, values.map((v) => [String(v), LABELS[v] ?? capital(String(v))] as const),
           (v) => apply(write(this.profile, path, typeof values[0] === "number" ? Number(v) : v)));
         return [control, path];
       }
       const line = path.endsWith(".width");
-      return [numberRow(body, label, "m", line ? 0.05 : path === "laneWidth" ? 2 : 0, line ? 1 : 20, line ? 0.01 : 0.25,
+      return [numberRow(body, name, "m", line ? 0.05 : path === "laneWidth" ? 2 : 0, line ? 1 : 20, line ? 0.01 : 0.25,
         (v) => apply(write(this.profile, path, v))), path];
     });
     const bank = numberRow(body, "Bank width", "m", 0, 1000, 1, (bankWidth) => editor.resize({ bankWidth }));
@@ -107,8 +110,10 @@ export class RoadsTab implements Tab {
       this.profile = state.profile;
       tools.set(state.tool);
       type.textContent = state.type;
-      const shown = JSON.stringify(state.profile);
-      preset.set(Object.entries(PRESETS).find(([, v]) => JSON.stringify(v) === shown)?.[0] ?? "");
+      // Rails are a choice apart from the kind of road.
+      const kind = (p: RoadProfile): string => JSON.stringify({ ...p, rails: undefined });
+      const shown = kind(state.profile);
+      preset.set(Object.entries(PRESETS).find(([, v]) => kind(v) === shown)?.[0] ?? "");
       for (const [control, path] of fields) (control as Control<string | number>).set(read(state.profile, path));
       bank.row.hidden = state.bankWidth === null;
       if (state.bankWidth !== null) bank.set(state.bankWidth);

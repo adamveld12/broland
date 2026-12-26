@@ -1,5 +1,5 @@
-// Screen-space capsules, discs and squares, a constant size on screen. They are
-// drawn over the finished image and dimmed where the terrain hides them.
+// Screen-space capsules, discs and squares, sized in pixels. They are drawn
+// over the finished image and dimmed where the terrain hides them.
 
 struct Screen {
   size: vec2f,  // of the output, pixels
@@ -66,8 +66,10 @@ struct Vertex {
   var d = length(offset) - in.radius;
   if (in.shape == 2u) { d = max(abs(offset.x), abs(offset.y)) - in.radius; }
   var color = in.color.rgb;
-  // Points have a dark rim, so they read on any ground.
-  if (in.shape != 0u && d > -1.5 * screen.scale) { color = vec3f(0.02); }
+  // Points have a dark rim, so they read on any ground; on a small one it leaves room for the colour.
+  if (in.shape != 0u && d > -min(1.5 * screen.scale, 0.34 * in.radius)) { color = vec3f(0.02); }
+  // A ring is only its outer part, with the dark rim around the colour.
+  if (in.shape == 3u) { d = max(d, -d - 0.55 * in.radius); }
   var alpha = in.color.a * clamp(0.5 - d, 0.0, 1.0);
 
   let texel = vec2i(in.position.xy / screen.size * vec2f(textureDimensions(sceneDepth)));

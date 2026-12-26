@@ -6,6 +6,8 @@
 export type Surface = "dirt" | "gravel" | "asphalt" | "concrete";
 export type Paint = "white" | "yellow";
 export type Pattern = "solid" | "dashed" | "double" | "none";
+/** Guardrails: "auto" stands them where there is a drop or water below. */
+export type Rails = "none" | "auto" | "both";
 
 export interface Line {
   readonly colour: Paint;
@@ -28,6 +30,8 @@ export interface RoadProfile {
   readonly lane: Line;
   readonly edge: Line;
   readonly drive: "right" | "left";
+  /** Missing means none. */
+  readonly rails?: Rails;
 }
 
 /**
@@ -56,12 +60,12 @@ const line = (colour: Paint, pattern: Pattern, width = 0.12): Line => ({ colour,
 const UNPAINTED = line("white", "none");
 const BASE: RoadProfile = {
   surface: "asphalt", forward: 1, backward: 1, laneWidth: 3.5, shoulder: 0, shoulderSurface: "gravel", median: 0,
-  centre: line("yellow", "dashed"), lane: line("white", "dashed"), edge: line("white", "solid"), drive: "right",
+  centre: line("yellow", "dashed"), lane: line("white", "dashed"), edge: line("white", "solid"), drive: "right", rails: "auto",
 };
 
 export const PRESETS = {
-  "Track": { ...BASE, surface: "dirt", backward: 0, laneWidth: 3, shoulderSurface: "dirt", centre: UNPAINTED, lane: UNPAINTED, edge: UNPAINTED },
-  "Gravel road": { ...BASE, surface: "gravel", laneWidth: 2.75, centre: UNPAINTED, lane: UNPAINTED, edge: UNPAINTED },
+  "Track": { ...BASE, surface: "dirt", backward: 0, laneWidth: 3, shoulderSurface: "dirt", centre: UNPAINTED, lane: UNPAINTED, edge: UNPAINTED, rails: "none" },
+  "Gravel road": { ...BASE, surface: "gravel", laneWidth: 2.75, centre: UNPAINTED, lane: UNPAINTED, edge: UNPAINTED, rails: "none" },
   "Two-lane": BASE,
   "Two-lane with shoulders": { ...BASE, shoulder: 1.5 },
   "Four-lane with median": { ...BASE, forward: 2, backward: 2, shoulder: 0.5, shoulderSurface: "asphalt", median: 3, centre: line("yellow", "solid") },
