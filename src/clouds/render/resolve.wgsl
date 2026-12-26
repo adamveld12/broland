@@ -78,7 +78,8 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
     let w = (w2.x * w2.y + 1e-5) * match_;
     current += textureLoad(marchColor, p, 0) * w;
     total += w;
-    if (aux.x > 0.0 && w > best) { best = w; distance = aux.x; }
+    // Cloud behind this surface is a neighbour's: its history would never fit here.
+    if (aux.x > 0.0 && aux.x <= 1.2 * limit && w > best) { best = w; distance = aux.x; }
   }
   current /= total;
 
@@ -95,6 +96,24 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
     current = textureLoad(marchColor, q, 0);
     distance = textureLoad(marchAux, q, 0).r;
   }
+
+  // Any 3 x 3 march texels start their steps at nine evenly spread places, so
+  // their mean stands in for the history where there is little of it.
+  var soft = vec4f(0.0);
+  var softTotal = 0.0;
+  let d2 = at - vec2f(q);
+  for (var i = 0; i < 9; i++) {
+    let o = vec2i(i % 3, i / 3) - 1;
+    let p = clamp(q + o, vec2i(0), last);
+    let other = textureLoad(marchAux, p, 0).g;
+    // A quadratic spline, smooth from one output pixel to the next.
+    let x = abs(vec2f(o) - d2);
+    let s2 = select(0.5 * (1.5 - x) * (1.5 - x), 0.75 - x * x, x < vec2f(0.5));
+    let w = s2.x * s2.y * select(1e-4, 1.0, abs(other - limit) <= 0.2 * min(other, limit));
+    soft += textureLoad(marchColor, p, 0) * w;
+    softTotal += w;
+  }
+  soft /= softTotal;
 
   // Where no cloud was found the history is placed where one would first be.
   var d = distance;
@@ -121,7 +140,7 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
     }
   }
   if (!valid) {
-    return Resolved(current, distance, vec2f(limit, 1.0));
+    return Resolved(soft, distance, vec2f(limit, 1.0));
   }
 
   // Rotation reprojects exactly; parallax and passing time do not.
@@ -139,13 +158,13 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
   if (fresh) {
     // At rest every sample of the jitter sequence weighs the same.
     let alpha = max(1.0 / min(count + 1.0, 64.0), max(0.7 * moving, 0.8 * sweep));
-    color = mix(history, current, alpha);
+    color = mix(history, mix(current, soft, smoothstep(0.05, 0.4, alpha)), alpha);
     count = 1.0 / alpha;
     if (distance > 0.0 && oldDistance > 0.0) { distance = mix(oldDistance, distance, max(alpha, 0.1)); }
     else if (color.a < 0.999) { distance = max(distance, oldDistance); }
   } else {
     let blend = max(0.25 * moving * moving, 0.15 * sweep);
-    color = mix(history, current, blend);
+    color = mix(history, soft, blend);
     count = min(count, 1.0 / max(4.0 * blend, 1.0 / 64.0));
     if (oldDistance > 0.0 && moving < 0.9) { distance = oldDistance; }
   }
