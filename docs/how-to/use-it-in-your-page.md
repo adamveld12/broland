@@ -48,6 +48,10 @@ The import waits until the engine runs and the world saved in the browser has lo
 - The saved world belongs to your site's address, not to this one.
 - For a larger game with its own models, see [Sail a boat](../tutorials/sail-a-boat.md).
 
+## Licence
+
+[Apache 2.0](../../LICENSE): use it, change it and sell what you make with it. Copies of the engine keep `LICENSE.txt`, which also holds the notice of the ocean code by INRIA, and `OFL.txt` for the font.
+
 ## Versions
 
 A version's address never changes what it serves, so a page keeps working. Below 1.0, a new version may change the API.

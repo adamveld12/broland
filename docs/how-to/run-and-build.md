@@ -43,7 +43,7 @@ There is no watch mode: after a change, build again and reload.
 
 Upload the contents of `dist/` to any static host. The [documentation site](#build-the-documentation-site) has the engine and the games ready to open. Serve it over https: WebGPU needs a secure page.
 
-The build writes `index.html`, the font and its licence, and scripts and one style sheet with a content hash in their names, so a cached old script cannot run against a new page. It removes older hashed files from the output directory.
+The build writes `index.html`, the licences, the font, and scripts and one style sheet with a content hash in their names, so a cached old script cannot run against a new page. It removes older hashed files from the output directory.
 
 ## Build elsewhere
 

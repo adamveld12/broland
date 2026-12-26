@@ -33,6 +33,8 @@ const main = await bundle("src/main.ts", "main", {
 const css = `${await Bun.file(`${page}/hermes.css`).text()}\n${await Bun.file(`${page}/style.css`).text()}`;
 const style = `style-${Bun.hash(css).toString(36)}.css`;
 await Bun.write(`${out}/${style}`, css);
+// The engine's licence, and that of the ocean code it is partly ported from, which asks to go along.
+await Bun.write(`${out}/LICENSE.txt`, `${await Bun.file("LICENSE").text()}\n${"-".repeat(78)}\n\n${(await Bun.file("src/ocean/LICENSE").text()).replace("this directory", "src/ocean")}`);
 // The font goes with its licence, as that asks.
 for (const file of ["DMMono-Regular.woff2", "OFL.txt"]) await Bun.write(`${out}/${file}`, Bun.file(`${page}/${file}`));
 
