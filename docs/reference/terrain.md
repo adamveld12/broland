@@ -1,0 +1,127 @@
+# Terrain
+
+The terrain is a quadtree of square tiles on the six cube faces that is selected, filled and drawn each frame. The code is in `src/terrain/`; what goes into a tile is described in [Planet](planet.md).
+
+![The ground with tiles of several levels.](../images/terrain-tiles.webp)
+*Tiles get smaller towards the camera.*
+
+## What it does
+
+- Draws the ground from orbit down to sub-metre vertex spacing.
+- Picks tile levels by distance, and drops tiles behind the horizon or outside the view.
+- Changes detail without popping: vertices morph into the parent mesh as distance grows, and a tile that arrives late grows out of its parent.
+- Regenerates tiles in place when rivers, roads or paint change.
+- Draws water where the ground is below sea level, with [ocean](ocean.md) waves.
+- Adds close-up detail: pebbles, grass clumps, rock creases, sand ripples, strata, cracked mud, leaf litter.
+- Shows wet ground, puddles with raindrop rings, fresh snow and far ice ([Rain and snow](rain-and-snow.md)).
+- Shades the [far forest](forest.md) on the ground.
+
+Terrain has no settings of its own.
+
+## How it works
+
+### Tiles
+
+A tile is `TileId { face, level, x, y }`. Level 0 is a whole cube face; the children of `(x, y)` are `(2x+i, 2y+j)`. Levels go to 18.
+
+| Level | Tile edge at a face centre | Vertex spacing |
+| --- | --- | --- |
+| 0 | 12,720 km | 199 km |
+| 10 | 12.4 km | 194 m |
+| 18 | 49 m | 0.76 m |
+
+Each tile has 64 × 64 quads. Colour, normal and cover textures have 3 samples per quad, so their texel spacing at level 18 is about 0.25 m.
+
+### Selection (`index.ts`, `quadtree.ts`)
+
+Each frame, starting from the six root tiles:
+
+1. Drop tiles hidden behind the horizon (an occluder sphere at the lowest possible ground) or outside the view frustum, using the tile's known height range.
+2. Split a tile if the camera is closer than `split` × tile size. `split` is between 1.6 and 2. Tile size shrinks towards cube corners to match the projection.
+3. Draw the children that exist. Where a child is still missing, draw a **stand-in**: the child's area on the parent's mesh.
+
+`split` goes down by 0.4 % per frame when more than 488 tiles are wanted and up by 0.1 % per frame below 400, so that the finest tiles always fit the cache.
+
+### Production and cache
+
+| Item | Value |
+| --- | --- |
+| Cache slots | 512, least recently used replaced; root tiles stay |
+| Tiles produced per frame | 6 (the first frame makes all 6 roots) |
+| Of those, outdated tiles while others are missing | 3 |
+| Order for missing tiles | coarsest level first, then nearest |
+| Order for outdated tiles | longest outdated first, then finest |
+| Fade-in of a late tile | 15 frames |
+
+`Terrain.invalidate(regions)` marks resident tiles that a changed region touches. A change thinner than an eighth of the tile's vertex spacing is ignored. Outdated tiles keep their old content until redone.
+
+After a tile is produced, a small compute pass (`bounds.wgsl`) finds its lowest and highest point. The result is read back a few frames later (`bounds.ts`) for culling. Until then the range is taken from the parent, widened by an eighth of the tile size, at most 2,000 m.
+
+### Geometry (`terrain.wgsl`)
+
+- All tiles share one index buffer: a 67 × 67 vertex grid. The outer ring repeats the edge vertices, lowered by 5 % of the tile size (at most 5 km), as a **skirt** that hides cracks.
+- One instanced draw call draws every tile.
+- Vertex positions come from the four tile corners, relative to the camera, using Proland's spherical deformation.
+- **Morphing.** A vertex blends from its own height to the height of the parent mesh. The blend starts at `(split + √2 + 0.03)` tile sizes and ends where the parent stops splitting. Root tiles do not morph. Waves are blended the same way.
+
+### Surface
+
+The tile textures hold the result of [tile production](planet.md#tile-production):
+
+| Texture | Format | Content |
+| --- | --- | --- |
+| `height` | `rg32float`, 69² | own height, parent mesh height (m) |
+| `albedo` | `rgba8unorm`, 197² | linear colour, roughness |
+| `normal` | `rgba8snorm`, 197² | normal in surface axes; `a` is crown red × 4, or below zero the share under inland water |
+| `cover` | `rgba8unorm`, 197² | share under tree crowns, crown green × 4, sand above ½ and gravel below, cracked ground above ½ and litter and moss below (far tiles: crown blue × 4) |
+
+The fragment shader:
+
+1. Samples own and parent textures and blends them by the morph factor. There are no mipmaps; it takes up to 4 samples along a pixel's long axis.
+2. Adds close-up detail: value noise at about 1 m, 25 cm and 5 cm (within 60 m), and ripples, strata, cracks and litter (within 80 m).
+3. Darkens and glosses sand within about 0.35 m above the water line.
+4. Applies rain wetness, puddles (within 60 m), raindrop rings (within about 15 m) and fresh snow.
+5. Lights the ground, then applies the far forest.
+6. Where the height is below zero, blends in the water surface (`waves.wgsl`). The bed stays visible down to 80 m depth, through an extinction of 0.45, 0.09, 0.06 per metre (red, green, blue). The shore is cut per pixel over 0.2 m of depth.
+
+![Ground close to the camera with pebbles and grass clumps.](../images/relief-ground.webp)
+*Detail below the texel size is added when drawing.*
+
+## Interfaces
+
+`Terrain` (`src/terrain/index.ts`):
+
+| Member | Meaning |
+| --- | --- |
+| `new Terrain(device, producer, frameLayout, lightingWgsl, { lightingLayout, lightingBindGroup, ocean })` | |
+| `update(view, encoder, aspect, treeRange)` | select tiles, record production. `treeRange` is how far single trees are drawn, m. Submit the encoder before the next update |
+| `draw(pass)` | draw; the caller binds the frame uniform to group 0 |
+| `invalidate(regions)` | regenerate tiles that changed regions touch |
+| `textures` | the four array textures; layer = cache slot |
+| `stats` | `tilesDrawn`, `tilesCached`, `tilesPending`, `gpuBytes` |
+| `progress`, `settled` | first-load share, and whether everything wanted is drawn |
+
+A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, tile, slot, textures)`.
+
+## Constants that matter
+
+| Value | Unit | Meaning | File |
+| --- | --- | --- | --- |
+| 64 | quads | per tile side (`TILE_QUADS`) | `src/contracts.ts` |
+| 3 | samples per quad | `TILE_SPLIT` | `src/contracts.ts` |
+| 18 | level | `MAX_LEVEL` | `src/contracts.ts` |
+| 512 | tiles | cache `SLOTS` | `src/terrain/index.ts` |
+| 6 / 3 | tiles per frame | production / outdated | `src/terrain/index.ts` |
+| 15 | frames | `FADE_FRAMES` | `src/terrain/index.ts` |
+| 1.6 – 2 | tile sizes | `MIN_SPLIT`, `MAX_SPLIT` | `src/terrain/quadtree.ts` |
+
+## Cost
+
+- About 0.3 ms of GPU time per produced tile, plus its tree discs (stated in `src/terrain/index.ts`).
+- Tile textures: about 258 MB for 512 slots, calculated from their sizes and formats.
+
+## Limits
+
+- At most 6 tiles are made per frame, so fast movement shows coarse stand-ins for a moment.
+- Level 18 is the finest mesh; smaller detail is shading only.
+- The mesh is linear between vertices and can differ from the smooth CPU surface ([why](../explanation/planet-scale.md)).

@@ -1,0 +1,124 @@
+# Lightning
+
+Lightning flashes light the cloud, ground and water, and ground strikes draw a bolt. Simulators can ask when the thunder of each flash arrives. The display is in `src/lightning/`; which flashes happen is decided by `flashes` in `src/precipitation/index.ts`.
+
+![A forked lightning bolt under a storm cloud](../images/lightning-bolt.webp)
+*A ground strike.*
+
+![Lightning glowing inside clouds, seen from high above](../images/lightning-orbit.webp)
+*From high up, flashes show as glows in the storm clouds.*
+
+## What it does
+
+| Feature | What you see |
+|---|---|
+| Flashes in storms | Light inside tall clouds with heavy rain |
+| Ground strikes | About one flash in three draws a bolt with branches |
+| Flicker | 2 or 3 pulses within 0.6 s |
+| Lit surroundings | Ground, plants, water and falling rain brighten |
+| Fast time | When weather time runs 30 times real time or more, flashes are single pulses at 0.3 strength |
+| Thunder timing | A list of flashes with distance and delay; no sound is played |
+
+There are no settings. The weather decides where storms are (see [weather.md](weather.md)). To find one, choose **Thunderstorm** in the places menu: it puts the camera 15 km from the tower that flashes most.
+
+**Flash safety.** To protect people with photosensitive epilepsy, there are never more than three light peaks in any second, and only one flash shows at a time. A flash that would break the limit is left out.
+
+## How it works
+
+### Which flashes there are
+
+The rate at a place is `precip_lightning` in `src/precipitation/precipitation.wgsl`, in flashes per minute within 10 km:
+
+8 × smoothstep(0.85, 0.99, cloud kind) × smoothstep(2, 5, rain in mm/h)
+
+So only tall towers with heavy rain flash. The planet is divided into cells, 512 across each cube face. For each weather second and cell, a hash of the cell, the second, the weather seed and the planet seed decides whether a flash happens. The same moment therefore gives the same flashes.
+
+| Camera altitude | Cells considered |
+|---|---|
+| up to 50 km | 7 × 7 around the camera, about 75 km each way |
+| 50 to 4000 km | the 24 cells that flashed most last time, plus others spread over what is in view |
+| above 4000 km | none |
+
+| Property | Value |
+|---|---|
+| Altitude in the cloud | 2500 to 7000 m |
+| Strength | 0.3 to 1, mostly weak |
+| Ground strike | probability 1/3 |
+| Motion | moves with the cloud pattern (`windAngle`) |
+
+### Which one is shown
+
+`Lightning.update` takes the flashes that fell due since the last frame. After a jump of the clock, only the last 30 s count. It keeps those within 45 km of the camera, or 10 times the altitude if that is farther, and starts the nearest, if none is running.
+
+The first pulse has full strength, later ones 0.4 to 1. Each pulse decays with a time constant of 0.05 s. The flash ends 0.15 s after its last pulse. Timing runs in real time, so a fast weather clock does not make a strobe.
+
+### Light
+
+The current flash is written to the sky uniforms as a position and a brightness (0 to 1). Its colour is (0.75, 0.82, 1.0). It casts no shadows.
+
+| Lit | How | File |
+|---|---|---|
+| Surfaces | 0.6 × flash irradiance from its direction; irradiance is 2.5 × brightness / (1 + d² / 16 km²) | `src/sky/lighting.wgsl` |
+| Surfaces and rain particles | extra diffuse light from all round, more from above | `src/sky/lighting.wgsl` |
+| Water | a small added reflection | `src/sky/lighting.wgsl` |
+| Clouds | a point source in the cloud, 1.6 × brightness / (1 + r² / 2 km²), dimmed by exp(−r (1/5000 + 0.05 × extinction)) with r in metres | `flashGlow` in `src/clouds/render/march.wgsl` |
+
+While a flash is lit, and for six frames after, the cloud history gives way to new samples (0.85 to 0.9 per frame), so that the light does not linger. See [clouds.md](clouds.md#rendering).
+
+### Bolt
+
+For a ground strike a channel is built from the flash's seed:
+
+- It starts at 1600 m above sea level, or at least 200 m above high ground, up to 350 m to each side of the flash's vertical, and ends on the ground or sea below.
+- The main channel is halved 5 times, each midpoint moved by up to 0.22 of the segment length (less vertically).
+- 5 branches leave the main channel, angle down and are halved 3 times.
+- The total is 72 segments: main 6 m radius, branches 2 m with a quarter of the light.
+
+`src/lightning/bolt.wgsl` draws each segment as a screen-aligned quad, added to the HDR image after the composite and before bloom. It is tested against scene depth and dimmed by nearer cloud. Its core radiance is 40 × brightness, reduced by distance haze (45 km scale) and by the rain at the camera over the first 5 km. The bolt is drawn only while clouds are on.
+
+## Interfaces
+
+`src/lightning/index.ts`:
+
+| Name | Meaning |
+|---|---|
+| `Lightning.update(view, weatherTime, light)` | Once a frame. Writes position (metres from the camera) and brightness into `light` |
+| `Lightning.draw(encoder, frameBindGroup, color, depth, clouds)` | Draws the bolt |
+| `Lightning.lit` | A flash lights the scene this frame |
+| `Lightning.heard(from, to, at)` | Flashes between two weather times, as heard at `at` |
+
+`heard` returns `Thunder` records:
+
+| Field | Unit | Meaning |
+|---|---|---|
+| `time` | weather seconds | When it flashed |
+| `position` | m, surface axes from the planet's centre | Where |
+| `strength` | 0 to 1 | |
+| `ground` | boolean | Strikes the ground or sea |
+| `seed` | 32 bits | Shape and flicker |
+| `distance` | m | From `at` |
+| `delay` | s | `distance` / 343 m/s |
+
+In the running app this is `window.broland.lightning`; see [simulator-api.md](simulator-api.md). `heard` lists all flashes in the considered cells, including those the picture leaves out.
+
+## Constants that matter
+
+| Value | Unit | Meaning | File |
+|---|---|---|---|
+| 343 | m/s | Speed of sound | `src/lightning/index.ts` |
+| 3 | per second | Most light peaks | `src/lightning/index.ts` |
+| 30 | × real time | Weather speed from which flashes are single and dim | `src/lightning/index.ts` |
+| 0.05 | s | Pulse decay | `src/lightning/index.ts` |
+| 45 000 | m | Farthest flash shown from below the clouds | `src/lightning/index.ts` |
+| 1600 | m | Where a bolt starts | `src/lightning/index.ts` |
+
+## Cost
+
+Not measured. A bolt is one draw of 72 instanced quads, only while a ground strike is lit.
+
+## Limits
+
+- One flash at a time, so a large storm shows fewer flashes than `heard` lists.
+- The bolt starts at a fixed altitude, whatever the height of the cloud base.
+- Flashes cast no shadows.
+- No thunder audio.

@@ -1,0 +1,172 @@
+# The frame
+
+How one frame is made: the device, the targets, the order of passes, timing and quality scaling. The loop is in `src/main.ts`; shared types are in `src/contracts.ts`, the frame uniform and targets in `src/frame.ts`.
+
+![The debug view over the planet, showing CPU and GPU frame times and render scale](../images/interface-debug.webp)
+
+*The debug view shows the numbers this page describes.*
+
+## What it does
+
+- Draws the planet into an HDR target with a reversed depth buffer, adds clouds and atmosphere, and tonemaps to the canvas.
+- Lowers the scene resolution when the GPU takes too long.
+- Times the GPU and counts memory for the debug view ([Interface](interface.md)).
+- Stops with a message if the device cannot start or is lost.
+
+## Device
+
+`createDevice` in `src/shell/device.ts`:
+
+| | Value |
+|---|---|
+| Requirement | `navigator.gpu`, which needs a secure context (https or localhost) |
+| Adapter | `powerPreference: "high-performance"` |
+| Required limit | `maxTextureArrayLayers` 512; the page stops if the adapter has fewer |
+| Other limits | WebGPU defaults |
+| Features, used if present | `timestamp-query`, `float32-filterable` |
+| Canvas | preferred format, `alphaMode: "opaque"` |
+
+A lost device stops the loop and shows the reason with a Reload button.
+
+## Targets
+
+| Texture | Format | Size | Owner |
+|---|---|---|---|
+| Scene colour | `rgba16float` | scene | `SceneTargets` |
+| Scene depth | `depth32float` | scene | `SceneTargets` |
+| Cloud colour: scattered light, transmittance | `rgba16float` | half | `src/clouds/render/` |
+| Cloud distance | `r32float` | half | `src/clouds/render/` |
+| Sky colour after compositing | `rgba16float` | scene | `src/sky/` |
+| Aerial perspective, hazed clouds, shafts | `rgba16float` (cloud span `rg16float`) | half | `src/sky/` |
+| Bloom, up to 5 levels | `rgba16float` | half and down | `src/sky/` |
+
+The canvas has one pixel per device pixel, but at most 1920 wide. The **scene** size is the canvas size times the render scale. **Half** is half the scene size, rounded up. Targets are recreated only when the size changes.
+
+**Depth** is reversed with an infinite far plane: depth is $0.1 / d$, where $d$ is the distance straight ahead in metres. It clears to 0 and compares "greater".
+
+## Frame uniform
+
+The pipelines that draw the view have it at group 0, binding 0 (`src/frame.wgsl`). It is 176 bytes. Shadow and post-processing passes use their own group 0.
+
+| Offset | Field | Meaning |
+|---|---|---|
+| 0 | `viewProj` | camera-relative surface axes to clip |
+| 64 | `invViewProj` | its inverse |
+| 128 | `camUp` | unit vector, planet centre to camera |
+| 140 | `camRadius` | distance to the planet's centre, m |
+| 144 | `sunDir` | unit vector to the sun |
+| 156 | `sunAngularRadius` | rad |
+| 160 | `viewport` | scene size, px |
+| 168 | `time` | weather time, wrapped to one hour, s |
+| 172 | `camAltitude` | above sea level, m, computed in 64-bit |
+
+Group 2 is Sky's lighting for the pipelines that shade surfaces.
+
+## Order of a frame
+
+On the CPU, in order: choose the render scale, size the canvas and targets, move the camera (`Navigator.update`), write the frame uniform, update vector features around the camera, update the editor tool and panel. Then one command encoder is recorded:
+
+| # | Step | GPU work |
+|---|---|---|
+| 1 | Timer start | a trivial compute pass |
+| 2 | `ocean.update` | wave simulation and reading (compute) |
+| 3 | `sim.update` | samples asked by simulators (compute) |
+| 4 | `rivers.update` | flow sprites, their binning, wave ripples (compute) |
+| 5 | `plants.update` | tree selection, view baking when needed, near culling |
+| 6 | `roads.update` | none; CPU choice and meshing, uploads |
+| 7 | `terrain.update` | new tiles (up to 6 a frame, plus 3 rebuilt) and their bounds (compute) |
+| 8 | `shadows.update` | tree shadow cascades that are due (depth) |
+| 9 | `cloudField.update` | weather map, cloud drift and cloud shadow maps when due (compute) |
+| 10 | `wind.update` | none; uniforms |
+| 11 | `precipitation.update` | weather history and the camera's values (compute) |
+| 12 | `fall.update` | rain cover depth under trees, near the ground |
+| 13 | `relief.update` | terrain shadow windows, a band at a time (compute) |
+| 14 | `lightning.update` | none |
+| 15 | `sky.prepare` | atmosphere tables when the air changes; sky map when stale and below 10 km; view table |
+| 16 | **Scene pass** | terrain, plants, roads, rivers into colour and depth |
+| 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
+| 18 | `clouds.render` | half-resolution march, then temporal resolve |
+| 19 | `sky.composite` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt, bloom, tonemap to the canvas |
+| 20 | `studio.draw` | editor overlay on the canvas |
+| 21 | Timer resolve, submit | |
+
+After submit: the read-backs are collected, the HUD is updated, and the pacer asks for the next frame.
+
+The order matters: ocean before simulators and terrain, plants before shadows, cloud field and relief before Sky, depth before clouds.
+
+## Timing
+
+| Time | Meaning |
+|---|---|
+| Frame interval | from `requestAnimationFrame` |
+| Camera step | interval, at most 0.1 s |
+| Simulation time | advances by step × time speed (0, 1, 60, 600 or 3600); the clock sliders jump it |
+| Weather time | the same, but not moved by jumps |
+| Wave step | real time, at most 0.1 s; 0 while paused |
+
+**Frame pacing** (`src/shell/pacer.ts`). Normally the next frame is the next animation frame. With **Save memory (60 fps)** on, frames start at most 60 times a second and only after the GPU has finished the last one.
+
+**GPU timer** (`src/shell/gpu-timer.ts`). One timestamp at the start of a small compute pass, one at the end of the tonemap pass. It covers steps 1 to 19, not the editor overlay or queue uploads. Four read-back buffers; a frame is skipped when all are in flight. The value lags a few frames. It is null without `timestamp-query`.
+
+## Quality scaling
+
+**Render scale** (`src/shell/adaptive.ts`). From 100% down to 50% in steps of 10%. The target is 16.6 ms. It decides every 30 frames, ignoring the 3 slowest, and skips 8 frames after a change.
+
+- With GPU times: if the mean is over the target, drop at least one step, assuming cost is proportional to pixels. If the next step up is predicted under 90% of the target four windows in a row, go up.
+- Without them: drop a step when the frame interval is over 110% of the target. Try a step up after a run of good windows; each failed try doubles the wait, up to 96 windows.
+
+Other scaling done by the systems themselves:
+
+| System | What scales | Detail |
+|---|---|---|
+| Terrain | tile split distance, 1.6 to 2 | keeps tile demand within the 512 slots; [Terrain](terrain.md) |
+| Ocean | simulation stops when waves are too small to see from high up | [Ocean](ocean.md) |
+| Clouds, aerial haze, shafts, bloom | half resolution | [Clouds](clouds.md), [Sky](sky-and-atmosphere.md) |
+| Rain and snow | drop and splash counts follow the rate | [Rain and snow](rain-and-snow.md) |
+| Shadows, roads, rivers, relief | off above set altitudes | their pages |
+
+## Uploads
+
+`src/upload.ts` keeps uploads small, because some WebKit builds never free data written to a queue while the GPU is busy.
+
+- `Mirror` keeps a CPU copy of a buffer and writes only the words that changed, joining gaps of up to 16 words.
+- `splitPosition` writes a position as whole metres and a remainder, so a shader can subtract two places exactly and stored data need not change when the camera moves.
+
+## Interfaces
+
+Exported by `src/contracts.ts`:
+
+| Name | Use |
+|---|---|
+| `ViewState` | The viewer this frame |
+| `FrameTargets` | Encoder, frame bind group, colour, depth, size |
+| `Lighting`, `CloudLayer` | What surface renderers take from Sky and Sky takes from clouds |
+| `OceanSurface`, `CloudField`, `TreeShadowMap`, `ReliefMap` | WGSL text and bindings one system gives another |
+| `ShadowCaster`, `ShadowCascade` | Whatever casts tree shadows |
+| `HeightField`, `TileProducer`, `TileTextures`, `TileId` | Terrain |
+| `EngineStats` | CPU and GPU ms, tile counts, GPU bytes, render scale |
+| `HDR_FORMAT`, `DEPTH_FORMAT`, `FRAME_UNIFORM_SIZE`, `PLANET`, `SUN`, `AU` | Constants |
+
+`src/frame.ts` exports `FrameUniforms` (`layout`, `bindGroup`, `write(view, width, height)`), `SceneTargets` (`resize`, `color`, `depth`) and `NEAR`.
+
+`main.ts` also sets `window.broland` to `{ sim, lightning }`.
+
+## Constants that matter
+
+| Value | Unit | Meaning | File |
+|---|---|---|---|
+| 0.1 | m | Near plane | `src/frame.ts` |
+| 1920 | px | Greatest canvas width | `src/main.ts` |
+| 16.6 | ms | Render scale target | `src/shell/adaptive.ts` |
+| 0.5 to 1 | | Render scale range | `src/shell/adaptive.ts` |
+| 512 | layers | Required texture array layers | `src/shell/device.ts` |
+
+## Cost
+
+The budget is 7 ms of GPU time a frame and 2.5 GB of GPU memory. See [Measure performance](../how-to/measure-performance.md).
+
+## Limits
+
+- No multisampling and no anti-aliasing pass.
+- No WebGL fallback.
+- The GPU time is one total; passes are not timed separately.

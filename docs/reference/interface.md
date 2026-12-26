@@ -1,0 +1,331 @@
+# Interface
+
+Everything on screen besides the planet: the readout, debug view, markers, time and place controls, and the World editor panel. The code is in `src/shell/`, `src/studio/` and the tab files of `src/editor/`, `src/roads/` and `src/paint/`; the page is `public/index.html`.
+
+![The view with the flight data at the top left, places at the bottom right and time buttons at the bottom](../images/interface-hud.webp)
+
+*The interface when the page opens.*
+
+For how it is styled and built, see [Design system](design-system.md).
+
+## What it does
+
+### Loading screen
+
+It is part of `public/index.html`: title, subtitle, percentage and bar. It stays until terrain, plants, rivers, roads, vector features, clouds and relief have all been complete for 10 frames in a row, or after 30 s of loading, then fades over 1 s (at once with reduced motion). Keys do nothing while it is up. An uncaught error removes it.
+
+### Cards on the view
+
+| Card | Place | Content |
+|---|---|---|
+| BROLAND | top left | Flight data |
+| Debug | top right | Performance, hidden until G |
+| Help | above the time buttons | Key summary; open at every start. **Got it** closes it |
+| Corner | bottom left | **Help** (toggles the key card) and **Edit world (V)** |
+| Time | bottom centre | **Pause**, **1×**, **60×**, **600×**, **3600×** |
+| Go to | bottom right | Places menu |
+
+A small round crosshair marks the centre; it is hidden in edit mode. H hides everything except a failure message.
+
+### Flight data
+
+Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
+
+| Row | Shows | When |
+|---|---|---|
+| Speed / Ground speed / Speed vs planet / Speed vs sun | m/s, km/s, or fraction of light speed; the label follows the coordinate frame | always |
+| Coordinates | Surface, Planet or Star system | always |
+| Position / Lat, long / From centre / From sun | degrees to four decimals; distance from the planet's centre; AU | always |
+| Altitude | above sea level | inside the planet's sphere of influence |
+| Above ground | above ground or water | below 10 km |
+| Time of day | local solar time | below 50 km |
+| Temperature | °C | below 50 km, where there is air |
+| Humidity | relative, % | same |
+| Precipitation | None, or Rain, Sleet or Snow with mm/h | same |
+| Wind | m/s and the compass point it comes from, or Calm | below 50 km, where there is air |
+| Waves | significant height in m and peak period in s | below 1 km over the sea |
+| Distance to cursor | to what is under the mouse (the crosshair when the mouse is captured), the sun included; N/A for sky | always |
+| Mode | Flying, Walking or Swimming | always |
+| Time speed | the multiplier, or Paused | always |
+
+### Debug view (G)
+
+![The debug card with frame rate, CPU and GPU times, tile counts and memory](../images/interface-debug.webp)
+
+*The debug view.*
+
+| Row | Meaning |
+|---|---|
+| FPS | Mean over the last 300 frame intervals; gaps of 1 s or more are ignored |
+| 1% low | Frame rate over the slowest 1% of those |
+| CPU | Smoothed time the frame's JavaScript takes, up to the HUD update |
+| GPU | Last timed frame; `n/a` without timestamp queries |
+| Tiles drawn, cached, pending | Terrain tiles |
+| GPU memory | Sum of what most systems report, MiB; see [Measure performance](../how-to/measure-performance.md) |
+| Heap memory | JavaScript heap; `N/A` where the browser does not report it |
+| Render scale | Scene resolution as a share of the canvas |
+
+### Markers (N)
+
+Off at start. Each has a ring, a label and a distance; off screen it becomes an arrow at the window edge, and labels stack so they do not overlap (`src/shell/markers.ts`).
+
+| Marker | Shown |
+|---|---|
+| Sun | while its disc is at most 60 px wide |
+| Planet | above 2,000 km or outside the sphere of influence, while its disc is at most 300 px |
+| Start | inside the sphere of influence, 30 m or more away; dimmed when the planet is in the way |
+
+### Time buttons
+
+**Pause** (P) stops the planet's clock; [ and ] step through 1×, 60×, 600× and 3600×. Choosing a speed also resumes. The speed scales the sun, the orbit and the weather. Waves run on real time and stop only when paused.
+
+### Go to
+
+![The places menu open with its list of destinations](../images/interface-places.webp)
+
+*The places menu.*
+
+| Choice | Effect |
+|---|---|
+| Start | Stand at the start point |
+| Temperate forest, Rainforest, Savanna, Shrubland, Steppe, Desert, Wetland, Boreal forest, Tundra, Mountains | Stand at a fixed place of that kind |
+| Storm at sea | Fly 10 m above the sea in the strongest low |
+| Rain | Stand where it rains on land |
+| Thunderstorm | Fly 15 km from the tower with the most flashes, looking at it |
+
+The flights set the time to 15:00 if it is dark there. When there is no such weather, a line under the menu says so. The menu returns to "Choose a place" after each choice. The list is `PLACES` in `src/shell/places.ts`.
+
+## World editor
+
+![The World editor panel docked at the right of the view](../images/interface-studio.webp)
+
+*Edit mode with the panel docked.*
+
+V or **Edit world (V)** opens it. In edit mode the mouse is not captured: the left button works the tool of the tab showing, and the right button turns the view.
+
+The panel has eight tabs in lines of three, three and two (Features, Roads, Terrain; Biomes, Sky, Air; World, Settings), the tab's content and a footer with **Undo**, **Redo** and **Own window** / **Dock**. The last tab used is remembered in this browser. **Own window** moves the panel into a popup; if the browser blocks it, a message says so. With the panel in its own window and edit mode off, the footer says "Edit mode is off; press V."
+
+Undo history is shared by all tabs, except the World and Settings tabs, which record nothing. It drops the oldest steps once they hold more than 256 MiB. Loading another world clears it.
+
+### Features
+
+Draws rivers, lakes and islands. See [Editor](editor.md).
+
+| Row | Range | Shown |
+|---|---|---|
+| Tool: Select, River, Lake, Island | Esc, R, L, I | always |
+| Heading: Nothing selected, New …, River, Lake, Island | | always |
+| Width | 1 to 2000 m, new river 30 | new or selected river |
+| Bank width | 0 to 1000 m, new river 20, new lake 30 | new or selected river or lake |
+| Height | 0 to 3000 m, new island 2 | new or selected island |
+| Flow | m³/s, read only | selected river |
+| Delete point | | enabled with a point selected |
+| Delete feature | | enabled with a feature selected |
+| Hint | key help for the tool | always |
+
+### Roads
+
+See [Roads](roads.md).
+
+| Row | Values | Shown |
+|---|---|---|
+| Tool: Select, Road | Esc, T | always |
+| Heading: New road, Selected road | | always |
+| Preset | Custom, Track, Gravel road, Two-lane, Two-lane with shoulders, Four-lane with median, Motorway | always |
+| Surface, Shoulder surface | Dirt, Gravel, Asphalt, Concrete | always |
+| Lanes forward, Lanes back | 0 to 4; a road keeps at least one lane | always |
+| Lane width | 2 to 20 m | always |
+| Shoulder, Median | 0 to 20 m | always |
+| Centre, Lane and Edge line | None, Solid, Dashed, Double | always |
+| Centre, Lane and Edge colour | White, Yellow | always |
+| Centre, Lane and Edge line width | 0.05 to 1 m | always |
+| Drive on the | Right, Left | always |
+| Bank width | 0 to 1000 m | Road tool, or a selected road |
+| Delete point, Delete road | | enabled with a selection |
+| Hint | | always |
+
+### Terrain
+
+A brush on the ground. See [Painting](painting.md).
+
+| Row | Range and default | Shown |
+|---|---|---|
+| Brush | Raise (default), Lower, Smooth, Flatten, Mountain, Warmer, Colder | always |
+| Radius ([ ]) | 2 m to 200 km, logarithmic; 100 m, mountain 4 km | always |
+| Soft edge | 0 to 100%, 60% | always |
+| Strength | 5 to 100%; 50%, flatten 100% | not for Mountain |
+| Flatten to | Stroke start (default), This height | Flatten |
+| Height | −5000 to 8000 m, 100 | Flatten |
+| Peak height | 10 to 6000 m, 1500 | Mountain |
+| New shape, Shape number | | Mountain |
+| Hint | | always |
+| Error | why the last stamp did nothing | when it happens |
+
+### Biomes
+
+| Row | Range and default | Shown |
+|---|---|---|
+| Biome | Rainforest, Savanna, Desert, Shrubland, Steppe, Temperate forest, Wetland, Boreal forest, Tundra, Alpine, Erase | always |
+| Plants | Trees, Bushes, Grass | always |
+| Plant density | More, Less, Natural | always |
+| Radius ([ ]), Soft edge, Strength | as in Terrain; strength 100% | always |
+| Hint and error | | hint always |
+
+Picking a biome makes the brush paint biomes; picking Plants or Plant density makes it paint plant density. Shift erases.
+
+### Sky
+
+See [Sky and atmosphere](sky-and-atmosphere.md), [Clouds](clouds.md) and [Weather](weather.md).
+
+| Row | Range | Default |
+|---|---|---|
+| Time of day | 00:00 to 23:59, local, 1 minute steps | the current time |
+| Season | Day 1 to 365 | the current day |
+| Humidity | −1 (drier) to 1 (moister), 0.05 steps | 0 |
+| Temperature | −10 to +10 °C, 0.5 steps | 0 |
+| Stability | −1 (unstable) to 1 (stable), 0.05 steps | 0 |
+| Wind strength | 0× to 3×, 0.1 steps | 1× |
+| Weather speed | 0.25× to 2×, 0.25 steps | 1× |
+| Pause weather | toggle | off |
+| New weather | new random seed | seed 0 |
+
+Each slider from Humidity down has a hint under it. Weather changes are undoable, one step per drag; time of day and season are not.
+
+### Air
+
+What the atmosphere is made of. All sliders follow a square law over their range, which gives fine control of small values.
+
+The groups are folding cards, open at first; click a title to put a group away.
+
+| Folding card | Row | Range |
+|---|---|---|
+| none | Planet: Earth, Mars-like, Dense, No air | a preset; none is marked after a change |
+| Gas | Density | 0 to 20× |
+| Gas | Colour it scatters | colour |
+| Gas | Thins out over | 0.5 to 50 km |
+| Dust | Amount | 0 to 100× |
+| Dust | Dust colour | colour |
+| Dust | Absorption | 0 to 100% |
+| Dust | Dust thins out over | 0.5 to 50 km |
+| Dust | Glow around the sun | 0 to 95% |
+| Dust | Glow colour | −0.3 (redder) to 0.3 (bluer) |
+| Absorbing layer | Strength | 0 to 20× |
+| Absorbing layer | Colour it absorbs | colour |
+| Absorbing layer | Altitude | 0 to 100 km |
+| Absorbing layer | Thickness | 1 to 100 km |
+| Whole atmosphere | Height | 20 to 200 km |
+| Whole atmosphere | Light from the ground | 0 to 100% |
+| Whole atmosphere | Clouds, Light shafts | toggle switches |
+
+All are undoable.
+
+### World
+
+![The World tab with the world's name and its New, Export and Import buttons](../images/world-panel.webp)
+
+*The World tab.*
+
+| Row | Effect |
+|---|---|
+| Name | The world's name and file name |
+| New… | Asks "Discard this world and start a new one?", then **Discard and start new** or **Cancel** |
+| Export | Downloads `<name>.planet` |
+| Import… | Loads a `.planet` file |
+| Status | "Not saved yet" or "Saved hh:mm:ss", with "unsaved changes" |
+| Error | Why saving, loading or the last button failed |
+
+See [World files](world-files.md) and [Save and share a world](../how-to/save-and-share-a-world.md).
+
+### Settings
+
+| Row | Effect | Default |
+|---|---|---|
+| Save memory (60 fps), a toggle switch | At most 60 frames a second, each started after the GPU has finished the last. For browsers that reload the page after a while. Kept in this browser, not in the world | off |
+
+## Keys and mouse
+
+Movement is described in [Navigation](navigation.md).
+
+| Key | Action |
+|---|---|
+| Click the view | Capture the mouse (not in edit mode); Esc releases it, as browsers do |
+| Drag | Turn the view (left button; right button in edit mode) |
+| W A S D | Move |
+| Space, C | Up, down; Space jumps when walking |
+| Q, E | Roll, when flying |
+| Shift | Faster |
+| Wheel | Flight speed |
+| F | Walk or fly |
+| 1, 2, 3 (also numpad) | When flying, follow the sun, planet or start; again to stop |
+| [ ] | Time speed. In edit mode on Terrain or Biomes: brush radius |
+| P | Pause time |
+| H | Hide the interface |
+| G | Debug view |
+| N | Markers |
+| V | Edit mode |
+| Ctrl or ⌘ Z | Undo, while the panel is visible |
+| Shift Ctrl or ⌘ Z, Ctrl or ⌘ Y | Redo |
+| ← → Home End | Move between tabs when the tab strip has focus |
+| ↑ ↓ | Move a line of tabs up or down |
+| Enter, Esc in a field | Finish typing |
+
+Editing keys, while the Features or Roads tab shows in edit mode:
+
+| Key or mouse | Action |
+|---|---|
+| Esc | Leave the drawing tool; in Select, clear the selection |
+| R, L, I / T | River, Lake, Island tool / Road tool |
+| Click | Place a point, or select |
+| Enter, double-click | Finish the feature being drawn |
+| Backspace, Delete while drawing | Remove the last point |
+| Delete, Backspace with a selection | Remove the point, or the feature when no point is selected |
+| Shift+Delete | Remove the feature |
+| Drag a point | Move it; Alt breaks smoothness |
+| Double-click a curve | Add a point |
+
+A double-click is two presses within 350 ms and 6 px.
+
+Page shortcuts are ignored while typing in a field. In the panel's own window only V, undo, redo and the tool keys work.
+
+## Failure screen
+
+If the device cannot start or is lost, a card "The planet engine stopped" shows the reason and a **Reload** button (`showFatal` in `src/shell/fatal.ts`).
+
+## How it works
+
+- `#ui` is a layer over the canvas. `src/main.ts` creates `Hud`, `TimeControl`, `PlacesMenu` and `Studio` in it.
+- `Hud.update` runs once a frame. It measures frame intervals, moves the markers every frame and rewrites text every 100 ms, only where it changed.
+- `Studio` (`src/studio/index.ts`) owns the panel, the undo history and the active `CanvasTool`. It listens for keys in the capture phase, so a key a tool takes does nothing else.
+- `Panel` mounts a tab's content the first time it shows and calls its `refresh` each frame while visible.
+- `CursorDistance` (`src/shell/cursor.ts`) reads one depth pixel with a compute shader at most every 100 ms, so the distance lags by a few frames.
+
+## Interfaces
+
+| Export | File | Use |
+|---|---|---|
+| `Hud`, `TimeControl`, `PlacesMenu`, `showFatal`, `holdLoading` | `src/shell/index.ts` | Built by `main.ts` |
+| `TimeControl.timeScale` | `src/shell/time.ts` | 0 when paused |
+| `Studio.add(tab, tool?)`, `Studio.history`, `Studio.replace(load)` | `src/studio/index.ts` | New tabs, undo, loading another world |
+| `Tab`, `CanvasTool`, `Edit`, `Section` | `src/studio/types.ts` | Contracts for editor parts |
+
+Kept in `localStorage`: `studio.tab` and `save-memory`.
+
+## Constants that matter
+
+| Value | Unit | Meaning | File |
+|---|---|---|---|
+| 0.75 | | Interface scale | `public/style.css`, `src/shell/markers.ts` |
+| 100 | ms | Readout and cursor distance interval | `src/shell/hud.ts`, `cursor.ts` |
+| 300 | frames | Window for FPS and 1% low | `src/shell/hud.ts` |
+| 10 frames, 30 s | | Loading screen ends | `src/shell/loading.ts` |
+| 256 | MiB | Undo history | `src/studio/history.ts` |
+
+## Cost
+
+Not measured.
+
+## Limits
+
+- No touch controls for movement.
+- The keys cannot be changed.
+- The interface is in English only.

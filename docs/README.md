@@ -1,0 +1,47 @@
+# BROLAND documentation
+
+BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws one planet from the plants at your feet to orbit, with weather, seas, rivers and roads, and has an editor for changing it. Simulators read the world and take the camera through `window.broland.sim`.
+
+![The planet from orbit](images/planet-orbit.webp)
+
+## Tutorials: learn by building
+
+- [Drive a car](tutorials/drive-a-car.md)
+- [Fly an airplane](tutorials/fly-an-airplane.md)
+
+## How-to guides: get one thing done
+
+**Simulators**
+- [Look up the weather](how-to/look-up-weather.md)
+- [Sample the ground](how-to/sample-the-ground.md): road, dirt, grass, sand, rock, snow, ice, water
+- [Float a boat](how-to/float-a-boat.md)
+
+**Making a world**
+- [Draw roads and rivers](how-to/draw-roads-and-rivers.md)
+- [Paint the land](how-to/paint-the-land.md)
+- [Save and share a world](how-to/save-and-share-a-world.md)
+
+**Working on the engine**
+- [Run and build](how-to/run-and-build.md)
+- [Measure performance](how-to/measure-performance.md)
+
+## Reference: how each system works
+
+| Group | Pages |
+|---|---|
+| Simulators | [Simulator API](reference/simulator-api.md) |
+| Sky | [Sky and atmosphere](reference/sky-and-atmosphere.md), [clouds](reference/clouds.md), [shadows and relief](reference/shadows-and-relief.md) |
+| Weather | [Weather](reference/weather.md), [rain and snow](reference/rain-and-snow.md), [lightning](reference/lightning.md), [wind](reference/wind.md) |
+| Water | [Ocean](reference/ocean.md), [rivers, lakes and ice](reference/rivers-and-lakes.md) |
+| Land | [Planet: landforms and biomes](reference/planet.md), [terrain](reference/terrain.md), [forest](reference/forest.md), [plants](reference/plants.md) |
+| Editing | [Editor](reference/editor.md), [roads and guardrails](reference/roads.md), [painting](reference/painting.md), [world files](reference/world-files.md) |
+| Page | [Interface](reference/interface.md), [navigation](reference/navigation.md), [design system](reference/design-system.md), [frame](reference/frame.md) |
+
+## Explanation: why it is built this way
+
+- [Architecture](explanation/architecture.md)
+- [Planet scale](explanation/planet-scale.md)
+- [How the weather fits together](explanation/how-the-weather-fits-together.md)
+- [Water levels](explanation/water-levels.md)
+
+Procedures for coding agents are in `.agents/skills/`.

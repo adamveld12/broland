@@ -1,0 +1,235 @@
+# Simulator API
+
+`window.broland.sim` gives the world at points you name (water, ground, surface, wind and air) and lets a simulator take the camera. It has no vehicle, physics or controls; those are yours. The code is in `src/sim/index.ts` and `src/sim/surface.ts`.
+
+![A browser console reading samples from broland.sim beside the running world](../images/sim-console.webp)
+*The API is used from the page: the console is enough to try it.*
+
+Try it in the browser console:
+
+```js
+await broland.sim.read()
+```
+
+Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](../how-to/sample-the-ground.md), [float a boat](../how-to/float-a-boat.md). Lessons: [drive a car](../tutorials/drive-a-car.md), [fly an airplane](../tutorials/fly-an-airplane.md).
+
+## What it does
+
+### Calls
+
+| Call | Result |
+|---|---|
+| `sim.onStep((step) => ...)` | Calls you once a frame. Returns a function that stops it. A listener that throws is removed and the error is logged. |
+| `sim.probe()` | A set of points. `probe.sample(points)` returns one `Sample` for each. `probe.close()` frees it. |
+| `sim.read(points?)` | Samples once, as a promise. Without points it samples at sea level under the camera. It waits at most 60 steps for the water to be read. |
+| `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
+| `sim.look(pose)` | Takes the camera. `sim.look(null)` gives it back. |
+| `sim.sea` | The sea state around the camera, or `null`. |
+
+Call `probe.sample` every step and keep each index for the same point. The array and its objects are rewritten by the next call. All probes together hold at most 128 points; more throws an error. Sampling a closed probe throws.
+
+### Units and axes
+
+SI units. A `Point` is `[x, y, z]` in metres from the planet's centre, in surface axes (they turn with the planet, z along the spin axis), or `{ lat, lon, height }` in degrees and metres. Heights are metres above sea level. All vectors are in surface axes. The planet's radius is 6,360 km.
+
+A frame has `origin`, `east`, `north` and `up`. `frame.point(east, north, up)` is the position that many metres from the origin along the tangent plane, and `frame.local(vector)` turns a vector into `[east, north, up]`. The tangent plane leaves the planet's curve: a point 1 km from the origin is 8 cm higher above the sea than `up` says, and one 10 km away 8 m higher. Make a new frame as you travel.
+
+### Samples
+
+| Field | Meaning |
+|---|---|
+| `ready` | False until the sea at this point has been read, a few steps. Always true on land and on rivers and lakes. |
+| `water` | `null` over dry land and while not ready. |
+| `water.height` | Height of the surface at the point's horizontal place, m. |
+| `water.normal` | Unit normal of the surface. |
+| `water.velocity` | Velocity of the water at the surface, m/s. Zero on rivers and lakes. |
+| `water.rise` | How fast the surface rises at this fixed place, m/s. |
+| `ground` | Height of the ground, river bed, lake bed or sea bed, m. Roads, rivers, lakes and painting are included. |
+| `surface` | What the ground is, or what lies on it. See below. |
+| `depth` | Still-water depth, m; 0 on land. |
+| `ice` | Share of a river or lake under ice here, 0 to 1; 0 elsewhere. The sea does not freeze. |
+| `wind` | Velocity of the air at the point, with gusts, m/s. |
+| `airDensity`, `pressure`, `temperature` | kg/m³, Pa, K, at the point's height. |
+| `humidity` | Relative, 0 to 1. |
+| `rain`, `snow` | Falling at the camera: mm of water an hour, and the share of it that is snow. The same for every point. |
+
+Only `ground`, `surface` and `depth` ignore the point's height. Air and wind are taken at the height you give, so put the point where the air matters.
+
+### Surface
+
+| Field | Meaning |
+|---|---|
+| `surface.kind` | What a wheel or foot touches: `"water"`, `"ice"`, `"snow"`, `"road"`, `"grass"`, `"dirt"`, `"sand"` or `"rock"`. |
+| `surface.under` | The solid layer below snow or water; otherwise the same as `kind`. Never `"water"` or `"snow"`. Under open water it is the bed. |
+| `surface.snow` | Depth of fresh snow, m. |
+| `surface.wetness` | 0 dry to 1. 1 on open water. |
+
+[Sample the ground](../how-to/sample-the-ground.md) lists when each kind is reported. In short, in this order:
+
+1. Open water, or ice too thin to carry, is `"water"`.
+2. 2.5 cm or more of fresh snow on the level, or a lasting snow field, is `"snow"`. A lasting snow field does not cover a road.
+3. Otherwise ice that carries is `"ice"`, a roadway is `"road"`, ground within 2 m of a river or lake is `"sand"` unless it is rock, and the rest is the land's own kind.
+
+`snow` and `wetness` are the camera's values, read at the ground below it. `snow` is reduced on slopes, to nothing where steeper than about 57°. A lasting snow field has kind `"snow"` and no depth of its own. Neither kind of snow has height: `ground` is the soil or rock under it.
+
+On ice, stand on `water.height`, not on `ground`, which is the bed. That holds when `kind` or `under` is `"ice"`.
+
+### Camera
+
+```ts
+sim.look({ position, forward, up? })
+sim.look(null)
+```
+
+| Field | Meaning |
+|---|---|
+| `position` | A `Point`: the eye. |
+| `forward` | Direction of view, surface axes, any length. |
+| `up` | Up in the picture. The planet's vertical if left out. If it lies along `forward`, the roll is arbitrary. |
+
+- Call it every step. The pose is shown from the next frame.
+- While taken, the movement keys, the mouse, F and the keys 1 to 3 do not move the camera, and the list of places cannot either. Other keys work as usual. A click on the picture still captures the mouse, and the wheel still changes the flying speed used after you give the camera back.
+- Nothing stops a taken camera: it goes through the ground if you put it there. Keep it above.
+- `look(null)` leaves the camera where it is, at rest and flying. F stands on the ground again when it is low.
+- The engine takes the camera's speed from its movement. Grass is generated below 40 m/s, shrubs below 80 m/s and trees below 600 m/s, as in free flight ([plants](plants.md), [forest](forest.md)).
+- The field of view stays 60° from top to bottom.
+
+### Sea state
+
+`sim.sea` is the sea around the camera, on which all the waves rest. It is `null` before the first frame and far above the sea. It holds `windSpeed`, `waveAge`, `fetch`, `significantHeight`, `peakPeriod`, `direction` (towards which the waves travel), `windSea` and up to three `swells`. See [ocean](ocean.md).
+
+### Lightning
+
+`broland.lightning.heard(from, to, at)` lists the flashes within about 80 km of the camera between two moments of weather time (`step.weatherTime`), as heard at the position `at`: `time`, `position`, `strength` from 0 to 1, `ground` (true for a strike), `seed`, `distance` in metres and `delay`, the real seconds until the thunder arrives. The same moments give the same flashes while the camera stays near. See [lightning](lightning.md).
+
+### Time
+
+| `Step` field | Meaning |
+|---|---|
+| `dt` | Seconds the waves advanced: real time, at most 0.1, and 0 while paused. Integrate motion with it. |
+| `waveTime` | Seconds the waves have run. |
+| `weatherTime`, `weatherDt` | Seconds of weather, the planet's time, which the time buttons speed up to 3600 times. |
+| `paused` | True while `dt` is 0. |
+| `jumped` | The clock was set, the weather moved more than 30 minutes in a step, or the camera moved more than 1 km in a step. Reset your state: the sea may have changed. |
+
+## How it works
+
+`Simulators.update` runs once a frame after the ocean (`src/main.ts`). It calls the step listeners, then dispatches one compute pass for the points they sampled.
+
+**Ground.** `probe.sample` asks the CPU height field (`src/planet/terrain.ts`, `CpuHeightField`) for the height of the finest terrain tiles, with the vector features (`src/vector/shape.ts`) and painting applied. It asks again when a point has moved 1 cm, when roads, rivers or lakes change or load, and when paint changes. A still point costs no lookup.
+
+**Surface** (`src/sim/surface.ts`). The roadway and water edges come from `nearestEdges` in `src/vector/shape.ts`. The land's kind follows `surface()` in `src/planet/terrain.wgsl`: the dominant biome, the temperature and moisture of the climate, the height, the slope over 1 m, and for deserts the loose sand and dry washes of `src/planet/landforms.ts`. It is looked up again when the point has moved 1 m. Ice, fresh snow and wetness are added every step.
+
+| Land | Condition |
+|---|---|
+| `sand` or `dirt` | Below sea level: sand down to 100 m, dirt below that and in wetland. |
+| `rock` | Alpine, or steeper than 30° (42° in full rainforest). |
+| `sand` | Below 4 m, above 2 °C, not wetland: beach. |
+| `sand` or `dirt` | Desert: sand on dunes and in dry washes. |
+| `dirt` | Shrubland, and temperate forest with moisture under 0.31. |
+| `grass` | Every other biome. |
+
+A lasting snow field needs cold (the climate's temperature, made ragged by noise, around −9 °C or lower, −7 °C on high mountains) and gentle ground, under about 36°, or 30° on high mountains.
+
+**Water.** The sea is read from the GPU by the code that draws it (`src/sim/probe.wgsl` with the ocean's functions). A reading is 1 or 2 frames old, at times 3, and is carried forward with the surface's rise and slope. A moving point is asked for ahead of its path. A new point is ready after about 4 steps, and one that jumps more than 10 m is not ready again for a few steps. Rivers and lakes are flat and come from the CPU at once. Whether ice carries follows `src/rivers/ice.ts`, the rule that lets the player walk on it.
+
+**Air.** Temperature and humidity are those of `src/weather/local.ts` at the point: the climate's temperature, the Sky tab's offset, 6.5 K per kilometre up to 11 km, and near the ground a swing over the day. Pressure is 101,325 Pa times the air's density setting, falling exponentially with height; weather systems do not change it. Density follows from pressure, temperature and vapour. Wind is `Wind.at` of `src/wind/index.ts` ([wind](wind.md)).
+
+**Camera.** `Navigator.hold` in `src/nav/index.ts` puts the camera in the surface frame. Its velocity is the movement of the pose divided by the length of the frame in which the pose was given.
+
+## Interfaces
+
+Exported types of `src/sim/index.ts`:
+
+```ts
+type Point = Vec3 | { lat: number; lon: number; height?: number };
+type GroundKind = "ice" | "road" | "grass" | "dirt" | "sand" | "rock";
+type SurfaceKind = GroundKind | "water" | "snow";
+
+interface Surface { kind: SurfaceKind; under: GroundKind; snow: number; wetness: number }
+interface Pose { position: Point; forward: Vec3; up?: Vec3 }
+interface Water { height: number; normal: [number, number, number]; velocity: [number, number, number]; rise: number }
+interface Step { dt: number; waveTime: number; weatherTime: number; weatherDt: number; paused: boolean; jumped: boolean }
+
+interface Sample {
+  ready: boolean;
+  water: Water | null;
+  ground: number;
+  surface: Surface;
+  depth: number;
+  ice: number;
+  wind: [number, number, number];
+  airDensity: number;
+  pressure: number;
+  temperature: number;
+  humidity: number;
+  rain: number;
+  snow: number;
+}
+
+interface Probe { sample(points: readonly Point[]): readonly Sample[]; close(): void }
+interface LocalFrame {
+  origin: Vec3; east: Vec3; north: Vec3; up: Vec3;
+  point(east: number, north: number, up?: number): Vec3;
+  local(v: Vec3): Vec3;
+}
+```
+
+## Constants that matter
+
+| Value | Unit | Meaning | File |
+|---|---|---|---|
+| 128 | points | Most that all probes hold together | `src/sim/index.ts` |
+| 0.01 | m | Movement before the ground is looked up again | `src/sim/index.ts` |
+| 1 | m | Movement before the land's kind is looked up again; span of its slope | `src/sim/index.ts` |
+| 100 | m | A larger jump of a point or the camera drops the water's history | `src/sim/index.ts` |
+| 0.5 | s | Oldest water reading carried forward | `src/sim/index.ts` |
+| 2 | m | Width of the sand bank along rivers and lakes | `src/sim/surface.ts` |
+| 2.5 | cm | Fresh snow from which the kind is `"snow"` | `src/sim/surface.ts` |
+
+## Cost
+
+With no probes and no listeners, nothing runs.
+
+CPU time for one `probe.sample`, measured in the running page on land near the start point:
+
+| Points | Still | Moving |
+|---|---|---|
+| 4 wheels off a road | 0.01–0.04 ms | 0.03–0.1 ms |
+| 4 wheels on a road | 0.01–0.04 ms | 0.1–0.3 ms |
+| 8 | 0.03 ms | 0.06 ms |
+| 64 | 0.25 ms | 0.45 ms |
+
+Ground near roads and water costs more, because the height is filtered over nine lookups there. The GPU work for 64 points is too small to see in the frame time.
+
+## Accuracy
+
+### Ground
+
+Within 100 m of the camera, `ground` differs from the triangles of the finest terrain mesh, whose vertices are 0.76 m apart, by 5 mm rms and 2.4 cm at most, and on a road by less than 2 mm. This compares `ground` between vertices with `ground` at the vertices, and so leaves out the GPU's own rounding; the distance readout, which has 0.1 m steps, agrees on a road. The road mesh is drawn 2 cm above. Farther from the camera the terrain is drawn coarser and can differ more. Plants, rocks and buildings are not ground.
+
+A ground normal is not reported: take it from the heights of your own wheels or feet.
+
+### Water
+
+Error against the reading made of the same frame, 64 still points within 100 m:
+
+| Sea | Height rms / largest | Rise rms / largest |
+|---|---|---|
+| Storm, 6.9 m significant | 5 mm / 6 cm | 0.08 m/s / 0.7 m/s |
+| Light swell, 1.8 m | 1.4 mm / 1.4 cm | 0.04 m/s / 0.2 m/s |
+| Coast, 6 to 10 m deep | 3 mm / 3 cm | 0.06 m/s / 0.4 m/s |
+
+The drawn triangles differ from the smooth surface that is read by another 1 cm rms, 8 cm at most. Points moving in the storm: height 2 cm rms and 30 cm at most at 5 m/s, 4 cm rms and 40 cm at most at 20 m/s.
+
+## Limits
+
+- One sea state, that of the camera. Use points within a few kilometres of it. High above the sea no waves are made and the surface reads flat.
+- Waves are made for wind up to about 20 m/s.
+- No surf or breaking waves, currents, or waves made by your vessel. Rivers and lakes are flat and still.
+- Surface kinds are an approximation of the picture: see [sample the ground](../how-to/sample-the-ground.md#where-it-differs-from-the-picture).
+- Roads are roads whatever they are made of: a dirt track and a motorway both read `"road"`, median included. There are no bridges or tunnels to drive on.
+- The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.
+- Fresh snow and wetness are the camera's, and so is rain.
+- No visibility distance and no cloud data.
+- Trees, plants and guardrails are not reported and do not block anything.
