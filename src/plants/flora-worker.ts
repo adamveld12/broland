@@ -19,6 +19,8 @@ export interface SpeciesModel {
   /** Height of the mesh, metres. */
   readonly height: number;
   readonly reach: number;
+  /** How far the wind bends it, 0 to 1. */
+  readonly flex: number;
   readonly tint: readonly [number, number, number];
   /** Sphere about (0, centre, 0) that holds the mesh, and the height of its top. */
   readonly centre: number;
@@ -188,7 +190,12 @@ function build(report: (share: number) => void): Flora {
       return range;
     }) as [MeshRange, MeshRange];
 
-    return { layer, height: (spec.height[0] + spec.height[1]) / 2, reach: spec.reach, tint: [...spec.tint], centre, radius, top, meshes };
+    // Kinds built without sway, such as cacti, stay stiff.
+    let loosest = 0;
+    for (const sway of built[id][0].sway) loosest = Math.max(loosest, sway);
+    const flex = Math.min(2 * loosest, 1);
+
+    return { layer, height: (spec.height[0] + spec.height[1]) / 2, reach: spec.reach, tint: [...spec.tint], flex, centre, radius, top, meshes };
   });
 
   return { species, vertices, indices, extents, atlas };

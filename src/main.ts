@@ -86,7 +86,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const rivers = new Rivers(device, vectors, uniforms.layout, lighting);
   const roads = new Roads(device, vectors, heightField, uniforms.layout, lighting);
   paint.onChange(({ regions }) => roads.invalidate(regions));
-  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors, paint);
+  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   clearView();
@@ -197,7 +197,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     ocean.update(view, waveStep, encoder);
     sim.update(view, waveStep, navigator.jumps, encoder);
     rivers.update(view, targets.width, targets.height, waveStep, encoder);
-    plants.update(view, targets.width / targets.height, encoder);
+    plants.update(view, targets.width / targets.height, encoder, waveStep);
     roads.update(view, targets.width / targets.height);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, plants);

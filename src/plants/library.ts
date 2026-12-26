@@ -137,10 +137,8 @@ export class Library {
       const tall = Math.min(Math.max(model.height / 14, 0.8), 1.6);
       this.near[id] = model.layer === LAYER_TREE ? 30 * tall : model.layer === LAYER_SHRUB ? 22 : 18;
       this.middle[id] = model.layer === LAYER_TREE ? 100 * tall : model.layer === LAYER_SHRUB ? 110 : 136;
-      // A conifer's crown is narrow for its height.
-      const conifer = model.height > 3.2 * model.reach ? 1 : 0;
       this.data.set(
-        [model.centre, model.radius, model.top, -1, ...model.tint, conifer, model.height, model.reach, this.near[id], this.middle[id]],
+        [model.centre, model.radius, model.top, -1, ...model.tint, model.flex, model.height, model.reach, this.near[id], this.middle[id]],
         id * SPECIES_FLOATS,
       );
     });

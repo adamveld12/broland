@@ -50,7 +50,7 @@ fn tree_quad(corner: u32, instance: u32) -> TreeQuad {
     return out;
   }
   let row1 = vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y);
-  out.varyings = tree_vertex(corner, plant.base, mat3x3f(plant.a, plant.up, plant.b), plant.size * sqrt(grow), id, frame.sunDir,
+  out.varyings = tree_vertex(corner, plant.base, sway_tilt(plant, flora.species[id]), plant.size * sqrt(grow), id, frame.sunDir,
     frame.viewProj, 2.0 / (length(row1) * frame.viewport.y));
   // Held still while the tree grows.
   out.varyings.info.y = fract(look.x * 13.7 + look.z * 7.3);
@@ -238,9 +238,9 @@ fn shrub_vs(
     out.position = vec4f(0.0, 0.0, -1.0, 1.0);
     return out;
   }
-  let axes = mat3x3f(plant.a, plant.up, plant.b);
+  let axes = sway_tilt(plant, species);
   let radius = species.shape.y;
-  let center = plant.base + plant.up * (species.shape.x * plant.tall);
+  let center = plant.base + axes[1] * (species.shape.x * plant.tall);
   let toEye = normalize(-center * axes);
   let seen = tree_blend(toEye);
   let right = select(vec3f(1.0, 0.0, 0.0), normalize(vec3f(toEye.z, 0.0, -toEye.x)), length(toEye.xz) > 1e-4);

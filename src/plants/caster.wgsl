@@ -28,13 +28,14 @@ fn vs(
   @location(4) look: vec4f,
 ) -> Varyings {
   let plant = plant_at(instance, place, look);
-  let shape = flora.species[species_of(look)].shape;
+  let species = flora.species[species_of(look)];
+  let shape = species.shape;
   var out: Varyings;
   if (shape.w < 0.0 || plant.distance < FROM) {
     out.position = vec4f(0.0, 0.0, -1.0, 1.0);
     return out;
   }
-  let axes = mat3x3f(plant.a, plant.up, plant.b);
+  let axes = sway_tilt(plant, species);
   let sun = vec3f(viewProj[0].z, viewProj[1].z, viewProj[2].z);
   let lit = tree_blend(normalize(sun) * axes);
   var view = lit.views.x;
@@ -47,7 +48,7 @@ fn vs(
   let right = flora.basis[view * 2u].xyz;
   let toEye = flora.basis[view * 2u + 1u].xyz;
   let radius = shape.y * plant.size * WIDEN;
-  let world = plant.base + plant.up * (shape.x * plant.size) + axes * (right * at.x + cross(toEye, right) * at.y) * radius;
+  let world = plant.base + axes[1] * (shape.x * plant.size) + axes * (right * at.x + cross(toEye, right) * at.y) * radius;
 
   out.position = viewProj * vec4f(world, 1.0);
   out.uv = vec2f(at.x, -at.y) * 0.5 + 0.5;

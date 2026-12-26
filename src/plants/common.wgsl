@@ -19,7 +19,7 @@ struct Cells {
 
 struct Species {
   shape: vec4f, // centre of its sphere, radius, height of the top; view slot, -1 without views
-  tint: vec4f,  // rgb: mean colour; w: 1 for a conifer
+  tint: vec4f,  // rgb: mean colour; w: how far it gives to the wind, 0 to 1
   size: vec4f,  // height, reach, distance of the middle detail, distance it ends at
 }
 
@@ -36,6 +36,23 @@ struct Flora {
 @group(1) @binding(0) var<storage, read> cells: Cells;
 @group(1) @binding(1) var<uniform> flora: Flora;
 
+// Matches sway.ts.
+struct Sway {
+  wind: vec3f, // downwind, unit length, in surface axes
+  lean: f32,   // share of a plant's most; 0 in a calm
+  weights: vec3f,
+  time: f32,   // real seconds, wrapped to one hour
+  long: vec3f, // turns of the gust waves at the camera
+  flutter: f32,
+  short: vec3f,
+}
+
+@group(1) @binding(11) var<uniform> sway: Sway;
+
+// Metres between gust fronts along each axis.
+const sway_LONG = vec3f(67.0, 53.0, 41.0);
+const sway_SHORT = vec3f(29.0, 23.0, 31.0);
+
 override CAPACITY: u32;
 override THIN_NEAR: f32;
 override THIN_MIN: f32;
@@ -44,7 +61,6 @@ struct Plant {
   base: vec3f, // camera-relative
   distance: f32,
   up: vec3f,
-  east: vec3f,
   // Horizontal axes of the plant, turned by its yaw.
   a: vec3f,
   b: vec3f,
@@ -72,7 +88,60 @@ fn plant_at(instance: u32, place: vec4f, look: vec4f) -> Plant {
   let size = place.w * grow;
   let wide = size * min(inverseSqrt(keep), 2.3);
   let tall = size * min(pow(keep, -0.2), 1.3);
-  return Plant(base, distance, up, east, a, cross(a, up), grow, size, wide, tall);
+  return Plant(base, distance, up, a, cross(a, up), grow, size, wide, tall);
+}
+
+// Downwind along the ground of a plant.
+fn sway_downwind(up: vec3f) -> vec3f {
+  let d = sway.wind - up * dot(sway.wind, up);
+  return d / max(length(d), 1e-3);
+}
+
+// The mean bend at the top of a plant, radians: less for tall ones.
+fn sway_angle(species: Species, size: f32) -> f32 {
+  return 0.6 * inverseSqrt(max(species.size.x * size, 0.36)) * species.tint.w * sway.lean;
+}
+
+// `v` turned from `up` towards `toward`: a rotation, so that nothing stretches.
+fn sway_rotate(v: vec3f, up: vec3f, toward: vec3f, angle: f32) -> vec3f {
+  let x = dot(v, toward);
+  let y = dot(v, up);
+  let c = cos(angle);
+  let s = sin(angle);
+  return v + toward * (x * c + y * s - x) + up * (y * c - x * s - y);
+}
+
+// Radians of a swing with a whole number of turns in the hour.
+fn sway_turns(period: f32) -> f32 {
+  return 6.28318531 * fract(sway.time * round(3600.0 / period) / 3600.0);
+}
+
+// A vertex of a near plant, `offset` from its root: `height` is its share of the
+// plant's and `loose` how freely it flutters. `spot` and `yaw` tell plants apart.
+fn sway_vertex(plant: Plant, species: Species, spot: vec3f, yaw: f32, offset: vec3f, local: vec3f, height: f32, loose: f32) -> vec3f {
+  if (sway.lean <= 0.0) { return offset; }
+  // Farther trees are sprites, which only lean.
+  let fade = 1.0 - smoothstep(40.0, 90.0, plant.distance);
+  let phase = yaw * 6.28318531 + dot(spot, vec3f(0.23, 0.19, 0.21));
+  // Gust fronts that travel with the wind.
+  let waves = sin(6.28318531 * (sway.long + plant.base / sway_LONG)) + 0.6 * sin(6.28318531 * (sway.short + plant.base / sway_SHORT));
+  let gust = dot(waves, sway.weights) / 1.6;
+  let period = clamp(0.5 + sqrt(species.size.x * plant.size), 0.9, 5.0);
+  let swing = sin(sway_turns(period) + phase);
+  let angle = sway_angle(species, plant.size) * (1.0 + fade * (0.6 * gust + 0.35 * swing));
+  let up = plant.up;
+  let downwind = sway_downwind(up);
+  let bent = sway_rotate(offset, up, downwind, angle * saturate(height));
+  let shake = 0.035 * fade * sway.flutter * species.tint.w * loose * loose * sin(sway_turns(0.3) + phase + dot(local, vec3f(3.0, 2.0, 4.0)));
+  return bent + (0.6 * up + cross(up, downwind)) * shake;
+}
+
+// The axes of a sprite, tilted to match the lean of the mesh at its crown.
+fn sway_tilt(plant: Plant, species: Species) -> mat3x3f {
+  let up = plant.up;
+  let downwind = sway_downwind(up);
+  let angle = 0.65 * sway_angle(species, plant.size);
+  return mat3x3f(sway_rotate(plant.a, up, downwind, angle), sway_rotate(up, up, downwind, angle), sway_rotate(plant.b, up, downwind, angle));
 }
 
 fn species_of(look: vec4f) -> u32 {

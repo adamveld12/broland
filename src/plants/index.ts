@@ -14,6 +14,9 @@ import { Library, MAX_SPECIES } from "./library.ts";
 import { Near, type Scene } from "./near.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, LAYERS } from "./place.ts";
 import { Quads } from "./quads.ts";
+import { Sway } from "./sway.ts";
+import type { Air } from "../sky/air.ts";
+import type { Wind } from "../wind/index.ts";
 import { Views } from "./views.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 
@@ -52,6 +55,7 @@ export class Plants implements ShadowCaster {
   private readonly library: Library;
   private readonly scene: Scene;
   private drawing: Drawing | null = null;
+  private readonly sway: Sway;
   private readonly worker = new Worker(PLANTS_WORKER_URL, { type: "module" });
   /** Messages from the worker not yet applied. */
   private readonly inbox: FromWorker[] = [];
@@ -95,7 +99,10 @@ export class Plants implements ShadowCaster {
     casterLayout: GPUBindGroupLayout,
     private readonly features: PlantFeatures,
     private readonly paint: PaintStore,
+    wind: Wind,
+    air: Air,
   ) {
+    this.sway = new Sway(device, wind, air);
     features.onChange((regions) => void this.changed.push(...regions));
     paint.onChange(({ regions, tiles }) => {
       this.repainted.push(...regions);
@@ -130,6 +137,7 @@ export class Plants implements ShadowCaster {
         { binding: 8, visibility: vertex, buffer: storage },
         { binding: 9, visibility: vertex, buffer: storage },
         { binding: 10, visibility: vertex, buffer: storage },
+        { binding: 11, visibility: vertex, buffer: { type: "uniform" } },
       ],
     });
     this.scene = { frameLayout, groupLayout, casterLayout, lighting };
@@ -142,7 +150,7 @@ export class Plants implements ShadowCaster {
 
   get gpuBytes(): number {
     const { drawing } = this;
-    let bytes = this.library.gpuBytes;
+    let bytes = this.library.gpuBytes + this.sway.buffer.size;
     for (const layer of this.layers) bytes += layer.instances.size + layer.cells.buffer.size;
     if (drawing) bytes += drawing.views.gpuBytes + drawing.near.gpuBytes + drawing.quads.gpuBytes;
     return bytes;
@@ -164,8 +172,12 @@ export class Plants implements ShadowCaster {
     this.send({ type: "exclude", dir: [dir[0], dir[1], dir[2]], trees, shrubs });
   }
 
-  /** `aspect` is the viewport's width over height, for culling. Records compute work for this frame's draws. */
-  update(view: ViewState, aspect: number, encoder: GPUCommandEncoder): void {
+  /**
+   * `aspect` is the viewport's width over height, for culling; `step` the real
+   * seconds the wind moves them on. Records compute work for this frame's draws.
+   */
+  update(view: ViewState, aspect: number, encoder: GPUCommandEncoder, step: number): void {
+    this.sway.update(view, step);
     this.sendFeatures(view);
     this.sendPaint();
     this.report(view);
@@ -229,6 +241,7 @@ export class Plants implements ShadowCaster {
         { binding: 8, resource: { buffer: layer.instances } },
         { binding: 9, resource: { buffer: near.list } },
         { binding: 10, resource: { buffer: near.bases } },
+        { binding: 11, resource: { buffer: this.sway.buffer } },
       ],
     }));
     return { views, near, quads, groups };

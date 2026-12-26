@@ -47,12 +47,8 @@ fn vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Varyings {
   let tint = f32(packed >> 4u) / 15.0 - 0.5;
   let density = f32(packed & 15u) / 15.0 * forest_MAX_DENSITY;
 
-  // Wind.
-  let phase = frame.time * 1.7 + look.x * 6.28318531 + dot(place.xyz, vec3f(0.23, 0.19, 0.21));
-  let reach = select(min(species.size.x * plant.size, 3.0) * 0.07, min(species.size.x * plant.size, 14.0) * 0.012, TREES);
-  let gust = sin(phase) + 0.4 * sin(phase * 2.7);
-  let sway = vertex.normal.w * reach * gust * (1.0 - smoothstep(40.0, 90.0, plant.distance));
-  let world = plant.base + axes * local + plant.east * sway;
+  let world = plant.base + sway_vertex(plant, species, place.xyz, look.x, axes * local, local,
+    vertex.position.y / species.size.x, vertex.normal.w);
 
   let middle = level_change(plant.distance, species.size.z);
   var out: Varyings;
@@ -131,8 +127,12 @@ fn cast_vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Cast {
   let instance = list[bases[vertex.bin] + index];
   let w = instance * 5u;
   let place = bitcast<vec4f>(vec4u(instances[w], instances[w + 1u], instances[w + 2u], instances[w + 3u]));
-  let plant = plant_at(instance, place, unpack4x8unorm(instances[w + 4u]));
-  let world = plant.base + mat3x3f(plant.a, plant.up, plant.b) * (vertex.position.xyz * plant.size);
+  let look = unpack4x8unorm(instances[w + 4u]);
+  let plant = plant_at(instance, place, look);
+  let species = flora.species[species_of(look)];
+  let local = vertex.position.xyz * plant.size;
+  let world = plant.base + sway_vertex(plant, species, place.xyz, look.x, mat3x3f(plant.a, plant.up, plant.b) * local, local,
+    vertex.position.y / species.size.x, vertex.normal.w);
   return Cast(shadowViewProj * vec4f(world, 1.0), vertex.uv, u32(vertex.color.a * 255.0 + 0.5) & 127u);
 }
 
