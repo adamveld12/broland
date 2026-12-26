@@ -1,7 +1,9 @@
 // Distances in the atmosphere code are kilometres.
 const sky_RG = 6360.0;
 const sky_PI = 3.14159265359;
-const sky_SUN_E = 10.0;
+// Sunlight above the air, linear sRGB of luminance 10: the extraterrestrial
+// spectrum of ASTM G173-03 weighted by the CIE 1931 2 degree observer.
+const sky_SUN_E = vec3f(10.97, 9.77, 9.43);
 // Angular radius of the sun seen from the planet.
 const sky_SUN_ALPHA = 0.00465;
 const sky_VIEW_SIZE = vec2f(192.0, 108.0);

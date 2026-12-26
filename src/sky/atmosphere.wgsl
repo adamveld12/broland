@@ -365,7 +365,7 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
       let limb = 1.0 - sqrt(max(0.0, 1.0 - k * k));
       // The disc is so bright that it is dimmed twice: thick cloud hides it, thin cloud glows.
       let through = select(cloud.a, 1.0, behind);
-      color += T * (1500.0 * disc * through) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
+      color += T * (sky_SUN_E / 10.0) * (1500.0 * disc * through) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
     }
     let skyLum = dot(L, vec3f(0.2126, 0.7152, 0.0722));
     color += sky_stars(sky_u.toInertial * dir, pixel) * T * exp(-skyLum * 40.0) * (1.0 - disc);
