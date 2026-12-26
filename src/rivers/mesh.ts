@@ -12,10 +12,6 @@ const ACROSS = [-1, -1, -0.7, 0, 0.7, 1, 1];
 const CAP_RINGS = [0, 0.7, 1, 1];
 /** Slices of a rounded end. */
 const CAP_SLICES = 8;
-/** Columns for a river that arrives above a lake, so that its drop follows the shore. */
-const ACROSS_FINE = [-1, ...Array.from({ length: 21 }, (_, i) => i / 10 - 1), 1];
-/** Metres between vertices where such a river crosses the shore. */
-const DROP_SPACING = 2;
 /** Where lake depth is sampled about a vertex, metres: the point and a ring of eight. */
 const AROUND = [[0, 0], ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => [10 * Math.cos((i * Math.PI) / 4), 10 * Math.sin((i * Math.PI) / 4)])];
 /** The same seen from far off, where depth across the river does not show. */
@@ -44,22 +40,12 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
   const points = curve.points.map(toMetres);
   const longest = Math.max(20, Math.min(80, r * 4), 40 * error);
   const kept = simplify(points, curve.z, error, curve.buried);
-  // Points in a lake that lies below the river there: src/vector does not yet
-  // bring every river down to the lakes it crosses.
-  const above = points.map((p, i) => {
-    const lake = others.lakeAt(p[0], p[1], p[2]);
-    return error < 2 && lake.depth > 0 && lake.z < curve.z[i] - 0.2;
-  });
-  const drops = above.some(Boolean);
   for (let i = 0; i + 1 < kept.length; i++) {
     const from = kept[i], to = kept[i + 1];
     const a = points[from], b = points[to];
     // Where curves join, depths come from each other: sample them closely there.
     const end = curve.u[from] < 4 * r || curve.u[curve.u.length - 1] - curve.u[to] < 4 * r;
-    // Pieces within a few points of a shore the river comes down at.
-    const around = above.slice(Math.max(0, from - 4), to + 5);
-    const shore = drops && around.includes(true) && around.includes(false);
-    const spacing = shore ? DROP_SPACING : end && error <= 0.5 * r ? Math.max(3, 0.5 * r) : longest;
+    const spacing = end && error <= 0.5 * r ? Math.max(3, 0.5 * r) : longest;
     const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / spacing));
     for (let j = i === 0 ? 0 : 1; j <= steps; j++) {
       const t = j / steps;
@@ -68,7 +54,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
   }
 
   const origin = surfacePoint(ribs[ribs.length >> 1].p, 0);
-  const across = error > 0.5 * r ? ACROSS_FAR : drops ? ACROSS_FINE : ACROSS;
+  const across = error > 0.5 * r ? ACROSS_FAR : ACROSS;
   const columns = across.length;
   // The terrain's channel ends round, and so do the joins between curves.
   const caps = across === ACROSS_FAR ? [] : [0, ribs.length - 1];
@@ -77,10 +63,19 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
   const speed = curve.flow / Math.max(curve.depth * curve.curve.width * 0.67, 0.1);
   let radius = 0, o = 0;
   /** One vertex: rib `p` at height `level`, `side` half widths along `left`. */
-  const put = (p: number[], level: number, left: number[], side: number, extension: number, shared: boolean, foam: number): void => {
+  const put = (p: number[], level: number, left: number[], side: number, extension: number, shared: boolean, foam: number, cap = false): void => {
     const lat = side * r;
     const x = p[0] + left[0] * lat, y = p[1] + left[1] * lat, z = p[2] + left[2] * lat;
-    const depth = shared ? others.sample(x, y, z).depth : 0;
+    const water = shared ? others.sample(x, y, z) : null;
+    const depth = water?.depth ?? 0;
+    // Over other water that lies lower, the surface comes down to it. A rounded
+    // end comes down to the water next to it too, as past the top of a fall it
+    // would else hang in the air, and so does the part under the bank.
+    let height = water && (depth > 0 || (cap && water.z > 0)) ? Math.min(level, water.z) : level;
+    if (shared && extension !== 0) {
+      const beyond = others.sample(x + left[0] * extension, y + left[1] * extension, z + left[2] * extension);
+      if (beyond.depth > 0 || beyond.z > 0) height = Math.min(height, beyond.z);
+    }
     // Well inside a lake its surface alone is drawn, with the river's channel in
     // its depths; up to there both are, so that neither outline leaves a gap,
     // and the river is still so that they look the same.
@@ -88,8 +83,6 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
     const lakeDeep = lake?.depth ?? 0;
     const moving = 1 - smoothstep(0, 1, lakeDeep);
     const covered = smoothstep(2.5, 4, lakeDeep);
-    // A river may arrive above the lake's level: it comes down just inside the shore.
-    const height = lakeDeep > 0 && lake!.z < level ? level + (lake!.z - level) * smoothstep(0.3, 1.2, lakeDeep) : level;
     const centre = surfacePoint(p, height);
     for (let k = 0; k < 3; k++) {
       vertices[o + k] = centre[k] - origin[k];
@@ -152,7 +145,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
     for (let slice = 0; slice <= CAP_SLICES; slice++) {
       const angle = (slice / CAP_SLICES - 0.5) * Math.PI;
       const spoke = [0, 1, 2].map((k) => out[k] * Math.cos(angle) + side[k] * Math.sin(angle));
-      CAP_RINGS.forEach((ring, k) => put(p, z, spoke, ring, k === CAP_RINGS.length - 1 ? reach : 0, shared, 0));
+      CAP_RINGS.forEach((ring, k) => put(p, z, spoke, ring, k === CAP_RINGS.length - 1 ? reach : 0, shared, 0, true));
     }
     for (let slice = 0; slice < CAP_SLICES; slice++) {
       for (let k = 0; k + 1 < CAP_RINGS.length; k++) {

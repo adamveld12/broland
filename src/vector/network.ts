@@ -28,6 +28,8 @@ const BANK_RUN = 3;
 const MAX_BANK = 120;
 /** The deepest valley whose sides stay that gentle; land raised higher than this passes over the water. */
 export const MAX_CUT = MAX_BANK / BANK_RUN;
+/** How far from a node an arm that has left another's channel is still looked for in it, metres along its course. */
+const REJOIN = 400;
 /** A river comes down to a lake it would enter too high by this much more slope than its own. */
 const APPROACH_SLOPE = 0.02;
 /** Bounds on how far the underwater side of a hand-made island may reach, metres. */
@@ -534,6 +536,64 @@ export class Network {
     this.curves.set(id, { ...c, banks, chunks, bounds });
   }
 
+  /**
+   * The rivers whose water `c` comes to at a node: the main river, which is the
+   * widest that arrives and the widest that leaves, and the wider ones among the
+   * others on its own side. Flow and then id decide between equal widths. None
+   * for the main river itself.
+   */
+  private yieldsTo(c: CurveRecord, node: FeatureId): CurveRecord[] {
+    const order = (a: CurveRecord, b: CurveRecord): number => b.curve.width - a.curve.width || b.flow - a.flow || a.curve.id - b.curve.id;
+    const rivers = this.curvesAt(node).filter((o) => o.curve.kind === "river");
+    const into = rivers.filter((o) => o.curve.to === node).sort(order);
+    const out = rivers.filter((o) => o.curve.to !== node).sort(order);
+    const [own, across] = c.curve.to === node ? [into, out] : [out, into];
+    const rank = own.indexOf(c);
+    return rank <= 0 ? [] : [...own.slice(0, rank), ...across.slice(0, 1)];
+  }
+
+  /**
+   * The level of the `channel` rivers at each point of `c`, counted from its end
+   * at `node` out to the farthest point in their channel: Infinity where `c`
+   * has left it and will come back. One point more, so that the whole segment
+   * over the bank is level. Empty if `c` is one of them.
+   */
+  private along(c: CurveRecord, node: FeatureId, channel: readonly CurveRecord[]): number[] {
+    const levels: number[] = [];
+    if (channel.length === 0 || channel.includes(c)) return levels;
+    const n = c.points.length;
+    const fromStart = c.curve.from === node;
+    let level = NaN, inside = true, farthest = -1;
+    for (let k = 0; k < n; k++) {
+      const at = fromStart ? k : n - 1 - k;
+      if (!inside && Math.abs(c.u[at] - c.u[fromStart ? 0 : n - 1]) > REJOIN) break;
+      const x = c.m[3 * at], y = c.m[3 * at + 1], z = c.m[3 * at + 2];
+      let near = Infinity;
+      inside = false;
+      for (const { m, z: heights, chunks, curve } of channel) {
+        for (let s = 0; 4 * s < chunks.length; s++) {
+          // Chunk spheres reach past the channel, so none that matters is skipped.
+          if (Math.hypot(chunks[4 * s] - x, chunks[4 * s + 1] - y, chunks[4 * s + 2] - z) > chunks[4 * s + 3]) continue;
+          for (let j = s * CHUNK; j < Math.min(heights.length - 1, (s + 1) * CHUNK); j++) {
+            const p = 3 * j;
+            const ex = m[p + 3] - m[p], ey = m[p + 4] - m[p + 1], ez = m[p + 5] - m[p + 2];
+            const t = Math.max(0, Math.min(1, ((x - m[p]) * ex + (y - m[p + 1]) * ey + (z - m[p + 2]) * ez) / (ex * ex + ey * ey + ez * ez || 1)));
+            const d = Math.hypot(x - m[p] - t * ex, y - m[p + 1] - t * ey, z - m[p + 2] - t * ez);
+            if (d >= near) continue;
+            near = d;
+            level = heights[j] + (heights[j + 1] - heights[j]) * t;
+            inside = d < curve.width / 2;
+          }
+        }
+      }
+      // The first point outside a stretch keeps the level, in case it is the last.
+      levels.push(inside || k === farthest + 1 ? level : Infinity);
+      if (inside) farthest = k;
+    }
+    levels.length = Math.min(levels.length, farthest + 2);
+    return levels;
+  }
+
   private lakeLevel(p: Vec3): number | null {
     for (const a of this.areas.values()) {
       if (!a.area.island && insideArea(a, p[0] * R, p[1] * R, p[2] * R)) return a.z;
@@ -616,6 +676,12 @@ export class Network {
    * a river that would arrive below it, so that it never climbs, and to the
    * land where one leaves it, so that it needs no dam; a river that would
    * arrive above cuts down to the lake's level before the shore.
+   *
+   * A tributary meets the main river the same way: it is down at that river's
+   * surface where it enters its channel, and follows it to the node. A river
+   * that splits off follows the main one until it has left the channel. Arms
+   * that come back into the channel further out stay down from there, and where
+   * it is the main river that is higher, it falls to the other's water.
    */
   solve(dirty: Iterable<FeatureId>): CurveRecord[] {
     const run = this.solving(dirty);
@@ -679,6 +745,7 @@ export class Network {
       const z = new Float64Array(n);
       const length = u[n - 1] || 1;
       let start: number, end: number, natural = NaN, excess = 0, startNatural = NaN, endNatural = NaN;
+      const naturalBefore = old.natural;
 
       if (river) {
         // The level of the lake each point lies in, NaN outside them.
@@ -704,6 +771,46 @@ export class Network {
         old.natural = natural;
         endNatural = this.natural(to);
 
+        // A narrower arm that arrives lower than this river cannot rise to it,
+        // so where this one runs in its channel it comes down to that water,
+        // and approaches it from upstream as it would a lake.
+        for (const other of this.curvesAt(to.id)) {
+          // Not yet solved where its natural level is unknown; it queues this one then.
+          if (other.curve.to !== to.id || Number.isNaN(other.natural) || !this.yieldsTo(other, to.id).includes(old)) continue;
+          // Its level from upstream alone, which no other river's solving moves.
+          let low = this.nodes.get(other.curve.from)!.natural;
+          const arriving = other.ground.map((h) => (low = Math.max(0, Math.min(low, h))));
+          const run = this.along(old, to.id, [{ ...other, z: arriving }]);
+          // Every river is in the others' channels at the node itself.
+          if (run.length <= 2) continue;
+          const entry = n - run.length;
+          let top = Infinity, cut = 0;
+          for (let i = entry; i < n; i++) {
+            if (!Number.isNaN(level[i])) continue;
+            const own = z[i];
+            z[i] = top = Math.min(top, own, Math.max(endNatural, run[n - 1 - i]));
+            if (i === entry) cut = own - top;
+          }
+          for (let i = entry - 1; i >= 0 && cut > 0 && Number.isNaN(level[i]); i--) {
+            cut -= APPROACH_SLOPE * (u[i + 1] - u[i]);
+            z[i] -= Math.max(0, cut);
+          }
+        }
+
+        // The surface of a river it yields to counts as a lake's where this one runs in its channel.
+        const beside = this.along(old, to.id, this.yieldsTo(old, to.id));
+        const floor = endNatural - this.excess(to);
+        let top = Infinity, within = false;
+        for (let k = beside.length - 1; k >= 0; k--) {
+          const i = n - 1 - k;
+          if (Number.isNaN(level[i])) {
+            // At the node itself the level is the node's.
+            level[i] = z[i] = Math.min(top, z[i], k === 0 ? floor : Math.max(floor, beside[k]));
+            if (i === 0) within = true;
+          }
+          top = Math.min(top, level[i]);
+        }
+
         // Cut down to each lake ahead, and to what is needed further downstream.
         let need = this.excess(to), ahead = NaN, last = -1;
         for (let i = n - 1; i >= 0; i--) {
@@ -718,7 +825,8 @@ export class Network {
           ahead = NaN;
           z[i] -= need;
         }
-        excess = Number.isNaN(level[0]) ? need : 0;
+        // A tributary short enough to lie in the channel asks all of it from upstream.
+        excess = Number.isNaN(level[0]) ? need : within ? Math.max(0, startNatural - z[0]) : 0;
         old.excess = excess;
 
         start = startNatural - this.excess(from);
@@ -733,6 +841,11 @@ export class Network {
         }
         if (Number.isNaN(level[0])) z[0] = start;
         if (Number.isNaN(level[n - 1])) z[n - 1] = Math.min(z[n - 1], end);
+        if (within) for (let i = 0; i < n; i++) z[i] = Math.min(z[i], start);
+
+        const leaving = this.along(old, from.id, this.yieldsTo(old, from.id));
+        for (let i = 1; i < leaving.length; i++) if (Number.isNaN(level[i])) z[i] = Math.min(z[i], Math.max(end, leaving[i]));
+        if (leaving.length > 0) for (let i = 1; i < n; i++) z[i] = Math.min(z[i], z[i - 1]);
       } else {
         z.set(this.grade(old, this.roadLevel(from), this.roadLevel(to)));
         start = z[0];
@@ -773,7 +886,20 @@ export class Network {
         for (const other of this.joined.get(node.id) ?? []) if (other !== id) queue.add(other);
       }
       if (river && differs(old.flow, flow)) {
-        for (const c of this.curvesAt(to.id)) if (c.curve.from === to.id) queue.add(c.curve.id);
+        // Downstream, and where flow decides which of two equals is the main river.
+        for (const c of this.curvesAt(to.id)) {
+          if (c.curve.id !== id && (c.curve.from === to.id || c.curve.width === old.curve.width)) queue.add(c.curve.id);
+        }
+      }
+      // Other arms at a node follow this one's surface, or come down to the
+      // level it arrives with, and are solved again when either changes.
+      const arrives = !Object.is(natural, naturalBefore);
+      if (river && (arrives || z.some((v, i) => v !== old.z[i]))) {
+        for (const node of [from, to]) {
+          for (const c of this.curvesAt(node.id)) {
+            if (c.curve.id !== id && c.curve.kind === "river" && (arrives || this.yieldsTo(c, node.id).includes(record))) queue.add(c.curve.id);
+          }
+        }
       }
       yield;
     }

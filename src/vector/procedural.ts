@@ -18,6 +18,13 @@ const SOURCE_AREA = 3e6;
 /** Only streams with higher ground than this upstream are rivers: they start in hills. */
 const HILL_HEIGHT = 80;
 const LAKE_MAX_DEPTH = 25;
+/**
+ * A lake's shore stays at least the margin inside its basin, and usually
+ * further by bays and headlands, so that it is not ruled along the border; one
+ * that would not is drawn in from the band beyond that, metres.
+ */
+const BORDER_MARGIN = 20;
+const BORDER_BAND = 200;
 /** How far outside its shore a lake's cut is measured, metres. */
 const SHORE_REACH = 150;
 /** How water behaves in a place: what it takes to start a river, keep a lake or swallow a river. */
@@ -103,6 +110,29 @@ function openSpline(p: Vec3[]): Vec3[] {
     );
   }
   return out;
+}
+
+/** Whether the drawn line of a closed outline crosses itself. */
+function crossesItself(outline: Vec3[]): boolean {
+  const { m, e1, e2 } = buildArea({ id: 0, outline, island: false, bankWidth: 0 }, 0);
+  const n = m.length / 3;
+  const u = new Float64Array(n), v = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    u[i] = m[3 * i] * e1[0] + m[3 * i + 1] * e1[1] + m[3 * i + 2] * e1[2];
+    v[i] = m[3 * i] * e2[0] + m[3 * i + 1] * e2[1] + m[3 * i + 2] * e2[2];
+  }
+  const side = (a: number, b: number, c: number): number => (u[b] - u[a]) * (v[c] - v[a]) - (v[b] - v[a]) * (u[c] - u[a]);
+  for (let a = 0; a < n; a++) {
+    const b = (a + 1) % n;
+    const left = Math.min(u[a], u[b]), right = Math.max(u[a], u[b]);
+    // The last segment is the first one's neighbour.
+    for (let c = a + 2; c < (a === 0 ? n - 1 : n); c++) {
+      const d = (c + 1) % n;
+      if ((u[c] < left && u[d] < left) || (u[c] > right && u[d] > right)) continue;
+      if (side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0) return true;
+    }
+  }
+  return false;
 }
 
 /** Longest closed contour of `value` = 0, in grid coordinates (marching squares). */
@@ -387,6 +417,38 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     return n.id;
   };
 
+  // Basins set their levels on their own, so no lake may reach into the next.
+  // One that would is squeezed back in, each face coordinate by itself and in
+  // order, which folds nothing and keeps the bays along that stretch of shore.
+  const faceUV = (p: Vec3): [number, number] => {
+    const dot = (a: readonly number[]): number => p[0] * a[0] + p[1] * a[1] + p[2] * a[2];
+    return [dot(fu) / dot(axis), dot(fv) / dot(axis)];
+  };
+  /**
+   * `edge` numbers the lower of the two borders across this coordinate, `along`
+   * is the other one, and `rough` scales the bays to the size of the lake.
+   */
+  const squeeze = (x: number, from: number, edge: number, along: number, rough: number): number => {
+    const to = from + 2 / BASINS;
+    const low = x - from < to - x;
+    const d = (low ? x - from : to - x) * PLANET.radius;
+    const s = along * PLANET.radius, side = 7.3 * (edge + (low ? 0 : 1));
+    const margin = BORDER_MARGIN + rough * (700 * Math.abs(noise(s / 700, side, 0.5, 41)) + 220 * Math.abs(noise(s / 200, side, 0.5, 42)));
+    const inward = (d >= margin + BORDER_BAND ? d : margin + BORDER_BAND * Math.exp((d - margin) / BORDER_BAND - 1)) / PLANET.radius;
+    return low ? from + inward : to - inward;
+  };
+  const keptIn = (outline: Vec3[], rough: number): Vec3[] => {
+    const inside = outline.every((p) => {
+      const [u, v] = faceUV(p);
+      return Math.min(u - u0, v - v0, u0 + 2 / BASINS - u, v0 + 2 / BASINS - v) >= BORDER_MARGIN / PLANET.radius;
+    });
+    return inside ? outline : outline.map((p) => {
+      const [x, y] = faceUV(p);
+      const u = squeeze(x, u0, 0, y, rough), v = squeeze(y, v0, 2, u, rough);
+      return unit(axis[0] + u * fu[0] + v * fv[0], axis[1] + u * fu[1] + v * fv[1], axis[2] + u * fu[2] + v * fv[2]);
+    });
+  };
+
   const areas: AreaRecord[] = [];
   /** The area of each lake, by index into `lakeCells`. */
   const shores = new Map<number, AreaRecord>();
@@ -429,20 +491,36 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     const ci = ring.reduce((sum, p) => sum + p[0], 0) / ring.length, cj = ring.reduce((sum, p) => sum + p[1], 0) / ring.length;
     const radius = ring.reduce((sum, p) => sum + Math.hypot(p[0] - ci, p[1] - cj), 0) / ring.length;
     const round = Math.max(0, Math.min(1, 1 - (lakeCells[k].length - 9) / 40));
-    ring = ring.map(([i, j]) => {
+    const shaped = (rounding: number): [number, number][] => ring.map(([i, j]) => {
       const r = Math.hypot(i - ci, j - cj) || 1;
       const x = (1.6 * (i - ci)) / r, y = (1.6 * (j - cj)) / r;
-      const to = (r + (radius - r) * round) * (1 + Math.min(0.3, 1.2 / radius) * (noise(x, y, k + 0.5, 5) + 0.5 * noise(2.3 * x, 2.3 * y, k + 0.5, 6)));
+      const to = (r + (radius - r) * rounding) * (1 + Math.min(0.3, 1.2 / radius) * (noise(x, y, k + 0.5, 5) + 0.5 * noise(2.3 * x, 2.3 * y, k + 0.5, 6)));
       return [ci + ((i - ci) * to) / r, cj + ((j - cj) * to) / r];
     });
-    const shore = ring.map(([i, j]) => {
-      const p = at(i, j);
-      const s = 1 / PLANET.radius;
-      const x = p[0] / s, y = p[1] / s, z = p[2] / s;
-      // Two octaves, 250 and 90 m, a fifth of a sample at most.
-      const shift = (seedOf: number): number => 55 * noise(x / 250, y / 250, z / 250, seedOf) + 20 * noise(x / 90, y / 90, z / 90, seedOf + 1);
-      return unit(p[0] + shift(11) * s, p[1] + shift(23) * s, p[2] + shift(37) * s);
+    const placed = (points: [number, number][], rough: boolean): Vec3[] => points.map(([i, j]) => {
+      let p = at(i, j);
+      if (rough) {
+        const s = 1 / PLANET.radius;
+        const x = p[0] / s, y = p[1] / s, z = p[2] / s;
+        // Two octaves, 250 and 90 m, a fifth of a sample at most.
+        const shift = (seedOf: number): number => 55 * noise(x / 250, y / 250, z / 250, seedOf) + 20 * noise(x / 90, y / 90, z / 90, seedOf + 1);
+        p = unit(p[0] + shift(11) * s, p[1] + shift(23) * s, p[2] + shift(37) * s);
+      }
+      return p;
     });
+    let shore = placed(shaped(round), true);
+    // Near the start the lakes stay as they were first drawn.
+    if (!home) {
+      // Small lakes would be pressed into ribbons by bays as deep as a big one's.
+      const rough = Math.min(1, radius / 6);
+      shore = keptIn(shore, rough);
+      // Rounding an irregular shape, or roughening a narrow one, can fold it
+      // over: then take less of each, down to the traced shape itself.
+      for (const [share, shifted] of [[0.5, true], [0.25, true], [0, true], [0, false], [null, false]] as const) {
+        if (!crossesItself(closedSpline(shore))) break;
+        shore = keptIn(placed(share === null ? ring : shaped(round * share), shifted), rough);
+      }
+    }
     // Low enough that the land around holds it without a dam, with banks wide
     // enough that the descent to the water stays gentle.
     const rim = shore.map((p) => field.heightAt(p)).sort((a, b) => a - b);
