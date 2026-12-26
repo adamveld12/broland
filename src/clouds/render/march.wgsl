@@ -5,7 +5,12 @@ const OCTAVES = 2;
 const OCTAVE_LIGHT = 0.55;
 const OCTAVE_EXTINCTION = 0.4;
 const OCTAVE_PHASE = 0.5;
-const MAX_STEPS = 96;
+const MAX_STEPS = 120;
+// Optical depth of a step above which it is taken again as this many short ones,
+// unless the ray has too few steps left for that.
+const CLOSE_DEPTH = 1.0;
+const CLOSE_STEPS = 8.0;
+const CLOSE_LAST = 108;
 const LIGHT_STEPS = 3;
 // Above this camera altitude clouds are smooth over kilometres, so longer steps
 // do, and a sample's own density stands in for the walk towards the sun.
@@ -133,13 +138,19 @@ fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, en
   var t = start - (1.0 - jitter) * min(max(60.0, start * 0.028), cap);
   // Fine steps run up to here; past it the next stretch is tested for emptiness.
   var fineEnd = start;
+  // Up to `clear` the ray is done with; up to `closeEnd` it takes steps of `closeStep`.
+  var clear = start;
+  var closeEnd = -FAR;
+  var closeStep = 0.0;
   let base = frame.camUp * frame.camRadius;
   loop {
     if (t >= end || (*state).steps >= MAX_STEPS || (*state).transmittance < 0.01) { break; }
     (*state).steps++;
     // A ray that finds cloud all the way takes longer steps at the end, so that
     // it leaves the cirrus before the steps run out, which would cut a ring.
-    let ds = min(max(60.0, t * 0.028), cap) * (1.0 + 0.1 * max(f32((*state).steps) - 64.0, 0.0));
+    let usual = min(max(60.0, t * 0.028), cap) * (1.0 + 0.1 * max(f32((*state).steps) - 64.0, 0.0));
+    let close = t < closeEnd - 0.5 * closeStep;
+    let ds = select(usual, closeStep, close);
     if (t >= fineEnd) {
       let reach = min(ds * 6.0, end - t);
       let m = t + 0.5 * reach;
@@ -148,6 +159,7 @@ fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, en
       if (cloud_bound(dir * m, altitude, reach) <= 0.0) {
         t += reach;
         fineEnd = t;
+        clear = t;
         continue;
       }
       fineEnd = t + reach;
@@ -160,9 +172,19 @@ fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, en
     let rise = s * (2.0 * frame.camRadius * mu + s);
     let altitude = frame.camAltitude + rise / (sqrt(max(frame.camRadius * frame.camRadius + rise, 0.0)) + frame.camRadius);
     let offset = dir * s;
-    let footprint = max(s * pass_u.pixelAngle, 0.3 * ds);
+    let footprint = max(s * pass_u.pixelAngle, 0.3 * usual);
     let extinction = cloud_density(offset, altitude, footprint);
-    if (extinction <= 0.0) { continue; }
+    if (extinction <= 0.0) { clear = s; continue; }
+    // One step into dense cloud hides all behind it, so its light would be that
+    // of any depth up to a step: rings around a moving camera. Go back to where
+    // it was last clear and find the face in short steps.
+    if (!close && extinction * dt > CLOSE_DEPTH && (*state).steps < CLOSE_LAST) {
+      closeEnd = near + dt;
+      closeStep = (closeEnd - clear) / CLOSE_STEPS;
+      t = clear;
+      continue;
+    }
+    clear = near + dt;
     let through = exp(-min(extinction * dt, 60.0));
     let seen = (*state).transmittance * (1.0 - through);
     let up = normalize(base + offset);
