@@ -31,6 +31,7 @@ import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
 import { dot, normalize, rotate } from "../nav/math.ts";
 import { cubeDirection, type Weather } from "../weather/index.ts";
 import { snowShare } from "../weather/local.ts";
+import localSource from "../weather/local.wgsl" with { type: "text" };
 import type { Climate } from "../weather/systems.ts";
 import type { Wind } from "../wind/index.ts";
 import passesSource from "./passes.wgsl" with { type: "text" };
@@ -159,7 +160,7 @@ export class Precipitation {
       .replace("${SHOWER_SHARE}", SHOWER_SHARE.toFixed(3))
       .replace("${DEPTH_SPAN}", DEPTH_SPAN.toFixed(1));
     const passes = passesSource.replace("${CARRIED}", CARRIED.toFixed(1)).replaceAll("${DEPTH_SPAN}", DEPTH_SPAN.toFixed(1));
-    const module = device.createShaderModule({ label: "precipitation", code: wind.wgsl + this.wgsl + passes });
+    const module = device.createShaderModule({ label: "precipitation", code: wind.wgsl + this.wgsl + localSource + passes });
     const pipeline = (entryPoint: string) => device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
     this.paint = pipeline("history");
     this.probe = pipeline("probe");

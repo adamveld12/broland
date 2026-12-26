@@ -290,8 +290,42 @@ fn sky_stars(d: vec3f, pixel: f32) -> vec3f {
   return tint * brightness * exp(-angle * angle / (sigma * sigma));
 }
 
+// Lays the fog over what the camera sees `dist` metres along `dir`.
+fn sky_fogged(color: vec3f, dir: vec3f, dist: f32) -> vec3f {
+  let fog = sky_u.fog;
+  let mu = dot(frame.camUp, dir);
+  let from_ = (frame.camAltitude - fog.y) / fog.z;
+  // The climb along the ray, with the planet's curve.
+  let climb = (dist * mu + dist * dist / (2000.0 * sky_RG)) / fog.z;
+  let to = max(from_ + climb, -1.0);
+  let start = exp(-max(from_, -1.0));
+  // Mean density along a straight climb.
+  let rise = to - max(from_, -1.0);
+  var density = start;
+  if (abs(rise) > 0.001) { density = (start - exp(-to)) / rise; }
+  let through = exp(-min(fog.x * density * dist, 60.0));
+  let muS = dot(frame.camUp, sky_u.sunDir);
+  let h = max(frame.camAltitude * 0.001, 0.0005);
+  // Lit by the sky above it and that behind it, and by the sun.
+  let level = normalize(dir - frame.camUp * mu + frame.camUp * 1e-4);
+  let side = normalize(level + 0.2 * frame.camUp);
+  let sideUp = dot(side, frame.camUp);
+  let sky = 0.5 * (sky_sampleView(frame.camUp, 1.0, 0.0, h) + sky_sampleView(side, sideUp, sqrt(1.0 - sideUp * sideUp), h));
+  let sun = fog.w * 0.6 * max(muS, 0.0) * sky_SUN_E * sky_sunTransmittance(0.1, muS) / sky_PI;
+  return mix(sky + sun + sky_u.night / sky_PI, color, through);
+}
+
 @fragment
 fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
+  let color = sky_behindFog(in);
+  if (sky_u.fog.x <= 0.0) { return color; }
+  let depth = textureLoad(sky_depth, vec2u(min(in.uv * vec2f(textureDimensions(sky_depth)), vec2f(textureDimensions(sky_depth)) - 1.0)), 0);
+  var dist = 50000.0;
+  if (depth > 0.0) { dist = min(length(sky_unproject(in.uv, depth)), dist); }
+  return vec4f(sky_fogged(color.rgb, normalize(sky_unproject(in.uv, 1.0)), dist), color.a);
+}
+
+fn sky_behindFog(in: sky_Vertex) -> vec4f {
   let dir = normalize(sky_unproject(in.uv, 1.0));
   // Taken before any branch: derivatives need uniform control flow.
   let pixel = length(fwidth(dir)) * 0.7071;

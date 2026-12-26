@@ -11,6 +11,8 @@ import { dot } from "../nav/math.ts";
 import type { VectorRegion } from "../vector/types.ts";
 import noiseSource from "./noise.wgsl" with { type: "text" };
 import type { Json, Section } from "../studio/types.ts";
+import { warmest } from "./local.ts";
+import localSource from "./local.wgsl" with { type: "text" };
 import mapSource from "./map.wgsl" with { type: "text" };
 import patternSource from "./pattern.wgsl" with { type: "text" };
 import { SYSTEM_WORDS, SYSTEMS, Systems, withBelts, type Climate } from "./systems.ts";
@@ -61,7 +63,9 @@ const GOLDEN_ANGLE = 2.39996;
 export const START: Vec3 = [-0.79614, -0.19813, -0.57172];
 /** Takes off the cover the moving systems add, so that the average stays the painted map's. */
 const BIAS = 0.008;
-const SWEEP_FLOATS = 16;
+/** How far the sun turns, radians, before the cloud's base is painted anew: a quarter of an hour. */
+const SUN_STEP = 0.065;
+const SWEEP_FLOATS = 20;
 
 export class Weather {
   readonly section: Section;
@@ -91,6 +95,9 @@ export class Weather {
   private stale: VectorRegion[] = [{ centre: [1, 0, 0], radius: Math.PI * PLANET.radius }];
   private texel = 0;
   private readonly sweep = new Float32Array(SWEEP_FLOATS);
+  /** Where it was warmest when last painted; and whether this painting is for a change in that. */
+  private warm: readonly [number, number] = [0, 0];
+  private hurried = false;
   private readonly systemData = new Uint32Array(SYSTEMS * SYSTEM_WORDS);
   private readonly sweepBuffer: GPUBuffer;
   private readonly systemBuffer: GPUBuffer;
@@ -134,7 +141,7 @@ export class Weather {
     });
 
     const patterns = this.bake();
-    const code = noiseSource + patternSource + withBelts(mapSource)
+    const code = noiseSource + patternSource + localSource + withBelts(mapSource)
       .replaceAll("${SYSTEMS}", String(SYSTEMS))
       .replace("${BIAS}", BIAS.toFixed(3))
       .replace("${START}", START.join(", "))
@@ -299,10 +306,10 @@ export class Weather {
 
   /**
    * Repaints a share of the map as the simulated time and the controls ask;
-   * `spin` gives the angle from wind to surface coordinates for a drift. True
-   * once the whole map has been renewed.
+   * `spin` gives the angle from wind to surface coordinates for a drift, and `sun`
+   * is the direction to it in surface axes. True once the whole map has been renewed.
    */
-  update(simulated: number, spin: (drift: number) => number, encoder: GPUCommandEncoder): boolean {
+  update(simulated: number, sun: Vec3, spin: (drift: number) => number, encoder: GPUCommandEncoder): boolean {
     this.simulated = simulated;
     // Weather moves and ages by how far the winds have blown, so that a change of
     // their strength carries on from where everything is.
@@ -310,14 +317,19 @@ export class Weather {
     const step = Math.abs(drift - this.last);
     this.last = drift;
     const jumped = !(Math.abs(drift - this.painted) <= JUMP);
-    if (jumped || (!this.sweeping && (this.queued > 0 || Math.abs(drift - this.painted) >= STALE))) {
+    // The clock can be set, or run, without the weather.
+    const warm = warmest(sun);
+    const turned = Math.hypot(warm[0] - this.warm[0], warm[1] - this.warm[1]) > SUN_STEP;
+    if (jumped || (!this.sweeping && (turned || this.queued > 0 || Math.abs(drift - this.painted) >= STALE))) {
+      this.hurried = turned;
+      this.warm = warm;
       this.renewing = this.queued > 0;
       this.begin(drift, spin(drift), jumped ? 1 : this.queued > 1 ? 0.5 : 1);
       if (this.queued > 0) this.queued = jumped ? 0 : this.queued - 1;
     }
     if (!this.sweeping) return false;
     // Faster weather is repainted sooner, so that each correction stays small.
-    let count = jumped ? BANDS : this.renewing ? 4 : Math.min(MOST_BANDS, Math.max(1, Math.ceil(step / 30)));
+    let count = jumped ? BANDS : this.renewing || this.hurried ? 4 : Math.min(MOST_BANDS, Math.max(1, Math.ceil(step / 30)));
     for (; count > 0 && this.next < BANDS; count--) this.band(this.next++, encoder);
     if (this.next < BANDS) return false;
     this.sweeping = false;
@@ -351,6 +363,7 @@ export class Weather {
     s[13] = temperature;
     s[14] = 1 + Math.min(0, humidity);
     s[15] = humidity;
+    s.set(this.warm, 16);
     this.device.queue.writeBuffer(this.sweepBuffer, 0, s);
     this.systems.write(this.systemData, seed, drift, temperature);
     this.device.queue.writeBuffer(this.systemBuffer, 0, this.systemData);

@@ -233,7 +233,7 @@ fn marchRain(state: ptr<function, State>, dir: vec3f, mu: f32, span: vec2f, jitt
     // No rain from thin cloud; before the noise, which costs.
     if (weather.r <= 0.72) { continue; }
     let ground = normalize(q);
-    var rate = precip_local(ground, weather) * precip_below(weather, altitude);
+    var rate = precip_reach(precip_local(ground, weather), weather, altitude);
     if (rate <= 0.05) { continue; }
     // Shafts some hundred metres wide, where the steps can show them.
     let shown = 1.0 - smoothstep(400.0, 1500.0, dt);

@@ -46,6 +46,9 @@ struct sky_Uniforms {
   shafts: f32, // 1 while mountains and clouds shade the air
   // A lightning flash: metres from the camera, and brightness 0 to 1.
   flash: vec4f,
+  // Fog on the ground: extinction per metre at its foot, the foot's altitude and
+  // the metres in which it thins out, and the share of the sun on it.
+  fog: vec4f,
 }
 
 // Bruneton's (altitude, zenith cosine) mapping, written in terms of altitude so

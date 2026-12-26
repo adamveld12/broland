@@ -8,6 +8,7 @@ import { Ocean } from "./ocean/index.ts";
 import { PaintStore, paintSection } from "./paint/index.ts";
 import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
+import { smoothstep } from "./planet/biomes.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
 import { Precipitation } from "./precipitation/index.ts";
@@ -235,13 +236,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     precipitation.update(view, encoder, cloudField.present, airHere.temperature);
     fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, plants);
     relief.update(view, encoder);
-    // How humid the air around the camera is, for the haze.
+    // The air on the ground, for the haze and fog. Wind stirs fog away.
     const under = normalize(view.surfacePos);
-    const ground = view.altitudeSea === null || view.altitudeGround === null ? 0 : view.altitudeSea - view.altitudeGround;
-    const dampness = climateAt(under, ground, paint.at(under)).moisture + cloudField.weather.settings.humidity;
+    const { humidity } = localAir.at(under, airPlace.ground, airPlace);
+    const breeze = wind.at(under, airPlace.ground + 10, { gusts: false });
+    const fog = localAir.fog(under, airPlace) * (1 - smoothstep(3, 8, Math.hypot(...breeze)));
+    const groundAir = { humidity, fog, height: airPlace.ground, low: airPlace.low, cover: precipitation.here?.cover ?? 0.3 };
     lightning.update(view, cloudField.weather.time, sky.flash);
     clouds.lit = lightning.lit;
-    sky.prepare(encoder, uniforms.bindGroup, view, dampness);
+    sky.prepare(encoder, uniforms.bindGroup, view, groundAir);
 
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],

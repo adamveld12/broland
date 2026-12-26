@@ -17,6 +17,7 @@ struct Sweep {
   warm: f32,            // degrees above normal
   thin: f32,            // what dry air leaves of a small cloud
   humid: f32,           // -1 very dry, 1 very humid
+  warmest: vec2f,       // for air_swing
 }
 // The first row of the band and the face it lies on.
 struct Band { row: u32, face: u32 }
@@ -207,12 +208,12 @@ fn paint(@builtin(global_invocation_id) id: vec3u) {
   cover = max(cover, 0.7 * max(sweep.stable, 0.0) * smoothstep(-0.6, -0.1, level) * min(sweep.thin, 1.0));
 
   // The cloud base stands 125 m higher for every degree between the air's
-  // temperature and its dew point: more over dry ground and under open sky.
-  // Ordinary moist low ground under fair cumulus has it at 1300 m. Air that
-  // rises from high ground condenses as far above that ground.
-  let spread = 10.4 - 6.0 * (moist - 0.65) - 3.0 * (min(cover, 0.6) - 0.1) - 4.0 * sweep.humid;
-  let above = clamp(125.0 * spread, 1200.0, 2800.0);
+  // temperature and its dew point: more over dry ground, under open sky and in
+  // the afternoon. Air that rises from high ground condenses as far above that
+  // ground. The sea has it as low as it goes.
   let highland = textureSampleLevel(ground_height, pattern_sampler, d, 0.0).r;
+  let spread = air_gap(moist, cover, sweep.humid) + air_swing(d, sweep.warmest, moist, cover);
+  let above = mix(1200.0, clamp(125.0 * spread, 1200.0, 3200.0), smoothstep(0.0, 0.004, highland));
   var painted = vec4f(cover, clamp(kind, 0.0, 1.0), cirrus, (above - 1200.0) / 4800.0 + highland);
   painted = saturate(painted);
   if (sweep.share < 1.0) { painted = mix(textureLoad(before, vec2u(id.xy), 0), painted, sweep.share); }

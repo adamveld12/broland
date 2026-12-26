@@ -52,9 +52,9 @@ fn history(@builtin(global_invocation_id) id: vec3u) {
   let d = face_direction(band_at.y, uv.x, uv.y);
   let height = textureSampleLevel(relief, precip_sampler, d, 0.0).r * 4800.0;
   let temperature = precip_temperature(d, height);
-  let moist = clamp(textureSampleLevel(precip_climate, precip_sampler, d, 0.0).g + 0.3 * precip_params.humid, 0.0, 1.0);
+  let gap = max(air_gap(textureSampleLevel(precip_climate, precip_sampler, d, 0.0).g, 0.3, precip_params.humid), 1.0);
   // Hours in which the ground loses most of its water: sooner in warm, dry air.
-  let drying = clamp(5.0 * exp((10.0 - temperature) / 20.0) * (0.3 + 1.4 * moist), 1.0, 14.0);
+  let drying = clamp(5.0 * exp((10.0 - temperature) / 20.0) * (9.0 / gap), 1.0, 14.0);
 
   // Hours ago, and the hours each sample stands for: 12 in fine steps, then days.
   var ago = array<f32, 10>(0.4, 1.5, 3.0, 5.0, 7.5, 10.5, 18.0, 36.0, 60.0, 84.0);
@@ -69,7 +69,8 @@ fn history(@builtin(global_invocation_id) id: vec3u) {
   for (var i = 0; i < count; i++) {
     p = downwind(p, (ago[i] - before) * 3600.0);
     before = ago[i];
-    let rain = precip_mean(precip_wind_coords(p), precip_weather_at(p)) * span[i];
+    let weather = precip_weather_at(p);
+    let rain = precip_reach(precip_mean(precip_wind_coords(p), weather), weather, height) * span[i];
     if (i < 6) { soaked += rain * exp(-ago[i] / drying); }
     if (i < 7) { recent += rain; } else { older += rain; }
   }

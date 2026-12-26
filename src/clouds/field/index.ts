@@ -296,7 +296,7 @@ export class Clouds implements CloudField {
       if (this.climate) weather.sampleClimate();
       this.climate = false;
     }
-    if (weather.update(view.weatherTime, windAngle, encoder)) {
+    if (weather.update(view.weatherTime, view.sunOffset, windAngle, encoder)) {
       this.paintings++;
       const pass = encoder.beginComputePass();
       pass.setPipeline(this.planetShadow.pipeline);

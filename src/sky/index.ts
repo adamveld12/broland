@@ -20,13 +20,19 @@ import type { Precipitation } from "../precipitation/index.ts";
 const AIR_AT = 32;
 const SHAFTS_AT = AIR_AT + 24;
 const FLASH_AT = AIR_AT + AIR_FLOATS;
-const UNIFORM_FLOATS = FLASH_AT + 4;
+const FOG_AT = FLASH_AT + 4;
+const UNIFORM_FLOATS = FOG_AT + 4;
+/** Extinction per metre of the thickest fog, and the metres in which it thins out: more by a share of how far the ground rises. */
+const FOG_THICK = 0.012;
+const FOG_HEIGHT = 40;
+const FOG_SLOPE = 0.7;
+/** Metres above the fog between which it goes from view. */
+const FOG_FADE = [2000, 6000] as const;
 /** Above this altitude the land casts no shadows, as in Relief. */
 const SHAFT_CEILING = 200_000;
 /** Cosine of the sun from the vertical below which no air in reach of a shadow is lit. */
 const SHAFT_DARK = -0.2;
-/** Damp air holds more haze: none extra up to the first dampness, this many times the dust from the second. */
-const HAZE_DAMP = [0.4, 1] as const;
+/** Damp air holds more haze, as its dust takes up water: at most this many times the dust. */
 const HAZE_MOST = 5;
 /** Altitudes, metres, between which the extra haze is left behind. */
 const HAZE_FADE = [3000, 20_000] as const;
@@ -120,6 +126,18 @@ interface Tables {
   readback: GPUBuffer;
   /** `stale`: made again since the last copy. */
   state: "idle" | "stale" | "copied" | "mapping";
+}
+
+export interface GroundAir {
+  /** Relative, 0 to 1. */
+  readonly humidity: number;
+  /** 0 to 1. */
+  readonly fog: number;
+  /** Metres above the sea of the ground, and of the lowest around, where the fog lies. */
+  readonly height: number;
+  readonly low: number;
+  /** Of the sky with cloud, 0 to 1. */
+  readonly cover: number;
 }
 
 export class Sky {
@@ -324,13 +342,13 @@ ${postSrc}` });
     }
   }
 
-  /** `dampness` is how humid the camera's surroundings are: about 0 dry, 1 or more very humid. */
-  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, dampness: number): void {
+  /** `ground` tells of the air on the ground around the camera. */
+  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, ground: GroundAir): void {
     this.readCurve(encoder);
     this.readMeter();
     const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
     const { settings } = this.air;
-    this.easeHaze(view, altitude, dampness);
+    this.easeHaze(view, altitude, ground);
     const renewed = this.airShown !== this.air.version || Math.abs(this.haze / this.hazeShown - 1) > HAZE_STEP;
     if (renewed) {
       this.airShown = this.air.version;
@@ -731,16 +749,25 @@ ${postSrc}` });
   }
 
   /** Moves the haze towards what the surroundings call for; call before `adapt` marks the frame's time. */
-  private easeHaze(view: ViewState, altitude: number, dampness: number): void {
+  private easeHaze(view: ViewState, altitude: number, ground: GroundAir): void {
     const p = view.surfacePos;
     const last = this.hazeCamera;
     const jumped = this.lastPrepare < 0 || Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) > HAZE_JUMP;
     for (let i = 0; i < 3; i++) last[i] = p[i];
     // A sky without clouds has no water in it.
-    const damp = this.air.settings.clouds ? smoothstep(...HAZE_DAMP, dampness) : 0;
-    const target = 1 + (HAZE_MOST - 1) * damp * (1 - smoothstep(...HAZE_FADE, altitude));
-    const dt = (performance.now() - this.lastPrepare) / 1000;
-    this.haze = jumped ? target : mix(this.haze, target, 1 - Math.exp(-dt / HAZE_SECONDS));
+    const wet = this.air.settings.clouds;
+    const grown = wet ? Math.min(HAZE_MOST, 0.8 * (1.001 - ground.humidity) ** -0.7) : 1;
+    const target = mix(grown, 1, smoothstep(...HAZE_FADE, altitude));
+    const share = jumped ? 1 : 1 - Math.exp((this.lastPrepare - performance.now()) / 1000 / HAZE_SECONDS);
+    this.haze = mix(this.haze, target, share);
+    const { data } = this;
+    const fog = wet ? FOG_THICK * ground.fog ** 2 * (1 - smoothstep(...FOG_FADE, altitude - ground.low)) : 0;
+    data[FOG_AT] = mix(data[FOG_AT], fog, share);
+    // So little is not worth its cost.
+    if (fog === 0 && data[FOG_AT] < 1e-6) data[FOG_AT] = 0;
+    data[FOG_AT + 1] = mix(data[FOG_AT + 1], ground.low, share);
+    data[FOG_AT + 2] = mix(data[FOG_AT + 2], FOG_HEIGHT + FOG_SLOPE * (ground.height - ground.low), share);
+    data[FOG_AT + 3] = 1 - 0.8 * ground.cover;
   }
 
   /** Exposure from where the camera and sun are; no image readback. */

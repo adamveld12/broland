@@ -96,16 +96,19 @@ fn precip_local(q: vec3f, weather: vec4f) -> f32 {
   return supply.x * smoothstep(0.25, 0.55, n) + supply.y * pow(smoothstep(0.52, 0.85, n), 1.5);
 }
 
-// Nothing falls above the cloud.
-fn precip_below(weather: vec4f, height: f32) -> f32 {
+// What is left at a height of `rate` in the cloud, mm/h: nothing above it, and
+// below it less the drier the air and the longer the fall, until light rain over
+// a desert never lands. The air is drier by 8 degrees for each km below the base.
+fn precip_reach(rate: f32, weather: vec4f, height: f32) -> f32 {
   let base = 1200.0 + 4800.0 * weather.a;
-  return 1.0 - smoothstep(base, base + 1000.0, height);
+  let fall = max(base - height, 0.0) / 1000.0;
+  return max(rate - 0.16 * fall * fall * sqrt(rate), 0.0) * (1.0 - smoothstep(base, base + 1000.0, height));
 }
 
 // What falls, mm of water an hour.
 fn precip_rate(d: vec3f, height: f32) -> f32 {
   let weather = precip_weather_at(d);
-  return precip_local(precip_wind_coords(d), weather) * precip_below(weather, height);
+  return precip_reach(precip_local(precip_wind_coords(d), weather), weather, height);
 }
 
 // Flashes a minute within 10 km: tall towers with heavy rain alone.

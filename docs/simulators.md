@@ -36,7 +36,7 @@ Each sample holds:
 | `humidity` | Relative, 0 to 1. The cloud and rain in it are the camera's. |
 | `rain`, `snow` | mm of water an hour, and the share of it that is snow. The camera's value for every point. |
 
-There is no visibility: the engine has none that matches the picture.
+There is no visibility: the picture has haze and ground fog that follow the humidity, but no single number for how far one sees.
 
 ## Time and delay
 
