@@ -4,9 +4,8 @@
  */
 import type { Vec3 } from "../contracts.ts";
 import { Mirror } from "../upload.ts";
-import commonShader from "./common.wgsl" with { type: "text" };
 import type { Layer } from "./layer.ts";
-import type { Library } from "./library.ts";
+import { COMMON_WGSL, type Library } from "./library.ts";
 import shader from "./select.wgsl" with { type: "text" };
 
 /**
@@ -58,7 +57,7 @@ export class Select {
       layout: cellLayout,
       entries: [layer.cells.buffer, library.table, layer.instances, this.jobs.buffer].map((b, binding) => ({ binding, resource: { buffer: b } })),
     });
-    const module = device.createShaderModule({ label: "tree selection", code: `${commonShader}\n${shader}` });
+    const module = device.createShaderModule({ label: "tree selection", code: `${COMMON_WGSL}\n${shader}` });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [sharedLayout, cellLayout] });
     const pipeline = (entryPoint: string, constants: Record<string, number>): GPUComputePipeline =>
       device.createComputePipeline({ label: "tree selection", layout, compute: { module, entryPoint, constants } });
