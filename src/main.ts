@@ -92,7 +92,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   clearView();
   const hud = new Hud(ui);
   const timeControl = new TimeControl(ui);
-  new PlacesMenu(ui, (place) => {
+  const places = new PlacesMenu(ui, (place) => {
     if (place === "storm") goToStorm();
     else if (place === "rain") void goToRain();
     else if (place === "thunder") void goToThunder();
@@ -101,7 +101,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   });
   const goToRain = async (): Promise<void> => {
     const dir = await precipitation.rainyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
-    if (!dir) return;
+    if (!dir) return places.say("It rains nowhere on land just now.");
     navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
     clearView();
   };
@@ -112,20 +112,22 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.loadState({ ...navigator.saveState(), walking: false, position: [dir[0] * height, dir[1] * height, dir[2] * height] });
     if (dot(dir, normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
   };
-  /** Flies above the trees 8 km from the tower with the most flashes, looking at it from where no ridge hides it. */
+  /** Flies above the trees 15 km from the tower with the most flashes, looking at it from where no ridge hides it. */
   const goToThunder = async (): Promise<void> => {
     const tower = await precipitation.stormyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
-    if (!tower) return;
+    if (!tower) return places.say("There is no thunderstorm anywhere just now.");
     const north = normalize([-tower[2] * tower[0], -tower[2] * tower[1], 1 - tower[2] * tower[2]]);
     const east = cross(north, tower);
     const from = (turn: number, metres: number): Vec3 =>
       normalize(addScaled(addScaled(tower, north, (Math.cos(turn) * metres) / PLANET.radius), east, (Math.sin(turn) * metres) / PLANET.radius));
-    let at = from(0, 8000), least = Infinity;
+    // Outside the storm, whose flashes spread over 10 km either way.
+    const away = 15_000;
+    let at = from(0, away), least = Infinity;
     for (let i = 0; i < 16; i++) {
       const turn = (i / 16) * 2 * Math.PI;
-      const stand = from(turn, 8000);
+      const stand = from(turn, away);
       const height = bare.heightAt(stand);
-      const ridge = Math.max(...[7500, 6500, 5000, 3000, 1000].map((metres) => bare.heightAt(from(turn, metres)))) - height;
+      const ridge = Math.max(...[0.97, 0.9, 0.8, 0.65, 0.45, 0.2].map((share) => bare.heightAt(from(turn, share * away)))) - height;
       // Rather on land, if the storm is by the coast.
       const cost = Math.max(0, ridge) + (height > 2 ? 0 : 300);
       if (cost < least) {
@@ -144,7 +146,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   /** Flies 10 m above the sea in the strong winds of the strongest low. */
   const goToStorm = (): void => {
     const dir = wind.stormAtSea();
-    if (!dir) return;
+    if (!dir) return places.say("There is no storm at sea just now.");
     hover(dir, 10);
   };
   const windHere: [number, number, number] = [0, 0, 0];

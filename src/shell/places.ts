@@ -1,6 +1,6 @@
 /** Menu of places to jump to: one per biome, a storm, the rain and a thunderstorm. */
 import { selectRow } from "../studio/controls";
-import { card } from "./dom";
+import { card, element } from "./dom";
 
 /** Degrees north and east; null is the start, "storm" wherever the sea is rough just now, "rain" where it pours, "thunder" near the tower that flashes most. */
 export type Place = { readonly lat: number; readonly lon: number } | "storm" | "rain" | "thunder" | null;
@@ -23,13 +23,26 @@ const PLACES: readonly (readonly [string, Place])[] = [
 ];
 
 export class PlacesMenu {
+  private readonly note: HTMLElement;
+
   constructor(root: HTMLElement, go: (place: Place) => void) {
     const places = new Map(PLACES);
-    const menu = selectRow(card(root, "places").body, "Go to", [["", "Choose a place"], ...PLACES.map(([name]) => [name, name] as const)], (name) => {
+    const { body } = card(root, "places");
+    const menu = selectRow(body, "Go to", [["", "Choose a place"], ...PLACES.map(([name]) => [name, name] as const)], (name) => {
       const place = places.get(name);
+      this.say("");
       if (place !== undefined) go(place);
       // The camera moves on, so no place stays chosen, and each can be chosen again.
       menu.set("");
     });
+    this.note = element(body, "p");
+    this.note.setAttribute("role", "status");
+    this.note.hidden = true;
+  }
+
+  /** Shows why the camera stayed, until the next choice. */
+  say(text: string): void {
+    this.note.textContent = text;
+    this.note.hidden = text === "";
   }
 }
