@@ -43,6 +43,10 @@ There are two clocks. Waves run on real time: `step.dt`, at most 0.1 s, and 0 wh
 
 The water is read from the GPU by the code that draws it. A reading is 1 or 2 frames old, at times 3, and is carried forward with the surface's rise and slope, so what you get is for the frame being drawn. A new point is ready after about 4 steps. A point that moves is asked for ahead of its path. One that jumps more than 10 m is not ready again for a few steps.
 
+## Lightning
+
+`broland.lightning.heard(from, to, at)` lists the flashes within about 75 km of the camera between two moments of weather time (`step.weatherTime`), as heard at the position `at`: `time`, `position`, `strength` from 0 to 1, `ground` for a strike, `distance` in metres, and `delay`, the seconds until the thunder arrives. The same moments always give the same flashes while the camera stays near. The picture leaves some out, so that it never flashes more than three times a second.
+
 ## Accuracy
 
 Error against the reading made of the same frame, 64 still points within 100 m:
