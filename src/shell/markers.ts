@@ -139,6 +139,7 @@ export class Markers {
 
   constructor(root: HTMLElement) {
     this.layer = element(root, "div", "markers");
+    this.layer.hidden = true;
     this.sun = new Marker(this.layer, "Sun");
     this.planet = new Marker(this.layer, "Planet");
     this.start = new Marker(this.layer, "Start");

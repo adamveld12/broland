@@ -94,6 +94,8 @@ export class Hud {
   private lastText = -Infinity;
 
   constructor(root: HTMLElement) {
+    // First, so that markers pass behind the panels and never cover their text.
+    this.markers = new Markers(root);
     element(root, "div", "crosshair").setAttribute("aria-hidden", "true");
 
     const readout = card(root, "readout", "BROLAND");
@@ -140,9 +142,6 @@ export class Hud {
     };
     showHelp(true);
     button(keys.body, "Got it", () => showHelp(false), "h-button primary");
-
-    // Last, so that edge arrows stay visible over the panels.
-    this.markers = new Markers(root);
 
     onKey((code) => {
       if (code === "KeyH") root.classList.toggle("ui-hidden");
