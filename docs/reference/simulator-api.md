@@ -24,6 +24,8 @@ Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](
 | `sim.read(points?)` | Samples once, as a promise. Without points it samples at sea level under the camera. It waits at most 60 steps for the water to be read. |
 | `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
 | `sim.look(pose)` | Takes the camera. `sim.look(null)` gives it back. |
+| `sim.hull(shape)` | Puts a hull in the water, with a wake; the sea stays out of it. See [make waves](../how-to/make-waves.md). |
+| `sim.splash(position, { radius, height })` | Sends out rings of waves. See [make waves](../how-to/make-waves.md). |
 | `sim.sea` | The sea state around the camera, or `null`. |
 
 Call `probe.sample` every step and keep each index for the same point. The array and its objects are rewritten by the next call. All probes together hold at most 128 points; more throws an error. Sampling a closed probe throws.
@@ -52,6 +54,8 @@ A frame has `origin`, `east`, `north` and `up`. `frame.point(east, north, up)` i
 | `airDensity`, `pressure`, `temperature` | kg/m³, Pa, K, at the point's height. |
 | `humidity` | Relative, 0 to 1. |
 | `rain`, `snow` | Falling at the camera: mm of water an hour, and the share of it that is snow. The same for every point. |
+
+`water` leaves out wakes and splashes unless the probe asks: `sim.probe({ wakes: true, except: hull })`. `except` names a hull whose own waves are left out, or it would feel them and shake.
 
 Only `ground`, `surface` and `depth` ignore the point's height. Air and wind are taken at the height you give, so put the point where the air matters.
 
@@ -138,7 +142,7 @@ remove(); // stops it
 - **Positions are relative to the camera.** Planet coordinates do not fit in 32 bits. Subtract `view.surfacePos` from your positions on the CPU, then multiply by `frame.viewProj` in the shader.
 - **Light** with `shade_surface(albedo, roughness, normal, offset)`, `offset` being the camera-relative position. It returns radiance with the sun, the sky, and the shadows of clouds, trees and land. Write alpha 1. Exposure, air haze and tone mapping come after.
 - Your meshes cast no shadows, and do not shade themselves.
-- The sea is drawn before you, so it is hidden where your geometry is nearer. Nothing keeps it out of the inside of a hull that reaches below the water.
+- The sea is drawn before you, so it is hidden where your geometry is nearer. A [hull](../how-to/make-waves.md) keeps it out of the inside of a boat.
 - `add` in a step listener, or before: `draw` runs after the step of the same frame.
 
 [Sail a boat](../tutorials/sail-a-boat.md) uses it for a yacht and buoys.
@@ -268,7 +272,7 @@ The drawn triangles differ from the smooth surface that is read by another 1 cm 
 
 - One sea state, that of the camera. Use points within a few kilometres of it. High above the sea no waves are made and the surface reads flat.
 - Waves are made for wind up to about 20 m/s.
-- No surf or breaking waves, currents, or waves made by your vessel. Rivers and lakes are flat and still.
+- No surf or breaking waves, and no currents. Rivers and lakes are flat and still.
 - Surface kinds are an approximation of the picture: see [sample the ground](../how-to/sample-the-ground.md#where-it-differs-from-the-picture).
 - Roads are roads whatever they are made of: a dirt track and a motorway both read `"road"`, median included. There are no tunnels.
 - The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.

@@ -570,6 +570,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let sunPixels = forest_sunPixels(dx, dy, normalize(in.vertical), max(forest_RELIEF_REACH, texel * (1.0 + in.heightMorph.y)));
   // The shore is cut per pixel from the interpolated height.
   let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
+  if (ocean_WAKE && water > 0.0 && ocean_inHull(in.offset)) { discard; }
   var color = vec3f(0.0);
   if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, dx, dy, sunPixels); }
   if (water > 0.0) {

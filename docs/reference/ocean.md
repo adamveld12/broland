@@ -25,6 +25,7 @@ Water lies wherever the terrain is below 0 m. There is one sea level.
 | Colour | Dark blue deep water, green shallows, visible sea bed down to 80 m depth | Depth, sun, sky, cloud |
 | Reflections | Sky, clouds and sun glitter; wider and duller where waves are smaller than a pixel | Wind speed, view distance |
 | Rain rings | Raindrops tilt the normal near the camera | [Rain and snow](rain-and-snow.md) |
+| Wakes and splashes | Bow and stern waves, the V, foam astern; rings from what strikes the water | [`sim.hull` and `sim.splash`](../how-to/make-waves.md) |
 
 Controls:
 
@@ -95,6 +96,16 @@ Whitecap coverage follows Monahan and O'Muircheartaigh 1980: 3.84·10⁻⁶ U^3.
 
 `height.wgsl` reads the wave height under the camera back from the GPU, when the camera is below 100 m over water. It arrives a few frames late. Navigation and rain use it. Simulators read their own points with `src/sim/probe.wgsl`, using the same `ocean_displace`; see the [simulator API](simulator-api.md) and [float a boat](../how-to/float-a-boat.md).
 
+### 6. Wakes and splashes (`src/ocean/wake.ts`, `waves-made.wgsl`)
+
+Behind a hull are Kelvin's ship waves, taken from the stationary phase of a point source on deep water: two wave directions at each point inside 19.5° of the track, from a source at the bow and a negative one at the stern, added with their phases. A splash is the same for one place and moment, waves of length 8πr²/gt². Each wave dies by its own length, short ones first: 2νk² for its height (ν = 2·10⁻³ m²/s, standing for the sea's turbulence) and k√(ν₀ω/2)/2 under the surface film (ν₀ that of water; after Jeschke and others 2018, *Water Surface Wavelets*, section 6.1).
+
+Each frame the tracks are drawn as ribbons into a window of the sea seen from above (1024², 0.5 m a texel, with mips): height, its two slopes and foam. Heights and slopes add, so wakes interfere. The terrain shader adds the height to the vertices, the slopes to the normal before lighting, and the foam to the sea's, and cuts the sea out of hulls, in a pipeline built when a hull first shows; without one the sea is drawn as before. The waves shrink with depth towards shore and in high seas. Slopes are lit 1.5 times steeper than they are (`ocean_WAKE_CONTRAST`), and the crests of the V carry more foam than a yacht makes (`made_ARM_FOAM`): from high above water shows little of its slopes.
+
+A trail was chosen over a stepped height field: it keeps the exact phases, has no history to go unstable at a low frame rate, in a pause or after a jump, and costs nothing where there is no wake.
+
+Probes that ask for wakes evaluate the same functions on the GPU from the tracks. The plain water readings leave them out.
+
 ## Interfaces
 
 `Ocean` (`src/ocean/index.ts`) implements `OceanSurface` (`src/contracts.ts`).
@@ -144,11 +155,13 @@ Nothing of the sea is saved. It follows from the weather.
 
 Frame cost has not been measured here. The work per frame is one spectrum update, FFTs of five layers, foam and mips, when waves are visible; the sea state takes about 1 ms of CPU time per frame while it is being computed.
 
+With hulls or splashes in sight, the window and its mips add about 11 MiB and are redrawn each frame; its GPU time was below the noise of a loaded machine (1600 × 900, one and eight hulls). Without them none of it is allocated or run.
+
 ## Limits
 
 - One sea state at a time, the camera's.
 - No breaking surf as geometry, no refraction or diffraction around coasts, no currents, no tides.
-- No wakes and no waves made by objects.
+- Wakes and splashes are not reflected from shores or hulls, and are drawn only near one hull: see [make waves](../how-to/make-waves.md#limits).
 - The sea does not freeze.
 - No underwater rendering. Navigation keeps the camera above the water; a camera taken with `sim.look` is not kept above it.
 - Reflections show sky and clouds, not land or objects.

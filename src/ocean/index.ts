@@ -8,6 +8,7 @@ import { bands, buildReference, CHOP, GRIDS, K_MIN, N, type Reference } from "./
 import { seaAt, TRAINS, type Sea, type SeaState, type SeaWeather, type WaveTrain } from "./state.ts";
 import surfaceSource from "./surface.wgsl" with { type: "text" };
 import variancesSource from "./variances.wgsl" with { type: "text" };
+import { MAX_HULLS, Wake } from "./wake.ts";
 import windMapSource from "./windmap.wgsl" with { type: "text" };
 
 /** Layers the transforms fill, and those of the waves with foam.wgsl's two. */
@@ -40,11 +41,23 @@ const READBACKS = 3;
 const RIDE_ALTITUDE = 100;
 
 export class Ocean implements OceanSurface {
-  readonly wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_RADIUS = ${PLANET.radius.toFixed(1)};\nconst ocean_MAP = ${MAP}u;\n${surfaceSource}`;
+  readonly wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_RADIUS = ${PLANET.radius.toFixed(1)};\nconst ocean_MAP = ${MAP}u;\nconst ocean_HULLS = ${MAX_HULLS};\n${surfaceSource}`;
   readonly layout: GPUBindGroupLayout;
-  readonly bindGroup: GPUBindGroup;
-  readonly gpuBytes: number;
+  /** Hulls in the water, their wakes and what keeps the sea out of them. */
+  readonly wake: Wake;
+  get bindGroup(): GPUBindGroup {
+    return this.bound;
+  }
+  get gpuBytes(): number {
+    return this.ownBytes + this.wake.gpuBytes;
+  }
+  /** The sea is to be drawn with the pipeline that knows of hulls (`ocean_WAKE`). */
+  get hulls(): boolean {
+    return this.wake.active;
+  }
   heightAtCamera = 0;
+  private bound!: GPUBindGroup;
+  private readonly ownBytes: number;
   /**
    * The latest sea at the camera, which the surface eases towards over a few real seconds.
    * Null before the first frame and too high for any wave to be resolved.
@@ -136,25 +149,32 @@ export class Ocean implements OceanSurface {
         { binding: 3, visibility: all, sampler: {} },
         { binding: 4, visibility: all, sampler: {} },
         { binding: 5, visibility: GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
+        { binding: 6, visibility: all, texture: {} },
+        { binding: 7, visibility: all, buffer: { type: "uniform" } },
       ],
     });
-    this.bindGroup = device.createBindGroup({
-      layout: this.layout,
-      entries: [
-        { binding: 0, resource: { buffer: this.paramsBuffer } },
-        { binding: 1, resource: waves.createView({ dimension: "2d-array" }) },
-        { binding: 2, resource: variances.createView() },
-        {
-          binding: 3,
-          resource: device.createSampler({
-            addressModeU: "repeat", addressModeV: "repeat",
-            magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16,
-          }),
-        },
-        { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear" }) },
-        { binding: 5, resource: { buffer: windMap } },
-      ],
-    });
+    const fixed: GPUBindGroupEntry[] = [
+      { binding: 0, resource: { buffer: this.paramsBuffer } },
+      { binding: 1, resource: waves.createView({ dimension: "2d-array" }) },
+      { binding: 2, resource: variances.createView() },
+      {
+        binding: 3,
+        resource: device.createSampler({
+          addressModeU: "repeat", addressModeV: "repeat",
+          magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 16,
+        }),
+      },
+      { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" }) },
+      { binding: 5, resource: { buffer: windMap } },
+    ];
+    const bind = (): void => {
+      this.bound = device.createBindGroup({
+        layout: this.layout,
+        entries: [...fixed, { binding: 6, resource: this.wake.view }, { binding: 7, resource: { buffer: this.wake.uniform } }],
+      });
+    };
+    this.wake = new Wake(device, bind);
+    bind();
 
     const compute = (label: string, code: string, resources: GPUBindingResource[]) => {
       const pipeline = device.createComputePipeline({ label, layout: "auto", compute: { module: device.createShaderModule({ label, code }) } });
@@ -236,7 +256,7 @@ export class Ocean implements OceanSurface {
     };
 
     const texels = (4 ** LEVELS - 1) / 3;
-    this.gpuBytes = phasors.size + wanted.size + shown.size + phases.size + fields.size + texels * WAVE_LAYERS * 8 + VARIANCES ** 3 * 8
+    this.ownBytes = phasors.size + wanted.size + shown.size + phases.size + fields.size + texels * WAVE_LAYERS * 8 + VARIANCES ** 3 * 8
       + foam.size + windMap.size + PARAMS_BYTES + 16 + 4 + READBACKS * 4;
   }
 

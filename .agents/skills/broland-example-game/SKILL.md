@@ -32,6 +32,7 @@ Shared by all games, in `examples/shared/`: `model.ts` reads a GLB and draws it 
 - Wait for `window.broland`: it is there once the engine has a graphics device. `broland.world` and `broland.editing` come later, with the saved world.
 - Draw with `scene.add((pass, view) => model.draw(pass, view, position, axes))`. Positions are in 64 bits until the camera is subtracted.
 - Move a part with `Model.move(name, matrix)`. The matrix takes the place of the node's translation. Send it only when it changed.
+- A thing in the sea gets a `sim.hull`, moved every step, and closed when it starts over. What floats and should rock samples with `sim.probe({ wakes: true, except: hull })`.
 - The game's keys must not reach the engine: listen on the window in the capture phase, and stop those you use. Let every key through while the editor is open. Release held keys on `blur`.
 - The engine captures the mouse on a click. Stop the click on the canvas, except in the editor.
 - Call `editing()` before adding your step listeners, and do nothing in them while `away` is true.

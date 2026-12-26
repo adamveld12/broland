@@ -11,6 +11,7 @@ Read `docs/reference/simulator-api.md` first, then the guide that fits:
 - Airplane: `docs/tutorials/fly-an-airplane.md`
 - Boat: `docs/how-to/float-a-boat.md`
 - Boat with its own page, model and moving parts: `docs/tutorials/sail-a-boat.md`
+- Wakes, splashes and a dry hull: `docs/how-to/make-waves.md`
 - Weather at a point: `docs/how-to/look-up-weather.md`
 - Dirt, road, water, snow or ice: `docs/how-to/sample-the-ground.md`
 

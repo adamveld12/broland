@@ -249,7 +249,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     localAir.update(view.sunOffset);
     const airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
     ocean.update(view, waveStep, encoder);
+    ocean.wake.advance(waveStep);
     sim.update(view, waveStep, navigator.jumps, encoder);
+    // After the simulators' steps, which move their hulls.
+    ocean.wake.update(view, encoder);
     rivers.update(view, targets.width, targets.height, waveStep, encoder);
     plants.update(view, targets.width / targets.height, encoder, waveStep);
     roads.update(view, targets.width / targets.height);

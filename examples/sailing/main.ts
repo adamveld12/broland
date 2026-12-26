@@ -8,7 +8,7 @@ import type { Point, Pose, Simulators } from "../../src/sim/index.ts";
 import { card, element, onKey } from "../../src/shell/dom.ts";
 import { editing } from "../shared/editing.ts";
 import { painter } from "../shared/model.ts";
-import { CLOSE, HELM, loadBoat, type Motion } from "./boat.ts";
+import { CLOSE, HELM, HULL, loadBoat, type Motion } from "./boat.ts";
 import { buoyParts, flagParts } from "./buoys.ts";
 
 /** What boreal.js, loaded after motion.js and before this script, offers; see assets/INTEGRATION.md. */
@@ -63,7 +63,8 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
       resolve(view.sunOffset);
     });
   });
-  const probe = sim.probe();
+  // The buoys rock when a wake passes; the boat's own probe (boreal.js) feels none.
+  const probe = sim.probe({ wakes: true });
   const elevations = SPOTS.map((spot) => {
     const { up } = sim.frame(spot);
     return (up[0] * sun[0] + up[1] * sun[1] + up[2] * sun[2]) / Math.hypot(...sun);
@@ -108,6 +109,8 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
   let pose: Pose = { position: cameraPoint, forward: vector(...bearing(heading, -0.2)) };
   let last = performance.now();
   sim.look(pose);
+  // Makes the wake and keeps the sea out of the boat.
+  let hull = sim.hull(HULL);
 
   // HUD
   const { body } = card(ui, "sailing", "Boréal 47.2");
@@ -191,6 +194,9 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
       yaw = pitch = 0;
     } else if (code === "KeyR") {
       driver.reset();
+      // Its wake does not come back to the start with it.
+      hull.close();
+      hull = sim.hull(HULL);
       Object.assign(controls, START);
       next = finished = yaw = pitch = 0;
       eye = null;
@@ -199,6 +205,7 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
 
   function step(now: BoatState): void {
     state = now;
+    hull.move(now.position, now.worldAxes[0] as unknown as Vec3, now.worldAxes[1] as unknown as Vec3);
     const time = performance.now();
     const elapsed = Math.min((time - last) / 1000, 0.1);
     last = time;

@@ -27,6 +27,8 @@ Run it with `bun run example sailing`, then `bunx serve dist-examples/sailing`.
 
 The kit's `Boreal.attach` does the physics (`motion.js` is loaded before it): each step it samples water, depth and wind under the hull and at the masthead, and reports the boat's position and axes, which go to the draw of step 2. It starts under the camera, so the game hands it a `sim` whose `frame()` is the chosen place.
 
+The same pose goes to a [hull](../how-to/make-waves.md), `hull.move(position, forward, up)`, which gives the boat its wake and keeps the sea out of it. The buoys' probe is `sim.probe({ wakes: true })`, so that they rock when the boat passes; the boat's own samples leave wakes out.
+
 The keys only change `controls`: rudder, engine, the two sheets and the two sails.
 
 ## 5. Move the parts

@@ -59,6 +59,10 @@ export class Terrain {
   readonly stats = { tilesDrawn: 0, tilesCached: 0, tilesPending: 0, gpuBytes: 0 };
 
   private readonly pipeline: GPURenderPipeline;
+  /** `pipeline` with the sea's wakes, once asked for and built. */
+  private wakePipeline: GPURenderPipeline | null = null;
+  private wakeAsked = false;
+  private readonly buildWake: () => Promise<GPURenderPipeline>;
   private readonly bindGroup: GPUBindGroup;
   private readonly lightingBindGroup: GPUBindGroup;
   private readonly ocean: OceanSurface;
@@ -159,13 +163,17 @@ export class Terrain {
     });
     const grain = createGrain(device);
     this.lightingBindGroup = options.lightingBindGroup;
-    this.pipeline = device.createRenderPipeline({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] }),
-      vertex: { module, entryPoint: "vs" },
-      fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] });
+    const describe = (wake: boolean): GPURenderPipelineDescriptor => ({
+      layout: pipelineLayout,
+      vertex: { module, entryPoint: "vs", constants: wake ? { ocean_WAKE: 1 } : {} },
+      fragment: { module, entryPoint: "fs", constants: wake ? { ocean_WAKE: 1 } : {}, targets: [{ format: HDR_FORMAT }] },
       primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
     });
+    this.pipeline = device.createRenderPipeline(describe(false));
+    // Built when a hull first shows, without a stall; a world without hulls never pays for it.
+    this.buildWake = () => device.createRenderPipelineAsync(describe(true));
 
     this.records = device.createBuffer({
       label: "terrain tiles",
@@ -315,7 +323,11 @@ export class Terrain {
   /** The caller binds the Frame uniform to group 0 first. */
   draw(pass: GPURenderPassEncoder): void {
     if (this.drawn === 0) return;
-    pass.setPipeline(this.pipeline);
+    if (this.ocean.hulls && !this.wakeAsked) {
+      this.wakeAsked = true;
+      this.buildWake().then((pipeline) => (this.wakePipeline = pipeline), console.error);
+    }
+    pass.setPipeline((this.ocean.hulls && this.wakePipeline) || this.pipeline);
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lightingBindGroup);
     pass.setBindGroup(3, this.ocean.bindGroup);

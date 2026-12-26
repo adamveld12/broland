@@ -146,9 +146,10 @@ export const FRAME_UNIFORM_SIZE = 176;
  * than a pixel.
  *
  * `OceanSurface.wgsl` declares its bindings in group 3 and prefixes every
- * global name with `ocean_`. `offset` is camera to sea level point, in metres,
- * surface axes. `depth` is the water depth, positive, in metres; waves shrink
- * to nothing at the shoreline.
+ * global name with `ocean_`. With its override `ocean_WAKE` the sea also shows
+ * the wakes of hulls, and `ocean_inHull(offset)` says where a hull keeps it out.
+ * `offset` is camera to sea level point, in metres, surface axes. `depth` is the
+ * water depth, positive, in metres; waves shrink to nothing at the shoreline.
  *
  * // Vertex stage. Depends only on its arguments, so tiles meet without cracks.
  * fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f
@@ -174,6 +175,8 @@ export interface OceanSurface {
   readonly heightAtCamera: number;
   /** No wave rises or falls further than this from sea level, in metres. */
   readonly maxHeight: number;
+  /** Hulls are in the water and in sight: draw it with `ocean_WAKE` set, which adds their wakes. */
+  readonly hulls: boolean;
 }
 
 /** Clouds exist only between these heights above sea level, in metres. */

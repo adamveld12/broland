@@ -34,6 +34,82 @@ struct ocean_Params {
 // The smooth wind at 10 m, baked by windmap.wgsl.
 @group(3) @binding(5) var<storage, read> ocean_windMap: array<vec4f>;
 
+// Set in the pipelines that draw the sea while there are hulls in it (wake.ts). Without it
+// nothing below about hulls runs, and simulators never feel a wake.
+override ocean_WAKE: bool = false;
+
+struct ocean_Hull {
+  // xyz: the middle of the waterline from the camera, w: length
+  at: vec4f,
+  // xyz: towards the bow, w: half the beam
+  forward: vec4f,
+  // xyz: towards the deck, w: height under the stern down to which the sea is cut out
+  up: vec4f,
+  // x: top of the cut above the waterline, y: its bottom, further forward
+  extent: vec4f,
+  // Half-widths as shares of half the beam, stern to bow.
+  shape: array<vec4f, 2>,
+}
+
+struct ocean_Wake {
+  // xyz: middle of the window from the camera, w: hulls
+  centre: vec4f,
+  // xyz: the window's axes, w of the first: one over its side
+  east: vec4f,
+  north: vec4f,
+  hulls: array<ocean_Hull, ocean_HULLS>,
+}
+
+// As drawn by wake.wgsl.
+@group(3) @binding(6) var ocean_wakeMap: texture_2d<f32>;
+@group(3) @binding(7) var<uniform> ocean_wake: ocean_Wake;
+
+// Where a point lies in the wake's window, and the share of the wake that is kept there:
+// none beyond its edges.
+fn ocean_wakeAt(offset: vec3f) -> vec3f {
+  let q = offset - ocean_wake.centre.xyz;
+  let uv = vec2f(0.5) + vec2f(dot(q, ocean_wake.east.xyz), -dot(q, ocean_wake.north.xyz)) * ocean_wake.east.w;
+  let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+  return vec3f(uv, smoothstep(0.0, 0.06, edge));
+}
+
+// Waves made by a hull are lost among high ones.
+fn ocean_calm() -> f32 {
+  let h = ocean_params.sea.y / 2.5;
+  return 1.0 / (1.0 + h * h);
+}
+
+// And they shrink towards the shore as the sea's own do, a few metres being their typical length.
+fn ocean_wakeShore(depth: f32) -> f32 {
+  return tanh(clamp(ocean_TAU * depth / 6.0, 0.0, 10.0));
+}
+
+// How much steeper a wake is lit than it is: the eye from high above sees almost none of a
+// slope on water, which reflects the same at all steep angles.
+const ocean_WAKE_CONTRAST = 1.5;
+
+// The sea is not inside a hull.
+fn ocean_inHull(offset: vec3f) -> bool {
+  for (var i = 0; i < i32(ocean_wake.centre.w); i++) {
+    let hull = ocean_wake.hulls[i];
+    let q = offset - hull.at.xyz;
+    let u = dot(q, hull.forward.xyz) / hull.at.w + 0.5;
+    if (u < 0.0 || u > 1.0) { continue; }
+    let height = dot(q, hull.up.xyz);
+    if (height > hull.extent.x || height < mix(hull.up.w, hull.extent.y, smoothstep(0.03, 0.17, u))) { continue; }
+    let t = u * 7.0;
+    let k = min(u32(t), 6u);
+    // A hull narrows towards its bottom, or water beside it would be cut away too.
+    let under = min(height, 0.0) / hull.extent.y;
+    // And it is narrower at the water than at the deck.
+    let flare = mix(0.92, 1.0, saturate(height / (0.5 * hull.forward.w)));
+    let share = mix(hull.shape[k / 4u][k % 4u], hull.shape[(k + 1u) / 4u][(k + 1u) % 4u], t - f32(k))
+      * flare * (1.0 - under * under);
+    if (abs(dot(q, cross(hull.forward.xyz, hull.up.xyz))) < share * hull.forward.w) { return true; }
+  }
+  return false;
+}
+
 const ocean_TAU = 6.283185307;
 // Typical wavelength in each grid, for shallow water; the sea's peak stands in for the first.
 const ocean_WAVELENGTH = array<f32, 4>(60.0, 20.0, 1.0, 0.15);
@@ -95,7 +171,14 @@ fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> 
   }
   let basis = ocean_basis(vertical);
   let bound = ocean_params.more.x;
-  return basis.x * d.x + basis.y * d.y + vertical * clamp(d.z, -bound, bound);
+  var height = clamp(d.z, -bound, bound);
+  if (ocean_WAKE) {
+    let at = ocean_wakeAt(offset);
+    // Two texels of the window between vertices, as for the grids.
+    let lod = max(log2(2.0 * spacing * ocean_wake.east.w * f32(textureDimensions(ocean_wakeMap).x)), 0.0);
+    height += textureSampleLevel(ocean_wakeMap, ocean_clamp, at.xy, lod).r * at.z * ocean_calm() * ocean_wakeShore(depth);
+  }
+  return basis.x * d.x + basis.y * d.y + vertical * height;
 }
 
 struct ocean_Surface {
@@ -121,6 +204,32 @@ fn ocean_noise(p: vec2f, period: vec2i) -> f32 {
   let a = ((vec2i(low) % period) + period) % period;
   let b = (a + 1) % period;
   return mix(mix(ocean_hash(a), ocean_hash(vec2i(b.x, a.y)), u.x), mix(ocean_hash(vec2i(a.x, b.y)), ocean_hash(b), u.x), u.y);
+}
+
+// Foam on water at `uv` of the second grid, of which `left` is the share that is left, seen with
+// pixels of `footprint` metres. x: share drawn white, y: the noise that tears it, 0.5 where unseen.
+fn ocean_torn(uv: vec2f, left: f32, start: f32, footprint: f32, ragged: bool) -> vec2f {
+  let fine = 1.0 - smoothstep(1.0, 8.0, footprint);
+  var drawn = start;
+  var tear = 0.5;
+  var bubbles = 1.0;
+  // The noise is worth its cost only where there is foam to tear.
+  if (fine > 0.0 && ragged) {
+    let w = fract(uv);
+    let small = ocean_noise(w * 1024.0, vec2i(1024));
+    let n = 0.6 * ocean_noise(w * 256.0, vec2i(256)) + 0.4 * small;
+    // A net of bubbles with dark water in its holes, down to a hand's breadth,
+    // closed where the foam is fresh.
+    let net = 1.0 - abs(2.0 * small - 1.0);
+    let mesh = 1.0 - abs(2.0 * ocean_noise(w * 4096.0 + 3.0 * small, vec2i(4096)) - 1.0);
+    let lace = 1.7 * smoothstep(0.35, 0.95, 0.5 * net + 0.5 * mesh);
+    bubbles = mix(1.0, lace, (1.0 - smoothstep(0.05, 0.4, footprint)) * mix(0.95, 0.5, smoothstep(0.5, 1.0, left)));
+    // Close to evenly spread, so that foam eaten away by it keeps its share on average.
+    tear = smoothstep(0.2, 0.8, n);
+    // Thick where fresh, holes and then shreds as it fades.
+    drawn = mix(drawn, saturate((1.3 * drawn - 0.15 - tear) / 0.3 + 0.5), fine);
+  }
+  return vec2f(min(0.9 * drawn * bubbles, 0.95), tear);
 }
 
 // Torn lace in [0, 1], longer across the wind than along it. The integer axes (3, 2) lie along the
@@ -240,7 +349,32 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     let last = textureSampleLevel(ocean_slopeVariance, ocean_clamp, vec3f(1.0, 0.5, 1.0), 0.0).xy;
     whole = mix(1.0, ocean_roughness(5.0) / max(last.x + last.y, 1e-4), smoothstep(3.0, 100.0, footprint));
   }
-  let variance = max(scale * whole * textureSampleLevel(ocean_slopeVariance, ocean_clamp, at, 0.0).xy, vec2f(2e-5));
+  var variance = max(scale * whole * textureSampleLevel(ocean_slopeVariance, ocean_clamp, at, 0.0).xy, vec2f(2e-5));
+
+  var churned = 0.0;
+  // Height of the wake here, on which the shore's wash rides.
+  var lift = 0.0;
+  if (ocean_WAKE) {
+    let at = ocean_wakeAt(offset);
+    let per = ocean_wake.east.w;
+    let shore = at.z * ocean_wakeShore(depth);
+    let wake = textureSampleGrad(ocean_wakeMap, ocean_repeat, at.xy,
+      vec2f(dot(dx, ocean_wake.east.xyz), -dot(dx, ocean_wake.north.xyz)) * per,
+      vec2f(dot(dy, ocean_wake.east.xyz), -dot(dy, ocean_wake.north.xyz)) * per);
+    let gradient = ocean_wake.east.xyz * wake.g + ocean_wake.north.xyz * wake.b;
+    slope += ocean_plane(gradient) * ocean_calm() * shore * ocean_WAKE_CONTRAST;
+    lift = wake.r * at.z * ocean_calm();
+    let left = wake.a * shore * (0.35 + 0.65 * ocean_calm());
+    // Churned water has lost its ripples, which leaves a smooth patch after the foam has gone.
+    // Among high waves the patch would show as a flat grey band.
+    variance *= 1.0 - 0.6 * saturate(2.5 * left) * ocean_calm();
+    if (left > 0.005) {
+      // Torn and laced as the whitecaps are, and never quite closed, so that the waves show in it.
+      let patchy = 0.7 * left + 0.3 * left * ocean_noise(fract(ocean_uv(offset, 1) - ocean_params.drift.xy) * 700.0, vec2i(700));
+      churned = ocean_torn(ocean_uv(offset, 1) - ocean_params.drift.xy, patchy, patchy,
+        sqrt(length(cross(dx, dy))), true).x;
+    }
+  }
 
   // Whitecaps: the drawn ones, and their mean where they are smaller than a pixel.
   let coverage = ocean_coverage(mix(speed, ocean_params.foam.y, near));
@@ -254,26 +388,10 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     let crest = max(1.0 - 0.8 * (fold0.x + fold0.y) / max(ocean_params.foam.w, 1e-3), 0.0);
     let old = 0.25 * smoothstep(11.0, 16.0, ocean_params.foam.y);
     let fine = 1.0 - smoothstep(1.0, 8.0, footprint);
-    var drawn = min(left * crest, 1.0);
-    var tear = 0.5;
-    var bubbles = 1.0;
-    // The noise is worth its cost only where there is foam to tear.
-    if (fine > 0.0 && (drawn > 0.01 || old > 0.0)) {
-      let w = fract(uv);
-      let small = ocean_noise(w * 1024.0, vec2i(1024));
-      let n = 0.6 * ocean_noise(w * 256.0, vec2i(256)) + 0.4 * small;
-      // A net of bubbles with dark water in its holes, down to a hand's breadth,
-      // closed where the foam is fresh.
-      let net = 1.0 - abs(2.0 * small - 1.0);
-      let mesh = 1.0 - abs(2.0 * ocean_noise(w * 4096.0 + 3.0 * small, vec2i(4096)) - 1.0);
-      let lace = 1.7 * smoothstep(0.35, 0.95, 0.5 * net + 0.5 * mesh);
-      bubbles = mix(1.0, lace, (1.0 - smoothstep(0.05, 0.4, footprint)) * mix(0.95, 0.5, smoothstep(0.5, 1.0, left)));
-      // Close to evenly spread, so that foam eaten away by it keeps its share on average.
-      tear = smoothstep(0.2, 0.8, n);
-      // Thick where fresh, holes and then shreds as it fades.
-      drawn = mix(drawn, saturate((1.3 * drawn - 0.15 - tear) / 0.3 + 0.5), fine);
-    }
-    drawn = min(0.9 * drawn * bubbles, 0.95);
+    let start = min(left * crest, 1.0);
+    let torn = ocean_torn(uv, left, start, footprint, start > 0.01 || old > 0.0);
+    var drawn = torn.x;
+    let tear = torn.y;
     if (old > 0.0) {
       var lines = 1.0;
       if (footprint < 6.0) {
@@ -291,11 +409,13 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     let reach = 0.45 + 0.3 * sin(phase);
     let detail = 1.0 - smoothstep(0.2, 1.2, sqrt(length(cross(dx, dy))));
     let torn = mix(0.55, ocean_lace(uv * 8.0) * 1.8 + 3.0 * grain, detail);
-    let front = smoothstep(reach - 0.25, reach, depth) * (1.0 - smoothstep(reach, reach + 0.12, depth));
-    let behind = 0.3 * (1.0 - smoothstep(0.0, reach, depth));
+    // A wake's crests carry the wash further up the beach, and its troughs draw it back.
+    let run = depth - 1.5 * lift;
+    let front = smoothstep(reach - 0.25, reach, run) * (1.0 - smoothstep(reach, reach + 0.12, run));
+    let behind = 0.3 * (1.0 - smoothstep(0.0, reach, run));
     foam = clamp(max(front + behind, 0.0) * max(torn, 0.0), 0.0, 1.0);
   }
-  foam = max(foam, caps * smoothstep(4.0, 30.0, depth));
+  foam = max(max(foam, churned), caps * smoothstep(4.0, 30.0, depth));
 
   let basis = ocean_basis(vertical);
   let normal = normalize(vertical - basis.x * slope.x - basis.y * slope.y);

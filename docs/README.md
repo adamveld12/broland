@@ -16,6 +16,7 @@ BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws o
 - [Look up the weather](how-to/look-up-weather.md)
 - [Sample the ground](how-to/sample-the-ground.md): road, dirt, grass, sand, rock, snow, ice, water
 - [Float a boat](how-to/float-a-boat.md)
+- [Make waves](how-to/make-waves.md)
 
 **Making a world**
 - [Draw roads and rivers](how-to/draw-roads-and-rivers.md)

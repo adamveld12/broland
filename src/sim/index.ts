@@ -14,6 +14,7 @@ import { DECK_STEP, PLANET, type Vec3, type ViewState } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
 import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
+import { FELT_BYTES, WAVES_MADE, type HullShape, type SplashShape, type WakeHull } from "../ocean/wake.ts";
 import type { CpuHeightField } from "../planet/terrain.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import { iceCover } from "../rivers/ice.ts";
@@ -24,7 +25,27 @@ import type { Wind } from "../wind/index.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
 import { landAt, surfaceAt, type Land, type Surface } from "./surface.ts";
 
+export type { HullShape, SplashShape } from "../ocean/wake.ts";
 export type { GroundKind, Surface, SurfaceKind } from "./surface.ts";
+
+export interface ProbeOptions {
+  /** Feel the waves of hulls and splashes; false if left out. */
+  readonly wakes?: boolean;
+  /** A hull whose own waves are not felt: the one that the points belong to. */
+  readonly except?: Hull;
+}
+
+/** A hull in the water: it makes a wake, and the sea stays out of it. */
+export interface Hull {
+  /**
+   * The hull is now at `position`, the middle of its waterline, with its bow towards
+   * `forward` and its deck towards `up`, the planet's vertical if left out. Call it
+   * every step: the speed comes from the moves.
+   */
+  move(position: Point, forward: Vec3, up?: Vec3): void;
+  /** Takes the hull out of the water, with its wake. */
+  close(): void;
+}
 
 /** Latitude and longitude in degrees, height in metres above sea level. */
 export interface Geographic {
@@ -180,7 +201,7 @@ class PointProbe implements Probe {
   /** Asked for since the last dispatch. */
   pending = false;
 
-  constructor(private readonly owner: Simulators) {}
+  constructor(private readonly owner: Simulators, readonly options: ProbeOptions) {}
 
   sample(points: readonly Point[]): readonly Sample[] {
     this.owner.fill(this, points);
@@ -196,10 +217,13 @@ interface Gpu {
   readonly pipeline: GPUComputePipeline;
   readonly group: GPUBindGroup;
   readonly empty: GPUBindGroup;
+  readonly wakeGroup: GPUBindGroup;
   readonly points: GPUBuffer;
   readonly states: GPUBuffer;
   readonly results: GPUBuffer;
   readonly free: GPUBuffer[];
+  /** The tracks and splashes, group 1. */
+  readonly wakes: GPUBuffer;
 }
 
 interface Flight {
@@ -213,6 +237,7 @@ interface Flight {
 }
 
 export class Simulators {
+  private readonly hulls = new WeakMap<Hull, WakeHull>();
   private readonly listeners = new Set<(step: Step) => void>();
   private readonly probes: PointProbe[] = [];
   private gpu: Gpu | null = null;
@@ -259,6 +284,22 @@ export class Simulators {
     }
   }
 
+  /** Puts a hull in the water; it is nowhere until its first move. */
+  hull(shape: HullShape): Hull {
+    const made = this.ocean.wake.hull(shape);
+    const hull: Hull = {
+      move: (at, forward, up) => made.move(position(at), forward, up),
+      close: () => this.ocean.wake.remove(made),
+    };
+    this.hulls.set(hull, made);
+    return hull;
+  }
+
+  /** Throws up the water at a place on the sea: rings of waves run out from it and die. */
+  splash(at: Point, shape: SplashShape): void {
+    this.ocean.wake.splash(position(at), shape);
+  }
+
   /** The sea around the camera, on which all the waves rest; null before the first frame and far above it. */
   get sea(): SeaState | null {
     return this.ocean.state;
@@ -270,8 +311,8 @@ export class Simulators {
     return () => void this.listeners.delete(listener);
   }
 
-  probe(): Probe {
-    const probe = new PointProbe(this);
+  probe(options: ProbeOptions = {}): Probe {
+    const probe = new PointProbe(this, options);
     this.probes.push(probe);
     return probe;
   }
@@ -497,9 +538,15 @@ export class Simulators {
     const slots: Slot[] = [];
     const spans: number[] = [];
     const camera = this.camera;
+    let felt = false;
     for (const probe of this.probes) {
       if (!probe.pending) continue;
       probe.pending = false;
+      const { wakes, except } = probe.options;
+      // 0: no wakes; 1: all of them; 2 and up: all but those of the hull so many places on.
+      const own = except && this.hulls.get(except);
+      const feels = wakes ? 2 + (own ? this.ocean.wake.indexOf(own) : -1) : 0;
+      felt ||= feels > 0;
       for (const slot of probe.slots) {
         const i = slots.length;
         const radius = Math.hypot(slot.next[0], slot.next[1], slot.next[2]);
@@ -512,7 +559,7 @@ export class Simulators {
         slot.camera.set(camera);
         const depth = slot.inland > Math.max(slot.ground, 0) ? 0 : Math.max(0, -slot.ground);
         data.set(
-          [x * R - camera[0], y * R - camera[1], z * R - camera[2], depth, x, y, z, kept ? span : -1, ...shift, 0],
+          [x * R - camera[0], y * R - camera[1], z * R - camera[2], depth, x, y, z, kept ? span : -1, ...shift, feels],
           i * POINT_FLOATS,
         );
         slots.push(slot);
@@ -520,10 +567,11 @@ export class Simulators {
       }
     }
     this.device.queue.writeBuffer(gpu.points, 0, data, 0, slots.length * POINT_FLOATS);
+    if (felt) this.ocean.wake.feel(camera, gpu.wakes);
     const pass = encoder.beginComputePass();
     pass.setPipeline(gpu.pipeline);
     pass.setBindGroup(0, gpu.group);
-    pass.setBindGroup(1, gpu.empty);
+    pass.setBindGroup(1, gpu.wakeGroup);
     pass.setBindGroup(2, gpu.empty);
     pass.setBindGroup(3, this.ocean.bindGroup);
     pass.dispatchWorkgroups(slots.length);
@@ -570,11 +618,17 @@ export class Simulators {
       })),
     });
     const empty = device.createBindGroupLayout({ entries: [] });
+    const felt = device.createBindGroupLayout({
+      entries: [{ binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } }],
+    });
+    const wakes = device.createBuffer({ size: FELT_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     return {
       pipeline: device.createComputePipeline({
-        layout: device.createPipelineLayout({ bindGroupLayouts: [layout, empty, empty, this.ocean.layout] }),
-        compute: { module: device.createShaderModule({ label: "sim", code: this.ocean.wgsl + probeSource }) },
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layout, felt, empty, this.ocean.layout] }),
+        compute: { module: device.createShaderModule({ label: "sim", code: this.ocean.wgsl + WAVES_MADE + probeSource }) },
       }),
+      wakes,
+      wakeGroup: device.createBindGroup({ layout: felt, entries: [{ binding: 0, resource: { buffer: wakes } }] }),
       group: device.createBindGroup({
         layout,
         entries: [points, states, results].map((b, binding) => ({ binding, resource: { buffer: b } })),

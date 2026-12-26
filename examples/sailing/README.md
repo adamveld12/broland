@@ -51,4 +51,4 @@ Open the address in a browser with WebGPU.
 
 ## What it leaves out
 
-The sails do not fill or flap, there is no wake, the boat casts no shadow, and nothing keeps waves out of the cockpit in a sea far rougher than the start's. The engine draws nothing of the water from beneath, so the camera at the propeller sees an odd sea. The physics is a rough model: do not learn to sail from it.
+The sails do not fill or flap, and the boat casts no shadow. The engine draws nothing of the water from beneath, so the camera at the propeller sees an odd sea. The physics is a rough model: do not learn to sail from it.

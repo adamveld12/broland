@@ -33,6 +33,9 @@ export const CLOSE: Partial<Record<string, { at: number[]; from: number; above: 
   Interior: { at: [-0.5, 0.3, 0], from: 140, above: 52, distance: 13, cut: true },
 };
 
+/** The hull as the sea knows it, metres. */
+export const HULL = { length: 14.4, beam: 4.4, draught: 2.5 };
+
 /** The kit's boat as a model that can be posed; `paint` is shared/model.ts's. */
 export async function loadBoat(paint: (parts: Part[]) => Model) {
   const parts = await loadGlb("Boreal-47-2.glb");

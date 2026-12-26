@@ -7,14 +7,14 @@ What BROLAND's API lacks for people who build simulators and games on it, groupe
 Also see Any game.
 
 - [ ] Setting the time of day and the weather (also the bush plane game). The sailing game picks a daylight spot with suitable wind from 12 fixed places instead. [`examples/sailing/main.ts`]
-- [ ] A way to keep the sea out of a hull. The example does nothing, so waves can show inside the boat. [`examples/sailing/README.md`, `src/scene.ts`]
+- [x] A way to keep the sea out of a hull: `sim.hull`. [`src/ocean/wake.ts`]
 - [ ] A way to tell a camera jump from a clock or weather jump. `step.jumped` covers both, so the game ignores it to avoid restarting the boat (the bush plane game does the same). [`examples/sailing/main.ts`, `src/sim/index.ts`]
 - [ ] A way to turn off the engine's mouse capture and movement keys (also the bush plane game). The game blocks the click itself. [`examples/sailing/main.ts`, `src/nav/input.ts`]
 - [ ] A way for their own meshes to cast shadows (also the bush plane game). The boat and buoys cast none and do not shade themselves. [`src/scene.ts`, `examples/sailing/README.md`]
 - [ ] A sea state that differs from place to place. There is one for the whole world, the camera's, and the game's buoys and boat all ride it. [`docs/reference/ocean.md`, `examples/sailing/main.ts`]
 - [ ] Currents and tides. The water has waves only. [`docs/reference/ocean.md`]
 - [ ] Surf, breaking waves and waves bent by the coast. Coasts have none. [`docs/reference/ocean.md`]
-- [ ] Wakes and other waves made by objects. The boat leaves the sea untouched. [`examples/sailing/README.md`, `docs/reference/ocean.md`]
+- [x] Wakes and other waves made by objects: `sim.hull` and `sim.splash`. [`docs/how-to/make-waves.md`]
 - [ ] Waves for winds above about 20 m/s. The waves are made only up to that wind. [`docs/reference/simulator-api.md`]
 - [ ] A view under water: the surface from beneath, dimmed light and no rain. A camera can go there, but nothing of the sea is drawn. [`examples/sailing/boat.ts`]
 - [ ] Reflections of game objects and land in the water. It reflects only sky and clouds. [`docs/reference/ocean.md`]
