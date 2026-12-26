@@ -94,6 +94,7 @@ export function screens(scene: Scene): (vertices: Float32Array<ArrayBuffer>, wid
     fragment: { module, entryPoint: "fs", targets: [{ format: scene.colorFormat }] },
     primitive,
     depthStencil,
+    multisample: { count: scene.sampleCount },
   });
   const depthPipeline = device.createRenderPipeline({
     label: "screen depth",

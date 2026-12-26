@@ -292,17 +292,27 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     clouds.lit = lightning.lit;
     sky.prepare(encoder, uniforms.bindGroup, view, groundAir);
 
-    const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
+    // What shades heavily and has few edges is drawn with one sample: WebKit runs
+    // a fragment shader once for every sample. What is thin follows with four.
+    const thin = plants.inView || roads.thin || scene.occupied;
+    const base = encoder.beginRenderPass({
+      colorAttachments: [{ view: thin ? targets.base : targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
       depthStencilAttachment: { view: targets.depth, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
     });
-    pass.setBindGroup(0, uniforms.bindGroup);
-    terrain.draw(pass);
-    plants.draw(pass);
-    roads.draw(pass);
-    rivers.draw(pass);
-    scene.draw(pass, view);
-    pass.end();
+    base.setBindGroup(0, uniforms.bindGroup);
+    terrain.draw(base);
+    roads.draw(base, false);
+    rivers.draw(base);
+    base.end();
+    if (thin) {
+      const pass = targets.beginSamples(encoder);
+      pass.setBindGroup(0, uniforms.bindGroup);
+      plants.draw(pass);
+      roads.draw(pass, true);
+      scene.draw(pass, view);
+      pass.end();
+      targets.resolveDepth(encoder);
+    }
     cursor.record(encoder, view, targets);
 
     const postFrame = {

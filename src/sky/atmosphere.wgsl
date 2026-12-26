@@ -290,8 +290,8 @@ fn sky_stars(d: vec3f, pixel: f32) -> vec3f {
   return tint * brightness * exp(-angle * angle / (sigma * sigma));
 }
 
-// Lays the fog over what the camera sees `dist` metres along `dir`.
-fn sky_fogged(color: vec3f, dir: vec3f, dist: f32) -> vec3f {
+// Lays the fog over what the camera sees `dist` metres along `dir`, over `share` of the pixel.
+fn sky_fogged(color: vec3f, share: f32, dir: vec3f, dist: f32) -> vec3f {
   let fog = sky_u.fog;
   let mu = dot(frame.camUp, dir);
   let from_ = (frame.camAltitude - fog.y) / fog.z;
@@ -312,41 +312,51 @@ fn sky_fogged(color: vec3f, dir: vec3f, dist: f32) -> vec3f {
   let sideUp = dot(side, frame.camUp);
   let sky = 0.5 * (sky_sampleView(frame.camUp, 1.0, 0.0, h) + sky_sampleView(side, sideUp, sqrt(1.0 - sideUp * sideUp), h));
   let sun = fog.w * 0.6 * max(muS, 0.0) * sky_SUN_E * sky_sunTransmittance(0.1, muS) / sky_PI;
-  return mix(sky + sun + sky_u.night / sky_PI, color, through);
+  return mix((sky + sun + sky_u.night / sky_PI) * share, color, through);
 }
 
 @fragment
 fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
-  let color = sky_behindFog(in);
-  if (sky_u.fog.x <= 0.0) { return color; }
-  let depth = textureLoad(sky_depth, vec2u(min(in.uv * vec2f(textureDimensions(sky_depth)), vec2f(textureDimensions(sky_depth)) - 1.0)), 0);
-  var dist = 50000.0;
-  if (depth > 0.0) { dist = min(length(sky_unproject(in.uv, depth)), dist); }
-  return vec4f(sky_fogged(color.rgb, normalize(sky_unproject(in.uv, 1.0)), dist), color.a);
-}
-
-fn sky_behindFog(in: sky_Vertex) -> vec4f {
   let dir = normalize(sky_unproject(in.uv, 1.0));
   // Taken before any branch: derivatives need uniform control flow.
   let pixel = length(fwidth(dir)) * 0.7071;
   let dsize = vec2f(textureDimensions(sky_depth));
   let depth = textureLoad(sky_depth, vec2u(min(in.uv * dsize, dsize - 1.0)), 0);
+  // The scene's alpha is the share of the pixel that geometry covers, its colour
+  // already weighted by it; the sky fills the rest, at edges against it.
+  var cover = 0.0;
+  var solid = vec3f(0.0);
   if (depth > 0.0) {
-    let color = textureSampleLevel(sky_scene, sky_sampler, in.uv, 0.0).rgb;
-    let air = sky_aerialAt(vec2u(in.position.xy), in.uv, depth);
-    var solid = color * air.T;
-    var haze = air.L;
-    let dist = min(length(sky_unproject(in.uv, depth)) * 0.001, sky_FAR);
-    if (sky_CLOUDS) {
-      let cloud = sky_cloudAt(in.position.xy, dist);
-      solid *= cloud.a;
-      haze = haze * cloud.a + cloud.rgb;
-    }
-    // A far ridge may find no shafts but those of the sky behind it, which take
-    // off more than the air in front of it gives.
-    return vec4f(solid + max(haze - sky_shaftsAt(in.position.xy, dist), vec3f(0.0)), 1.0);
+    let scene = textureSampleLevel(sky_scene, sky_sampler, in.uv, 0.0);
+    cover = scene.a;
+    solid = sky_solid(in, depth, scene.rgb, cover);
+    if (cover >= 1.0) { return vec4f(solid, 1.0); }
   }
+  var open = sky_open(in, dir, pixel);
+  if (sky_u.fog.x > 0.0) { open = sky_fogged(open, 1.0, dir, 50000.0); }
+  return vec4f(solid + open * (1.0 - cover), 1.0);
+}
 
+fn sky_solid(in: sky_Vertex, depth: f32, color: vec3f, cover: f32) -> vec3f {
+  let p = sky_unproject(in.uv, depth);
+  let air = sky_aerialAt(vec2u(in.position.xy), in.uv, depth);
+  var solid = color * air.T;
+  var haze = air.L;
+  let dist = min(length(p) * 0.001, sky_FAR);
+  if (sky_CLOUDS) {
+    let cloud = sky_cloudAt(in.position.xy, dist);
+    solid *= cloud.a;
+    haze = haze * cloud.a + cloud.rgb;
+  }
+  // A far ridge may find no shafts but those of the sky behind it, which take
+  // off more than the air in front of it gives.
+  solid += max(haze - sky_shaftsAt(in.position.xy, dist), vec3f(0.0)) * cover;
+  if (sky_u.fog.x > 0.0) { solid = sky_fogged(solid, cover, normalize(p), min(length(p), 50000.0)); }
+  return solid;
+}
+
+// The sky, and the planet's far side of it where no terrain is drawn.
+fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32) -> vec3f {
   let h = max(frame.camAltitude * 0.001, 0.0005);
   let mu = dot(frame.camUp, dir);
   let sinv = length(cross(frame.camUp, dir));
@@ -396,5 +406,5 @@ fn sky_behindFog(in: sky_Vertex) -> vec4f {
     let skyLum = dot(L, vec3f(0.2126, 0.7152, 0.0722));
     color += sky_stars(sky_u.toInertial * dir, pixel) * T * exp(-skyLum * 40.0) * (1.0 - disc);
   }
-  return vec4f(max(color * cloud.a + cloud.rgb - sky_shaftsAt(in.position.xy, sky_FAR), vec3f(0.0)), 1.0);
+  return max(color * cloud.a + cloud.rgb - sky_shaftsAt(in.position.xy, sky_FAR), vec3f(0.0));
 }

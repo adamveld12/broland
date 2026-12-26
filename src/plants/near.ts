@@ -3,7 +3,7 @@
  * instances of the nearby cells into one list, and one indirect draw, per
  * species and level of detail.
  */
-import { DEPTH_FORMAT, HDR_FORMAT, type Lighting, type ShadowCascade, type Vec3 } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type Lighting, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import { Mirror } from "../upload.ts";
 import cullShader from "./cull.wgsl" with { type: "text" };
@@ -130,6 +130,7 @@ export class Near {
       fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil,
+      multisample: { count: SCENE_SAMPLES },
     }));
     this.castPipeline = device.createRenderPipeline({
       label: "leafy shadows",

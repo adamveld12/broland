@@ -200,6 +200,11 @@ export class Plants implements ShadowCaster {
     drawing.near.update(encoder, right, up, forward, tanX, tanY);
   }
 
+  /** Whether `draw` has any cell to draw from this frame. */
+  get inView(): boolean {
+    return this.drawing !== null && this.layers.some((layer) => layer.visibleCount > 0);
+  }
+
   draw(pass: GPURenderPassEncoder): void {
     const { drawing } = this;
     if (!drawing) return;

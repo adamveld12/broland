@@ -137,12 +137,13 @@ remove(); // stops it
 | `scene.frame` | `layout` of bind group 0 and the `wgsl` that declares it (`struct Frame`, `frame.viewProj`, `frame.viewport`, `frame.sunDir`). Group 0 is already bound when `draw` is called. |
 | `scene.lighting` | `wgsl`, `layout` and `bindGroup` of the sun and sky, group 2. Prepend `frame.wgsl`, then this, then your shader. |
 | `scene.colorFormat`, `scene.depthFormat` | Targets of the pass: linear HDR radiance and reversed depth (`depthCompare: "greater"`). |
+| `scene.sampleCount` | Samples a pixel of the main pass, which is the engine's [4-sample one](frame.md#order-of-a-frame). Every pipeline that `draw` uses needs `multisample: { count: scene.sampleCount }`; one without it fails validation and nothing of the frame is drawn. WebKit runs its fragment shader once a sample. |
 | `scene.add(draw, also?)` | Calls `draw(pass, view)` every frame in the main pass, after the rivers. Returns a function that removes it and what is in `also`. A callback that throws removes them all and the error is logged. |
 | `also.ridesCamera(pass, view)` | For meshes the camera travels with: see below. |
 | `also.transparent(pass, view)` | For what is seen through: see below. |
 
 - **Positions are relative to the camera.** Planet coordinates do not fit in 32 bits. Subtract `view.surfacePos` from your positions on the CPU, then multiply by `frame.viewProj` in the shader.
-- **Light** with `shade_surface(albedo, roughness, normal, offset)`, `offset` being the camera-relative position. It returns radiance with the sun, the sky, and the shadows of clouds, trees and land. Write alpha 1. Exposure, air haze and tone mapping come after.
+- **Light** with `shade_surface(albedo, roughness, normal, offset)`, `offset` being the camera-relative position. It returns radiance with the sun, the sky, and the shadows of clouds, trees and land. Write alpha 1: against the sky it is the share of the pixel you cover. Exposure, air haze and tone mapping come after.
 - Your meshes cast no shadows, and do not shade themselves.
 - The sea is drawn before you, so it is hidden where your geometry is nearer. A [hull](../how-to/make-waves.md) keeps it out of the inside of a boat.
 - `add` in a step listener, or before: `draw` runs after the step of the same frame.
@@ -260,6 +261,7 @@ interface Scene {
   readonly lighting: { readonly wgsl: string; readonly layout: GPUBindGroupLayout; readonly bindGroup: GPUBindGroup };
   readonly colorFormat: GPUTextureFormat;
   readonly depthFormat: GPUTextureFormat;
+  readonly sampleCount: number;
   add(draw: (pass: GPURenderPassEncoder, view: ViewState) => void): () => void;
 }
 /** `ViewState` is in `src/contracts.ts`: among others `surfacePos`, `orientation`, `fovY`, `sunOffset`. */

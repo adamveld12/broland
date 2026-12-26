@@ -158,13 +158,49 @@ fn level_change(distance: f32, at: f32) -> f32 {
   return saturate((distance - 0.9 * at) / (0.2 * at));
 }
 
-// Splits the pixels of a plant between two levels of detail. Unrelated to the
+// Splits the samples of a pixel between two levels of detail. Unrelated to the
 // noise that dithers a view's opacity.
 fn fade_noise(pixel: vec2f) -> f32 {
   let p = vec2u(pixel);
   var h = (p.x * 0x8da6b343u) ^ (p.y * 0xd8163841u);
   h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
   return f32(h >> 8u) / 16777216.0;
+}
+
+// The samples below the share `at` of the change of detail: the level coming in
+// takes these and the one going out the rest, with the same noise.
+fn fade_mask(pixel: vec2f, at: f32) -> u32 {
+  return (1u << u32(clamp(ceil(at * 4.0 - fade_noise(pixel)), 0.0, 4.0))) - 1u;
+}
+
+// The samples that stand for `share` of a pixel. Noise decides only between two
+// steps of a quarter, so the mean is the share. Which samples they are turns with
+// `shift` and the pixel, so that layers behind each other do not all take the same.
+fn coverage_mask(pixel: vec2f, shift: f32, share: f32) -> u32 {
+  let p = floor(pixel);
+  let noise = fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+  let count = u32(clamp(share * 4.0 + fract(noise + shift), 0.0, 4.0));
+  let turn = u32(fract(shift * 17.0 + dot(p, vec2f(0.7548777, 0.5698403))) * 4.0);
+  let bits = (1u << count) - 1u;
+  return ((bits << turn) | (bits >> (4u - turn))) & 15u;
+}
+
+// The share of a pixel that a crown fills whose views have the opacity `alpha`.
+// Above the thin rim it counts as closed: it reads as one tree, and what stands
+// behind it is not shaded in vain.
+fn crown_share(alpha: f32) -> f32 {
+  return saturate((alpha - 0.1) / 0.55);
+}
+
+// The share of a pixel inside the outline where `alpha` is `cut`. Takes
+// derivatives, so it is called in uniform control flow.
+fn cutout_share(alpha: f32, cut: f32) -> f32 {
+  return saturate((alpha - cut) / max(fwidth(alpha), 1e-4) + 0.5);
+}
+
+struct Sampled {
+  @location(0) color: vec4f,
+  @builtin(sample_mask) mask: u32,
 }
 
 // Lighter plants are yellower.

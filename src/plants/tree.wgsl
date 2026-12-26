@@ -209,12 +209,6 @@ fn tree_fragment(v: tree_Varyings) -> tree_Hit {
     max(shape.z * scale - height, 0.0), t);
 }
 
-/** Whether this pixel of the tree is drawn: opacity dithered to one sample. */
-fn tree_covers(pixel: vec2f, shift: f32, alpha: f32) -> bool {
-  let noise = fract(52.9829189 * fract(dot(floor(pixel), vec2f(0.06711056, 0.00583715))));
-  return alpha > fract(noise + shift) * 0.96 + 0.02;
-}
-
 /** Metres of foliage between a point of the tree (in radii about its centre) and the sun. */
 fn tree_path(slot: u32, p: vec3f, sun: vec3f, radius: f32) -> f32 {
   let lit = tree_blend(sun);

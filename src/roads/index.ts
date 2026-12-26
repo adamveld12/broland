@@ -1,5 +1,5 @@
 /** Draws the roads near the camera over the terrain, built a few meshes a frame. */
-import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, PLANET, SCENE_SAMPLES, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate, sub } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { CurveRecord } from "../vector/network.ts";
@@ -122,8 +122,12 @@ function touches(regions: readonly VectorRegion[], origin: Vec3, radius: number)
   return regions.some((r) => Math.hypot(x * k - r.centre[0] * R, y * k - r.centre[1] * R, z * k - r.centre[2] * R) < r.radius + radius);
 }
 
+/** Rails and bridges, whose edges are drawn with samples; a road on the ground has few. */
+const isThin = (mesh: Mesh): boolean => mesh.rank === RAIL_RANK || mesh.cast > 0;
+
 export class Roads implements ShadowCaster {
   private readonly pipeline: GPURenderPipeline;
+  private readonly thinPipeline: GPURenderPipeline;
   private readonly bindGroup: GPUBindGroup;
   private readonly profiles: GPUBuffer;
   private readonly instances: GPUBuffer;
@@ -177,7 +181,7 @@ export class Roads implements ShadowCaster {
     this.bindGroup = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.profiles } }] });
     const module = device.createShaderModule({ label: "roads", code: `${frameShader}\n${lighting.wgsl}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
-    this.pipeline = device.createRenderPipeline({
+    const describe: GPURenderPipelineDescriptor = {
       label: "roads",
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, lighting.layout] }),
       vertex: {
@@ -199,7 +203,9 @@ export class Roads implements ShadowCaster {
       fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT, blend: { color: blend, alpha: blend } }] },
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-    });
+    };
+    this.pipeline = device.createRenderPipeline(describe);
+    this.thinPipeline = device.createRenderPipeline({ ...describe, label: "thin roads", multisample: { count: SCENE_SAMPLES } });
     this.casterInstances = device.createBuffer({ size: this.casterData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     const caster = device.createShaderModule({ label: "bridge shadows", code: casterSource });
     this.casterPipeline = device.createRenderPipeline({
@@ -305,10 +311,19 @@ export class Roads implements ShadowCaster {
     }
   }
 
-  /** Call in the scene pass after the terrain. Leaves group 0 as it was. */
-  draw(pass: GPURenderPassEncoder): void {
+  /** Whether rails or a bridge are drawn this frame: their edges need samples. */
+  get thin(): boolean {
+    return this.drawn.some(isThin);
+  }
+
+  /**
+   * Call after the terrain: with `thin` false in the single-sample pass for the
+   * roads on the ground, true in the multisampled one for rails and bridges.
+   * Leaves group 0 as it was.
+   */
+  draw(pass: GPURenderPassEncoder, thin: boolean): void {
     if (this.drawn.length === 0) return;
-    pass.setPipeline(this.pipeline);
+    pass.setPipeline(thin ? this.thinPipeline : this.pipeline);
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.setVertexBuffer(0, this.instances);
@@ -316,7 +331,7 @@ export class Roads implements ShadowCaster {
     for (const rails of [false, true]) {
       for (let i = 0; i < this.drawn.length; i++) {
         const mesh = this.drawn[i];
-        if ((mesh.rank === RAIL_RANK) !== rails) continue;
+        if ((mesh.rank === RAIL_RANK) !== rails || isThin(mesh) !== thin) continue;
         pass.setVertexBuffer(1, mesh.vertices);
         pass.setIndexBuffer(mesh.indices, "uint32");
         pass.drawIndexed(mesh.count, 1, 0, 0, i);

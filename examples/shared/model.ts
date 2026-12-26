@@ -163,6 +163,7 @@ export function painter(scene: Scene): (parts: Part[]) => Model {
     fragment: { module, entryPoint: "fs", targets: [{ format: scene.colorFormat }] },
     primitive,
     depthStencil,
+    multisample: { count: scene.sampleCount },
   });
   const depthPipeline = device.createRenderPipeline({
     label: "model depth",

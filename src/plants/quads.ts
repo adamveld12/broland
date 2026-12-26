@@ -2,7 +2,7 @@
  * Distant trees and shrubs, one quad each drawn from baked views, and the
  * trees' shadows. Trees are chosen one by one on the GPU, shrubs a cell per draw.
  */
-import { DEPTH_FORMAT, HDR_FORMAT, type ShadowCascade, type Vec3 } from "../contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import casterShader from "./caster.wgsl" with { type: "text" };
 import type { Layer } from "./layer.ts";
@@ -70,6 +70,7 @@ export class Quads {
         fragment: { module, entryPoint: `${name}_fs`, targets: [{ format: HDR_FORMAT }] },
         primitive: { topology: "triangle-strip", cullMode: "none" },
         depthStencil,
+        multisample: { count: SCENE_SAMPLES },
       });
     this.trees = pipeline("tree", LAYER_TREE, [listed]);
     this.smallTrees = pipeline("small", LAYER_TREE, [listed]);

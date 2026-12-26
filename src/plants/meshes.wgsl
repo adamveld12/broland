@@ -107,11 +107,13 @@ fn vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Varyings {
 }
 
 @fragment
-fn fs(in: Varyings) -> @location(0) vec4f {
+fn fs(in: Varyings) -> Sampled {
   let texel = textureSample(atlas, atlas_sampler, in.uv, in.tile);
-  let noise = fade_noise(in.position.xy);
-  if (texel.a < 0.5 || noise < in.keep.x || noise >= in.keep.y) { discard; }
-  return vec4f(sky_foliage(texel.rgb * in.color, in.weather.x, in.weather.y, in.weather.z) * in.light, 1.0);
+  // Leaves behind each other must not take the same samples; their depths differ.
+  let mask = coverage_mask(in.position.xy, fract(in.position.z * 7919.0), cutout_share(texel.a, 0.5))
+    & fade_mask(in.position.xy, in.keep.y) & ~fade_mask(in.position.xy, in.keep.x);
+  if (mask == 0u) { discard; }
+  return Sampled(vec4f(sky_foliage(texel.rgb * in.color, in.weather.x, in.weather.y, in.weather.z) * in.light, 1.0), mask);
 }
 
 // Shadows of near trees into one cascade.

@@ -131,6 +131,8 @@ export interface TileProducer {
 export const HDR_FORMAT: GPUTextureFormat = "rgba16float";
 /** Reversed: 1 at the near plane, 0 at infinity. Compare "greater", clear to 0. */
 export const DEPTH_FORMAT: GPUTextureFormat = "depth32float";
+/** Samples a pixel of the scene pass; every pipeline that draws in it takes this count. */
+export const SCENE_SAMPLES = 4;
 
 /**
  * Bytes of `struct Frame` (frame.wgsl), group 0, binding 0 in every render pipeline.

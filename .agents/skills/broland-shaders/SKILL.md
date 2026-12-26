@@ -36,4 +36,6 @@ A feature must agree between neighbouring levels, or it steps where tiles meet. 
 
 ## Cost
 
+WebKit (Safari, Tern) runs a fragment shader once for every sample of a 4-sample pass, whatever the shader: heavy shading that covers much of the screen stays in single-sample passes (`docs/reference/frame.md`).
+
 The limits are 7 ms of GPU time a frame and 2.5 GB of GPU memory. A branch on a value that is the same for a whole draw is cheap, a texture read for every pixel is not. Measure as `broland-measure-performance` says.

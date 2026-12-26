@@ -98,14 +98,16 @@ A `PlantSpecies` has a name, form, biomes with shares, height range, reach, spac
 | middle | lighter mesh, to `100·t` m | lighter mesh, to 110 m | lighter mesh, to 136 m |
 | far | baked views, to the tree range | baked views, to 500 m | — |
 
-`t = height / 14 m`, limited to 0.8–1.6. Levels cross-fade by dithering pixels over ±10 % of the switching distance.
+`t = height / 14 m`, limited to 0.8–1.6. Levels cross-fade by dividing the samples of each pixel between them over ±10 % of the switching distance.
 
 - **Meshes** (`near.ts`, `cull.wgsl`, `meshes.wgsl`). A compute pass counts and fills one instance list per species and level, then draws them indirectly.
-- **Baked views** (`views.ts`, `bake.wgsl`). Each species is rendered from 8 × 8 directions on a hemi-octahedral grid that reaches 20° below the horizon. Trees get depth (256 px per view) and colour (128 px) views; shrubs get colour views (64 px). Trees have 28 slots, given to the species around the camera. A tree without a slot borrows the views of the most similar resident one, scaled to its height. One row of views is baked per frame.
+- **Baked views** (`views.ts`, `bake.wgsl`). Each species is rendered from 8 × 8 directions on a hemi-octahedral grid that reaches 20° below the horizon. Trees get depth (256 px per view) and colour (128 px) views; shrubs get colour views (64 px). Trees have 20 slots, given to the species around the camera: about 13 make up nearly all trees in drawing range at a typical place, and more than 20 at one place in 15. A tree without a slot borrows the views of the most similar resident one, scaled to its height. One row of views is baked per frame.
 - **Tree drawing** (`select.ts`, `select.wgsl`, `quads.ts`, `quads.wgsl`, `tree.wgsl`). A compute pass picks single trees into one list with four segments: trees large on screen, and small ones in three distance rings (from 2,300 m and 3,300 m). Trees under 0.5 px radius are dropped. The full shader reads the depth views along the view ray and the sun ray and blends the three nearest views (section 5 of Bruneton and Neyret 2012).
 - **Tree range.** Between 800 m and 4,700 m. It shrinks when the cells in view hold more than 420,000 trees, and changes by 3 % of the difference per frame. Trees fade out one by one from 75 % of the range, and the [far forest](forest.md) covers the rest.
 
-Grass, shrubs and trees do not morph their geometry; they fade by dithering or appear and leave one at a time.
+Grass, shrubs and trees do not morph their geometry; they fade by samples or appear and leave one at a time.
+
+**Edges.** Plants are drawn in the [frame](frame.md#order-of-a-frame)'s 4-sample pass and write a sample mask from their opacity: a tree's views give its share of the pixel, with all but the thin rim of a crown counted as closed; leaf textures and shrub views an antialiased cut-out. Noise decides only between two steps of a quarter, so the mean is that share, and which samples are taken changes from pixel to pixel and layer to layer.
 
 ### Shadows (`caster.wgsl`, `meshes.wgsl`)
 
@@ -135,7 +137,7 @@ The mean wind 10 m above ground at the camera is eased over about a second. Plan
 | --- | --- | --- | --- |
 | 224 / 320 / 2688 | cells | resident cells for grass, shrub, tree | `place.ts` |
 | 192 | species | table limit | `library.ts` |
-| 28 | species | tree view slots | `shared.ts` |
+| 20 | species | tree view slots | `shared.ts` |
 | 420,000 | trees | range shrinks beyond | `quads.ts` |
 | 60 | m | mesh shadows (`CAST_REACH`) | `near.ts` |
 | 6 | cells per frame | uploads | `index.ts` |
@@ -143,7 +145,7 @@ The mean wind 10 m above ground at the camera is eased over about a second. Plan
 
 ## Cost
 
-Not measured in the source. Sizes calculated from the code: instance buffers about 47 MB; tree depth views about 630 MB, tree colour views about 160 MB and shrub views about 70 MB as textures with mipmaps.
+Not measured in the source. Sizes calculated from the code: instance buffers about 47 MB; tree depth views about 450 MB, tree colour views about 115 MB and shrub views about 70 MB as textures with mipmaps.
 
 ## Limits
 

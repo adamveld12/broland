@@ -18,7 +18,7 @@ export const DEPTH_SIZE = 256;
 export const TREE_COLOR_SIZE = 128;
 export const SHRUB_COLOR_SIZE = 64;
 /** Tree species whose views are resident at once. */
-export const TREE_SLOTS = 28;
+export const TREE_SLOTS = 20;
 /** The views reach this far below the horizon, radians. */
 const BELOW = (20 * Math.PI) / 180;
 

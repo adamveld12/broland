@@ -116,9 +116,10 @@ fn tree_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> tr
 }
 
 @fragment
-fn tree_fs(in: tree_Varyings) -> @location(0) vec4f {
+fn tree_fs(in: tree_Varyings) -> Sampled {
   let hit = tree_fragment(in);
-  if (!tree_covers(in.position.xy, in.info.y, hit.alpha) || fade_noise(in.position.xy) >= in.color.w) { discard; }
+  let mask = coverage_mask(in.position.xy, in.info.y, crown_share(hit.alpha)) & fade_mask(in.position.xy, in.color.w);
+  if (mask == 0u) { discard; }
 
   let views = tree_views_of(in.layers.x);
   let slot = in.layers.x >> 18u;
@@ -135,7 +136,7 @@ fn tree_fs(in: tree_Varyings) -> @location(0) vec4f {
   let low = unpack2x16float(in.layers.z);
   let high = unpack2x16float(in.layers.w);
   let color = tree_shade(albedo, in.color.rgb, in.extra.rgb, hit.path, hit.sky, hit.below, high.y);
-  return vec4f(color + vec3f(low, high.x), 1.0);
+  return Sampled(vec4f(color + vec3f(low, high.x), 1.0), mask);
 }
 
 // A tree a few pixels tall: one view towards the eye and one towards the sun,
@@ -188,11 +189,12 @@ fn small_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> S
 }
 
 @fragment
-fn small_fs(in: SmallVaryings) -> @location(0) vec4f {
+fn small_fs(in: SmallVaryings) -> Sampled {
   let lod = in.info.x;
   let slot = in.look.z;
   let seen = tree_fetch(in.uv.xy, in.look.x, slot, lod);
-  if (!tree_covers(in.position.xy, in.info.y, seen.a)) { discard; }
+  let mask = coverage_mask(in.position.xy, in.info.y, crown_share(seen.a));
+  if (mask == 0u) { discard; }
   // Where the view ray meets the tree, as in tree_march.
   let t = clamp((2.0 * seen.r - seen.a * (1.0 + in.at.x)) / (in.along.z * seen.a), -1.0, 1.0);
   let lit = tree_fetch(in.uv.zw + t * in.along.xy, in.look.y, slot, lod);
@@ -205,7 +207,7 @@ fn small_fs(in: SmallVaryings) -> @location(0) vec4f {
   let albedo = crown_albedo(view_albedo(sum * step(0.2, sum.a), flora.species[u32(in.info.w)].tint.rgb, in.dome.w),
     unpack_weather(in.look.w), seen.b / seen.a);
   let color = tree_shade(albedo, in.direct, in.dome.rgb, path, seen.b / seen.a, max(in.at.z, 0.0), in.average.w);
-  return vec4f(color + in.average.rgb, 1.0);
+  return Sampled(vec4f(color + in.average.rgb, 1.0), mask);
 }
 
 struct ShrubVaryings {
@@ -274,18 +276,20 @@ fn shrub_vs(
 }
 
 @fragment
-fn shrub_fs(in: ShrubVaryings) -> @location(0) vec4f {
+fn shrub_fs(in: ShrubVaryings) -> Sampled {
   let lod = in.look.z;
   let layer = in.views.w;
   let sum = textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvA.xy, in.views.x, view_SHRUB, lod), layer, lod) * in.weights.x
     + textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvA.zw, in.views.y, view_SHRUB, lod), layer, lod) * in.weights.y
     + textureSampleLevel(shrub_colors, view_sampler, view_uv(in.uvB.xy, in.views.z, view_SHRUB, lod), layer, lod) * in.weights.z;
   // Low enough that thin stems still hold the crown up.
-  if (sum.a < 0.25 || fade_noise(in.position.xy) >= in.look.w) { discard; }
+  let mask = coverage_mask(in.position.xy, fract(f32(in.views.x) * 0.37), cutout_share(sum.a, 0.25))
+    & fade_mask(in.position.xy, in.look.w);
+  if (mask == 0u) { discard; }
   // Darker below, as the meshes are inside and underneath, so that it stands as a volume.
   let shade = 0.85 + 0.35 * in.uvB.z;
   // Snow from the top down.
   let albedo = sky_foliage(view_albedo(sum, flora.species[u32(in.look.x)].tint.rgb, in.look.y), in.weather.x, 0.015,
     0.8 * saturate(in.weather.y / 5.0) * smoothstep(-0.3, 0.7, in.uvB.z));
-  return vec4f(albedo * in.light * shade, 1.0);
+  return Sampled(vec4f(albedo * in.light * shade, 1.0), mask);
 }

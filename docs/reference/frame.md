@@ -34,6 +34,8 @@ A lost device stops the loop and shows the reason with a Reload button.
 |---|---|---|---|
 | Scene colour | `rgba16float` | scene | `SceneTargets` |
 | Scene depth | `depth32float` | scene | `SceneTargets` |
+| The single-sample pass's colour, on frames with a 4-sample pass | `rgba16float` | scene | `SceneTargets` |
+| The 4-sample pass's colour and depth | as above | scene, 48 bytes a pixel: 95 MiB at 1920 × 1080 | `SceneTargets` |
 | Cloud colour: scattered light, transmittance | `rgba16float` | half | `src/clouds/render/` |
 | Cloud distance | `r32float` | half | `src/clouds/render/` |
 | Sky colour after compositing | `rgba16float` | scene | `src/sky/` |
@@ -85,7 +87,8 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 13 | `relief.update` | terrain shadow windows, a band at a time (compute) |
 | 14 | `lightning.update` | none |
 | 15 | `sky.prepare` | atmosphere tables when the air changes; sky map when stale and below 10 km; view table |
-| 16 | **Scene pass** | terrain, plants, roads, rivers into colour and depth |
+| 16 | **Scene, one sample** | terrain with the sea, roads on the ground, rivers, into colour and depth |
+|  | **Scene, 4 samples**, only when something thin is in view | a full-screen triangle that puts the colour and depth so far into all samples, plants, rails and bridges, games' draws; colour resolves in the pass, its alpha the share of the pixel covered, then a pass resolves depth (`resolve.wgsl`) |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | SSAO, then `clouds.render` | half-resolution march, then temporal resolve |
 | 19 | `sky.composite`, then `scene.drawTransparent` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt; games' see-through draws |
@@ -96,6 +99,8 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 After submit: the read-backs are collected, the HUD is updated, and the pacer asks for the next frame.
 
 The order matters: ocean before simulators and terrain, plants before shadows, cloud field and relief before Sky, depth before clouds.
+
+**Why two scene passes.** WebKit (Safari) runs a fragment shader once for every sample of a 4-sample pass, so the ground's shading would cost four times as much. What shades heavily over much of the screen and has few edges is drawn with one sample; what is thin, whose edges would be grainy, with four. A frame with nothing thin, as from orbit, draws the first pass straight into the scene's colour and depth and skips the second. Rivers are in the first pass, so they lie under plants and bridge piers that stand in them: what is below the water there is hidden, not seen through it.
 
 ## Post-processing
 
@@ -210,6 +215,6 @@ The debug view's **GPU memory** leaves out Sky's textures, so it reads lower.
 
 ## Limits
 
-- No multisampling; edges are smoothed by FXAA only.
+- Only the scene pass is multisampled, and shading is once a pixel: shimmer from inside a surface remains, which FXAA softens.
 - No WebGL fallback.
 - The GPU time is one total; passes are not timed separately.

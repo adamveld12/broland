@@ -1,4 +1,5 @@
-import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, PLANET, SUN, type Quat, type ViewState } from "./contracts.ts";
+import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, PLANET, SCENE_SAMPLES, SUN, type Quat, type ViewState } from "./contracts.ts";
+import resolveShader from "./resolve.wgsl" with { type: "text" };
 
 /** Distance of the near plane, metres; a pixel's depth is this over its distance straight ahead. */
 export const NEAR = 0.1;
@@ -79,26 +80,92 @@ function writeViewProjection(d: Float32Array, q: Quat, fovY: number, aspect: num
   d[28] = fx; d[29] = fy; d[30] = fz; d[31] = 0;
 }
 
-/** HDR color and depth, recreated only when the size changes. */
+/**
+ * HDR color and depth, recreated only when the size changes. The ground is drawn
+ * with one sample into `base` and `depth`; `beginSamples` carries them into four
+ * samples for what is thin, which resolve into `color` and `depth`. Everything
+ * after reads those two. A frame with nothing thin draws into `color` itself.
+ */
 export class SceneTargets {
   width = 0;
   height = 0;
   color!: GPUTextureView;
   depth!: GPUTextureView;
+  base!: GPUTextureView;
+  private colorSamples!: GPUTextureView;
+  private depthSamples!: GPUTextureView;
   private textures: GPUTexture[] = [];
+  private readonly resolve: GPURenderPipeline;
+  private readonly carry: GPURenderPipeline;
+  private samplesGroup!: GPUBindGroup;
+  private carryGroup!: GPUBindGroup;
 
-  constructor(private readonly device: GPUDevice) {}
+  constructor(private readonly device: GPUDevice) {
+    const module = device.createShaderModule({ label: "depth resolve", code: resolveShader });
+    this.resolve = device.createRenderPipeline({
+      label: "depth resolve",
+      layout: "auto",
+      vertex: { module, entryPoint: "resolve_vs" },
+      fragment: { module, entryPoint: "resolve_fs", targets: [] },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "always" },
+    });
+    this.carry = device.createRenderPipeline({
+      label: "into samples",
+      layout: "auto",
+      vertex: { module, entryPoint: "resolve_vs" },
+      fragment: { module, entryPoint: "carry_fs", targets: [{ format: HDR_FORMAT }] },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "always" },
+      multisample: { count: SCENE_SAMPLES },
+    });
+  }
+
+  /** The multisampled pass, holding what `base` and `depth` hold. End it, then call `resolveDepth`. */
+  beginSamples(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [{ view: this.colorSamples, resolveTarget: this.color, loadOp: "clear", storeOp: "discard", clearValue: [0, 0, 0, 0] }],
+      depthStencilAttachment: { view: this.depthSamples, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+    });
+    pass.setPipeline(this.carry);
+    pass.setBindGroup(0, this.carryGroup);
+    pass.draw(3);
+    return pass;
+  }
+
+  /** Fills `depth` from the samples. */
+  resolveDepth(encoder: GPUCommandEncoder): void {
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: this.depth, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+    });
+    pass.setPipeline(this.resolve);
+    pass.setBindGroup(0, this.samplesGroup);
+    pass.draw(3);
+    pass.end();
+  }
 
   resize(width: number, height: number): void {
     if (width === this.width && height === this.height) return;
     for (const texture of this.textures) texture.destroy();
     this.width = width;
     this.height = height;
-    this.textures = [HDR_FORMAT, DEPTH_FORMAT].map((format) => this.device.createTexture({
+    const texture = (format: GPUTextureFormat, sampleCount = 1): GPUTexture => this.device.createTexture({
       size: [width, height],
       format,
+      sampleCount,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
-    }));
-    [this.color, this.depth] = this.textures.map((texture) => texture.createView());
+    });
+    this.textures = [
+      texture(HDR_FORMAT), texture(DEPTH_FORMAT), texture(HDR_FORMAT),
+      texture(HDR_FORMAT, SCENE_SAMPLES), texture(DEPTH_FORMAT, SCENE_SAMPLES),
+    ];
+    [this.color, this.depth, this.base, this.colorSamples, this.depthSamples] = this.textures.map((made) => made.createView());
+    this.samplesGroup = this.device.createBindGroup({
+      layout: this.resolve.getBindGroupLayout(0),
+      entries: [{ binding: 0, resource: this.depthSamples }],
+    });
+    this.carryGroup = this.device.createBindGroup({
+      layout: this.carry.getBindGroupLayout(0),
+      entries: [{ binding: 1, resource: this.base }, { binding: 2, resource: this.depth }],
+    });
   }
 }

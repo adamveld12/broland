@@ -1,5 +1,5 @@
 /** Lets a simulator draw its own things into the scene: `window.broland.scene`. */
-import { DEPTH_FORMAT, HDR_FORMAT, type Lighting, type ViewState } from "./contracts.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type Lighting, type ViewState } from "./contracts.ts";
 import frameShader from "./frame.wgsl" with { type: "text" };
 
 /** Records draws in a render pass of the engine's. Group 0 holds the frame uniform. */
@@ -24,6 +24,8 @@ export class Scene {
   readonly colorFormat = HDR_FORMAT;
   /** Reversed depth: compare "greater". */
   readonly depthFormat = DEPTH_FORMAT;
+  /** `add`'s pass is multisampled: a pipeline needs `multisample: { count: sampleCount }`, and alpha 1 where it covers. */
+  readonly sampleCount = SCENE_SAMPLES;
   private readonly entries = new Set<Entry>();
 
   constructor(
@@ -42,7 +44,12 @@ export class Scene {
     return () => void this.entries.delete(entry);
   }
 
-  /** Call in the scene pass after everything of the engine's own. */
+  /** Whether anything is added, so that the multisampled pass is needed for it. */
+  get occupied(): boolean {
+    return this.entries.size > 0;
+  }
+
+  /** Call in the multisampled pass after everything of the engine's own. */
   draw(pass: GPURenderPassEncoder, view: ViewState): void {
     this.each("draw", pass, view);
   }
