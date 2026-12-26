@@ -1,6 +1,7 @@
 import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, PLANET, SUN, type Quat, type ViewState } from "./contracts.ts";
 
-const NEAR = 0.1;
+/** Distance of the near plane, metres; a pixel's depth is this over its distance straight ahead. */
+export const NEAR = 0.1;
 
 /** Owns the Frame uniform (group 0, binding 0). */
 export class FrameUniforms {

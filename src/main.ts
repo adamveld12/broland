@@ -10,7 +10,7 @@ import { BrushTool } from "./paint/tool.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
 import { Relief } from "./relief/index.ts";
-import { AdaptiveResolution, createDevice, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
+import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Sky } from "./sky/index.ts";
 import { Editor } from "./editor/index.ts";
@@ -100,6 +100,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   await world.start();
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
+  const cursor = new CursorDistance(device, canvas);
   progress = () => {
     if (terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled) return 1;
     return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
@@ -153,6 +154,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     roads.draw(pass);
     rivers.draw(pass);
     pass.end();
+    cursor.record(encoder, view, targets);
 
     const frameTargets: FrameTargets = {
       encoder,
@@ -169,6 +171,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
     timer.collect();
+    cursor.collect();
 
     cpuMs += (performance.now() - began - cpuMs) * 0.1;
     const stats: EngineStats = {
@@ -178,7 +181,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       renderScale,
       gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes,
     };
-    hud.update(view, stats, timeControl.timeScale);
+    hud.update(view, stats, timeControl.timeScale, cursor.distance);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };

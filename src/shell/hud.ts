@@ -59,10 +59,20 @@ function speedText(speed: number): string {
 
 function distanceText(metres: number): string {
   const size = Math.abs(metres);
+  if (size >= 0.01 * AU) return `${(metres / AU).toFixed(3)} AU`;
   if (size < 10_000) return `${metres.toFixed(size < 100 ? 1 : 0)} m`;
   const km = metres / 1000;
   return `${size < 1e6 ? km.toFixed(1) : Math.round(km).toLocaleString("en-US")} km`;
 }
+
+declare global {
+  interface Performance {
+    /** Chrome has it, Safari does not. */
+    readonly memory?: { readonly usedJSHeapSize: number };
+  }
+}
+
+const mebibytes = (bytes: number): string => `${(bytes / 2 ** 20).toFixed(0)} MiB`;
 
 function latLongText([x, y, z]: Vec3): string {
   const lat = Math.atan2(z, Math.hypot(x, y)) * DEG;
@@ -86,12 +96,15 @@ export class Hud {
 
     const readout = element(root, "section", "panel readout");
     readout.setAttribute("aria-label", "Flight data");
+    element(readout, "h1", "", "BROLAND");
+    element(readout, "hr");
     this.readout = rows(readout, {
       speed: "Speed",
       frame: "Coordinates",
       position: "Position",
       altitude: "Altitude",
       ground: "Above ground",
+      cursor: "Distance to cursor",
       mode: "Mode",
       time: "Time",
     });
@@ -108,6 +121,7 @@ export class Hud {
       cached: "Tiles cached",
       pending: "Tiles pending",
       memory: "GPU memory",
+      heap: "Heap memory",
       scale: "Render scale",
     });
 
@@ -119,7 +133,13 @@ export class Hud {
       element(item, "kbd", "", key);
       item.append(` ${action}`);
     }
-    button(hint, "Got it", () => hint.remove());
+    const help = button(element(root, "div", "panel help-toggle"), "Help", () => showHint(hint.hidden !== false));
+    const showHint = (visible: boolean): void => {
+      hint.hidden = !visible;
+      help.setAttribute("aria-pressed", String(visible));
+    };
+    showHint(true);
+    button(hint, "Got it", () => showHint(false));
 
     // Last, so that edge arrows stay visible over the panels.
     this.markers = new Markers(root);
@@ -134,8 +154,11 @@ export class Hud {
     });
   }
 
-  /** Call once per rendered frame; the frame rate is measured from these calls. */
-  update(view: ViewState, stats: EngineStats, timeScale: number): void {
+  /**
+   * Call once per rendered frame; the frame rate is measured from these calls.
+   * `cursor` is the distance to what is under the cursor, null for nothing.
+   */
+  update(view: ViewState, stats: EngineStats, timeScale: number, cursor: number | null): void {
     const now = performance.now();
     const interval = now - this.lastFrame;
     // Longer gaps are a hidden tab, not a slow frame.
@@ -165,6 +188,7 @@ export class Hud {
     const ground = view.altitudeGround;
     showRow(r.ground, ground !== null && ground < 10_000);
     if (ground !== null) setText(r.ground.value, distanceText(ground));
+    setText(r.cursor.value, cursor === null ? "N/A" : distanceText(cursor));
     setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");
     setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);
 
@@ -191,7 +215,8 @@ export class Hud {
     setText(d.drawn.value, String(stats.tilesDrawn));
     setText(d.cached.value, String(stats.tilesCached));
     setText(d.pending.value, String(stats.tilesPending));
-    setText(d.memory.value, `${(stats.gpuBytes / 2 ** 20).toFixed(0)} MiB`);
+    setText(d.memory.value, mebibytes(stats.gpuBytes));
+    setText(d.heap.value, performance.memory ? mebibytes(performance.memory.usedJSHeapSize) : "N/A");
     setText(d.scale.value, `${Math.round(stats.renderScale * 100)}%`);
   }
 }

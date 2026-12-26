@@ -128,7 +128,22 @@ dd {
 .readout {
   top: 12px;
   left: 12px;
-  width: 290px;
+  width: 316px;
+}
+
+.readout h1 {
+  margin: 8px 0 0;
+  font-size: 15px;
+  letter-spacing: 0.12em;
+  /* Keeps the letters, not their trailing space, in the middle. */
+  text-indent: 0.12em;
+  text-align: center;
+}
+
+.readout hr {
+  margin: 8px 12px 0;
+  border: 0;
+  border-top: 1px solid rgb(255 255 255 / 0.2);
 }
 
 .debug {
@@ -300,10 +315,14 @@ kbd {
   opacity: 0.45;
 }
 
-.edit-toggle {
-  bottom: 12px;
+.edit-toggle, .help-toggle {
+  bottom: var(--corner, 12px);
   left: 12px;
   padding: 6px;
+}
+
+.help-toggle {
+  bottom: calc(var(--corner, 12px) + 52px);
 }
 
 .studio {
