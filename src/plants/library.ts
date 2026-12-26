@@ -39,6 +39,8 @@ export class Library {
 
   private readonly data = new Float32Array(TABLE_FLOATS);
   private flora: Flora | null = null;
+  /** Share of the flora the worker has built. */
+  private built = 0;
   private atlas: AtlasTexture | null = null;
   private vertices: GPUBuffer | null = null;
   private indices: GPUBuffer | null = null;
@@ -52,7 +54,11 @@ export class Library {
       this.data.set(toEye, BASIS_AT + view * 8 + 4);
     });
     const worker = new Worker(FLORA_WORKER_URL, { type: "module" });
-    worker.onmessage = ({ data }: MessageEvent<Flora>) => {
+    worker.onmessage = ({ data }: MessageEvent<Flora | number>) => {
+      if (typeof data === "number") {
+        this.built = data;
+        return;
+      }
       this.flora = data;
       worker.terminate();
     };
@@ -61,6 +67,12 @@ export class Library {
       this.failed = true;
       console.error(`Plants are off: ${FLORA_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
+  }
+
+  /** Share of the way to `loaded`; most of it is the worker's. */
+  get progress(): number {
+    if (this.loaded) return 1;
+    return 0.8 * (this.flora ? 1 : this.built) + (this.atlas ? 0.2 * Math.min(this.tile / this.atlas.layers, 1) : 0);
   }
 
   get gpuBytes(): number {

@@ -66,6 +66,31 @@ body {
   color: #7d8591;
 }
 
+#loading [role="progressbar"] {
+  width: min(320px, 70vw);
+  height: 3px;
+  margin-top: 36px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #23272e;
+}
+
+#loading [role="progressbar"]::before {
+  content: "";
+  display: block;
+  height: 100%;
+  background: #fff;
+  transform: scaleX(var(--share, 0));
+  transform-origin: left;
+  transition: transform 0.3s ease-out;
+}
+
+#loading output {
+  margin-top: 12px;
+  font-size: 13px;
+  color: #7d8591;
+}
+
 /* The controls and the first-visit hint appear once the screen has gone. */
 body:has(> #loading) #ui {
   visibility: hidden;

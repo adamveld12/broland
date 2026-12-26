@@ -37,6 +37,8 @@ const LEVELS_AT = 12;
 /** Frames a late tile takes to grow out of its parent: 0.25 s at 60 fps. */
 const FADE_FRAMES = 15;
 const MAX_REQUESTS = SLOTS * 4;
+/** Tiles a first view takes, about. */
+const FIRST_VIEW = 300;
 
 export interface TerrainOptions {
   /** Layout of bindings that `lightingWgsl` declares in group 2. */
@@ -209,6 +211,11 @@ export class Terrain {
     });
     this.fixedBytes = SLOTS * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
       + this.records.size + this.list.buffer.size + this.indices.size + this.detail.buffer.size;
+  }
+
+  /** Rough share of the way to a first `settled`. */
+  get progress(): number {
+    return Math.min(this.cache.size / FIRST_VIEW, 1);
   }
 
   /** Every tile the last update wanted is drawn, current and done fading in. */

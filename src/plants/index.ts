@@ -154,6 +154,11 @@ export class Plants implements ShadowCaster {
     return this.drawing !== null && this.built === this.sent && this.reach >= SETTLE_REACH && !this.drawing.views.baking;
   }
 
+  /** Rough share of the way to `settled`. Cells fill an area, so their share goes with the reach squared. */
+  get progress(): number {
+    return 0.35 * this.library.progress + 0.65 * Math.min(this.reach / SETTLE_REACH, 1) ** 2;
+  }
+
   /** Keeps trees and shrubs out of a circle (metres) around a unit surface direction. */
   exclude(dir: Vec3, trees = 6, shrubs = 2): void {
     this.send({ type: "exclude", dir: [dir[0], dir[1], dir[2]], trees, shrubs });

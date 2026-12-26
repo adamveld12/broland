@@ -9,9 +9,11 @@
   <body>
     <canvas id="view" tabindex="0"></canvas>
     <div id="ui"></div>
-    <div id="loading" role="status" aria-label="Loading">
+    <div id="loading">
       <h1>BROLAND</h1>
       <p>Browser pROcedural LAND generation engine</p>
+      <div role="progressbar" aria-label="Loading" aria-valuenow="0"></div>
+      <output aria-hidden="true">0%</output>
     </div>
     <script type="module" src="main.js"></script>
   </body>

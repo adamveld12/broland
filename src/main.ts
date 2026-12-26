@@ -27,9 +27,9 @@ import { World } from "./world/index.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
   // Set once the world exists, which is before the first frame asks.
-  let complete = (): boolean => false;
+  let progress = (): number => 0;
   // Before the first await and the other key listeners.
-  let loading: ((elapsed: number) => boolean) | null = holdLoading(() => complete());
+  let loading: ((elapsed: number) => boolean) | null = holdLoading(() => progress());
   const { device, context, format } = await createDevice(canvas);
   let running = true;
   const fail = (message: string): void => {
@@ -100,7 +100,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   await world.start();
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
-  complete = () => terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled;
+  progress = () => {
+    if (terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled) return 1;
+    return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
+  };
 
   let last = performance.now();
   let cpuMs = 0;

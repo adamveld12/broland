@@ -99,9 +99,14 @@ function half(value: number): number {
 
 const snorm = (v: number): number => Math.round(Math.min(Math.max(v, -1), 1) * 127);
 
-function build(): Flora {
+/** `report` gets the share done so far. */
+function build(report: (share: number) => void): Flora {
   const atlas = paintAtlas();
-  const built = SPECIES.map((s) => [s.build(1, 0), s.build(1, 1)] as const);
+  const steps = 2 * SPECIES.length;
+  const built = SPECIES.map((s, id) => {
+    report(id / steps);
+    return [s.build(1, 0), s.build(1, 1)] as const;
+  });
   let vertexCount = 0, indexCount = 0;
   for (const meshes of built) {
     for (const mesh of meshes) {
@@ -118,6 +123,7 @@ function build(): Flora {
   let vertex = 0, index = 0;
 
   const species = SPECIES.map((spec, id): SpeciesModel => {
+    report((SPECIES.length + id) / steps);
     const layer = LAYER_OF[formOf(spec)];
     const near = built[id][0].positions;
     let low = 0, top = 0;
@@ -188,7 +194,7 @@ function build(): Flora {
   return { species, vertices, indices, extents, atlas };
 }
 
-const flora = build();
+const flora = build((share) => postMessage(share));
 postMessage(flora, {
   transfer: [flora.vertices, flora.indices.buffer, flora.extents.buffer, ...flora.atlas.levels.map((l) => l.buffer), flora.atlas.foliage.buffer],
 });
