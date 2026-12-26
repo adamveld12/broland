@@ -10,6 +10,8 @@ export const VERTEX = 13;
 const LIFT = 0.02;
 /** Ribs per piece of a ribbon. */
 export const CHUNK_RIBS = 64;
+/** Metres between the heights looked up inside a junction. */
+const SPACING = 1;
 const KIND_JUNCTION = 1;
 const KIND_GORE = 2;
 
@@ -18,6 +20,8 @@ export interface Heights {
   level(dir: Vec3): number;
   /** The same anywhere. */
   exact(dir: Vec3): number;
+  /** And inside a junction's outline, where most of the ground is level. */
+  within(dir: Vec3): number;
   /** Inland water's surface there, or -Infinity. */
   water(dir: Vec3): number;
 }
@@ -165,49 +169,52 @@ export function* nodeMesh(plan: NodePlan, profile: number, lane: number, heights
   const n = outline.length;
   let reach = 0;
   for (const o of outline) reach = Math.max(reach, Math.hypot(...sub(o.p, centre)));
-  const rings = Math.max(1, Math.ceil(reach / 3));
-  const writer = new Writer(n * 2 * (rings + 1) + gore.length * 2, centre, heights.level);
-  // The ground runs evenly from the node to the outline, so only the outline
-  // is looked up; beyond the arms' pavement that costs more.
+  const rings = Math.max(1, Math.ceil(reach / SPACING));
+  const writer = new Writer((n + 1) * (rings + 1) + gore.length * 2, centre, heights.level);
+  // Arms that climb differently leave no plane where they meet, so the ground is
+  // looked up all along the way from each outline point to the node.
   const middle = n > 0 ? heights.level(normalize(centre)) : 0;
-  const rim: number[] = [];
+  const spokes: number[][] = [];
   for (const o of outline) {
-    rim.push((o.mouth ? heights.level : heights.exact)(normalize(o.p)));
-    yield;
+    const spoke: number[] = [];
+    for (let r = 0; r <= rings; r++) {
+      // Only a mouth is sure to be level: beyond the arms' pavement a height costs more.
+      const height = r > 0 ? heights.within : o.mouth ? heights.level : heights.exact;
+      spoke.push(r === rings ? middle : height(normalize(addScaled(o.p, sub(centre, o.p), r / rings))));
+      yield;
+    }
+    spokes.push(spoke);
   }
   const up = normalize(centre);
   const east = normalize(cross([0, 0, 1], up)), north = cross(up, east);
-  /** Metres to the nearest roadside, from which shoulders and edge lines are measured, and its shoulder. */
-  const roadside = (p: MVec3): [number, number] => {
-    let nearest = 1000, shoulder = 0;
-    for (let k = 0; k < n; k++) {
-      if (!outline[k].edge) continue;
-      const next = outline[(k + 1) % n];
-      const a = outline[k].p, side = sub(next.p, a), from = sub(p, a);
-      const t = Math.max(0, Math.min(1, dot(from, side) / (dot(side, side) || 1)));
-      const d = Math.hypot(...addScaled(from, side, -t));
-      if (d >= nearest) continue;
-      nearest = d;
-      shoulder = outline[k].shoulder + t * (next.shoulder - outline[k].shoulder);
-    }
-    return [nearest, shoulder];
-  };
-  for (let k = 0; k < n; k++) {
-    const a = outline[k], b = outline[(k + 1) % n];
-    for (let r = 0; r <= rings; r++) {
-      const f = r / rings;
-      for (const [end, height] of [[a, rim[k]], [b, rim[(k + 1) % n]]] as const) {
-        const p = addScaled(end.p, sub(centre, end.p), f);
-        const [inside, shoulder] = roadside(p);
-        writer.vertex(p, () => height + (middle - height) * f,
-          dot(sub(p, centre), east), dot(sub(p, centre), north),
-          inside, 0, 0, shoulder,
-          lane, profile * 16 + KIND_JUNCTION, 0, 0);
+  /** The outline's roadsides, each as its start, the way to its end, and its squared length. */
+  const sides = outline.flatMap((o, k) => {
+    if (!o.edge) return [];
+    const next = outline[(k + 1) % n], side = sub(next.p, o.p);
+    return [{ a: o.p, side, length2: dot(side, side) || 1, from: o.shoulder, change: next.shoulder - o.shoulder }];
+  });
+  // A grid about the node: a column for each spoke, the first again to close it.
+  for (let r = 0; n > 0 && r <= rings; r++) {
+    for (let k = 0; k <= n; k++) {
+      const p = addScaled(outline[k % n].p, sub(centre, outline[k % n].p), r / rings);
+      // Metres to the nearest roadside, from which shoulders and edge lines are measured, and its shoulder.
+      let nearest = 1000 ** 2, shoulder = 0;
+      for (const { a, side, length2, from, change } of sides) {
+        const x = p[0] - a[0], y = p[1] - a[1], z = p[2] - a[2];
+        const t = Math.max(0, Math.min(1, (x * side[0] + y * side[1] + z * side[2]) / length2));
+        const d = (x - t * side[0]) ** 2 + (y - t * side[1]) ** 2 + (z - t * side[2]) ** 2;
+        if (d >= nearest) continue;
+        nearest = d;
+        shoulder = from + t * change;
       }
+      writer.vertex(p, () => spokes[k % n][r],
+        dot(sub(p, centre), east), dot(sub(p, centre), north),
+        Math.sqrt(nearest), 0, 0, shoulder,
+        lane, profile * 16 + KIND_JUNCTION, 0, 0);
     }
-    writer.grid(rings + 1, 2);
     yield;
   }
+  if (n > 0) writer.grid(rings + 1, n + 1);
   let s = 0;
   for (let i = 0; i < gore.length; i++) {
     const [a, b] = gore[i];

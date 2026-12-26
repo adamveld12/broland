@@ -51,6 +51,12 @@ const ROAD_RUN = 2.5;
 const MIN_ROAD_SIDE = 6;
 export const MAX_ROAD_SIDE = 60;
 const BANK_STRIDE = 4;
+/** The most a road's half footprint changes per metre along it. */
+const BANK_TAPER = 0.25;
+/** Radius of the paved corners where roads meet, metres, as in src/roads. */
+const CORNER = 6;
+/** Arms closer together than this angle count as this far apart. */
+const SHARPEST = (25 * Math.PI) / 180;
 
 export interface NodeRecord extends VectorNode {
   /** Water or road level shared by the curves here; NaN until solved. */
@@ -68,6 +74,8 @@ export interface CurveRecord extends ResolvedCurve {
   readonly step: number;
   /** A road's half footprint at each point, out to where its cut or fill meets the ground. */
   readonly banks?: Float64Array;
+  /** How far a road stays level from its start and from its end, as last solved; not saved. */
+  readonly landing?: readonly [number, number];
   /** Bounding sphere (x, y, z, r) of the footprint, per CHUNK segments and overall. */
   readonly chunks: Float64Array;
   readonly bounds: Float64Array;
@@ -491,14 +499,24 @@ export class Network {
    * the road may be, then brought to the levels it must keep. `start` and `end`
    * are NaN where the road may end as it comes.
    */
-  private grade(c: CurveRecord, start: number, end: number): Float64Array {
+  private grade(c: CurveRecord, start: number, end: number, landing: readonly [number, number] = [0, 0]): Float64Array {
     const { u } = c;
     const n = u.length;
     const { ground, fords } = this.bed(c);
     const fixed = fords.slice();
-    if (!Number.isNaN(start) && Number.isNaN(fixed[0])) fixed[0] = start;
-    if (!Number.isNaN(end) && Number.isNaN(fixed[n - 1])) fixed[n - 1] = end;
     let grade = gradeOf(c.curve);
+    // A road too short to make the climb between its ends beside two landings gives them up.
+    const climb = Number.isNaN(start - end) ? 0 : Math.abs(start - end) / grade;
+    const room = Math.max(0, u[n - 1] - climb) / (landing[0] > 0 && landing[1] > 0 ? 2 : 1);
+    if (!Number.isNaN(start)) {
+      // With the first point beyond, or the landing would end a step short.
+      const length = Math.min(landing[0], room);
+      for (let i = 0; i < n && (i === 0 || u[i - 1] < length); i++) if (Number.isNaN(fixed[i])) fixed[i] = start;
+    }
+    if (!Number.isNaN(end)) {
+      const length = Math.min(landing[1], room);
+      for (let i = n - 1; i >= 0 && (i === n - 1 || u[n - 1] - u[i + 1] < length); i--) if (Number.isNaN(fixed[i])) fixed[i] = end;
+    }
     /** Forward and back: the tightest of the levels as seen along the road at this gradient. */
     const envelope = (from: ArrayLike<number>, sign: 1 | -1): Float64Array => {
       const out = Float64Array.from({ length: n }, (_, i) => (Number.isNaN(from[i]) ? sign * Infinity : from[i]));
@@ -520,6 +538,37 @@ export class Network {
     }
   }
 
+  /**
+   * How far from a node `c` stays level: 0 unless other roads meet it there,
+   * else to where its junction's paved corners end, so that they meet without
+   * a twist.
+   */
+  private landing(c: CurveRecord, node: FeatureId): number {
+    const roads = this.curvesAt(node).filter((o) => o.curve.kind === "road");
+    if (roads.length < 3) return 0;
+    /** The direction a road leaves the node in, flat xyz in metres. */
+    const away = ({ curve, m, points }: CurveRecord): number[] => {
+      const at = curve.from === node ? 0 : points.length - 1, next = at === 0 ? 1 : at - 1;
+      const d = [0, 1, 2].map((k) => m[3 * next + k] - m[3 * at + k]);
+      const length = Math.hypot(...d) || 1;
+      return d.map((v) => v / length);
+    };
+    const own = away(c);
+    let most = 0;
+    for (const other of roads) {
+      if (other.curve.id === c.curve.id) continue;
+      const d = away(other);
+      const angle = Math.acos(Math.max(-1, Math.min(1, own[0] * d[0] + own[1] * d[1] + own[2] * d[2])));
+      // A road that carries straight on is this one's own surface.
+      if (angle > (150 * Math.PI) / 180) continue;
+      // Where planNode in src/roads/plan.ts cuts the arm off.
+      const theta = Math.max(SHARPEST, angle);
+      const half = c.curve.width / 2, across = other.curve.width / 2;
+      most = Math.max(most, (half * Math.cos(theta) + across) / Math.sin(theta) + Math.min(CORNER, half + across) / Math.tan(theta / 2));
+    }
+    return most;
+  }
+
   /** Widens a road's footprint so that the sides of its cuts and fills slope gently to the ground. */
   bank(id: FeatureId): void {
     const c = this.curves.get(id)!;
@@ -538,7 +587,13 @@ export class Network {
     }
     // Between those points, the wider of the two sides.
     const banks = found.map((v, i) => v || Math.max(found[i - (i % BANK_STRIDE)], found[Math.min(n - 1, i - (i % BANK_STRIDE) + BANK_STRIDE)]));
-    this.widen(id, banks.map((v, i) => Math.max(v, banks[Math.max(0, i - 1)], banks[Math.min(n - 1, i + 1)])));
+    const wide = banks.map((v, i) => Math.max(v, banks[Math.max(0, i - 1)], banks[Math.min(n - 1, i + 1)]));
+    // A wide side narrows slowly. Where it stops short instead, the round end of
+    // its reach covers ground that the road beside no longer does, and the land
+    // breaks into a slit along the edge of the narrow one.
+    for (let i = 1; i < n; i++) wide[i] = Math.max(wide[i], wide[i - 1] - BANK_TAPER * (c.u[i] - c.u[i - 1]));
+    for (let i = n - 2; i >= 0; i--) wide[i] = Math.max(wide[i], wide[i + 1] - BANK_TAPER * (c.u[i + 1] - c.u[i]));
+    this.widen(id, wide);
   }
 
   /** Gives a road these half footprints, and its bounding spheres room for them. */
@@ -760,6 +815,7 @@ export class Network {
       const z = new Float64Array(n);
       const length = u[n - 1] || 1;
       let start: number, end: number, natural = NaN, excess = 0, startNatural = NaN, endNatural = NaN;
+      let landing: readonly [number, number] | undefined;
       const naturalBefore = old.natural;
 
       if (river) {
@@ -862,7 +918,8 @@ export class Network {
         for (let i = 1; i < leaving.length; i++) if (Number.isNaN(level[i])) z[i] = Math.min(z[i], Math.max(end, leaving[i]));
         if (leaving.length > 0) for (let i = 1; i < n; i++) z[i] = Math.min(z[i], z[i - 1]);
       } else {
-        z.set(this.grade(old, this.roadLevel(from), this.roadLevel(to)));
+        landing = [this.landing(old, from.id), this.landing(old, to.id)];
+        z.set(this.grade(old, this.roadLevel(from), this.roadLevel(to), landing));
         start = z[0];
         end = z[n - 1];
       }
@@ -879,8 +936,18 @@ export class Network {
         flow = sources ? SOURCE_SPEED * (2 / 3) * section(old) : (inflow * section(old)) / outflow;
       }
 
-      this.curves.set(id, { ...old, z, flow, natural, excess });
-      if (!river) this.bank(id);
+      this.curves.set(id, { ...old, z, flow, natural, excess, landing });
+      if (!river) {
+        this.bank(id);
+        // A road that joins or turns changes how far the others at its nodes stay level.
+        for (const node of [from, to]) {
+          for (const other of this.curvesAt(node.id)) {
+            if (other.curve.id === id || other.curve.kind !== "road") continue;
+            const at = other.curve.from === node.id ? 0 : 1;
+            if (Math.abs((other.landing?.[at] ?? 0) - this.landing(other, node.id)) > 1) queue.add(other.curve.id);
+          }
+        }
+      }
       const record = this.curves.get(id)!;
       changed.set(id, record);
       // Roads that cross this river ford it at its new level.

@@ -90,7 +90,8 @@ The through road of a junction is the pair of arms with the most lanes and width
 - Paved roads (asphalt, concrete) climb at most 10%, loose ones (dirt, gravel) 15%. Where that would need a cut or fill over 20 m, the limit is raised by 1.3× until it does not (at most 12 times).
 - Where a road meets a river or lake it fords it, level, 0.2 m above the water.
 - The sides of cuts and fills reach out 2.5 m per metre of height difference, at least 6 m and at most 60 m, and never less than the bank width.
-- Arms of a junction share one height.
+- Arms of a junction share one height, and where three or more meet, each runs level from the node to where the paved corners end. A road too short for that and its climb stays level for less.
+- The reach of a road's sides changes by at most 0.25 m per metre along it.
 - Painting under a road re-solves its profile once the paint rests.
 
 ### Surface and weather

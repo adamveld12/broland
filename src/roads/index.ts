@@ -84,27 +84,25 @@ function pavementHeights(roads: readonly CurveRecord[], centre: Vec3, radius: nu
       near.push({ a, b, za: z[i], zb: z[i + 1], inner: curve.width / 2 + pad, outer });
     }
   }
-  return {
-    ...exact,
-    level: (dir) => {
-      let weight = 0, level = 0;
-      for (const { a, b, za, zb, inner, outer } of near) {
-        const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
-        const px = dir[0] - a[0], py = dir[1] - a[1], pz = dir[2] - a[2];
-        const length2 = x * x + y * y + z * z || 1;
-        const t = (px * x + py * y + pz * z) / length2;
-        const along = Math.max(0, Math.min(1, t));
-        const d = Math.hypot(px - along * x, py - along * y, pz - along * z) * R;
-        if (d >= outer) continue;
-        const bi = 1 - smoothstep(inner, outer, d);
-        // A segment that ends short of the point gives way to the one beside it.
-        const w = bi / (1.01 - bi) / (1 + 16 * (t - along) ** 2 * length2 * R * R);
-        weight += w;
-        level += w * (za + (zb - za) * along);
-      }
-      return weight > 0 ? level / weight : exact.level(dir);
-    },
+  const blended = (dir: Vec3): number => {
+    let weight = 0, level = 0;
+    for (const { a, b, za, zb, inner, outer } of near) {
+      const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
+      const px = dir[0] - a[0], py = dir[1] - a[1], pz = dir[2] - a[2];
+      const length2 = x * x + y * y + z * z || 1;
+      const t = (px * x + py * y + pz * z) / length2;
+      const along = Math.max(0, Math.min(1, t));
+      const d = Math.hypot(px - along * x, py - along * y, pz - along * z) * R;
+      if (d >= outer) continue;
+      const bi = 1 - smoothstep(inner, outer, d);
+      // A segment that ends short of the point gives way to the one beside it.
+      const w = bi / (1.01 - bi) / (1 + 16 * (t - along) ** 2 * length2 * R * R);
+      weight += w;
+      level += w * (za + (zb - za) * along);
+    }
+    return weight > 0 ? level / weight : exact.level(dir);
   };
+  return { ...exact, level: blended, within: blended };
 }
 
 /** Whether any region reaches within `radius` of a mesh's origin, both taken at sea level. */
@@ -152,7 +150,8 @@ export class Roads {
     private readonly lighting: Lighting,
   ) {
     const zero = (): number => 0;
-    this.heights = { level: (dir) => vectors.shape(dir, 0, zero), exact: (dir) => ground.heightAt(dir), water: (dir) => vectors.waterAt(dir) };
+    const exact = (dir: Vec3): number => ground.heightAt(dir);
+    this.heights = { level: (dir) => vectors.shape(dir, 0, zero), exact, within: exact, water: (dir) => vectors.waterAt(dir) };
     this.profiles = device.createBuffer({ size: MAX_PROFILES * PROFILE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.instances = device.createBuffer({ size: this.instanceData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     const layout = device.createBindGroupLayout({

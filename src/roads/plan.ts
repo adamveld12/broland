@@ -230,7 +230,8 @@ export function planNode(centre: MVec3, arms: readonly Arm[]): NodePlan {
     const t = det === 0 ? 0 : dot(cross(sub(b, a), next.d), up) / det;
     const u = det === 0 ? 0 : dot(cross(sub(b, a), m.d), up) / det;
     const bend = gap[k] < Math.PI - 0.2 && t < 0 && u < 0 ? addScaled(a, m.d, t) : addScaled(a, sub(b, a), 0.5);
-    const steps = 10;
+    // The long corners of sharp angles take more steps, or the ground between them is missed.
+    const steps = Math.max(10, Math.ceil((Math.hypot(...sub(bend, a)) + Math.hypot(...sub(b, bend))) / 3));
     outline.push({ p: a, edge: true, mouth: true, shoulder: m.shoulder });
     for (let i = 1; i < steps; i++) {
       const f = i / steps, g = 1 - f;
