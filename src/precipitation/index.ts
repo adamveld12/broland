@@ -1,0 +1,417 @@
+/**
+ * Where it rains, snows and flashes, how wet the ground is and how much fresh
+ * snow lies, as a function of place, weather time, seed and the controls alone.
+ * Rain follows from the weather map, broken up by showers a few kilometres wide.
+ * The ground stores nothing over time: weather is taken to pass with the wind, so
+ * what fell here hours ago is what falls now that far downwind.
+ *
+ * Rates are mm of water an hour, snow depths cm, wetness 0 to 1, heights metres
+ * above the sea, times weather seconds, directions unit vectors in surface axes.
+ *
+ * CPU: `here` holds the values at the camera, a few frames late. `flashes` lists
+ * single flashes around the camera.
+ *
+ * GPU: `wgsl` declares `struct precip_Params` and the functions below, but no
+ * binding: the user declares in a group of its own, and binds
+ *   var<uniform> precip_params: precip_Params;   // `buffer`, written by `update`
+ *   var precip_weather: texture_cube<f32>;       // `weatherView`
+ *   var precip_climate: texture_cube<f32>;       // `climateView`
+ *   var precip_history: texture_cube<f32>;       // `historyView`
+ *   var precip_sampler: sampler;                 // `sampler`
+ *
+ * fn precip_rate(d: vec3f, height: f32) -> f32          // mm/h
+ * fn precip_snow_share(d: vec3f, height: f32) -> f32    // of what falls
+ * fn precip_ground(d: vec3f, height: f32) -> vec2f      // wetness, fresh snow cm
+ * fn precip_at(d: vec3f, height: f32) -> vec4f          // rate, snow share, wetness, cm
+ * fn precip_lightning(d: vec3f) -> f32                  // flashes a minute within 10 km
+ * fn precip_temperature(d: vec3f, height: f32) -> f32   // C
+ */
+import { windAngle } from "../clouds/field/index.ts";
+import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import { dot, normalize } from "../nav/math.ts";
+import { cubeDirection, type Weather } from "../weather/index.ts";
+import type { Climate } from "../weather/systems.ts";
+import type { Wind } from "../wind/index.ts";
+import passesSource from "./passes.wgsl" with { type: "text" };
+import source from "./precipitation.wgsl" with { type: "text" };
+
+export interface Precipitating {
+  /** mm of water an hour. */
+  readonly rate: number;
+  /** Share of it that is snow, 0 to 1. */
+  readonly snow: number;
+  /** Of the ground below, 0 to 1. */
+  readonly wetness: number;
+  /** Fresh snow on the ground below, cm, over what the terrain always has. */
+  readonly depth: number;
+  /** Flashes a minute within 10 km. */
+  readonly lightning: number;
+}
+
+export interface Flash {
+  /** Weather seconds. */
+  readonly time: number;
+  /** Surface axes, metres from the planet's centre. */
+  readonly position: Vec3;
+  /** 0 to 1. */
+  readonly strength: number;
+}
+
+/** Texels of one face of the ground's history, about 40 km each, and of the climate. */
+const HISTORY = 256;
+const CLIMATE = 64;
+const BAND = 16;
+const BANDS = (6 * HISTORY) / BAND;
+/** Seconds of wind after which the history is repainted, a band a frame. */
+const STALE = 600;
+/** A jump of the winds' clock past this is painted in one go. */
+const JUMP = 3600;
+/** Metres above the sea of the wind that carries the weather past. */
+const CARRIED = 10;
+/** Of the peak rate, the mean over an area of steady rain and of showers. */
+const STEADY_SHARE = 0.75;
+const SHOWER_SHARE = 0.16;
+/** mm of water at which the stored sums end. */
+const DEPTH_SPAN = 200;
+/** Seconds of wind in which the showers are remade. */
+const SHOWER_LIFE = 2400;
+/** Lightning cells across a face, as fine as the weather map, and how many lie either side of the camera's. */
+const CELLS = 512;
+const REACH = 3;
+const AROUND = (2 * REACH + 1) ** 2;
+/** The camera, the ground under it, and the cells. */
+const ASKED = 2 + AROUND;
+const PARAMS_FLOATS = 8;
+/** Floats of one point and of its result. */
+const POINT = 4;
+const RESULT = 8;
+
+interface Cell {
+  readonly face: number;
+  readonly x: number;
+  readonly y: number;
+}
+
+interface Probe {
+  readonly points: GPUBuffer;
+  readonly results: GPUBuffer;
+  readonly readback: GPUBuffer;
+  readonly group: GPUBindGroup;
+}
+
+export class Precipitation {
+  readonly wgsl: string;
+  /** Holds one `precip_Params`. */
+  readonly buffer: GPUBuffer;
+  readonly weatherView: GPUTextureView;
+  readonly climateView: GPUTextureView;
+  readonly historyView: GPUTextureView;
+  readonly sampler: GPUSampler;
+  readonly gpuBytes: number;
+  /** At the camera; null before the first answer and away from the air. */
+  here: Precipitating | null = null;
+
+  private readonly params = new Float32Array(PARAMS_FLOATS);
+  private readonly climate: GPUTexture;
+  private readonly climateData = new Uint8Array(6 * CLIMATE * CLIMATE * 2);
+  private readonly paint: GPUComputePipeline;
+  private readonly probe: GPUComputePipeline;
+  private readonly bands: GPUBindGroup[];
+  private readonly points = new Float32Array(ASKED * POINT);
+  private readonly free: Probe[];
+  private copied: { probe: Probe; cells: readonly Cell[] } | null = null;
+  /** The cells around the camera and the flashes a minute within 10 km of each. */
+  private cells: readonly Cell[] = [];
+  private readonly rates = new Float32Array(AROUND);
+  private painted = NaN;
+  private next = BANDS;
+  private dirty = false;
+  private version = NaN;
+
+  constructor(
+    private readonly device: GPUDevice,
+    private readonly weather: Weather,
+    wind: Wind,
+    private readonly climateAt: Climate,
+  ) {
+    this.wgsl = source
+      .replace("${RADIUS}", PLANET.radius.toFixed(1))
+      .replace("${STEADY_SHARE}", STEADY_SHARE.toFixed(3))
+      .replace("${SHOWER_SHARE}", SHOWER_SHARE.toFixed(3))
+      .replace("${DEPTH_SPAN}", DEPTH_SPAN.toFixed(1));
+    const passes = passesSource.replace("${CARRIED}", CARRIED.toFixed(1)).replaceAll("${DEPTH_SPAN}", DEPTH_SPAN.toFixed(1));
+    const module = device.createShaderModule({ label: "precipitation", code: wind.wgsl + this.wgsl + passes });
+    const pipeline = (entryPoint: string) => device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
+    this.paint = pipeline("history");
+    this.probe = pipeline("probe");
+
+    this.buffer = device.createBuffer({ size: PARAMS_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.climate = device.createTexture({
+      size: [CLIMATE, CLIMATE, 6],
+      format: "rg8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+    });
+    const history = device.createTexture({
+      size: [HISTORY, HISTORY, 6],
+      format: "rgba8unorm",
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING,
+    });
+    this.weatherView = weather.map.createView({ dimension: "cube" });
+    this.climateView = this.climate.createView({ dimension: "cube" });
+    this.historyView = history.createView({ dimension: "cube" });
+    this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+
+    const slices = device.createBuffer({ size: BANDS * 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const relief = weather.groundMap.createView({ dimension: "cube" });
+    const rows = history.createView({ dimension: "2d-array" });
+    this.bands = Array.from({ length: BANDS }, (_, band) => {
+      const perFace = HISTORY / BAND;
+      device.queue.writeBuffer(slices, band * 256, new Uint32Array([(band % perFace) * BAND, Math.floor(band / perFace)]));
+      return this.group(this.paint, [
+        [0, { buffer: this.buffer }], [1, this.weatherView], [2, this.climateView], [3, this.sampler],
+        [5, { buffer: wind.buffer }], [6, relief], [7, rows], [8, { buffer: slices, offset: band * 256, size: 8 }],
+      ]);
+    });
+    this.free = Array.from({ length: 3 }, () => this.makeProbe(ASKED));
+    this.gpuBytes = 4 * 6 * HISTORY ** 2 + this.climateData.byteLength + BANDS * 256 + PARAMS_FLOATS * 4
+      + this.free.length * ASKED * (POINT + 2 * RESULT) * 4;
+  }
+
+  /**
+   * Call once a frame, after the weather map's and the wind's: repaints a band of
+   * the history when due and asks for the values around the camera.
+   */
+  update(view: ViewState, encoder: GPUCommandEncoder, clouds: boolean): void {
+    this.collect();
+    const weather = this.weather;
+    if (weather.systems.version !== this.version) {
+      this.version = weather.systems.version;
+      this.sampleClimate();
+    }
+    const { temperature, humidity } = weather.settings;
+    const drift = weather.drift;
+    const angle = windAngle(drift);
+    this.params.set([
+      Math.cos(angle), Math.sin(angle), temperature, clouds ? 1 : 0, (drift / SHOWER_LIFE) % 4096, humidity,
+    ]);
+    this.device.queue.writeBuffer(this.buffer, 0, this.params);
+
+    // A change of controls or climate repaints the map over some frames; the history follows it whole.
+    if (weather.repainting) this.dirty = true;
+    const jumped = !(Math.abs(drift - this.painted) <= JUMP) || (this.dirty && !weather.repainting);
+    if (jumped || (this.next === BANDS && Math.abs(drift - this.painted) >= STALE)) {
+      this.painted = drift;
+      this.next = 0;
+      if (!weather.repainting) this.dirty = false;
+    }
+    if (this.next < BANDS) {
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(this.paint);
+      for (let count = jumped ? BANDS : 1; count > 0; count--) {
+        pass.setBindGroup(0, this.bands[this.next++]);
+        pass.dispatchWorkgroups(HISTORY / 8, BAND / 8);
+      }
+      pass.end();
+    }
+    this.ask(view, encoder);
+  }
+
+  /** The flashes from `from` to `to` weather seconds around the camera, in order. */
+  flashes(from: number, to: number): Flash[] {
+    const found: Flash[] = [];
+    const salt = this.weather.settings.seed + PLANET.seed;
+    this.cells.forEach(({ face, x, y }, i) => {
+      if (this.rates[i] <= 0) return;
+      const u = ((x + 0.5) / CELLS) * 2 - 1, v = ((y + 0.5) / CELLS) * 2 - 1;
+      // The cell's area over that of a circle of 10 km.
+      const share = (PLANET.radius * (2 / CELLS)) ** 2 / (1 + u * u + v * v) ** 1.5 / (Math.PI * 10_000 ** 2);
+      const chance = Math.min(1, (this.rates[i] / 60) * share);
+      for (let second = Math.floor(from); second < to; second++) {
+        const random = (k: number): number => hash(face * 8 + k, x, y, second, salt);
+        if (random(0) >= chance) continue;
+        const time = second + random(1);
+        if (time < from || time >= to) continue;
+        const q = cubeDirection(face, ((x + random(2)) / CELLS) * 2 - 1, ((y + random(3)) / CELLS) * 2 - 1);
+        const angle = windAngle(this.weather.driftAt(time));
+        const c = Math.cos(angle), s = Math.sin(angle);
+        const radius = PLANET.radius + 2500 + 4500 * random(4);
+        found.push({
+          time,
+          position: [(c * q[0] - s * q[1]) * radius, (s * q[0] + c * q[1]) * radius, q[2] * radius],
+          strength: 0.3 + 0.7 * random(5) ** 2,
+        });
+      }
+    });
+    return found.sort((a, b) => a.time - b.time);
+  }
+
+  /**
+   * The place with the heaviest rain now among land in the direction of `sun`,
+   * or failing that anywhere on land; null if it rains on none.
+   */
+  async rainyPlace(heightAt: (dir: Vec3) => number, sun: Vec3): Promise<Vec3 | null> {
+    const places: Vec3[] = [];
+    const heights: number[] = [];
+    for (let i = 0; i < 20_000; i++) {
+      // Spread evenly over the sphere.
+      const z = 1 - (i + 0.5) / 10_000, turn = i * 2.39996323, flat = Math.sqrt(1 - z * z);
+      const dir: Vec3 = [flat * Math.cos(turn), flat * Math.sin(turn), z];
+      const height = heightAt(dir);
+      if (height > 2) {
+        places.push(dir);
+        heights.push(height);
+      }
+    }
+    const probe = this.makeProbe(places.length);
+    this.device.queue.writeBuffer(probe.points, 0, new Float32Array(places.flatMap((dir, i) => [...dir, heights[i]])));
+    const encoder = this.device.createCommandEncoder();
+    this.run(probe, places.length, encoder);
+    this.device.queue.submit([encoder.finish()]);
+    await probe.readback.mapAsync(GPUMapMode.READ);
+    const results = new Float32Array(probe.readback.getMappedRange());
+    const sunward = normalize(sun);
+    let best: Vec3 | null = null, most = 0;
+    places.forEach((dir, i) => {
+      const rate = results[i * RESULT], snow = results[i * RESULT + 1];
+      // Rain rather than snow, and by day if there is any such.
+      const score = rate * (1 - snow) * (dot(dir, sunward) > 0.3 ? 1000 : 1);
+      if (score > most) {
+        best = dir;
+        most = score;
+      }
+    });
+    for (const buffer of [probe.points, probe.results, probe.readback]) buffer.destroy();
+    return best;
+  }
+
+  private ask(view: ViewState, encoder: GPUCommandEncoder): void {
+    const { altitudeSea, altitudeGround } = view;
+    if (altitudeSea === null || altitudeSea > 50_000) {
+      this.here = null;
+      this.cells = [];
+      return;
+    }
+    const probe = this.free.pop();
+    if (!probe) return;
+    const up = normalize(view.surfacePos);
+    const ground = altitudeGround === null ? 0 : Math.max(0, altitudeSea - altitudeGround);
+    const cells = this.around(up);
+    this.points.set([...up, altitudeSea, ...up, ground]);
+    const angle = windAngle(this.weather.drift);
+    const c = Math.cos(angle), s = Math.sin(angle);
+    cells.forEach(({ face, x, y }, i) => {
+      const q = cubeDirection(face, ((x + 0.5) / CELLS) * 2 - 1, ((y + 0.5) / CELLS) * 2 - 1);
+      this.points.set([c * q[0] - s * q[1], s * q[0] + c * q[1], q[2], 0], (i + 2) * POINT);
+    });
+    this.device.queue.writeBuffer(probe.points, 0, this.points);
+    this.run(probe, 2 + cells.length, encoder);
+    this.copied = { probe, cells };
+  }
+
+  /** Maps the last frame's copy, which has been submitted by now. */
+  private collect(): void {
+    const copied = this.copied;
+    if (!copied) return;
+    this.copied = null;
+    const { probe, cells } = copied;
+    probe.readback.mapAsync(GPUMapMode.READ).then(
+      () => {
+        const results = new Float32Array(probe.readback.getMappedRange());
+        // What falls is the camera's, the wetness and lying snow the ground's.
+        this.here = {
+          rate: results[0], snow: results[1],
+          wetness: results[RESULT + 2], depth: results[RESULT + 3], lightning: results[4],
+        };
+        this.cells = cells;
+        for (let i = 0; i < cells.length; i++) this.rates[i] = results[(i + 2) * RESULT + 4];
+        probe.readback.unmap();
+        this.free.push(probe);
+      },
+      // Mapping fails only when the device is lost, which is reported elsewhere.
+      () => {},
+    );
+  }
+
+  /** The lightning cells around a surface direction, in wind coordinates, nearest first. */
+  private around([x, y, z]: Vec3): Cell[] {
+    const angle = windAngle(this.weather.drift);
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const home = cellOf([c * x + s * y, c * y - s * x, z]);
+    const found = new Map<string, Cell>();
+    for (let ring = 0; ring <= REACH; ring++) {
+      for (let dy = -ring; dy <= ring; dy++) {
+        for (let dx = -ring; dx <= ring; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) continue;
+          // Past a face's edge this is a cell of the next face.
+          const cell = cellOf(cubeDirection(home.face, ((home.x + dx + 0.5) / CELLS) * 2 - 1, ((home.y + dy + 0.5) / CELLS) * 2 - 1));
+          found.set(`${cell.face} ${cell.x} ${cell.y}`, cell);
+        }
+      }
+    }
+    return [...found.values()];
+  }
+
+  private sampleClimate(): void {
+    let at = 0;
+    for (let face = 0; face < 6; face++) {
+      for (let y = 0; y < CLIMATE; y++) {
+        for (let x = 0; x < CLIMATE; x++) {
+          const dir = cubeDirection(face, ((x + 0.5) / CLIMATE) * 2 - 1, ((y + 0.5) / CLIMATE) * 2 - 1);
+          const { temperature, moisture } = this.climateAt(dir, 0);
+          this.climateData[at++] = Math.round(Math.min(1, Math.max(0, (temperature + 50) / 100)) * 255);
+          this.climateData[at++] = Math.round(moisture * 255);
+        }
+      }
+    }
+    this.device.queue.writeTexture({ texture: this.climate }, this.climateData, { bytesPerRow: CLIMATE * 2, rowsPerImage: CLIMATE }, [CLIMATE, CLIMATE, 6]);
+    this.dirty = true;
+  }
+
+  private group(pipeline: GPUComputePipeline, entries: [number, GPUBindingResource][]): GPUBindGroup {
+    return this.device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0),
+      entries: entries.map(([binding, resource]) => ({ binding, resource })),
+    });
+  }
+
+  private makeProbe(count: number): Probe {
+    const buffer = (floats: number, usage: number) => this.device.createBuffer({ size: count * floats * 4, usage });
+    const points = buffer(POINT, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
+    const results = buffer(RESULT, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC);
+    const readback = buffer(RESULT, GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST);
+    const group = this.group(this.probe, [
+      [0, { buffer: this.buffer }], [1, this.weatherView], [2, this.climateView], [3, this.sampler],
+      [4, this.historyView], [9, { buffer: points }], [10, { buffer: results }],
+    ]);
+    return { points, results, readback, group };
+  }
+
+  private run(probe: Probe, count: number, encoder: GPUCommandEncoder): void {
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(this.probe);
+    pass.setBindGroup(0, probe.group);
+    pass.dispatchWorkgroups(Math.ceil(count / 64));
+    pass.end();
+    encoder.copyBufferToBuffer(probe.results, 0, probe.readback, 0, count * RESULT * 4);
+  }
+}
+
+/** The lightning cell that a direction lies in; the inverse of cubeDirection. */
+function cellOf([x, y, z]: Vec3): Cell {
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  const [face, u, v] = ax >= ay && ax >= az
+    ? (x > 0 ? [0, -z / ax, -y / ax] : [1, z / ax, -y / ax])
+    : ay >= az
+      ? (y > 0 ? [2, x / ay, z / ay] : [3, x / ay, -z / ay])
+      : (z > 0 ? [4, x / az, -y / az] : [5, -x / az, -y / az]);
+  const index = (t: number): number => Math.min(CELLS - 1, Math.max(0, Math.floor(((t + 1) / 2) * CELLS)));
+  return { face, x: index(u), y: index(v) };
+}
+
+/** 0 to 1 from five integers. */
+function hash(a: number, b: number, c: number, d: number, salt: number): number {
+  let h = Math.imul(a, 0x8da6b343) ^ Math.imul(b, 0xd8163841) ^ Math.imul(c, 0xcb1ab31f) ^ Math.imul(d, 0x165667b1) ^ Math.imul(salt, 0x85ebca6b);
+  h = Math.imul(h ^ (h >>> 15), 0x2c1b3c6d);
+  h = Math.imul(h ^ (h >>> 13), 0x297a2d39);
+  return ((h ^ (h >>> 16)) >>> 0) / 2 ** 32;
+}

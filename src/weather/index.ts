@@ -95,7 +95,7 @@ export class Weather {
   private readonly sweepBuffer: GPUBuffer;
   private readonly systemBuffer: GPUBuffer;
   private readonly moistureMap: GPUTexture;
-  private readonly groundMap: GPUTexture;
+  readonly groundMap: GPUTexture;
   private readonly scratch: GPUTexture;
   private readonly paint: GPUComputePipeline;
   private readonly reduce: GPUComputePipeline;
@@ -107,7 +107,7 @@ export class Weather {
     private readonly device: GPUDevice,
     private readonly climateAt: Climate,
     private readonly heightAt: (dir: Vec3) => number,
-    private readonly map: GPUTexture,
+    readonly map: GPUTexture,
   ) {
     this.systems = new Systems(climateAt);
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
@@ -428,7 +428,7 @@ export class Weather {
 }
 
 /** Direction of a cube-map texel in WebGPU's face order, as pattern.wgsl's face_dir. */
-function cubeDirection(face: number, u: number, v: number): Vec3 {
+export function cubeDirection(face: number, u: number, v: number): Vec3 {
   const faces: Vec3[] = [[1, -v, -u], [-1, -v, u], [u, 1, v], [u, -1, -v], [u, -v, 1], [-u, -v, -1]];
   const [x, y, z] = faces[face];
   const k = 1 / Math.hypot(x, y, z);

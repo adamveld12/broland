@@ -65,7 +65,7 @@ function writeRows(out: Float32Array, at: number, rows: readonly [Vec3, Vec3, Ve
 }
 
 /** Radians by which the winds have turned the pattern about the spin axis. */
-const windAngle = (drift: number): number => ((WIND * drift) / PLANET.radius) % (2 * Math.PI);
+export const windAngle = (drift: number): number => ((WIND * drift) / PLANET.radius) % (2 * Math.PI);
 
 /** Fills cloud_Params for a viewer at `camQ`; `spin` maps its offsets to wind coordinates. */
 function writeParams(out: Float32Array, camQ: Vec3, spin: readonly [Vec3, Vec3, Vec3], time: number, stable: number, phases: Float32Array): void {

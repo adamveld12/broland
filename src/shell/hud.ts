@@ -117,6 +117,7 @@ export class Hud {
       ground: "Above ground",
       wind: "Wind",
       waves: "Waves",
+      fall: "Rain",
       cursor: "Distance to cursor",
       mode: "Mode",
       time: "Time",
@@ -167,7 +168,8 @@ export class Hud {
   /**
    * Call once per rendered frame; the frame rate is measured from these calls.
    * `cursor` is the distance to what is under the cursor, null for nothing.
-   * `wind` gives east, north and up at the camera, null without any.
+   * `wind` gives east, north and up at the camera, null without any; `falling`
+   * what falls there in mm of water an hour and the share of it that is snow.
    */
   update(
     view: ViewState,
@@ -175,7 +177,8 @@ export class Hud {
     timeScale: number,
     cursor: number | null,
     wind: () => Vec3 | null,
-    waves: () => { significantHeight: number; peakPeriod: number } | null,
+    waves: () => { readonly significantHeight: number; readonly peakPeriod: number } | null,
+    falling: { readonly rate: number; readonly snow: number } | null,
   ): void {
     const now = performance.now();
     const interval = now - this.lastFrame;
@@ -212,6 +215,11 @@ export class Hud {
     const sea = waves();
     showRow(r.waves, sea !== null);
     if (sea !== null) setText(r.waves.value, `${sea.significantHeight.toFixed(1)} m, ${sea.peakPeriod.toFixed(0)} s`);
+    showRow(r.fall, falling !== null && falling.rate >= 0.05);
+    if (falling !== null) {
+      setText(r.fall.label, falling.snow > 0.9 ? "Snow" : falling.snow > 0.1 ? "Sleet" : "Rain");
+      setText(r.fall.value, `${falling.rate.toFixed(falling.rate < 0.95 ? 1 : 0)} mm/h`);
+    }
     setText(r.cursor.value, cursor === null ? "N/A" : distanceText(cursor));
     setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");
     setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);

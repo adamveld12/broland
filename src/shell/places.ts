@@ -1,9 +1,9 @@
-/** Menu of places to jump to: one per biome, and a storm. */
+/** Menu of places to jump to: one per biome, a storm and the rain. */
 import { selectRow } from "../studio/controls";
 import { card } from "./dom";
 
-/** Degrees north and east; null is the start, "storm" wherever the sea is rough just now. */
-export type Place = { readonly lat: number; readonly lon: number } | "storm" | null;
+/** Degrees north and east; null is the start, "storm" wherever the sea is rough just now, "rain" where it pours. */
+export type Place = { readonly lat: number; readonly lon: number } | "storm" | "rain" | null;
 
 const PLACES: readonly (readonly [string, Place])[] = [
   ["Start", null],
@@ -18,6 +18,7 @@ const PLACES: readonly (readonly [string, Place])[] = [
   ["Tundra", { lat: -53.378, lon: -152.643 }],
   ["Mountains", { lat: -37.62, lon: -164.903 }],
   ["Storm at sea", "storm"],
+  ["Rain", "rain"],
 ];
 
 export class PlacesMenu {

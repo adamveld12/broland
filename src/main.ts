@@ -9,6 +9,7 @@ import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
 import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import { Plants } from "./plants/index.ts";
+import { Precipitation } from "./precipitation/index.ts";
 import { Relief } from "./relief/index.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, PlacesMenu, showFatal, TimeControl } from "./shell/index.ts";
 import { TreeShadows } from "./shadows/index.ts";
@@ -60,6 +61,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   paint.onChange(({ regions }) => relief.invalidate(regions));
   const air = new Air();
   const wind = new Wind(device, cloudField.weather, air, (dir) => bare.heightAt(dir));
+  const precipitation = new Precipitation(device, cloudField.weather, wind, (dir, height) => climateAt(dir, height, paint.at(dir)));
   const sky = new Sky(device, uniforms.layout, format, air, shadows, relief, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
@@ -82,9 +84,16 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const timeControl = new TimeControl(ui);
   new PlacesMenu(ui, (place) => {
     if (place === "storm") goToStorm();
+    else if (place === "rain") void goToRain();
     else navigator.goTo(place);
     clearView();
   });
+  const goToRain = async (): Promise<void> => {
+    const dir = await precipitation.rainyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
+    if (!dir) return;
+    navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
+    clearView();
+  };
   /** Flies 10 m above the sea in the strong winds of the strongest low. */
   const goToStorm = (): void => {
     const dir = wind.stormAtSea();
@@ -169,6 +178,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     cloudField.present = air.settings.clouds;
     cloudField.update(view, encoder);
     wind.update(view.surfacePos);
+    precipitation.update(view, encoder, cloudField.present);
     relief.update(view, encoder);
     // How humid the air around the camera is, for the haze.
     const under = normalize(view.surfacePos);
@@ -211,9 +221,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       cpuMs,
       gpuMs: timer.ms,
       renderScale,
-      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size,
+      gpuBytes: terrain.stats.gpuBytes + plants.gpuBytes + shadows.gpuBytes + ocean.gpuBytes + cloudField.gpuBytes + clouds.gpuBytes + rivers.gpuBytes + roads.gpuBytes + relief.gpuBytes + wind.buffer.size + precipitation.gpuBytes,
     };
-    hud.update(view, stats, timeControl.timeScale, cursor.distance, windAtCamera, wavesNearby);
+    hud.update(view, stats, timeControl.timeScale, cursor.distance, windAtCamera, wavesNearby, precipitation.here);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };
