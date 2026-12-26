@@ -442,6 +442,15 @@ const SHORE_DEPTH = 0.2;
 // Albedo of frozen water too far off to draw its own ice.
 const FAR_ICE = vec3f(0.33, 0.39, 0.44);
 
+// A tile texture where the own tile has turned `morph` of the way into its
+// parent. Only the tiles that show are read.
+fn tile_sample(map: texture_2d_array<f32>, own: vec2f, coarse: vec2f, ids: vec2u, morph: f32) -> vec4f {
+  if (morph <= 0.001) { return textureSampleLevel(map, linearClamp, own, ids.x, 0.0); }
+  let parent = textureSampleLevel(map, linearClamp, coarse, ids.y, 0.0);
+  if (morph >= 0.999) { return parent; }
+  return mix(textureSampleLevel(map, linearClamp, own, ids.x, 0.0), parent, morph);
+}
+
 // The terrain itself, dry or under water.
 // `gridDx` and `gridDy` are the screen derivatives of the grid position, `dx`
 // and `dy` those of the offset from the camera.
@@ -463,21 +472,9 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
     let offset = reach * ((i + 0.5) / taps - 0.5);
     let own = uv + offset;
     let coarse = parentUv + 0.5 * offset;
-    albedo += mix(
-      textureSampleLevel(albedoTex, linearClamp, own, in.ids.x, 0.0),
-      textureSampleLevel(albedoTex, linearClamp, coarse, in.ids.y, 0.0),
-      morph,
-    );
-    surfaceTexel += mix(
-      textureSampleLevel(normalTex, linearClamp, own, in.ids.x, 0.0),
-      textureSampleLevel(normalTex, linearClamp, coarse, in.ids.y, 0.0),
-      morph,
-    );
-    cover += mix(
-      textureSampleLevel(coverTex, linearClamp, own, in.ids.x, 0.0),
-      textureSampleLevel(coverTex, linearClamp, coarse, in.ids.y, 0.0),
-      morph,
-    );
+    albedo += tile_sample(albedoTex, own, coarse, in.ids.xy, morph);
+    surfaceTexel += tile_sample(normalTex, own, coarse, in.ids.xy, morph);
+    cover += tile_sample(coverTex, own, coarse, in.ids.xy, morph);
   }
   albedo /= taps;
   surfaceTexel /= taps;
@@ -503,11 +500,7 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   // The cover a little towards the sun, within the textures' border of two texels.
   var sunStep = SPLIT * (sunPixels.x * gridDx + sunPixels.y * gridDy);
   sunStep *= min(1.0, 2.0 / max(length(sunStep), 1e-6)) / TEXELS;
-  let sunward = mix(
-    textureSampleLevel(coverTex, linearClamp, uv + sunStep, in.ids.x, 0.0),
-    textureSampleLevel(coverTex, linearClamp, parentUv + 0.5 * sunStep, in.ids.y, 0.0),
-    morph,
-  ).x;
+  let sunward = tile_sample(coverTex, uv + sunStep, parentUv + 0.5 * sunStep, in.ids.xy, morph).x;
   var surfaced = Ground(ground.albedo * (1.0 - 0.35 * wet), ground.normal);
   var gloss = roughness;
   var film = 0.0;
