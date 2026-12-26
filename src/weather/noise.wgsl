@@ -1,5 +1,19 @@
 // Tiling noise shared by the cloud volumes and the weather patterns.
 
+// Direction of a cube-map texel, in WebGPU's face order. u, v in [-1, 1].
+fn face_dir(face: u32, u: f32, v: f32) -> vec3f {
+  var d: vec3f;
+  switch face {
+    case 0u: { d = vec3f(1.0, -v, -u); }
+    case 1u: { d = vec3f(-1.0, -v, u); }
+    case 2u: { d = vec3f(u, 1.0, v); }
+    case 3u: { d = vec3f(u, -1.0, -v); }
+    case 4u: { d = vec3f(u, -v, 1.0); }
+    default: { d = vec3f(-u, -v, -1.0); }
+  }
+  return normalize(d);
+}
+
 fn hash3(p: vec3i) -> vec3u {
   var v = bitcast<vec3u>(p) * 1664525u + 1013904223u;
   v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;

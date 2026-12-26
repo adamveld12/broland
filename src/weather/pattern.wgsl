@@ -4,20 +4,6 @@
 
 @group(0) @binding(0) var out: texture_storage_2d_array<rgba8unorm, write>;
 
-// Direction of a cube-map texel, in WebGPU's face order. u, v in [-1, 1].
-fn face_dir(face: u32, u: f32, v: f32) -> vec3f {
-  var d: vec3f;
-  switch face {
-    case 0u: { d = vec3f(1.0, -v, -u); }
-    case 1u: { d = vec3f(-1.0, -v, u); }
-    case 2u: { d = vec3f(u, 1.0, v); }
-    case 3u: { d = vec3f(u, -1.0, -v); }
-    case 4u: { d = vec3f(u, -v, 1.0); }
-    default: { d = vec3f(-u, -v, -1.0); }
-  }
-  return normalize(d);
-}
-
 fn texel_dir(id: vec3u) -> vec3f {
   let uv = (vec2f(id.xy) + 0.5) / f32(textureDimensions(out).x);
   return face_dir(id.z, uv.x * 2.0 - 1.0, uv.y * 2.0 - 1.0);

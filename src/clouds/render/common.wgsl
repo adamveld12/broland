@@ -16,6 +16,8 @@ struct Pass {
   delta: vec3f,
   // Radians per output pixel.
   pixelAngle: f32,
+  // Cloud movement since the previous frame, surface axes.
+  motion: vec3f,
 }
 @group(1) @binding(0) var<uniform> pass_u: Pass;
 @group(1) @binding(1) var sceneDepth: texture_depth_2d;

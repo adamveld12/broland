@@ -13,7 +13,7 @@ import noiseSource from "./noise.wgsl" with { type: "text" };
 import type { Json, Section } from "../studio/types.ts";
 import mapSource from "./map.wgsl" with { type: "text" };
 import patternSource from "./pattern.wgsl" with { type: "text" };
-import { SYSTEM_WORDS, SYSTEMS, Systems, type Climate } from "./systems.ts";
+import { SYSTEM_WORDS, SYSTEMS, Systems, withBelts, type Climate } from "./systems.ts";
 
 export interface WeatherSettings {
   readonly seed: number;
@@ -134,7 +134,7 @@ export class Weather {
     });
 
     const patterns = this.bake();
-    const code = noiseSource + patternSource + mapSource
+    const code = noiseSource + patternSource + withBelts(mapSource)
       .replaceAll("${SYSTEMS}", String(SYSTEMS))
       .replace("${BIAS}", BIAS.toFixed(3))
       .replace("${START}", START.join(", "))

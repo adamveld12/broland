@@ -118,7 +118,9 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
   // Where no cloud was found the history is placed where one would first be.
   var d = distance;
   if (d <= 0.0) { d = select(s.z + 5000.0, min(s.x + 5000.0, s.y), s.y > s.x); }
-  let before = previousPixel(dir * d + pass_u.delta);
+  let before = previousPixel(dir * d + pass_u.delta - pass_u.motion);
+  // Where a cloud at rest would have been: the camera's own part of the motion.
+  let rested = previousPixel(dir * d + pass_u.delta);
   var valid = pass_u.reset == 0.0 && before.z > 0.0 && all(before.xy >= vec2f(0.0)) && all(before.xy <= pass_u.size);
   var history = current;
   var oldDistance = 0.0;
@@ -145,9 +147,9 @@ fn resolve(@builtin(position) position: vec4f) -> Resolved {
 
   // Rotation reprojects exactly; parallax and passing time do not.
   let turned = previousPixel(dir * d);
-  let moving = clamp(max(length(before.xy - turned.xy) * 2.0, (pass_u.simDt - 0.1) / 3.0), 0.0, 1.0);
+  let moving = clamp(max(length(rested.xy - turned.xy) * 2.0, (pass_u.simDt - 0.1) / 3.0), 0.0, 1.0);
   // How far the history had to be resampled, which costs sharpness.
-  let sweep = clamp(length(before.xy - position.xy) / 4.0, 0.0, 1.0);
+  let sweep = clamp(length(rested.xy - position.xy) / 4.0, 0.0, 1.0);
   let still = 1.0 - max(moving, sweep);
   let slack = (high - low) * mix(0.1, 1.0, still) + still * vec4f(vec3f(1.0), 0.5);
   history = clamp(history, low - slack, high + slack);

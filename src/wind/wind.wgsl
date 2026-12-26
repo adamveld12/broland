@@ -39,9 +39,9 @@ fn wind_flow(d: vec3f, altitude: f32, ground: f32) -> wind_Flow {
   let flat = length(d.xy);
   let lat = degrees(atan2(d.z, flat));
   let a = abs(lat);
-  let west = smoothstep(20.0, 42.0, a);
-  let polar = smoothstep(62.0, 75.0, a);
-  let u = (-6.0 + 17.0 * west - 14.0 * polar) * (1.0 - smoothstep(75.0, 90.0, a));
+  let west = smoothstep(${WEST}, a);
+  let polar = smoothstep(${POLAR}, a);
+  let u = dot(vec3f(1.0, west, polar), vec3f(${BELTS})) * (1.0 - smoothstep(75.0, 90.0, a));
   let n = -2.5 * tanh(d.z / 0.1) * (1.0 - smoothstep(20.0, 35.0, a));
   let east = vec3f(-d.y, d.x, 0.0) / max(flat, 1e-6);
   let north = vec3f(-d.z * east.y, d.z * east.x, flat);

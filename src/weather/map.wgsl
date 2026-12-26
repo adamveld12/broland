@@ -119,7 +119,7 @@ struct Ground { a: vec4f, b: vec3f }
 
 fn background(source: vec3f, lat: f32) -> Ground {
   // Trades, westerlies, polar easterlies, m/s.
-  let speed = -6.0 + 17.0 * smoothstep(20.0, 42.0, abs(lat)) - 14.0 * smoothstep(62.0, 75.0, abs(lat));
+  let speed = dot(vec3f(1.0, smoothstep(${WEST}, abs(lat)), smoothstep(${POLAR}, abs(lat))), vec3f(${BELTS}));
   let angle = speed * sweep.turn / max(cos(radians(lat)), 0.3);
   let mean_a = vec4f(0.5, 0.5, CELLS, 0.5);
   var a = vec4f(0.0);

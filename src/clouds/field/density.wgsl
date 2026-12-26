@@ -1,5 +1,13 @@
 // Cloud density. "Wind coordinates" are planet-centred surface coordinates turned
-// back by the wind's drift, so the pattern is at rest in them.
+// back by the winds' mean drift, so the weather map is at rest in them. The noise
+// in them moves on with the local wind, see drift.ts.
+
+// One cycle of the noise's motion.
+struct cloud_Phase {
+  jump: vec3f,          // its place in the noise, metres
+  age: f32,             // drift seconds from its middle
+  weight: f32,          // linear in the cross-fade, 0 when not under way
+}
 
 struct cloud_Params {
   camQ: vec3f,          // camera in wind coordinates
@@ -12,6 +20,7 @@ struct cloud_Params {
   stable: f32,          // 0 normal, 1 fully stable air
   anchorB: vec3f,
   anchorD: vec3f,
+  phases: array<cloud_Phase, 4>,  // two for the near clouds, two for those seen from orbit
 }
 
 @group(3) @binding(0) var<uniform> cloud_params: cloud_Params;
@@ -19,6 +28,7 @@ struct cloud_Params {
 @group(3) @binding(2) var cloud_shape: texture_3d<f32>;
 @group(3) @binding(3) var cloud_detail: texture_3d<f32>;
 @group(3) @binding(4) var cloud_sampler: sampler;
+@group(3) @binding(5) var cloud_drift: texture_cube_array<f32>;
 
 // Sizes of a weather texel and of the finest texel of each noise sample, metres.
 const cloud_WEATHER_TEXEL = 19500.0;
@@ -68,8 +78,15 @@ fn cloud_variance_d(lod: f32) -> f32 {
   return mix(cloud_DETAIL_VAR[i], cloud_DETAIL_VAR[i + 1u], lod - f32(i));
 }
 
+// Where phase `i` reads the noise for wind coordinates `q`, less `q` itself.
+fn cloud_moved(i: u32, layer: u32, q: vec3f) -> vec3f {
+  let drift = textureSampleLevel(cloud_drift, cloud_sampler, q, layer, 0.0).xyz;
+  return cloud_params.phases[i].jump - drift * cloud_params.phases[i].age;
+}
+
 // Extinction of the convective and sheet clouds. `coverage` is the fraction of this height that is cloud.
-fn cloud_low(offset: vec3f, coverage: f32, footprint: f32) -> f32 {
+// During a cross-fade the noise of both cycles is mixed, keeping its spread, before the threshold.
+fn cloud_low(offset: vec3f, q: vec3f, coverage: f32, footprint: f32) -> f32 {
   let w = cloud_WEIGHT;
   let full = (w.x * w.x + w.y * w.y) * cloud_SHAPE_VAR[0] + w.z * w.z * cloud_DETAIL_VAR[0];
   let spread = sqrt(full);
@@ -81,10 +98,20 @@ fn cloud_low(offset: vec3f, coverage: f32, footprint: f32) -> f32 {
   let lodB = clamp(log2(footprint / cloud_TEXEL_B), 0.0, 7.0);
   let lodD = clamp(log2(footprint / cloud_TEXEL_D), 0.0, 5.0);
   let p = cloud_params;
-  let meso = textureSampleLevel(cloud_shape, cloud_sampler, p.anchorB + p.matB * offset, lodB).r;
-  // The mesoscale sample also displaces the cells, which hides the repeat of their volume.
-  let warp = (meso - cloud_SHAPE_MEAN) * vec3f(0.7, -0.55, 0.45);
-  var n = w.x * textureSampleLevel(cloud_shape, cloud_sampler, p.anchorA + p.matA * offset + warp, lodA).r + w.y * meso;
+  let weights = vec2f(p.phases[0].weight, p.phases[1].weight);
+  let norm = 1.0 / length(weights);
+  var moved: array<vec3f, 2>;
+  var n = 0.0;
+  for (var k = 0u; k < 2u; k++) {
+    if (weights[k] <= 0.0) { continue; }
+    moved[k] = offset + cloud_moved(k, 2u * k, q) * p.spin;
+    let meso = textureSampleLevel(cloud_shape, cloud_sampler, p.anchorB + p.matB * moved[k], lodB).r;
+    // The mesoscale sample also displaces the cells, which hides the repeat of their volume.
+    let warp = (meso - cloud_SHAPE_MEAN) * vec3f(0.7, -0.55, 0.45);
+    n += weights[k] * (w.x * textureSampleLevel(cloud_shape, cloud_sampler, p.anchorA + p.matA * moved[k] + warp, lodA).r
+      + w.y * meso - middle);
+  }
+  n = middle + n * norm;
   // Variance that filtering has removed from the samples.
   let lost = w.x * w.x * (cloud_SHAPE_VAR[0] - cloud_variance_a(lodA))
            + w.y * w.y * (cloud_SHAPE_VAR[0] - cloud_variance_a(lodB))
@@ -95,7 +122,11 @@ fn cloud_low(offset: vec3f, coverage: f32, footprint: f32) -> f32 {
   if (n + w.z * (1.0 - cloud_DETAIL_MEAN) - threshold < -3.0 * s) { return 0.0; }
   var detail = 0.0;
   if (lodD < 5.0) {
-    detail = textureSampleLevel(cloud_detail, cloud_sampler, p.anchorD + p.matD * offset, lodD).r - cloud_DETAIL_MEAN;
+    for (var k = 0u; k < 2u; k++) {
+      if (weights[k] <= 0.0) { continue; }
+      let sample = textureSampleLevel(cloud_detail, cloud_sampler, p.anchorD + p.matD * moved[k], lodD).r;
+      detail += weights[k] * norm * (sample - cloud_DETAIL_MEAN);
+    }
   }
   let x = n + w.z * detail - threshold;
   return clamp((cloud_soft(x, s) - cloud_soft(x - ramp, s)) / ramp, 0.0, 1.0);
@@ -114,10 +145,21 @@ fn cloud_wave(p: vec3f, period: f32, footprint: f32) -> f32 {
 fn cloud_orbit(q: vec3f, altitude: f32, footprint: f32) -> f32 {
   // Stretched along the parallels, and each scale displaces the next, which
   // draws streaks and hides the repeats.
-  let p = q * vec3f(1.0, 1.0, 1.9);
-  let a = cloud_wave(p, 1.9e6, footprint);
-  let b = cloud_wave(p.zxy + a * 6.0e4, 5.3e5, footprint);
-  let c = cloud_wave(p.yzx + b * 3.0e4, 1.45e5, footprint);
+  let weights = vec2f(cloud_params.phases[2].weight, cloud_params.phases[3].weight);
+  let norm = 1.0 / length(weights);
+  var places: array<vec3f, 2>;
+  var waves = vec3f(0.0);
+  for (var k = 0u; k < 2u; k++) {
+    if (weights[k] <= 0.0) { continue; }
+    let p = (q + cloud_moved(2u + k, 4u + k, q)) * vec3f(1.0, 1.0, 1.9);
+    places[k] = p;
+    let a = cloud_wave(p, 1.9e6, footprint);
+    let b = cloud_wave(p.zxy + a * 6.0e4, 5.3e5, footprint);
+    waves += weights[k] * norm * vec3f(a, b, cloud_wave(p.yzx + b * 3.0e4, 1.45e5, footprint));
+  }
+  let a = waves.x;
+  let b = waves.y;
+  let c = waves.z;
   // Displaced, so that the weather map's smooth outlines turn ragged.
   let weather = textureSampleLevel(cloud_weather, cloud_sampler, q + vec3f(b, c, a - b) * 2.2e4,
     max(log2(footprint / cloud_WEATHER_TEXEL), 0.0));
@@ -135,7 +177,12 @@ fn cloud_orbit(q: vec3f, altitude: f32, footprint: f32) -> f32 {
 
   if (altitude > cloud_CIRRUS && weather.b > 0.004) {
     let h = (altitude - cloud_CIRRUS) / (cloud_CEILING - cloud_CIRRUS);
-    let streak = max(1.0 + 0.45 * cloud_wave(p * vec3f(1.0, 1.0, 3.0) + b * 9.0e4, 7.0e5, footprint) + 0.3 * c, 0.0);
+    var wave = 0.0;
+    for (var k = 0u; k < 2u; k++) {
+      if (weights[k] <= 0.0) { continue; }
+      wave += weights[k] * norm * cloud_wave(places[k] * vec3f(1.0, 1.0, 3.0) + b * 9.0e4, 7.0e5, footprint);
+    }
+    let streak = max(1.0 + 0.45 * wave + 0.3 * c, 0.0);
     extinction += weather.b * 4.0 * h * (1.0 - h) * 0.0005 * streak * streak;
   }
   return extinction;
@@ -162,7 +209,7 @@ fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
       // A cloud's water grows with height above its base; with a steady number
       // of drops its extinction grows as that height to the power 2/3.
       let filled = pow(min((altitude - base) / cloud_FULL, 1.0), 2.0 / 3.0);
-      extinction = cloud_low(offset, coverage, footprint) * thickness * filled * smoothstep(0.0, 0.1, coverage);
+      extinction = cloud_low(offset, q, coverage, footprint) * thickness * filled * smoothstep(0.0, 0.1, coverage);
     }
   }
 
@@ -170,7 +217,15 @@ fn cloud_density(offset: vec3f, altitude: f32, footprint: f32) -> f32 {
     let h = (altitude - cloud_CIRRUS) / (cloud_CEILING - cloud_CIRRUS);
     let lod = clamp(log2(footprint / cloud_TEXEL_B), 0.0, 7.0);
     // Linear in the noise, so filtering keeps the average.
-    let streak = textureSampleLevel(cloud_shape, cloud_sampler, (cloud_params.anchorB + cloud_params.matB * offset), lod).r;
+    let weights = vec2f(cloud_params.phases[0].weight, cloud_params.phases[1].weight);
+    var streak = 0.0;
+    for (var k = 0u; k < 2u; k++) {
+      if (weights[k] <= 0.0) { continue; }
+      let moved = offset + cloud_moved(k, 2u * k + 1u, q) * cloud_params.spin;
+      streak += weights[k] * (textureSampleLevel(cloud_shape, cloud_sampler, cloud_params.anchorB + cloud_params.matB * moved, lod).r
+        - cloud_SHAPE_MEAN);
+    }
+    streak = cloud_SHAPE_MEAN + streak / length(weights);
     extinction += weather.b * 4.0 * h * (1.0 - h) * 0.0005 * streak * streak / (cloud_SHAPE_MEAN * cloud_SHAPE_MEAN + cloud_variance_a(lod));
   }
   if (orbit > 0.0) { return mix(extinction, cloud_orbit(q, altitude, footprint), orbit); }

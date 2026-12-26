@@ -1,11 +1,11 @@
-import { CLOUDS, PLANET, type CloudField, type CloudLayer, type FrameTargets, type Lighting, type ViewState } from "../../contracts.ts";
+import { CLOUDS, PLANET, type CloudField, type CloudLayer, type FrameTargets, type Lighting, type Vec3, type ViewState } from "../../contracts.ts";
 import frameShader from "../../frame.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
 import resolveSrc from "./resolve.wgsl" with { type: "text" };
 
-/** Five rows of vec4f: see `Pass` in common.wgsl. */
-const UNIFORM_FLOATS = 20;
+/** Six rows of vec4f: see `Pass` in common.wgsl. */
+const UNIFORM_FLOATS = 24;
 /** Order in which the four pixels of a 2x2 block are marched. */
 const OFFSETS = [[0, 0], [1, 1], [1, 0], [0, 1]] as const;
 /** Planets smaller than this on screen, in output pixels, are not marched. */
@@ -54,7 +54,7 @@ export class CloudRenderer implements CloudLayer {
   constructor(
     private readonly device: GPUDevice,
     frameLayout: GPUBindGroupLayout,
-    private readonly field: CloudField & { readonly weather: { readonly drift: number; readonly repainting: boolean } },
+    private readonly field: CloudField & { readonly velocity: Vec3; readonly weather: { readonly drift: number; readonly repainting: boolean } },
     private readonly lighting: Lighting,
   ) {
     this.uniforms = device.createBuffer({ label: "cloud pass", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -198,6 +198,10 @@ export class CloudRenderer implements CloudLayer {
     data[17] = delta[1];
     data[18] = delta[2];
     data[19] = view.fovY / height;
+    // Below this many drift seconds a frame the history is left where it is,
+    // as resampling it every frame would blur more than the clouds have moved.
+    const carried = drift - this.prevDrift;
+    for (let i = 0; i < 3; i++) data[20 + i] = Math.abs(carried) > 0.2 ? this.field.velocity[i] * carried : 0;
     this.device.queue.writeBuffer(this.uniforms, 0, data);
 
     prev.set(basis);

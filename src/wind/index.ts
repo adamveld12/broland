@@ -25,7 +25,7 @@ import { PLANET, type Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Air } from "../sky/air.ts";
 import { START, type Weather } from "../weather/index.ts";
-import { LOWS, STATE, SYSTEMS } from "../weather/systems.ts";
+import { BELT_EDGES, BELT_SPEEDS, LOWS, STATE, SYSTEMS, withBelts } from "../weather/systems.ts";
 import source from "./wind.wgsl" with { type: "text" };
 
 export interface WindOptions {
@@ -124,7 +124,7 @@ export class Wind {
     private readonly air: Pick<Air, "settings">,
     private readonly heightAt: (dir: Vec3) => number,
   ) {
-    this.wgsl = source
+    this.wgsl = withBelts(source)
       .replaceAll("${SYSTEMS}", String(SYSTEMS))
       .replace("${RADIUS}", PLANET.radius.toFixed(1))
       .replace("${START}", START.join(", "))
@@ -317,7 +317,7 @@ export class Wind {
     const surface = (GRADIENT * Math.log(Math.min(1000, Math.max(1, above)) / z0)) / Math.log(1000 / z0);
     const top = this.top;
     const fade = 1 - smoothstep(0.24 * top, top, altitude);
-    const jet = 1.5 + smoothstep(20, 42, a) * (1 - smoothstep(62, 75, a));
+    const jet = 1.5 + smoothstep(BELT_EDGES[0], BELT_EDGES[1], a) * (1 - smoothstep(BELT_EDGES[2], BELT_EDGES[3], a));
     const belts = surface + (jet - surface) * smoothstep(1000, 10000, altitude);
     const stormy = surface * (1 - smoothstep(6000, 16000, altitude));
     const inflow = 20 * DEG * (1 - smoothstep(200, 2000, above));
@@ -403,9 +403,11 @@ export class Wind {
   }
 }
 
-/** Trades, westerlies, polar easterlies as map.wgsl has them, still at the poles. */
+/** Trades, westerlies, polar easterlies, still at the poles. */
 function eastward(a: number): number {
-  return (-6 + 17 * smoothstep(20, 42, a) - 14 * smoothstep(62, 75, a)) * (1 - smoothstep(75, 90, a));
+  const [trades, west, polar] = BELT_SPEEDS;
+  const [from, to, polarFrom, polarTo] = BELT_EDGES;
+  return (trades + west * smoothstep(from, to, a) + polar * smoothstep(polarFrom, polarTo, a)) * (1 - smoothstep(75, 90, a));
 }
 
 /** The trades' blow towards the equator. */

@@ -7,6 +7,21 @@
 import { PLANET, type Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 
+/**
+ * The belts of east wind that the weather map and the wind share: the trades',
+ * then what the westerlies and after them the polar easterlies add, m/s, and the
+ * latitudes over which each of those two comes in, degrees.
+ */
+export const BELT_SPEEDS = [-6, 17, -14] as const;
+export const BELT_EDGES = [20, 42, 62, 75] as const;
+/** The same for WGSL: fills `${BELTS}`, `${WEST}` and `${POLAR}`. */
+export function withBelts(code: string): string {
+  const list = (numbers: readonly number[]) => numbers.map((n) => n.toFixed(1)).join(", ");
+  return code.replace("${BELTS}", list(BELT_SPEEDS))
+    .replace("${WEST}", list(BELT_EDGES.slice(0, 2)))
+    .replace("${POLAR}", list(BELT_EDGES.slice(2)));
+}
+
 /** Lows of the mid-latitudes, half in each hemisphere, then tropical clusters. */
 export const LOWS = 20;
 export const SYSTEMS = 32;
