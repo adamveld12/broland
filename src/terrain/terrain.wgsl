@@ -326,7 +326,7 @@ const SHORE_DEPTH = 0.2;
 
 // The terrain itself, dry or under water.
 // `gridDx` and `gridDy` are the screen derivatives of the grid position.
-fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, gridDy: vec2f) -> vec3f {
+fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, gridDy: vec2f, sunPixels: vec2f) -> vec3f {
   let uv = (in.grid * SPLIT + BORDER + 0.5) / TEXELS;
   let parentUv = ((vec2f(in.ids.zw) * f32(QUADS / 2u) + in.grid * 0.5) * SPLIT + BORDER + 0.5) / TEXELS;
   let morph = in.heightMorph.y;
@@ -379,12 +379,20 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   let h = in.heightMorph.x;
   let wet = (1.0 - smoothstep(0.08, 0.35, h)) * min(1.0, 0.35 / max(heightWidth, 1e-6));
   let roughness = mix(albedo.a, 0.4, select(0.0, wet, h > 0.0));
-  let open = sky_standOpenness(cover.x * forest_MAX_DENSITY, 10.0);
+  let open = sky_standOpenness(cover.x / forest_GEOMETRIC_SHARE * forest_MAX_DENSITY, 10.0);
+  // The cover a little towards the sun, within the textures' border of two texels.
+  var sunStep = SPLIT * (sunPixels.x * gridDx + sunPixels.y * gridDy);
+  sunStep *= min(1.0, 2.0 / max(length(sunStep), 1e-6)) / TEXELS;
+  let sunward = mix(
+    textureSampleLevel(coverTex, linearClamp, uv + sunStep, in.ids.x, 0.0),
+    textureSampleLevel(coverTex, linearClamp, parentUv + 0.5 * sunStep, in.ids.y, 0.0),
+    morph,
+  ).x;
   let color = shade_occluded(ground.albedo * (1.0 - 0.35 * wet), roughness, ground.normal, in.offset, open, 0.0);
   // The tile has no room for the tint's blue, which dark conifers have more of.
   let tint = 0.25 * vec2f(surfaceTexel.w, cover.y);
   let blue = tint.y * mix(0.2, 0.6, 1.0 - smoothstep(0.045, 0.09, tint.y));
-  return forest_shade(color, vec4f(tint, blue, cover.x), ground.albedo, ground.normal, in.offset, footprint, detail.treeRange);
+  return forest_shade(color, vec4f(tint, blue, cover.x), sunward, ground.albedo, ground.normal, in.offset, detail.treeRange);
 }
 
 @fragment
@@ -396,10 +404,11 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let seaDy = dpdy(in.sea);
   let gridDx = dpdx(in.grid);
   let gridDy = dpdy(in.grid);
+  let sunPixels = forest_sunPixels(dpdx(in.offset), dpdy(in.offset), normalize(in.vertical));
   // The shore is cut per pixel from the interpolated height.
   let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
   var color = vec3f(0.0);
-  if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy); }
+  if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, sunPixels); }
   if (water > 0.0) {
     color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, normalize(in.vertical), max(-h, 0.0), color), water);
   }

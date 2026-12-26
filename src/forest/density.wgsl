@@ -52,19 +52,28 @@ fn forest_grove(dir: vec3f) -> f32 {
   return f32(forest_mix(id, 23u) >> 8u) / 16777216.0;
 }
 
+// None under water, on beaches, steep rock, frozen ground or open tundra.
+fn forest_limits(weights: array<vec2f, 10>, height: f32, slope: f32, temperature: f32) -> f32 {
+  let wetland = weights[biome_WETLAND].x;
+  return smoothstep(2.5 - 2.3 * wetland, 5.0 - 4.3 * wetland, height)
+    * (1.0 - smoothstep(0.55, 0.95, slope)) * smoothstep(-7.0, -2.0, temperature)
+    * (1.0 - smoothstep(0.1, 0.6, weights[biome_TUNDRA].x));
+}
+
+// The stand and grove of the last forest_cover, which forest_discs goes by.
+var<private> forest_here: vec2f;
+
 // rgb: mean crown tint, a: share of the ground the trees cover. `painted` is
 // the painted share of the trees' density and that share times the density.
 fn forest_cover(dir: vec3f, weights: array<vec2f, 10>, height: f32, slope: f32, temperature: f32,
   standWeight: f32, groveWeight: f32, painted: vec2f) -> vec4f {
-  let wetland = weights[biome_WETLAND].x;
-  let limits = smoothstep(2.5 - 2.3 * wetland, 5.0 - 4.3 * wetland, height)
-    * (1.0 - smoothstep(0.55, 0.95, slope)) * smoothstep(-7.0, -2.0, temperature)
-    * (1.0 - smoothstep(0.1, 0.6, weights[biome_TUNDRA].x));
+  let limits = forest_limits(weights, height, slope, temperature);
   if (limits <= 0.0) { return vec4f(forest_NO_TINT, 0.0); }
   var stand = forest_STAND_MEAN;
   if (standWeight > 0.0) { stand = mix(stand, forest_stand(dir), standWeight); }
   var grove = 0.0;
   if (groveWeight > 0.0) { grove = forest_grove(dir); }
+  forest_here = vec2f(stand, grove);
   var sum = vec4f(0.0);
   for (var b = 0; b < 10; b++) {
     let weight = weights[b].x;

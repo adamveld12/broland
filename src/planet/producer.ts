@@ -8,6 +8,7 @@ import biomeShader from "./biomes.wgsl" with { type: "text" };
 import landformShader from "./landforms.wgsl" with { type: "text" };
 import featureShader from "./features.wgsl" with { type: "text" };
 import { densityTables } from "../forest/density.ts";
+import { DISC_TILE_BYTES, DISCS_WGSL, writeDiscTile } from "../forest/discs.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { fillPaintGrid, PAINT_GRID_BYTES } from "./paint-grid.ts";
 import paintShader from "./paint.wgsl" with { type: "text" };
@@ -19,7 +20,8 @@ import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
 const UNIFORM_SLOTS = 512;
 const HEADER_WORDS = 20;
 const OCTAVE_WORDS = 8;
-export const TILE_BYTES = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
+const DISC_OFFSET = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
+export const TILE_BYTES = DISC_OFFSET + DISC_TILE_BYTES;
 const GRID = TILE_TEXELS + 4;
 /** Samples per side of the detail grid: its texels and a ring for the normals. */
 const FINE_GRID = TILE_FINE_TEXELS + 2;
@@ -43,7 +45,7 @@ function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, wid
 
 /** The producer's height function for passes of their own: `Tile`, terrain() and what it calls. */
 export const terrainCode = (): string =>
-  [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, featureShader, landformShader, paintShader, shader].join("\n");
+  [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, DISCS_WGSL, featureShader, landformShader, paintShader, shader].join("\n");
 
 /** Vector features that shape tiles. */
 export interface TileFeatures {
@@ -88,7 +90,7 @@ export class PlanetProducer implements TileProducer {
   private readonly centre: [number, number, number] = [0, 0, 0];
   private readonly spacings: [number, number] = [0, 0];
 
-  constructor(device: GPUDevice, seed: number, private readonly features: TileFeatures, private readonly paint: PaintStore) {
+  constructor(device: GPUDevice, private readonly seed: number, private readonly features: TileFeatures, private readonly paint: PaintStore) {
     this.device = device;
     this.terrain = terrainFor(seed);
     const alignment = device.limits.minUniformBufferOffsetAlignment;
@@ -253,6 +255,7 @@ export class PlanetProducer implements TileProducer {
     this.centre[0] = cx * k; this.centre[1] = cy * k; this.centre[2] = cz * k;
     this.spacings[0] = spacing; this.spacings[1] = this.f32[16];
     this.u32[17] = slot;
+    writeDiscTile(this.seed, tile, this.data, DISC_OFFSET);
   }
 
   /** The part of `struct Tile` that depends on where it lies: (cx, cy, cz) is the centre, `quad` in the same units. */

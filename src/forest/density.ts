@@ -84,7 +84,7 @@ function mixOf(biome: Biome, form: PlantForm): Mix {
 }
 
 /** Per biome, in the order of BIOMES. */
-const MIXES: Record<PlantForm, readonly Mix[]> = {
+export const MIXES: Record<PlantForm, readonly Mix[]> = {
   tree: BIOMES.map((biome) => mixOf(biome, "tree")),
   shrub: BIOMES.map((biome) => mixOf(biome, "shrub")),
   grass: BIOMES.map((biome) => mixOf(biome, "grass")),
@@ -198,7 +198,7 @@ export function treeLimits(weights: Float32Array, height: number, slope: number,
 }
 
 const list = (type: string, values: readonly string[]): string => `array<${type}, ${values.length}>(${values.join(", ")})`;
-const float = (x: number): string => x.toFixed(6);
+export const float = (x: number): string => x.toFixed(6);
 
 /** The tables density.wgsl reads. */
 export function densityTables(): string {

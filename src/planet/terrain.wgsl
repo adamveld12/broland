@@ -22,6 +22,7 @@ struct Tile {
   slot: u32,
   painted: u32,         // 1 if paint_words holds this tile's samples
   octaves: array<Octave, 45>,
+  discs: forest_Tile,   // see src/forest/discs.wgsl
 }
 
 const RADIUS = 6360000.0;
@@ -814,6 +815,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
 
   var cover = forest_cover(dir, shares, here.height, rise, k.weather.temperature.x,
     octaveWeights(forest_STAND).x, octaveWeights(forest_GROVE).x, vec2f(paint.trees.x, paint.treeShare.x));
+  cover = forest_discs(cover, vertex, dir, shares, here.height, rise, k.weather.temperature.x, vec2f(paint.trees.x, paint.treeShare.x));
   // Coarse tiles flatten mountains; the crest measure still knows where rock is.
   let craggy = smoothstep(0.25, 0.7, here.crest);
   cover.a *= 1.0 - 0.9 * craggy * (1.0 - octaveWeights(2000.0).x);

@@ -25,8 +25,8 @@ const CONSTANTS: Record<string, string> = {
 export const FOREST_LIGHT_WGSL: string = lightSource.replace(/\$\{(\w+)\}/g, (_, name: string) => CONSTANTS[name]);
 
 /**
- * forest_shade() on top of FOREST_LIGHT_WGSL. Also requires `frame`,
- * sky_lightLifted() and `detail` (camera position) from the user.
+ * forest_shade() on top of FOREST_LIGHT_WGSL. Also requires `frame` and
+ * sky_lightLifted() from the user.
  */
 export const FOREST_WGSL: string = `${FOREST_LIGHT_WGSL}\n${forestSource}`;
 
