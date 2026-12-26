@@ -12,6 +12,10 @@
 const sky_SHADOWED = 10.0;
 const sky_SHAFT_REACH = 300.0;
 const sky_SHAFT_STEPS = 32;
+// Kilometres up to which most shade lies, under the tops of the usual clouds,
+// and the steps of a ray that go below that when it also runs above it.
+const sky_CLOUD_TOPS = 3.0;
+const sky_LOW_STEPS = 24;
 // Every 4 x 4 block of texels takes sixteen different places within a step.
 const sky_BAYER = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
 
@@ -74,28 +78,43 @@ fn sky_shafts(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     }
   }
   let place = (sky_BAYER[(at.y & 3u) * 4u + (at.x & 3u)] + 0.5) / 16.0;
+  // The ray is below the cloud tops in one stretch at most, with up to one
+  // stretch above them before it and one after.
+  let tops = sky_RG + sky_CLOUD_TOPS;
+  let low = sqrt(max((tops - ray.perp) * (tops + ray.perp), 0.0));
+  let edges = array<f32, 4>(start, clamp(-low, start, end), clamp(low, start, end), end);
+  let before = edges[1] - start;
+  let after = end - edges[2];
+  var lowSteps = 0;
+  if (edges[2] > edges[1]) { lowSteps = select(sky_SHAFT_STEPS, sky_LOW_STEPS, before + after > 0.0); }
+  let highSteps = sky_SHAFT_STEPS - lowSteps;
+  let beforeSteps = clamp(i32(round(f32(highSteps) * before / max(before + after, 1e-6))),
+    select(0, 1, before > 0.0), highSteps - select(0, 1, after > 0.0));
+  let steps = array<i32, 3>(beforeSteps, lowSteps, highSteps - beforeSteps);
   var missing = vec3f(0.0);
-  var prev = start;
-  for (var i = 1; i <= sky_SHAFT_STEPS; i++) {
-    let x = f32(i) / f32(sky_SHAFT_STEPS);
-    let next = start + (end - start) * x * x;
-    let dt = next - prev;
-    let s = prev + place * dt;
-    prev = next;
-    let rp = sqrt(ray.perp * ray.perp + s * s);
-    let t = s - camera;
-    let altitude = rp - sky_RG;
-    let m = sky_medium(altitude);
-    let ext = max(m.extinction, vec3f(1e-9));
-    let step = exp(-ext * dt);
-    let shaded = sky_shaded(dir * (t * 1000.0), max(altitude, 0.0));
-    if (shaded > 0.0) {
-      let muP = clamp((ray.r * muS + t * nu) / rp, -1.0, 1.0);
-      let seen = select(1.0, through, t > cloud);
-      missing += T * (1.0 - step) / ext * (shaded * seen) * sky_SUN_E * sky_sunTransmittance(altitude, muP)
-        * (m.rayleigh * phaseR + m.mie * phaseM);
+  for (var part = 0; part < 3; part++) {
+    var prev = edges[part];
+    for (var i = 1; i <= steps[part]; i++) {
+      let x = f32(i) / f32(steps[part]);
+      let next = edges[part] + (edges[part + 1] - edges[part]) * x * x;
+      let dt = next - prev;
+      let s = prev + place * dt;
+      prev = next;
+      let rp = sqrt(ray.perp * ray.perp + s * s);
+      let t = s - camera;
+      let altitude = rp - sky_RG;
+      let m = sky_medium(altitude);
+      let ext = max(m.extinction, vec3f(1e-9));
+      let step = exp(-ext * dt);
+      let shaded = sky_shaded(dir * (t * 1000.0), max(altitude, 0.0));
+      if (shaded > 0.0) {
+        let muP = clamp((ray.r * muS + t * nu) / rp, -1.0, 1.0);
+        let seen = select(1.0, through, t > cloud);
+        missing += T * (1.0 - step) / ext * (shaded * seen) * sky_SUN_E * sky_sunTransmittance(altitude, muP)
+          * (m.rayleigh * phaseR + m.mie * phaseM);
+      }
+      T *= step;
     }
-    T *= step;
   }
   return vec4f(missing, surface);
 }
