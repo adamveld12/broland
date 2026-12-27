@@ -20,7 +20,8 @@ const REPOSITORY = "https://git.vdhsn.com/adam/planet-engine";
 const source = process.env.DOCS_SOURCE ?? `${REPOSITORY}/src/branch/main`;
 const note = process.env.DOCS_NOTE;
 
-interface Page { file: string; url: string; title: string; html: string; ids: Set<string>; sections: { id: string; text: string }[] }
+/** `at` is the time under the heading, on a page that is a log. */
+interface Page { file: string; url: string; title: string; html: string; ids: Set<string>; sections: { id: string; text: string; at?: string }[] }
 
 const urlOf = (file: string): string => (file === "README.md" ? "index.html" : file.replace(/\.md$/, ".html"));
 const problems: string[] = [];
@@ -34,7 +35,8 @@ const pages = new Map<string, Page>();
 for (const file of [...new Bun.Glob("**/*.md").scanSync("docs")].sort()) {
   const text = (await Bun.file(`docs/${file}`).text()).replaceAll("engine/VERSION/", versions.length ? `engine/${versions[0][0]}/` : "engine/");
   const html = Bun.markdown.html(text, { headings: { ids: true } }).replace("<!-- versions -->", versionList);
-  const sections = [...html.matchAll(/<h2 id="([^"]+)">(.*?)<\/h2>/g)].map(([, id, text]) => ({ id, text: text.replace(/<[^>]+>/g, "") }));
+  const sections = [...html.matchAll(/<h2 id="([^"]+)">(.*?)<\/h2>(?:\s*<p class="h-label"><time datetime="([^"]+)">)?/g)]
+    .map(([, id, text, at]) => ({ id, text: text.replace(/<[^>]+>/g, ""), at }));
   pages.set(file, {
     file, html, sections, url: urlOf(file),
     title: html.match(/<h1[^>]*>(.*?)<\/h1>/)![1].replace(/<[^>]+>/g, ""),
@@ -85,6 +87,15 @@ for (const line of (await Bun.file("docs/README.md").text()).split("\n")) {
 const listed = new Set(menu.flatMap(({ groups }) => groups.flatMap((g) => g.files)));
 for (const file of pages.keys()) if (file !== "README.md" && !listed.has(file)) problems.push(`docs/README.md does not list ${file}`);
 
+/** The sections of a log by day, in the order of the page. */
+function timeline({ sections }: Page): string {
+  const days = Map.groupBy(sections.filter(({ at }) => at), ({ at }) => at!.slice(0, 10));
+  const list = [...days].map(([day, entries]) =>
+    `<h3>${new Date(`${day}T12:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}</h3><ol>${entries.map(({ id, text, at }) =>
+      `<li><a href="#${id}"><time datetime="${at}">${at!.slice(11, 16)}</time>${text}</a></li>`).join("")}</ol>`).join("");
+  return `<aside class="timeline"><h2 class="h-label">Timeline</h2>${list}</aside>`;
+}
+
 function render(page: Page): string {
   const root = posix.relative(posix.dirname(page.file), ".") || ".";
   const home = page.file === "README.md";
@@ -100,7 +111,8 @@ function render(page: Page): string {
   const play = `<section><h2 class="h-label">Open it</h2><ul>${demos.map(({ title, url }) => `<li><a href="${root}/${url}">${title}</a></li>`).join("")}</ul></section>`;
   const nav = play + menu.map(({ title, groups }) => `<section><h2 class="h-label">${title}</h2>${groups.map((g) =>
     `${g.title && `<h3>${g.title}</h3>`}<ul>${g.files.map(item).join("")}</ul>`).join("")}</section>`).join("");
-  const toc = !home && page.sections.length > 1
+  const log = page.sections.some(({ at }) => at);
+  const toc = log ? timeline(page) : !home && page.sections.length > 1
     ? `<aside><h2 class="h-label">On this page</h2><ul>${page.sections.map(({ id, text }) => `<li><a href="#${id}">${text}</a></li>`).join("")}</ul></aside>` : "";
   return `<!doctype html>
 <html lang="en">
@@ -109,7 +121,7 @@ function render(page: Page): string {
 <title>${home ? page.title : `${page.title} · BROLAND`}</title>
 <link rel="stylesheet" href="${root}/hermes.css">
 <link rel="stylesheet" href="${root}/docs.css">
-<body class="h-ui${home ? " home" : ""}">
+<body class="h-ui${home ? " home" : ""}${log ? " log" : ""}">
 <header>
 <a class="h-label" href="${root}/index.html"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 17 12 4l9 13-9-5Z"/></svg>BROLAND / Documentation</a>
 ${note ? `<span class="h-label" data-status="standby">${note}</span>` : ""}
@@ -125,7 +137,23 @@ for (const button of document.querySelectorAll(".code button")) button.onclick =
   await navigator.clipboard.writeText(button.nextElementSibling.textContent);
   button.textContent = "Copied";
   setTimeout(() => (button.textContent = "Copy"), 1500);
-};</script>
+};
+const marks = new Map([...document.querySelectorAll(".timeline a")].map((a) => [document.getElementById(a.hash.slice(1)), a]));
+if (marks.size) {
+  let shown;
+  const mark = () => {
+    const above = [...marks].filter(([heading]) => heading.getBoundingClientRect().top < innerHeight / 3);
+    const a = (above.at(-1) ?? [...marks][0])[1];
+    if (a === shown) return;
+    shown?.removeAttribute("aria-current");
+    (shown = a).setAttribute("aria-current", "true");
+    // Scrolls the timeline alone, never the page.
+    const list = a.closest("aside"), middle = a.getBoundingClientRect().top - list.getBoundingClientRect().top;
+    list.scrollTop += middle - list.clientHeight / 2;
+  };
+  addEventListener("scroll", mark, { passive: true });
+  mark();
+}</script>
 </body>
 </html>
 `;

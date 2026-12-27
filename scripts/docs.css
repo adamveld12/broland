@@ -31,6 +31,14 @@ main li { margin: 4px 0; }
 main img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); }
 main p:has(> img) em, main p:has(> img) + p:has(> em:only-child) { font-size: 13px; font-style: normal; color: var(--muted); }
 main p:has(> img) em { display: block; margin-top: 8px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 20px 16px; }
+.gallery figure { margin: 0; }
+.gallery img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.gallery figcaption { margin-top: 6px; font-size: 13px; line-height: 1.45; color: var(--ink); }
+.gallery details { margin-top: 2px; font: 10.5px/1.5 var(--mono); color: var(--muted); }
+.gallery summary { cursor: pointer; list-style: none; }
+.gallery summary::-webkit-details-marker { display: none; }
+.gallery summary:hover, .gallery [open] summary { color: var(--ink); }
 main code { padding: 2px 5px; border-radius: 3px; background: #110e0b8c; font: .86em var(--mono); }
 main pre { overflow-x: auto; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: #110e0b8c; line-height: 1.55; }
 main pre code { padding: 0; background: none; font-size: 13px; }
@@ -39,12 +47,30 @@ main blockquote { margin: 16px 0; padding: 0 16px; border-left: 2px solid var(--
 .wide td { vertical-align: top; }
 .wide code { padding: 0; background: none; font-size: 1em; }
 
+/* A log: pictures take more room, and the days run down the right side */
+.log .columns { grid-template-columns: 220px minmax(0, 1040px) 232px; gap: 32px; }
+.log main h2 { margin-bottom: 8px; padding-bottom: 0; border-bottom: 0; }
+.log main h2:not(:first-of-type) { padding-top: 40px; border-top: 1px solid var(--line); }
+.timeline h3 { margin: 20px 0 6px; padding: 0 8px; font: 400 12px var(--mono); color: var(--ink); }
+.timeline ol { margin: 0 0 0 11px; padding: 0; list-style: none; border-left: 1px solid var(--line); }
+.timeline li a { position: relative; display: block; padding: 5px 8px 5px 16px; border-radius: 0 var(--radius) var(--radius) 0; font-size: 12.5px; line-height: 1.35; color: var(--muted); text-decoration: none; }
+.timeline li a::before { content: ""; position: absolute; left: -4px; top: 10px; width: 7px; height: 7px; border-radius: 50%; background: #1b1816; box-shadow: inset 0 0 0 1px var(--muted); }
+.timeline li a:hover { background: var(--active); }
+.timeline time { display: block; font: 11px var(--mono); }
+.timeline [aria-current] { color: var(--ink); background: var(--active); }
+.timeline [aria-current]::before { background: var(--signal); box-shadow: 0 0 8px var(--signal); }
+
 @media (max-width: 1240px) {
   .columns { grid-template-columns: 248px minmax(0, 760px); }
   aside { display: none; }
+  /* The timeline is worth more here than the contents, which fold away above it. */
+  .log .columns { grid-template-columns: minmax(0, 1fr) 200px; }
+  .log .menu { position: static; grid-column: 1 / -1; max-height: none; }
+  .log aside { display: block; }
 }
 @media (max-width: 900px) {
-  .columns { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 16px; }
+  .columns, .log .columns { grid-template-columns: minmax(0, 1fr); gap: 20px; padding: 16px; }
+  .log aside { display: none; }
   .menu { position: static; max-height: none; }
   body > header { padding: 0 16px; gap: 12px; }
 }

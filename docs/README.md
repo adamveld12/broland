@@ -22,6 +22,10 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Build a bush plane game](tutorials/bush-planes.md): three planes with cockpits, airfields in a saved world, and an editor that pauses the flight
 - [Build an offroad game](tutorials/offroad-game.md): suspension on probes, trees that stop you and ruts left behind
 
+## Gallery: how it was built, and what to look at
+
+- [Build log](gallery/build-log.md): hundreds of pictures from the first evening to today, newest first
+
 ## How-to guides: get one thing done
 
 **Simulators**
