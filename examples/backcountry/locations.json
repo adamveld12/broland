@@ -1,0 +1,9 @@
+[
+  {"id": "lake", "name": "Mirage Lake", "biome": "desert", "lat": -34.858979, "lon": -166.01564, "heading": 225, "vehicle": "dune"},
+  {"id": "dunes", "name": "Sea of Dunes", "biome": "desert", "lat": -22.308531, "lon": 153.832179, "heading": 350, "vehicle": "dune"},
+  {"id": "mesas", "name": "Table Lands", "biome": "desert", "lat": -29.525387, "lon": 125.205158, "heading": 0},
+  {"id": "wash", "name": "Dry Wash", "biome": "desert", "lat": -14.037028, "lon": -163.083218, "heading": 10},
+  {"id": "winter", "name": "Whiteout Flats", "biome": "tundra", "lat": -54.5, "lon": -160.013342, "heading": 0},
+  {"id": "hills", "name": "Frost Hills", "biome": "tundra", "lat": -54.504504, "lon": -160.024822, "heading": 280},
+  {"id": "mud", "name": "Mud Run", "biome": "rainforest", "lat": -20.2005, "lon": 175.5318, "heading": 30}
+]
