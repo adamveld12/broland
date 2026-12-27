@@ -5,7 +5,8 @@
  * tracks that floating things feel (src/sim/probe.wgsl). The sea, lakes and rivers
  * read them; each shows only what is near its own height.
  */
-import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import { bodyWgsl, gravityOf, type Body } from "../bodies/body.ts";
+import type { Vec3, ViewState } from "../contracts.ts";
 import mipsSource from "./mips.wgsl" with { type: "text" };
 import madeSource from "./waves-made.wgsl" with { type: "text" };
 import wakeSource from "./wake.wgsl" with { type: "text" };
@@ -49,9 +50,6 @@ const HEAD = 16 + MAX_HULLS * 16 + MAX_SPLASHES * 8;
 const POINT = 8;
 /** Bytes that probes read; `waves-made.wgsl` and `probe.wgsl` use them. */
 export const FELT_BYTES = (HEAD + MAX_HULLS * (POINTS + 2) * POINT) * 4;
-/** Radians a second of the rings around a hull, deep water's for their length of 2.2 m. */
-const RIPPLE = Math.sqrt((9.81 * 2 * Math.PI) / 2.2);
-
 /** The shared wave functions, for the shaders that evaluate them. */
 export const WAVES_MADE = madeSource.replace("${TEXEL}", `${TEXEL}`).replace("${TRAIL}", `${TRAIL}`)
   .replace("${LEVEL}", `${LEVEL}`);
@@ -215,8 +213,12 @@ export class Wake {
   /** Origin and axes of the plane that tracks and the window are laid out on. */
   private anchor: { at: Vec3; east: Vec3; north: Vec3 } | null = null;
 
+  /** Radians a second of the rings around a hull, deep water's for their length of 2.2 m. */
+  private readonly ripple: number;
+
   /** `changed` is called when `view` changes. */
-  constructor(private readonly device: GPUDevice, private readonly changed: () => void) {
+  constructor(private readonly device: GPUDevice, private readonly body: Body, private readonly changed: () => void) {
+    this.ripple = Math.sqrt((gravityOf(body) * 2 * Math.PI) / 2.2);
     this.empty = device.createTexture({ size: [1, 1], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
     this.uniform = device.createBuffer({ size: UNIFORM * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
@@ -308,7 +310,7 @@ export class Wake {
     if (!focus) return;
     this.active = true;
     // The window is of one water. What is higher or lower is in another, and stays out of it.
-    const level = altitude(focus);
+    const level = altitude(this.body.radius, focus);
     const pipelines = (this.pipelines ??= this.compile());
     const window = (this.window ??= this.allocate(pipelines));
     const { at: origin, east, north } = this.plane(camera);
@@ -324,7 +326,7 @@ export class Wake {
     const strips: [first: number, count: number][] = [];
     let quads = 0;
     for (const hull of this.hulls) {
-      if (!hull.shows || Math.abs(altitude(hull.position!) - level) > LEVEL) continue;
+      if (!hull.shows || Math.abs(altitude(this.body.radius, hull.position!) - level) > LEVEL) continue;
       const first = vertex;
       vertex = this.ribbon(hull, cx, cy, vertex);
       strips.push([first, vertex - first]);
@@ -334,17 +336,17 @@ export class Wake {
       const l = Math.hypot(bx, by) || 1;
       const { length, beam, wake = 1, foam = 1 } = hull.shape;
       this.quads.set(
-        [x - cx, y - cy, bx / l, by / l, length, beam, hull.speed, hull.stir, (this.time * RIPPLE) % (2 * Math.PI), half, wake, foam],
+        [x - cx, y - cy, bx / l, by / l, length, beam, hull.speed, hull.stir, (this.time * this.ripple) % (2 * Math.PI), half, wake, foam],
         quads++ * QUAD,
       );
     }
     let drops = 0;
     for (const { position, radius, height, time } of this.splashes) {
-      if (Math.abs(altitude(position) - level) > LEVEL) continue;
+      if (Math.abs(altitude(this.body.radius, position) - level) > LEVEL) continue;
       const [x, y] = this.flat(position);
       const age = this.time - time;
       // As far as the longest of its waves that shows has run.
-      const reach = Math.min(120, 3 * radius + 1.3 * Math.sqrt(9.81 * radius) * age);
+      const reach = Math.min(120, 3 * radius + 1.3 * Math.sqrt(gravityOf(this.body) * radius) * age);
       this.drops.set([x - cx, y - cy, age, radius, height, reach, half], drops++ * DROP);
     }
     // Vertices are in metres from the window's middle up to here.
@@ -409,14 +411,14 @@ export class Wake {
       data.set([(end - HEAD) / POINT, points.length, length, beam], o);
       data.set([wake, foam, hull.speed, hull.stir], o + 4);
       data.set([...this.flat(hull.position!), bx / l, by / l], o + 8);
-      data.set([(this.time * RIPPLE) % (2 * Math.PI), altitude(hull.position!), hull.lifted ? 1 : 0, 0], o + 12);
+      data.set([(this.time * this.ripple) % (2 * Math.PI), altitude(this.body.radius, hull.position!), hull.lifted ? 1 : 0, 0], o + 12);
       for (const point of points) {
         data.set(point, end);
         end += POINT;
       }
     });
     this.splashes.forEach(({ position, radius, height, time }, i) => {
-      data.set([...this.flat(position), this.time - time, altitude(position), radius, height, 0, 0], 16 + MAX_HULLS * 16 + i * 8);
+      data.set([...this.flat(position), this.time - time, altitude(this.body.radius, position), radius, height, 0, 0], 16 + MAX_HULLS * 16 + i * 8);
     });
     this.device.queue.writeBuffer(buffer, 0, data, 0, end);
   }
@@ -533,7 +535,7 @@ export class Wake {
 
   private compile(): Pipelines {
     const device = this.device;
-    const module = device.createShaderModule({ label: "wake", code: WAVES_MADE + wakeSource });
+    const module = device.createShaderModule({ label: "wake", code: bodyWgsl(this.body) + WAVES_MADE + wakeSource });
     const pipeline = (name: string, stride: number, stepMode: GPUVertexStepMode, formats: GPUVertexFormat[]) => {
       let offset = 0;
       return device.createRenderPipeline({
@@ -606,7 +608,7 @@ export class Wake {
 }
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const altitude = (p: Vec3) => Math.hypot(p[0], p[1], p[2]) - PLANET.radius;
+const altitude = (radius: number, p: Vec3) => Math.hypot(p[0], p[1], p[2]) - radius;
 const cross = (a: Vec3, b: Vec3): [number, number, number] =>
   [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 

@@ -5,7 +5,8 @@
  * of its middle, so its motion is steady, and has its own place in the noise.
  * Next to its ends it cross-fades into its neighbour.
  */
-import { PLANET, type Vec3 } from "../../contracts.ts";
+import type { Body } from "../../bodies/body.ts";
+import type { Vec3 } from "../../contracts.ts";
 import type { Air } from "../../sky/air.ts";
 import noiseSource from "../../weather/noise.wgsl" with { type: "text" };
 import type { Weather, WeatherSettings } from "../../weather/index.ts";
@@ -56,7 +57,7 @@ export class CloudDrift {
   private readonly sample: [number, number, number] = [0, 0, 0];
 
   /** `frame` is the speed in m/s at the equator at which wind coordinates turn. */
-  constructor(private readonly device: GPUDevice, private readonly weather: Weather, private readonly frame: number) {
+  constructor(private readonly device: GPUDevice, private readonly body: Body, private readonly weather: Weather, private readonly frame: number) {
     const cubes = KINDS.reduce((sum, kind) => sum + 2 * kind.heights.length, 0);
     const texture = device.createTexture({
       size: [GRID, GRID, 6 * cubes],
@@ -77,7 +78,7 @@ export class CloudDrift {
     let layer = 0;
     this.slots = KINDS.map((kind) => [0, 1].map(() => {
       const slot = { centre: 0, world: "" } as { centre: number; world: string };
-      const wind = new Wind(device, {
+      const wind = new Wind(device, body, {
         get settings() {
           return unitSettings();
         },
@@ -153,7 +154,7 @@ export class CloudDrift {
 
   private bake(slot: Slot, encoder: GPUCommandEncoder): void {
     slot.wind.update([0, 0, 0]);
-    const angle = ((this.frame * slot.centre) / PLANET.radius) % (2 * Math.PI);
+    const angle = ((this.frame * slot.centre) / this.body.radius) % (2 * Math.PI);
     this.job[0] = Math.cos(angle);
     this.job[1] = Math.sin(angle);
     const pass = encoder.beginComputePass();

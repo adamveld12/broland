@@ -59,7 +59,7 @@ fn sunDepth(offset: vec3f, altitude: f32, up: vec3f, footprint: f32) -> f32 {
   let muS = dot(up, sky_u.sunDir);
   for (var i = 0; i < LIGHT_STEPS; i++) {
     let t = start + 0.5 * len;
-    let alt = altitude + muS * t + (1.0 - muS * muS) * t * t / (2.0 * R);
+    let alt = altitude + muS * t + (1.0 - muS * muS) * t * t / (2.0 * body_RADIUS);
     if (alt > CLOUD_TOP) { break; }
     if (alt > CLOUD_BASE) {
       depth += cloud_density(offset + sky_u.sunDir * t, alt, max(footprint, 0.5 * len)) * len;
@@ -237,7 +237,7 @@ fn marchRain(state: ptr<function, State>, dir: vec3f, mu: f32, span: vec2f, jitt
     if (rate <= 0.05) { continue; }
     // Shafts some hundred metres wide, where the steps can show them.
     let shown = 1.0 - smoothstep(400.0, 1500.0, dt);
-    if (shown > 0.0) { rate *= mix(1.0, 2.0 * precip_noise(ground * (R / 600.0)), shown); }
+    if (shown > 0.0) { rate *= mix(1.0, 2.0 * precip_noise(ground * (body_RADIUS / 600.0)), shown); }
     let through = exp(-min(0.0001 * pow(rate, 0.6) * mix(1.0, 4.0, pass_u.rainSnow) * dt, 60.0));
     let seen = (*state).transmittance * (1.0 - through);
     let cloud = cloud_light(sky_cloudMap, sky_sampler, sky_cloud, offset, altitude);

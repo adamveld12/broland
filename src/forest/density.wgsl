@@ -17,7 +17,7 @@ fn forest_mix(a: u32, b: u32) -> u32 {
 }
 
 fn forest_stand(dir: vec3f) -> f32 {
-  let p = dir * (6360000.0 / forest_STAND);
+  let p = dir * (body_RADIUS / forest_STAND);
   let low = floor(p);
   let f = p - low;
   let cell = vec3i(low);
@@ -32,7 +32,7 @@ fn forest_stand(dir: vec3f) -> f32 {
 }
 
 fn forest_grove(dir: vec3f) -> f32 {
-  let p = dir * (6360000.0 / forest_GROVE);
+  let p = dir * (body_RADIUS / forest_GROVE);
   let low = floor(p);
   let cell = vec3i(low);
   var best = 1e9;

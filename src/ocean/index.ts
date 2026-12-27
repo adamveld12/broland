@@ -1,4 +1,5 @@
-import { PLANET, type HeightField, type OceanSurface, type Vec3, type ViewState } from "../contracts.ts";
+import { bodyWgsl, gravityOf, type Body } from "../bodies/body.ts";
+import type { HeightField, OceanSurface, Vec3, ViewState } from "../contracts.ts";
 import type { Wind } from "../wind/index.ts";
 import foamSource from "./foam.wgsl" with { type: "text" };
 import heightSource from "./height.wgsl" with { type: "text" };
@@ -41,7 +42,7 @@ const READBACKS = 3;
 const RIDE_ALTITUDE = 100;
 
 export class Ocean implements OceanSurface {
-  readonly wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_RADIUS = ${PLANET.radius.toFixed(1)};\nconst ocean_MAP = ${MAP}u;\nconst ocean_HULLS = ${MAX_HULLS};\n${surfaceSource}`;
+  readonly wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_MAP = ${MAP}u;\nconst ocean_HULLS = ${MAX_HULLS};\n${surfaceSource}`;
   readonly layout: GPUBindGroupLayout;
   /** Hulls in the water, their wakes and what keeps the sea out of them. */
   readonly wake: Wake;
@@ -78,9 +79,9 @@ export class Ocean implements OceanSurface {
   /** Set when `sea` has not yet reached the GPU. */
   private fresh = false;
   /** As the surface has them now: standard deviation of height, longest peak, slope variance per grid. */
-  private readonly eased = { deviation: 0, longest: SHORTEST_PEAK, slopes: bands(5, 0.84).slopes, lift: 0, speed: 0 };
+  private readonly eased = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0], lift: 0, speed: 0 };
   private readonly referenceSlopes: number;
-  private readonly wanted = { deviation: 0, longest: SHORTEST_PEAK, slopes: bands(5, 0.84).slopes, lift: 0, speed: 0 };
+  private readonly wanted = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0], lift: 0, speed: 0 };
   /** How far the foam has drifted, in sides of the first grid. */
   private readonly drift = [0, 0];
   private readonly foam: { pipeline: GPUComputePipeline; group: GPUBindGroup };
@@ -113,11 +114,14 @@ export class Ocean implements OceanSurface {
   /** `field` gives the fetch, the shade of land and the depth under the camera. */
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     private readonly field: HeightField,
     private readonly wind: Wind,
     private readonly weather: SeaWeather,
   ) {
-    const reference = buildReference();
+    this.eased.slopes = bands(body, 5, 0.84).slopes;
+    this.wanted.slopes = [...this.eased.slopes];
+    const reference = buildReference(body);
     this.referenceSlopes = reference.slopeVariance;
     GRIDS.forEach((side, g) => this.params.set([0, 0, side, 0], 8 + 4 * g));
 
@@ -173,7 +177,7 @@ export class Ocean implements OceanSurface {
         entries: [...fixed, { binding: 6, resource: this.wake.view }, { binding: 7, resource: { buffer: this.wake.uniform } }],
       });
     };
-    this.wake = new Wake(device, bind);
+    this.wake = new Wake(device, body, bind);
     bind();
 
     const compute = (label: string, code: string, resources: GPUBindingResource[]) => {
@@ -193,7 +197,7 @@ export class Ocean implements OceanSurface {
       [{ buffer: wind.buffer }, { buffer: windMap }]);
 
     const simulateModule = device.createShaderModule({
-      code: simulateSource.replaceAll("${N}", `${N}`).replaceAll("${N2}", `${2 * N}`)
+      code: bodyWgsl(body) + simulateSource.replaceAll("${N}", `${N}`).replaceAll("${N2}", `${2 * N}`)
         .replaceAll("${TRAINS}", `${TRAINS}`).replace("${K_MIN}", K_MIN.join(", ")).replace("${CHOP}", `${CHOP}`),
     });
     const pass = (entryPoint: string, bindings: [number, GPUBindingResource][]) => {
@@ -243,7 +247,7 @@ export class Ocean implements OceanSurface {
     this.probe = {
       pipeline: device.createComputePipeline({
         layout: device.createPipelineLayout({ bindGroupLayouts: [probeLayout, emptyLayout, emptyLayout, this.layout] }),
-        compute: { module: device.createShaderModule({ code: this.wgsl + heightSource }) },
+        compute: { module: device.createShaderModule({ code: bodyWgsl(body) + this.wgsl + heightSource }) },
       }),
       group: device.createBindGroup({
         layout: probeLayout,
@@ -312,7 +316,7 @@ export class Ocean implements OceanSurface {
     this.lookedAt += dt;
     if (jump) this.pending = null;
     else if (!this.pending && this.lookedAt < LOOK) return false;
-    this.pending ??= seaAt(up, this.wind, this.weather, this.field);
+    this.pending ??= seaAt(this.body, up, this.wind, this.weather, this.field);
     const until = jump ? Infinity : performance.now() + BUDGET;
     let step = this.pending.next();
     while (!step.done && performance.now() < until) step = this.pending.next();
@@ -341,7 +345,8 @@ export class Ocean implements OceanSurface {
     wanted.lift = bands.lift;
     wanted.speed = state.windSpeed;
     let variance = bands.height;
-    const length = (period: number) => (9.81 * period * period) / (2 * Math.PI);
+    const gravity = gravityOf(this.body);
+    const length = (period: number) => (gravity * period * period) / (2 * Math.PI);
     if (state.windSea.height > 0.3) wanted.longest = Math.max(wanted.longest, length(state.windSea.period));
     p.fill(0, 36, 36 + 4 * TRAINS);
     state.swells.forEach((swell, i) => {
@@ -411,7 +416,7 @@ export class Ocean implements OceanSurface {
       p.set([(this.drift[0] * across) % 1, (this.drift[1] * across) % 1, jump ? 0 : Math.exp(-this.elapsed / FOAM_LIFE), CHOP * eased.lift], 52);
       this.elapsed = 0;
     }
-    p.set(view.surfacePos.map((x) => x / PLANET.radius), 56);
+    p.set(view.surfacePos.map((x) => x / this.body.radius), 56);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, p);
 
     let depth = 0;
@@ -512,7 +517,7 @@ export class Ocean implements OceanSurface {
     const chord = Math.hypot(...step);
     if (chord > 0) {
       // Metres of arc per unit of chord.
-      const arc = (PLANET.radius * 2 * Math.asin(Math.min(1, chord / 2))) / chord;
+      const arc = (this.body.radius * 2 * Math.asin(Math.min(1, chord / 2))) / chord;
       const x = [e[0] + this.axis[0], e[1] + this.axis[1], e[2] + this.axis[2]];
       const scale = arc / Math.hypot(...x);
       const middle = [sum[0] / 2, sum[1] / 2, sum[2] / 2];

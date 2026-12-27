@@ -10,7 +10,7 @@
  * The water is read from the GPU by the same code that draws it, arrives a frame
  * or two late, and is carried forward to the present with its velocity.
  */
-import type { Body } from "../bodies/body.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
 import { DECK_STEP, type Vec3, type ViewState } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
 import type { Ocean } from "../ocean/index.ts";
@@ -393,7 +393,7 @@ export class Simulators {
     if (deck > -Infinity && radius - this.body.radius >= deck - DECK_STEP) return;
     const inland = this.field.waterAt(dir);
     const { road, water } = this.field.edges(dir);
-    const land = landAt(dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
+    const land = landAt(this.body.radius, dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
       { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 });
     const here = this.precipitation.here;
     const surface = surfaceAt(land, {
@@ -513,7 +513,7 @@ export class Simulators {
       }
       if (!(distance(dir, slot.landAt) * this.body.radius < LAND_STEP)) {
         slot.landAt.set(dir);
-        landAt(dir, slot.ground, this.rise(dir, slot.ground), slot.loose, this.field.paint?.at(dir) ?? null, slot.land);
+        landAt(this.body.radius, dir, slot.ground, this.rise(dir, slot.ground), slot.loose, this.field.paint?.at(dir) ?? null, slot.land);
       }
 
       // Read where the point will be by the time the answer arrives.
@@ -702,7 +702,7 @@ export class Simulators {
     return {
       pipeline: device.createComputePipeline({
         layout: device.createPipelineLayout({ bindGroupLayouts: [layout, felt, empty, this.ocean.layout] }),
-        compute: { module: device.createShaderModule({ label: "sim", code: this.ocean.wgsl + WAVES_MADE + probeSource }) },
+        compute: { module: device.createShaderModule({ label: "sim", code: bodyWgsl(this.body) + this.ocean.wgsl + WAVES_MADE + probeSource }) },
       }),
       wakes,
       wakeGroup: device.createBindGroup({ layout: felt, entries: [{ binding: 0, resource: { buffer: wakes } }] }),

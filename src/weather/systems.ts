@@ -4,7 +4,8 @@
  * system after another, each born where its kind belongs, carried by the wind of
  * its latitude, winding up and fading over a few days.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 
 /**
@@ -36,7 +37,6 @@ export const STATE = 10;
 const REMEMBERED = 8;
 /** Words of one system: eight snorm16. */
 export const SYSTEM_WORDS = 4;
-const DAY = PLANET.dayLength;
 /** Places tried for a tropical birth; the wettest wins. */
 const TRIES = 6;
 const DEGREES = Math.PI / 180;
@@ -68,7 +68,7 @@ export class Systems {
   /** Counts resets, for those who keep a state. */
   version = 0;
 
-  constructor(private readonly climateAt: Climate) {}
+  constructor(private readonly body: Body, private readonly climateAt: Climate) {}
 
   /** Forgets where tropical clusters were born, as the climate changed. */
   reset(): void {
@@ -91,9 +91,10 @@ export class Systems {
 
   /** Every system once the winds have blown for `time` seconds, STATE numbers each. */
   state(out: Float64Array, seed: number, time: number, warmth: number): void {
+    const { day, radius: planet } = this.body;
     for (let i = 0; i < SYSTEMS; i++) {
       const tropical = i >= LOWS;
-      const life = DAY * (3 + 5 * hash(seed, i, 0, 0));
+      const life = day * (3 + 5 * hash(seed, i, 0, 0));
       const turns = time / life + hash(seed, i, 0, 1);
       const generation = Math.floor(turns);
       const age = turns - generation;
@@ -103,8 +104,8 @@ export class Systems {
       // Trades carry tropical clusters west, westerlies carry lows east; both drift poleward.
       const north = hemisphere * (tropical ? 0.5 : 1.5);
       const east = tropical ? -6 : 11;
-      const lat = birth.lat + (north * seconds) / PLANET.radius;
-      const lon = birth.lon + (east * seconds) / (PLANET.radius * Math.cos(birth.lat));
+      const lat = birth.lat + (north * seconds) / planet;
+      const lon = birth.lon + (east * seconds) / (planet * Math.cos(birth.lat));
       const size = hash(seed, i, generation, 2);
       const radius = (tropical ? 0.06 + 0.07 * size : 0.1 + 0.13 * size) * (0.7 + 0.4 * smoothstep(0, 0.7, age));
       const envelope = smoothstep(0, 0.25, age) * (1 - smoothstep(0.65, 1, age));
@@ -114,7 +115,7 @@ export class Systems {
       // texels; the arms, a formula, carry the spiral instead.
       const twist = (0.4 + 0.5 * smoothstep(0, 0.8, age)) * smoothstep(0, 0.15, age) * (1 - smoothstep(0.7, 1, age));
       // The arms go round once in about five days.
-      const phase = ((seconds * 2 * Math.PI) / (2.5 * DAY) + 2 * Math.PI * size) % (2 * Math.PI);
+      const phase = ((seconds * 2 * Math.PI) / (2.5 * day) + 2 * Math.PI * size) % (2 * Math.PI);
       const at = i * STATE;
       out[at] = Math.cos(lat) * Math.cos(lon);
       out[at + 1] = Math.cos(lat) * Math.sin(lon);

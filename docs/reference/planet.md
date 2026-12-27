@@ -29,7 +29,7 @@ The planet is a sphere of radius 6,360 km whose ground height, climate and biome
 - Branching gullies on mountain slopes.
 - Painted changes to height, smoothness, temperature, moisture, biome and plant density. See [Painting](painting.md) and [Paint the land](../how-to/paint-the-land.md).
 
-There is no menu or slider for the generator. The seed is `PLANET.seed` = 1 in `src/contracts.ts`.
+There is no menu or slider for the generator. The seed is `TERRA.seed` = 1 in `src/bodies/home.ts`.
 
 ### Ranges
 
@@ -241,9 +241,9 @@ Simulators get ground height and surface kind through the [simulator API](simula
 
 | Value | Unit | Meaning | File |
 | --- | --- | --- | --- |
-| 6,360,000 | m | `PLANET.radius` | `src/contracts.ts` |
-| −8,000 / 9,000 | m | height limits | `src/contracts.ts` |
-| 1 | — | `PLANET.seed` | `src/contracts.ts` |
+| 6,360,000 | m | `TERRA.radius` | `src/bodies/home.ts` |
+| −8,000 / 9,000 | m | height limits | `src/bodies/home.ts` |
+| 1 | — | `TERRA.seed` | `src/bodies/home.ts` |
 | 60,000 / 8,000 | m | warp amplitudes | `src/planet/terrain.ts` |
 | 3,200 | m | first ridge amplitude | `src/planet/terrain.ts` |
 | 0.1 | m per m | gully depth per spacing | `src/planet/landforms.ts` |

@@ -1,6 +1,5 @@
-import { bodyWgsl } from "../bodies/body.ts";
-import { TERRA } from "../bodies/home.ts";
-import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
+import { AU, HDR_FORMAT, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { createForestTables } from "../forest/index.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
@@ -193,7 +192,7 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: Precipitation, shadow?: CloudField["shadow"]) {
+  constructor(device: GPUDevice, private readonly body: Body, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: Precipitation, shadow?: CloudField["shadow"]) {
     this.device = device;
     this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -225,7 +224,7 @@ export class Sky {
     const surfaceEntry: GPUBindGroupLayoutEntry = { binding: 4, visibility: stages, texture: { viewDimension: "3d" } };
     const cloudMap = shadow?.map ?? device.createTexture({ label: "sky no cloud shadow", size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
     const cloudParams = shadow?.params ?? device.createBuffer({ label: "sky no cloud shadow", size: 16, usage: GPUBufferUsage.UNIFORM });
-    const skyMapModule = device.createShaderModule({ label: "sky map", code: `${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${cloudSkySrc}\n${skyMapSrc}` });
+    const skyMapModule = device.createShaderModule({ label: "sky map", code: `${bodyWgsl(body)}${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${cloudSkySrc}\n${skyMapSrc}` });
     const cloudEntries = [{ binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }];
     this.skyMap = this.createSkyMap(skyMapModule, [...shared, { binding: 3, resource: multi }], [{ binding: 4, resource: irradiance }, ...cloudEntries]);
     this.meter = this.createMeter(skyMapModule, [...shared.slice(0, 2), ...cloudEntries]);
@@ -292,9 +291,7 @@ export class Sky {
     this.hazeLayout = device.createBindGroupLayout({ entries: [textureEntry(2, "depth"), textureEntry(7, "unfilterable-float"), textureEntry(8)] });
     const noneLayout = device.createBindGroupLayout({ entries: [] });
 
-    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(TERRA)}${frameShader}
-${commonSrc}
-${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}` });
+    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}` });
     const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, formats: GPUTextureFormat[], constants?: Record<string, number>): GPURenderPipeline =>
       device.createRenderPipeline({
         label: entryPoint,
@@ -324,7 +321,7 @@ ${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}
   prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, ground: GroundAir): void {
     this.readCurve(encoder);
     this.readMeter();
-    const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
+    const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - this.body.radius;
     const { settings } = this.air;
     this.easeHaze(view, altitude, ground);
     const renewed = this.airShown !== this.air.version || Math.abs(this.haze / this.hazeShown - 1) > HAZE_STEP;
@@ -569,7 +566,7 @@ ${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}
 
   private createTables(transmittance: GPUTextureView, multi: GPUTextureView, irradiance: GPUTextureView, surfaceSky: GPUTextureView): Tables {
     const device = this.device;
-    const module = device.createShaderModule({ label: "sky tables", code: `${commonSrc}\n${marchSrc}\n${lutSrc}` });
+    const module = device.createShaderModule({ label: "sky tables", code: `${bodyWgsl(this.body)}${commonSrc}\n${marchSrc}\n${lutSrc}` });
     const result = device.createBuffer({ label: "sky curve", size: CURVE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const readback = device.createBuffer({ label: "sky curve readback", size: CURVE * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const step = (entryPoint: string, size: readonly [number, number, number], entries: GPUBindGroupEntry[]): Tables["steps"][number] => {
@@ -698,7 +695,7 @@ ${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}
     data[6] = o[2] / sunDistance;
     data[7] = sunDistance;
     // Surface axes to the star field's, as a mat3x3f with padded columns.
-    surfaceRotation(TERRA, view.time, rotation);
+    surfaceRotation(this.body, view.time, rotation);
     for (let i = 0; i < 3; i++) data.set(rotate(rotation, AXES[i], column), 8 + i * 4);
     data[20] = this.adapt(view, data[0], data[1], data[2], alpha);
   }
@@ -729,7 +726,7 @@ ${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}
   private adapt(view: ViewState, sx: number, sy: number, sz: number, alpha: number): number {
     const p = view.surfacePos;
     const radius = Math.hypot(p[0], p[1], p[2]) || 1;
-    const altitude = radius - PLANET.radius;
+    const altitude = radius - this.body.radius;
     const muSun = (p[0] * sx + p[1] * sy + p[2] * sz) / radius;
     const day = smoothstep(-0.18, 0.2, muSun);
     // Above the cloud tops, leave headroom so their shape shows.
@@ -739,7 +736,7 @@ ${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}
     const clouded = OVERCAST_USED * Math.log(Math.max(1, OVERCAST / this.metered)) * day * (1 - above);
     const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above), day) + used + clouded;
     // From space the lit planet and sun dominate; lift only on the close night side.
-    const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / PLANET.radius));
+    const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / this.body.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);
     let target = mix(ground, space, smoothstep(20_000, 300_000, altitude));
 

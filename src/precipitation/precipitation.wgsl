@@ -17,7 +17,6 @@ struct precip_Params {
   ripple: f32,
 }
 
-const precip_RADIUS = ${RADIUS};
 
 // The weather map lies in wind coordinates.
 fn precip_wind_coords(d: vec3f) -> vec3f {
@@ -66,7 +65,7 @@ fn precip_noise(p: vec3f) -> f32 {
 
 // Metres in wind coordinates, shifted so that showers change as they go.
 fn precip_moved(q: vec3f) -> vec3f {
-  return q * precip_RADIUS + precip_params.evolve * vec3f(2400.0, 4100.0, 5300.0);
+  return q * body_RADIUS + precip_params.evolve * vec3f(2400.0, 4100.0, 5300.0);
 }
 
 // The most that a weather sample lets fall, mm/h: x steadily from thick sheets,

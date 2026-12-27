@@ -25,7 +25,7 @@ const CARRIED = ${CARRIED};
 // Where the weather that was over `p` some seconds before is now: downwind.
 fn downwind(p: vec3f, seconds: f32) -> vec3f {
   let v = wind_mean(p, CARRIED);
-  return normalize(p + (v - p * dot(v, p)) * (seconds / precip_RADIUS));
+  return normalize(p + (v - p * dot(v, p)) * (seconds / body_RADIUS));
 }
 
 // Direction of a cube-map texel in WebGPU's face order.

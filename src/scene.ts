@@ -1,4 +1,5 @@
 /** Lets a simulator draw its own things into the scene: `window.broland.scene`. */
+import { bodyWgsl, type Body } from "./bodies/body.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type Lighting, type ViewState } from "./contracts.ts";
 import frameShader from "./frame.wgsl" with { type: "text" };
 
@@ -26,15 +27,19 @@ export class Scene {
   readonly depthFormat = DEPTH_FORMAT;
   /** `add`'s pass is multisampled: a pipeline needs `multisample: { count: sampleCount }`, and alpha 1 where it covers. */
   readonly sampleCount = SCENE_SAMPLES;
+  /** Sky's light; its bind group is group 2 and its WGSL follows the frame's. */
+  readonly lighting: Lighting;
   private readonly entries = new Set<Entry>();
 
   constructor(
     readonly device: GPUDevice,
+    body: Body,
     private readonly uniforms: { readonly layout: GPUBindGroupLayout; readonly bindGroup: GPUBindGroup },
-    /** Sky's light; its bind group is group 2 and its WGSL follows the frame's. */
-    readonly lighting: Lighting,
+    lighting: Lighting,
   ) {
     this.frame = { layout: uniforms.layout, wgsl: frameShader };
+    // A simulator builds its own modules, so the constants its light needs come with it.
+    this.lighting = { ...lighting, wgsl: bodyWgsl(body) + lighting.wgsl };
   }
 
   /** Calls `draw`, and what is in `also`, every frame until the returned function is called. */

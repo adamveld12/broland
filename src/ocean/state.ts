@@ -3,7 +3,8 @@
  * open water upwind, and swell from the lows of the last four days. It is a
  * function of place, weather time, seed and the controls alone.
  */
-import { PLANET, type HeightField, type Vec3 } from "../contracts.ts";
+import { gravityOf, type Body } from "../bodies/body.ts";
+import type { HeightField, Vec3 } from "../contracts.ts";
 import type { Weather } from "../weather/index.ts";
 import { LOWS, STATE, SYSTEMS } from "../weather/systems.ts";
 import type { Wind } from "../wind/index.ts";
@@ -52,8 +53,6 @@ export interface Sea {
 }
 
 export const TRAINS = 3;
-const G = 9.81;
-const R = PLANET.radius;
 const HOUR = 3600;
 /** Nondimensional fetch gF/U² at which a sea is fully grown: its inverse wave age is 0.84. */
 const FULL = 17_890;
@@ -66,9 +65,9 @@ const SWELL_STEP = 6;
 const SWELL_STEPS = 16;
 
 /** JONSWAP: nondimensional fetch after `seconds` of a wind `u`. */
-const grown = (u: number, seconds: number) => Math.pow((G * seconds) / (68.8 * u), 1.5);
-const periodOf = (x: number, u: number) => (0.286 * Math.cbrt(x) * u) / G;
-const heightOf = (x: number, u: number) => (0.0016 * Math.sqrt(x) * u * u) / G;
+const grown = (gravity: number, u: number, seconds: number) => Math.pow((gravity * seconds) / (68.8 * u), 1.5);
+const periodOf = (gravity: number, x: number, u: number) => (0.286 * Math.cbrt(x) * u) / gravity;
+const heightOf = (gravity: number, x: number, u: number) => (0.0016 * Math.sqrt(x) * u * u) / gravity;
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 
@@ -81,17 +80,17 @@ function bearing(from: Vec3, to: Vec3): Vec3 {
 }
 
 /** The unit direction `metres` from `from` along the unit tangent `t`. */
-function along(from: Vec3, t: Vec3, metres: number): Vec3 {
-  const c = Math.cos(metres / R), s = Math.sin(metres / R);
+function along(radius: number, from: Vec3, t: Vec3, metres: number): Vec3 {
+  const c = Math.cos(metres / radius), s = Math.sin(metres / radius);
   return [from[0] * c + t[0] * s, from[1] * c + t[1] * s, from[2] * c + t[2] * s];
 }
 
 /** Open water from `dir` towards `upwind`, metres. Land within 5 km of a camera ashore is stepped over. */
-function openWater(field: HeightField, dir: Vec3, upwind: Vec3): number {
+function openWater(radius: number, field: HeightField, dir: Vec3, upwind: Vec3): number {
   let last = 0;
   let wet = false;
   for (let d = 500; d < FETCH_LIMIT; d = d * 1.25 + 500) {
-    if (field.heightAt(along(dir, upwind, d)) > 0) {
+    if (field.heightAt(along(radius, dir, upwind, d)) > 0) {
       if (wet || d > 5000) return Math.max(500, (last + d) / 2);
     } else wet = true;
     last = d;
@@ -100,7 +99,8 @@ function openWater(field: HeightField, dir: Vec3, upwind: Vec3): number {
 }
 
 /** Computes the sea at unit direction `dir`, yielding between pieces of about a millisecond or less. */
-export function* seaAt(dir: Vec3, wind: Wind, weather: SeaWeather, field: HeightField): Generator<undefined, Sea> {
+export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, field: HeightField): Generator<undefined, Sea> {
+  const G = gravityOf(body), R = body.radius;
   const time = weather.time;
   const v: [number, number, number] = [0, 0, 0];
   /** Speed and unit direction of the smooth wind over open sea. */
@@ -122,7 +122,7 @@ export function* seaAt(dir: Vec3, wind: Wind, weather: SeaWeather, field: Height
   let fetch = 0;
   for (const turn of [-0.35, 0, 0.35]) {
     const c = Math.cos(turn), s = Math.sin(turn);
-    fetch += openWater(field, dir, [upwind[0] * c + side[0] * s, upwind[1] * c + side[1] * s, upwind[2] * c + side[2] * s]) / 3;
+    fetch += openWater(R, field, dir, [upwind[0] * c + side[0] * s, upwind[1] * c + side[1] * s, upwind[2] * c + side[2] * s]) / 3;
     yield;
   }
 
@@ -138,20 +138,20 @@ export function* seaAt(dir: Vec3, wind: Wind, weather: SeaWeather, field: Height
     if (period > 0 && turn < 0.7) {
       // The wind has turned away: the old sea runs on as swell.
       const x = Math.pow((G * period) / (0.286 * speed), 3);
-      left = { height: heightOf(x, speed) * (1 - Math.max(0, turn)), period, direction: to, distance: 0, travel: (k + 0.5) * STEP * HOUR, storm: -1 };
+      left = { height: heightOf(G, x, speed) * (1 - Math.max(0, turn)), period, direction: to, distance: 0, travel: (k + 0.5) * STEP * HOUR, storm: -1 };
       period *= Math.max(0, turn);
       speed = u;
     }
     to = look.to;
     const limit = Math.min((G * fetch) / (u * u), FULL);
     const before = 68.8 * (u / G) * Math.pow(Math.pow((G * period) / (0.286 * u), 3), 2 / 3);
-    const x = Math.min(grown(u, before + STEP * HOUR), limit);
+    const x = Math.min(grown(G, u, before + STEP * HOUR), limit);
     // A sea outlasts its wind for a while.
-    period = Math.max(periodOf(x, u), period * Math.exp(-STEP / 18));
+    period = Math.max(periodOf(G, x, u), period * Math.exp(-STEP / 18));
     speed = Math.max(u, speed * Math.exp(-STEP / 9));
   }
   const waveAge = Math.min(5, Math.max(0.84, (2 * Math.PI * speed) / (G * period)));
-  const local = bands(speed, waveAge);
+  const local = bands(body, speed, waveAge);
   const windSea: WaveTrain = { height: 4 * Math.sqrt(local.height), period: (2 * Math.PI * speed) / (G * waveAge), direction: to };
   yield;
 
@@ -193,16 +193,16 @@ export function* seaAt(dir: Vec3, wind: Wind, weather: SeaWeather, field: Height
           east[1] * Math.cos(a) + north[1] * Math.sin(a),
           east[2] * Math.cos(a) + north[2] * Math.sin(a),
         ];
-        const point = along(centre, out, 0.6 * size);
+        const point = along(R, centre, out, 0.6 * size);
         const look = windAt(point, age);
         u = Math.max(u, look.speed * Math.sqrt(Math.max(0.25, dot(look.to, bearing(point, dir)))));
       }
       if (u < 8) continue;
-      const x = Math.min((G * 2 * size) / (u * u), grown(u, 24 * HOUR), FULL);
+      const x = Math.min((G * 2 * size) / (u * u), grown(G, u, 24 * HOUR), FULL);
       // Swell is longer than the sea that made it.
-      const t = 1.2 * periodOf(x, u);
+      const t = 1.2 * periodOf(G, x, u);
       // Spreading from a source of the storm's size, and a slow loss on the way.
-      const height = heightOf(x, u) * Math.sqrt(size / (size + distance)) * Math.exp(-distance / 15_000_000) * arrives(t);
+      const height = heightOf(G, x, u) * Math.sqrt(size / (size + distance)) * Math.exp(-distance / 15_000_000) * arrives(t);
       if (height < 0.15 || height <= (best[i]?.height ?? 0)) continue;
       const towards = bearing(dir, centre);
       best[i] = { height, period: t, direction: [-towards[0], -towards[1], -towards[2]], distance, travel: age, storm: i };
@@ -223,7 +223,7 @@ export function* seaAt(dir: Vec3, wind: Wind, weather: SeaWeather, field: Height
     let land = 0;
     for (let k = 0; k < 24 && land < 2; k++) {
       const d = 2000 + (reach - 2000) * (k / 24) ** 1.5;
-      if (d > 0 && field.heightAt(along(dir, towards, d)) > 0 && (k > 2 || field.heightAt(dir) <= 0)) land++;
+      if (d > 0 && field.heightAt(along(R, dir, towards, d)) > 0 && (k > 2 || field.heightAt(dir) <= 0)) land++;
     }
     if (land < 2) swells.push({ ...swell, height: swell.height * (land ? 0.4 : 1) });
     yield;

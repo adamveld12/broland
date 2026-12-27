@@ -41,10 +41,10 @@ fn density(k: vec2f) -> f32 {
   let len = length(k);
   let u = params.wind.x;
   let age = params.wind.y;
-  let c = sqrt(9.81 * len * (1.0 + len * len / (370.0 * 370.0))) / len;
-  let kp = 9.81 * (age / u) * (age / u);
-  let cp = sqrt(9.81 * kp * (1.0 + kp * kp / (370.0 * 370.0))) / kp;
-  let z0 = (3.7e-5 * u * u / 9.81) * pow(u / cp, 0.9);
+  let c = sqrt(body_GRAVITY * len * (1.0 + len * len / (370.0 * 370.0))) / len;
+  let kp = body_GRAVITY * (age / u) * (age / u);
+  let cp = sqrt(body_GRAVITY * kp * (1.0 + kp * kp / (370.0 * 370.0))) / kp;
+  let z0 = (3.7e-5 * u * u / body_GRAVITY) * pow(u / cp, 0.9);
   let ustar = 0.41 * u / log(10.0 / z0);
   let lpm = exp(-1.25 * (kp / len) * (kp / len));
   let gamma = 1.7 + 6.0 * max(log(age), 0.0);
@@ -127,7 +127,7 @@ fn spectrum(@builtin(global_invocation_id) id: vec3u) {
   for (var g = 0u; g < 4u; g++) {
     let k = n * (TAU / params.grid[g].z);
     let len = length(k);
-    let w = sqrt(9.81 * len * (1.0 + len * len / (370.0 * 370.0)));
+    let w = sqrt(body_GRAVITY * len * (1.0 + len * len / (370.0 * 370.0)));
     turns[g] = fract(turns[g] + w * params.more.y / TAU);
     let s0 = size[g] * select(s[g / 2u].xy, s[g / 2u].zw, g % 2u == 1u);
     let s0c = sizec[g] * select(sc[g / 2u].xy, sc[g / 2u].zw, g % 2u == 1u);

@@ -3,7 +3,7 @@
  * density.wgsl mirrors groveAt, standAt, lowland and treeCover for the tile
  * producer; the two must change together.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Vec3 } from "../contracts.ts";
 import { SPECIES, speciesFor, type PlantForm, type PlantSpecies } from "../flora/index.ts";
 import { BIOMES, smoothstep, type Biome } from "../planet/biomes.ts";
 
@@ -109,8 +109,8 @@ function mix(a: number, b: number): number {
  * A number in [0, 1) that is the same throughout one irregular patch: that of
  * the nearest of the jittered lattice points around `dir`.
  */
-export function groveAt(dir: Vec3, form: PlantForm): number {
-  const k = PLANET.radius / GROVE[form];
+export function groveAt(radius: number, dir: Vec3, form: PlantForm): number {
+  const k = radius / GROVE[form];
   const x = dir[0] * k, y = dir[1] * k, z = dir[2] * k;
   const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
   let best = Infinity, id = 0;
@@ -130,8 +130,8 @@ export function groveAt(dir: Vec3, form: PlantForm): number {
 }
 
 /** 0 in a clearing to 1 in a stand, from value noise. */
-export function standAt(dir: Vec3, form: PlantForm): number {
-  const k = PLANET.radius / STAND[form];
+export function standAt(radius: number, dir: Vec3, form: PlantForm): number {
+  const k = radius / STAND[form];
   const x = dir[0] * k, y = dir[1] * k, z = dir[2] * k;
   const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
   const fx = x - ix, fy = y - iy, fz = z - iz;
@@ -174,10 +174,11 @@ const CLOSED = 0.8;
  * share of the trees' density and that share times the density.
  */
 export function treeCover(
+  radius: number,
   dir: Vec3, weights: Float32Array, height: number, slope: number, temperature: number, painted = 0, share = 0,
 ): number {
-  const stand = standAt(dir, "tree");
-  const grove = groveAt(dir, "tree");
+  const stand = standAt(radius, dir, "tree");
+  const grove = groveAt(radius, dir, "tree");
   let sum = 0;
   for (let b = 0; b < BIOMES.length; b++) {
     if (weights[b] <= 0) continue;

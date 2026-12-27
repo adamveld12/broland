@@ -5,6 +5,8 @@
  * and short wind-driven waves". simulate.wgsl has the same one with a
  * direction; here it is integrated over all directions.
  */
+import { gravityOf, type Body } from "../bodies/body.ts";
+
 export const N = 256;
 /** Horizontal displacement over that of linear waves: sharper crests, short of the surface crossing itself. */
 export const CHOP = 1.25;
@@ -20,18 +22,18 @@ const CM = 0.23;
 const KM = 370;
 
 const sqr = (x: number) => x * x;
-const omega = (k: number) => Math.sqrt(9.81 * k * (1 + sqr(k / KM)));
+const omega = (gravity: number, k: number) => Math.sqrt(gravity * k * (1 + sqr(k / KM)));
 
 /**
  * Height spectrum over wavenumber `k` (rad/m), m² per rad/m, for a wind of
  * `wind` m/s at 10 m and an inverse wave age `age` (0.84 fully grown, to 5).
  */
-function spectrum(k: number, wind: number, age: number): number {
-  const c = omega(k) / k;
-  const kp = 9.81 * sqr(age / wind);
-  const cp = omega(kp) / kp;
+function spectrum(gravity: number, k: number, wind: number, age: number): number {
+  const c = omega(gravity, k) / k;
+  const kp = gravity * sqr(age / wind);
+  const cp = omega(gravity, kp) / kp;
 
-  const z0 = ((3.7e-5 * sqr(wind)) / 9.81) * Math.pow(wind / cp, 0.9);
+  const z0 = ((3.7e-5 * sqr(wind)) / gravity) * Math.pow(wind / cp, 0.9);
   const uStar = (0.41 * wind) / Math.log(10 / z0);
 
   const Lpm = Math.exp((-5 / 4) * sqr(kp / k));
@@ -57,13 +59,14 @@ export interface Bands {
   readonly slopes: number[];
 }
 
-export function bands(wind: number, age: number): Bands {
+export function bands(body: Body, wind: number, age: number): Bands {
+  const gravity = gravityOf(body);
   let height = 0;
   let lift = 0;
   const slopes = [0, 0, 0, 0];
   for (let k = K_MIN[0], g = 0; k < 1e3; k *= 1.02) {
     while (g < 3 && k >= K_MIN[g + 1]) g++;
-    const share = spectrum(k * 1.01, wind, age) * k * 0.02;
+    const share = spectrum(gravity, k * 1.01, wind, age) * k * 0.02;
     height += share;
     lift += k * 1.01 * share;
     slopes[g] += sqr(k * 1.01) * share;
@@ -82,7 +85,8 @@ export interface Reference {
   readonly slopeVariance: number;
 }
 
-export function buildReference(): Reference {
+export function buildReference(body: Body): Reference {
+  const gravity = gravityOf(body);
   const phasors = new Float32Array(N * N * 8);
   const amplitudes = new Float32Array(N * N * 8);
   let held = 0;
@@ -92,9 +96,9 @@ export function buildReference(): Reference {
     return (seed >> 7) / (1 << 24);
   };
 
-  const peak = 9.81 * sqr(REFERENCE_AGE / REFERENCE_WIND);
-  const cp = omega(peak) / peak;
-  const z0 = ((3.7e-5 * sqr(REFERENCE_WIND)) / 9.81) * Math.pow(REFERENCE_WIND / cp, 0.9);
+  const peak = gravity * sqr(REFERENCE_AGE / REFERENCE_WIND);
+  const cp = omega(gravity, peak) / peak;
+  const z0 = ((3.7e-5 * sqr(REFERENCE_WIND)) / gravity) * Math.pow(REFERENCE_WIND / cp, 0.9);
   const am = (0.13 * ((0.41 * REFERENCE_WIND) / Math.log(10 / z0))) / CM;
 
   for (let y = 0; y < N; y++) {
@@ -112,9 +116,9 @@ export function buildReference(): Reference {
         if (kx < 0 || (Math.abs(kx) < K_MIN[g] && Math.abs(ky) < K_MIN[g])) continue;
         const k = Math.hypot(kx, ky);
         // All waves in the half plane downwind, spread as cos 2φ about it.
-        const c = omega(k) / k;
+        const c = omega(gravity, k) / k;
         const delta = Math.tanh(Math.log(2) / 4 + 4 * Math.pow(c / cp, 2.5) + am * Math.pow(CM / c, 2.5));
-        const density = (spectrum(k, REFERENCE_WIND, REFERENCE_AGE) * (1 + delta * Math.cos(2 * Math.atan2(ky, kx)))) / (Math.PI * k);
+        const density = (spectrum(gravity, k, REFERENCE_WIND, REFERENCE_AGE) * (1 + delta * Math.cos(2 * Math.atan2(ky, kx)))) / (Math.PI * k);
         const h = Math.sqrt(density / 2) * dk;
         amplitudes[at] = h * phasors[at];
         amplitudes[at + 1] = h * phasors[at + 1];
@@ -123,6 +127,6 @@ export function buildReference(): Reference {
     }
   }
 
-  const slopeVariance = bands(REFERENCE_WIND, REFERENCE_AGE).slopes.reduce((a, b) => a + b);
+  const slopeVariance = bands(body, REFERENCE_WIND, REFERENCE_AGE).slopes.reduce((a, b) => a + b);
   return { phasors, amplitudes, slopeVarianceDelta: 0.5 * (slopeVariance - held), slopeVariance };
 }

@@ -8,7 +8,6 @@
 // their own and look the same at any frame rate. A splash is the same for a source at
 // one place and moment: waves of length 8πr²/gt² at distance r after t seconds.
 
-const made_G = 9.81;
 const made_TAU = 6.283185307;
 // Metres a texel of the window, under which waves are faded out.
 const made_TEXEL = ${TEXEL};
@@ -28,14 +27,14 @@ const made_ARM_FOAM = 0.45;
 
 // Share of a wave of wavenumber k that is left after `age` seconds.
 fn made_damping(k: f32, age: f32) -> f32 {
-  let rate = 2.0 * made_EDDY_VISCOSITY * k * k + 0.5 * k * sqrt(0.5 * made_VISCOSITY * sqrt(made_G * k));
+  let rate = 2.0 * made_EDDY_VISCOSITY * k * k + 0.5 * k * sqrt(0.5 * made_VISCOSITY * sqrt(body_GRAVITY * k));
   return exp(-rate * age);
 }
 
 // One source's waves, x metres behind it and y abeam, as height and its slopes backwards and abeam.
 fn made_kelvin(x: f32, y: f32, v: f32, age: f32, length: f32, amplitude: f32) -> vec3f {
   if (x <= -1.0) { return vec3f(0.0); }
-  let k0 = made_G / (v * v);
+  let k0 = body_GRAVITY / (v * v);
   let ahead = max(x, 0.0);
   let abeam = abs(y);
   // Past the cusp line, 19.5 degrees off the track, the waves die out.
@@ -76,7 +75,7 @@ fn made_trail(behind: f32, abeam: f32, v: f32, age: f32, length: f32, beam: f32,
   let speed = max(v, 0.3);
   let late = 1.0 - smoothstep(0.7 * made_TRAIL, made_TRAIL, age);
   // A wave's steepness hardly depends on speed: its height goes as its length.
-  let amplitude = min(made_HEIGHT * speed * speed / made_G * sqrt(beam / 4.0), 0.09 * beam)
+  let amplitude = min(made_HEIGHT * speed * speed / body_GRAVITY * sqrt(beam / 4.0), 0.09 * beam)
     * smoothstep(0.5, 2.0, v) * late * strength.x;
   if (amplitude > 1e-4) {
     waves = made_kelvin(behind + 0.45 * length, abeam, speed, age, length, amplitude)
@@ -135,7 +134,7 @@ fn made_near(local: vec2f, v: f32, stir: f32, time: f32, length: f32, beam: f32,
 fn made_splash(r: f32, t: f32, radius: f32, height: f32) -> vec3f {
   if (t <= 0.0) { return vec3f(0.0); }
   let at = max(r, 0.3 * radius);
-  let k = made_G * t * t / (4.0 * at * at);
+  let k = body_GRAVITY * t * t / (4.0 * at * at);
   // Most of its waves are about as long as three of its radii: the longer run ahead,
   // the shorter stay behind.
   let spectrum = log(max(k * radius / 2.0, 1e-4)) / 1.2;
@@ -147,7 +146,7 @@ fn made_splash(r: f32, t: f32, radius: f32, height: f32) -> vec3f {
   var slope = select(0.0, a * sin(phase) * k, r > 0.3 * radius);
   // The hollow and the column where it went in, gone in a second.
   let q = r / radius;
-  let column = height * exp(-q * q - 3.0 * t) * cos(sqrt(2.0 * made_G / radius) * t);
+  let column = height * exp(-q * q - 3.0 * t) * cos(sqrt(2.0 * body_GRAVITY / radius) * t);
   h += column;
   slope -= 2.0 * q / radius * column;
   // Foam where it struck, and a thinning ring on the first crest.

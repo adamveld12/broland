@@ -18,19 +18,6 @@ export type Quat = readonly [number, number, number, number];
  */
 export type FrameId = "surface" | "planet" | "system";
 
-export const PLANET = {
-  radius: 6_360_000,
-  /** Terrain stays within these heights relative to sea level. */
-  minHeight: -8_000,
-  maxHeight: 9_000,
-  dayLength: 86_400,
-  yearLength: 365.25 * 86_400,
-  axialTilt: 0.409,
-  atmosphereHeight: 100_000,
-  sphereOfInfluence: 924_000_000,
-  seed: 1,
-} as const;
-
 export const SUN = { radius: 696_000_000 } as const;
 export const AU = 149_597_870_700;
 export const LIGHT_SPEED = 299_792_458;

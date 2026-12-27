@@ -80,7 +80,7 @@ The file is a gzip stream of the following, little endian (`src/world/file.ts`):
 | `name` | string | world name |
 | `camera` | object | see below |
 | `planets` | array | exactly one entry |
-| `planets[0].seed` | integer | the planet seed (`PLANET.seed`, currently 1) |
+| `planets[0].seed` | integer | the planet seed (`TERRA.seed`, currently 1) |
 | `planets[0].sections` | object | by section key: `{ json, binary }` |
 
 `binary` maps a part name to `[offset, size]` in bytes, with the offset counted from the end of the JSON.

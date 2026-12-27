@@ -32,7 +32,6 @@ struct wind_Flow {
   gust: f32,            // metres a second of one unit of gust noise
 }
 
-const wind_RADIUS = ${RADIUS};
 const wind_START = vec3f(${START});
 
 fn wind_flow(d: vec3f, altitude: f32, ground: f32) -> wind_Flow {

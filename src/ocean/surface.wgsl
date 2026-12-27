@@ -1,4 +1,4 @@
-// The Ocean class prepends ocean_N, ocean_TRAINS, ocean_RADIUS and ocean_MAP.
+// The Ocean class prepends ocean_N, ocean_TRAINS and ocean_MAP.
 // Contract: see OceanSurface in contracts.ts. Wave displacement, slopes and slope
 // variance follow ocean.glsl of Bruneton, Neyret and Holzschuch 2010 (see LICENSE).
 
@@ -309,7 +309,7 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
   let uy = ocean_plane(dy);
 
   // The camera's own sea near by, the wind of each place further out.
-  let blown = ocean_windAt(normalize(ocean_params.eye.xyz + offset / ocean_RADIUS));
+  let blown = ocean_windAt(normalize(ocean_params.eye.xyz + offset / body_RADIUS));
   let flow = blown - vertical * dot(blown, vertical);
   let speed = length(flow);
   let near = ocean_params.e1.w * (1.0 - smoothstep(5000.0, 60000.0, length(offset)));

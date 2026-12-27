@@ -1,4 +1,5 @@
-import { PLANET, type CloudField, type Vec3, type ViewState } from "../../contracts.ts";
+import type { Body } from "../../bodies/body.ts";
+import type { CloudField, Vec3, ViewState } from "../../contracts.ts";
 import { cross, dot, normalize } from "../../nav/math.ts";
 import type { ChangedRegion } from "../../vector/types.ts";
 import bakeSource from "./bake.wgsl" with { type: "text" };
@@ -27,7 +28,7 @@ const SHAPE_STATS = { mean: 0.6646, variance: [0.0336, 0.0332, 0.0317, 0.0274, 0
 const DETAIL_STATS = { mean: 0.4715, variance: [0.0233, 0.0209, 0.0155, 0.007, 0.0005, 0] };
 
 const MAP = 512;
-const PLANET_ROWS = 256;
+const GLOBE_ROWS = 256;
 /**
  * The local shadow maps: metres across, the grid the centre is snapped to, the
  * most it lies from the camera towards the sun, and the move of the camera after
@@ -45,7 +46,8 @@ const ORBIT_FROM = 20_000;
 const ORBIT_FULL = 150_000;
 /** Above this the local shadow maps are not worth keeping. */
 const LOCAL_ALTITUDE = 60_000;
-const BASE_RADIUS = PLANET.radius + 1_300;
+/** Metres above the sea of the cloud base that the shadow maps are laid out on. */
+const SHADOW_BASE = 1_300;
 const PARAMS_FLOATS = 96;
 const SHADOW_FLOATS = 60;
 
@@ -65,7 +67,7 @@ function writeRows(out: Float32Array, at: number, rows: readonly [Vec3, Vec3, Ve
 }
 
 /** Radians by which the winds have turned the pattern about the spin axis. */
-export const windAngle = (drift: number): number => ((WIND * drift) / PLANET.radius) % (2 * Math.PI);
+export const windAngle = (radius: number, drift: number): number => ((WIND * drift) / radius) % (2 * Math.PI);
 
 /** Fills cloud_Params for a viewer at `camQ`; `spin` maps its offsets to wind coordinates. */
 function writeParams(out: Float32Array, camQ: Vec3, spin: readonly [Vec3, Vec3, Vec3], time: number, stable: number, phases: Float32Array): void {
@@ -143,7 +145,7 @@ export class Clouds implements CloudField {
   /** The climate is to be read again. */
   private climate = false;
 
-  constructor(private readonly device: GPUDevice, climateAt: Climate, heightAt: (dir: Vec3) => number) {
+  constructor(private readonly device: GPUDevice, private readonly body: Body, climateAt: Climate, heightAt: (dir: Vec3) => number) {
     const constants: Record<string, string> = {
       TEXEL_A: (TILES[0] / SHAPE).toFixed(3),
       TEXEL_B: (TILES[1] / SHAPE).toFixed(3),
@@ -175,8 +177,8 @@ export class Clouds implements CloudField {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC,
     });
     this.generate(shape, detail);
-    this.weather = new Weather(device, climateAt, heightAt, weather);
-    this.drifting = new CloudDrift(device, this.weather, WIND);
+    this.weather = new Weather(device, body, climateAt, heightAt, weather);
+    this.drifting = new CloudDrift(device, body, this.weather, WIND);
 
     const visibility = GPUShaderStage.FRAGMENT | GPUShaderStage.COMPUTE;
     this.layout = device.createBindGroupLayout({
@@ -208,7 +210,7 @@ export class Clouds implements CloudField {
     this.bindGroup = fieldGroup(this.paramsBuffer);
 
     this.atlas = device.createTexture({
-      size: [MAP, MAPS.length * MAP + PLANET_ROWS],
+      size: [MAP, MAPS.length * MAP + GLOBE_ROWS],
       format: "rgba8unorm",
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST,
     });
@@ -264,7 +266,7 @@ export class Clouds implements CloudField {
     const volumeBytes = (size: number) => (8 * size ** 3 - 1) / 7;
     const weatherBytes = Array.from({ length: WEATHER_LEVELS }, (_, i) => 24 * (WEATHER >> i) ** 2).reduce((a, b) => a + b);
     this.gpuBytes = volumeBytes(SHAPE) + volumeBytes(DETAIL) + weatherBytes + this.weather.gpuBytes
-      + 4 * MAP * ((MAPS.length + 1) * MAP + PLANET_ROWS) + (MAPS.length + 1) * PARAMS_FLOATS * 4
+      + 4 * MAP * ((MAPS.length + 1) * MAP + GLOBE_ROWS) + (MAPS.length + 1) * PARAMS_FLOATS * 4
       + MAPS.length * 64 + SHADOW_FLOATS * 4 + this.drifting.gpuBytes;
   }
 
@@ -296,17 +298,17 @@ export class Clouds implements CloudField {
       if (this.climate) weather.sampleClimate();
       this.climate = false;
     }
-    if (weather.update(view.weatherTime, view.sunOffset, windAngle, encoder)) {
+    if (weather.update(view.weatherTime, view.sunOffset, this.spinAt, encoder)) {
       this.paintings++;
       const pass = encoder.beginComputePass();
       pass.setPipeline(this.planetShadow.pipeline);
       pass.setBindGroup(0, this.planetShadow.group);
-      pass.dispatchWorkgroups(MAP / 8, PLANET_ROWS / 8);
+      pass.dispatchWorkgroups(MAP / 8, GLOBE_ROWS / 8);
       pass.end();
     }
     const time = weather.time;
     // The wind turns the whole pattern about the spin axis.
-    const angle = windAngle(weather.drift);
+    const angle = windAngle(this.body.radius, weather.drift);
     const c = Math.cos(angle), s = Math.sin(angle);
     const spin = [[c, s, 0], [-s, c, 0], [0, 0, 1]] as const;
     const wind = (p: Vec3): Vec3 => [dot(spin[0], p), dot(spin[1], p), p[2]];
@@ -316,10 +318,10 @@ export class Clouds implements CloudField {
     this.drifting.update(view.surfacePos, encoder);
     writeParams(this.params, camQ, spin, time, weather.settings.stability, this.drifting.phases);
     const radius = Math.hypot(camQ[0], camQ[1], camQ[2]);
-    const t = Math.min(1, Math.max(0, (radius - PLANET.radius - ORBIT_FROM) / (ORBIT_FULL - ORBIT_FROM)));
+    const t = Math.min(1, Math.max(0, (radius - this.body.radius - ORBIT_FROM) / (ORBIT_FULL - ORBIT_FROM)));
     this.params[3] = t * t * (3 - 2 * t);
     this.device.queue.writeBuffer(this.paramsBuffer, 0, this.params);
-    if (radius - PLANET.radius > LOCAL_ALTITUDE || !this.present) {
+    if (radius - this.body.radius > LOCAL_ALTITUDE || !this.present) {
       this.dropMaps();
     } else {
       // A set clock moves the sun at once, so the old maps are no use. While it
@@ -350,17 +352,20 @@ export class Clouds implements CloudField {
       writeRows(d, at, rows);
       const lag = weather.drift - map.drift;
       const from: Vec3 = [camQ[0] - slip[0] * lag, camQ[1] - slip[1] * lag, camQ[2] - slip[2] * lag];
-      d.set([dot(map.u, from), dot(map.v, from), dot(map.centre, from) - BASE_RADIUS], at + 12);
+      d.set([dot(map.u, from), dot(map.v, from), dot(map.centre, from) - (this.body.radius + SHADOW_BASE)], at + 12);
       d[at + 15] = MAPS[index].extent;
       d.set([dot(map.u, map.sun), dot(map.v, map.sun), dot(map.centre, map.sun)], at + 16);
     });
     writeRows(d, 40, spin);
     d.set(camQ, 52);
-    d[55] = BASE_RADIUS;
+    d[55] = this.body.radius + SHADOW_BASE;
     d.set(sun, 56);
     d[59] = this.present ? 1 : 0;
     this.device.queue.writeBuffer(this.shadowBuffer, 0, d);
   }
+
+  /** `windAngle` of this body, for the weather map. */
+  private readonly spinAt = (drift: number): number => windAngle(this.body.radius, drift);
 
   private dropMaps(): void {
     for (const local of this.maps) local.front = null;
@@ -376,7 +381,7 @@ export class Clouds implements CloudField {
     // A map that is missing, or left behind by a jump, is made whole at once.
     let whole = false;
     this.maps.forEach(({ front }, index) => {
-      if (front && dot(front.at, up) >= Math.cos(MAPS[index].jump / PLANET.radius)) return;
+      if (front && dot(front.at, up) >= Math.cos(MAPS[index].jump / this.body.radius)) return;
       const map = this.planMap(index, up, sun, time);
       this.startMap(index, map);
       this.bakeSlices(index, 0, SLICES, encoder);
@@ -418,10 +423,11 @@ export class Clouds implements CloudField {
     const { grid, shift } = MAPS[index];
     const mu = dot(up, sun);
     // Metres along the ground to where the ray to the sun reaches the cloud base.
-    const reach = Math.hypot(PLANET.radius * mu, Math.sqrt(BASE_RADIUS ** 2 - PLANET.radius ** 2)) - PLANET.radius * mu;
+    const { radius } = this.body;
+    const reach = Math.hypot(radius * mu, Math.sqrt((radius + SHADOW_BASE) ** 2 - radius ** 2)) - radius * mu;
     const towards = Math.min(reach, shift);
     // Snapped to a grid, so the map returns to the same place.
-    const centre = normalize(up.map((x, i) => Math.round((x * PLANET.radius + (sun[i] - x * mu) * towards) / grid)) as unknown as Vec3);
+    const centre = normalize(up.map((x, i) => Math.round((x * radius + (sun[i] - x * mu) * towards) / grid)) as unknown as Vec3);
     const u = normalize(cross(Math.abs(centre[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0], centre));
     return { at: up, centre, u, v: cross(centre, u), sun, time, drift: this.weather.drift, painting: this.paintings };
   }
@@ -429,14 +435,15 @@ export class Clouds implements CloudField {
   private startMap(index: number, map: ShadowMap): void {
     const { bake, params } = this.maps[index];
     const { centre } = map;
-    const origin: Vec3 = [centre[0] * BASE_RADIUS, centre[1] * BASE_RADIUS, centre[2] * BASE_RADIUS];
+    const base = this.body.radius + SHADOW_BASE;
+    const origin: Vec3 = [centre[0] * base, centre[1] * base, centre[2] * base];
     writeParams(this.bakeParams, origin, IDENTITY as unknown as [Vec3, Vec3, Vec3], map.time, this.weather.settings.stability, this.drifting.phases);
     this.device.queue.writeBuffer(params, 0, this.bakeParams);
     const b = this.bake;
     b.set(map.u, 0);
     b[3] = MAPS[index].extent;
     b.set(map.v, 4);
-    b[7] = BASE_RADIUS;
+    b[7] = base;
     b.set(centre, 8);
     b.set(map.sun, 12);
     this.device.queue.writeBuffer(bake, 0, b);

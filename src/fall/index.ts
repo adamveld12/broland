@@ -4,8 +4,7 @@
  * the camera, so there is nothing to keep for each of them. Trees keep them off:
  * a small depth map holds the crowns as seen from where the rain comes from.
  */
-import { bodyWgsl } from "../bodies/body.ts";
-import { TERRA } from "../bodies/home.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { normalize } from "../nav/math.ts";
@@ -70,6 +69,7 @@ export class Fall {
 
   constructor(
     private readonly device: GPUDevice,
+    body: Body,
     frameLayout: GPUBindGroupLayout,
     casterLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
@@ -96,8 +96,7 @@ export class Fall {
       viewProj: new Float32Array(16),
       bindGroup: device.createBindGroup({ layout: casterLayout, entries: [{ binding: 0, resource: { buffer: this.coverBuffer } }] }),
     };
-    const module = device.createShaderModule({ label: "fall", code: `${bodyWgsl(TERRA)}${frameShader}
-${lighting.wgsl}\n${source}` });
+    const module = device.createShaderModule({ label: "fall", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${source}` });
     const over: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const pipeline = (kind: string): GPURenderPipeline => device.createRenderPipeline({
       label: `fall ${kind}`,

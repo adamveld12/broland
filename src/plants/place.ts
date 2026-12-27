@@ -3,11 +3,11 @@
  * with u = tan(s * pi/4), which keeps cells nearly equal in size. A cell's
  * plants depend only on the seed, the layer and its integer address.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { cubeDirection } from "../cube.ts";
 import { BLOOMS, clearings, groveAt, GROWTH, pickSpecies, spacingOf, standAt, treeCover, treeLimits, lowland } from "../forest/density.ts";
 import { SPECIES, type PlantForm } from "../flora/index.ts";
-import { TERRA } from "../bodies/home.ts";
 import { DENSITY } from "../paint/channels.ts";
 import { biomeAt, BIOMES, climateAt, smoothstep } from "../planet/biomes.ts";
 import type { FeatureCells } from "../vector/snapshot.ts";
@@ -91,7 +91,7 @@ const BLOOMING = idsOf(...BLOOMS);
 /** Plants of the outer edge of a pond. */
 const SHORE_PLANTS = idsOf("Common reed", "Cattail", "Papyrus", "Soft rush", "Tussock sedge", "Bigelow sedge", "Curved sedge", "Cotton grass");
 
-export const cellsPerFace = (spec: LayerSpec): number => Math.round((PLANET.radius * Math.PI) / 2 / spec.size);
+export const cellsPerFace = (radius: number, spec: LayerSpec): number => Math.round((radius * Math.PI) / 2 / spec.size);
 
 /** Unit direction of the point (s, t) of a face, written into `out`. */
 export function faceDirection(face: number, s: number, t: number, out: Float64Array): void {
@@ -169,7 +169,7 @@ export class CellBuilder {
   private excludedRadius: readonly number[] = [];
 
   constructor(
-    private readonly seed: number,
+    private readonly body: Body,
     private readonly heightField: CpuHeightField,
     private readonly features: FeatureCells,
   ) {}
@@ -212,7 +212,7 @@ export class CellBuilder {
   }
 
   private direction(fx: number, fy: number): [number, number, number] {
-    const n = cellsPerFace(this.spec);
+    const n = cellsPerFace(this.body.radius, this.spec);
     faceDirection(this.face, -1 + (2 * (this.i + fx)) / n, -1 + (2 * (this.j + fy)) / n, this.dir);
     const out = this.dirOut;
     out[0] = this.dir[0];
@@ -236,8 +236,8 @@ export class CellBuilder {
       const height = this.heights[b * (g + 1) + a];
       const slope = this.slope(a / g, b / g);
       const paint = this.heightField.paint?.at(dir);
-      this.temperature[k] = climateAt(TERRA.radius, dir, height, paint).temperature;
-      biomeAt(TERRA.radius, dir, height, slope, this.biomes[k], paint);
+      this.temperature[k] = climateAt(this.body.radius, dir, height, paint).temperature;
+      biomeAt(this.body.radius, dir, height, slope, this.biomes[k], paint);
       this.hollow[k] = this.biomes[k][ALPINE] > 0 ? this.ringHeight(a / g, b / g) - height : 0;
     }
   }
@@ -253,7 +253,7 @@ export class CellBuilder {
     const dir = this.direction(0.5, 0.5);
     const mid = this.grid / 2;
     this.originHeight = this.heights[mid * (this.grid + 1) + mid];
-    const radius = PLANET.radius + this.originHeight;
+    const radius = this.body.radius + this.originHeight;
     this.ox = dir[0] * radius;
     this.oy = dir[1] * radius;
     this.oz = dir[2] * radius;
@@ -296,7 +296,7 @@ export class CellBuilder {
   private place(candidate: number): void {
     const { spec, weights } = this;
     const a = candidate % spec.side, b = (candidate / spec.side) | 0;
-    const h0 = mix(mix(mix(this.seed, spec.id * 8 + this.face), this.i * spec.side + a), this.j * spec.side + b);
+    const h0 = mix(mix(mix(this.body.seed, spec.id * 8 + this.face), this.i * spec.side + a), this.j * spec.side + b);
     const fx = (a + 0.1 + 0.8 * unit(mix(h0, 1))) / spec.side;
     const fy = (b + 0.1 + 0.8 * unit(mix(h0, 2))) / spec.side;
 
@@ -318,12 +318,12 @@ export class CellBuilder {
     if (accept >= density * boost + (spec.id === LAYER_GRASS ? weights[WETLAND] : 0)) return;
 
     const any = unit(mix(h0, 11));
-    let id = pickSpecies(biome, form, unit(mix(h0, 10)) < growth.grove ? groveAt(dir, form) : any);
+    let id = pickSpecies(biome, form, unit(mix(h0, 10)) < growth.grove ? groveAt(this.body.radius, dir, form) : any);
     if (id < 0) return;
     if (BLOOMING.has(id)) id = pickSpecies(biome, form, any);
     const temperature = this.lerp(this.temperature, COARSE, fx, fy);
     const slope = this.slope(fx, fy);
-    let chance = density * clearings(growth.clump * (1 - painted), standAt(dir, form))
+    let chance = density * clearings(growth.clump * (1 - painted), standAt(this.body.radius, dir, form))
       * Math.min(1, (spec.size / (spec.side * spacingOf(id))) ** 2);
     if (biome === ALPINE) {
       // Gullies and sheltered slopes hold the plants; scree, rock and high ground are nearly bare.
@@ -341,7 +341,7 @@ export class CellBuilder {
     if (radiusOut) {
       const e = this.excluded;
       const dx = dir[0] - e[0], dy = dir[1] - e[1], dz = dir[2] - e[2];
-      if ((dx * dx + dy * dy + dz * dz) * PLANET.radius ** 2 < radiusOut ** 2) return;
+      if ((dx * dx + dy * dy + dz * dz) * this.body.radius ** 2 < radiusOut ** 2) return;
     }
     // Nothing grows in water or on roads; trees and shrubs thin out towards the water.
     const { water, road, deck } = this.features.edges(dir);
@@ -363,7 +363,7 @@ export class CellBuilder {
       chance *= 1 + (WASH_BOOST - 1) * wash;
     }
     chance *= 1 - 0.97 * weights[DESERT] * smoothstep(0.3, 0.75, sand) * (1 - painted);
-    const cover = treeCover(dir, weights, height, slope, temperature, trees, treeShare);
+    const cover = treeCover(this.body.radius, dir, weights, height, slope, temperature, trees, treeShare);
     if (tree) {
       if (accept >= chance * treeLimits(weights, height, slope, temperature)) return;
     } else {
@@ -377,7 +377,7 @@ export class CellBuilder {
     // Painted thaw ponds of the cold biomes, which the features do not know of; shore plants wade in.
     if (cold && pond > (SHORE_PLANTS.has(id) ? 0.5 : 0)) return;
 
-    const radius = PLANET.radius + height;
+    const radius = this.body.radius + height;
     const at = this.count * 5;
     const floats = this.stagingFloats;
     floats[at] = dir[0] * radius - this.ox;
@@ -435,7 +435,7 @@ export class CellBuilder {
     const g = this.grid;
     const corner = (a: number, b: number): Vec3 => {
       const dir = this.direction(a, b);
-      const radius = PLANET.radius + this.heights[b * g * (g + 1) + a * g];
+      const radius = this.body.radius + this.heights[b * g * (g + 1) + a * g];
       return [dir[0] * radius, dir[1] * radius, dir[2] * radius];
     };
     const a = corner(0, 0), b = corner(1, 0), c = corner(0, 1), d = corner(1, 1);

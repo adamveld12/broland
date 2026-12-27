@@ -257,7 +257,7 @@ export class PlanetProducer implements TileProducer {
     this.centre[0] = cx * k; this.centre[1] = cy * k; this.centre[2] = cz * k;
     this.spacings[0] = spacing; this.spacings[1] = this.f32[16];
     this.u32[17] = slot;
-    writeDiscTile(this.body.seed, tile, this.data, DISC_OFFSET);
+    writeDiscTile(this.body, tile, this.data, DISC_OFFSET);
   }
 
   /** The part of `struct Tile` that depends on where it lies: (cx, cy, cz) is the centre, `quad` in the same units. */

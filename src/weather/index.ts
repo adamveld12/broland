@@ -6,7 +6,8 @@
  * time is a function of the simulated time, so the clock, the seed and the
  * controls are all there is to save.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { dot } from "../nav/math.ts";
 import type { VectorRegion } from "../vector/types.ts";
 import noiseSource from "./noise.wgsl" with { type: "text" };
@@ -56,8 +57,8 @@ const BANDS = 6 * BANDS_PER_FACE;
 const STALE = 100;
 /** A jump of the winds' clock past this is painted in one go. */
 const JUMP = 6 * 3600;
-/** How long a background pattern lives before the next has replaced it. */
-const CYCLE = 4 * PLANET.dayLength;
+/** Days a background pattern lives before the next has replaced it. */
+const CYCLE_DAYS = 4;
 const GOLDEN_ANGLE = 2.39996;
 /** The player's start, 34.87 S 166.02 W, where the systems are held off for the first day. */
 export const START: Vec3 = [-0.79614, -0.19813, -0.57172];
@@ -92,7 +93,7 @@ export class Weather {
   private readonly moisture = new Uint8Array(6 * MOIST * MOIST);
   private readonly ground = new Uint8Array(6 * GROUND * GROUND);
   /** Where the ground's height is still to be read, at first everywhere, and the next texel to look at. */
-  private stale: VectorRegion[] = [{ centre: [1, 0, 0], radius: Math.PI * PLANET.radius }];
+  private stale: VectorRegion[];
   private texel = 0;
   private readonly sweep = new Float32Array(SWEEP_FLOATS);
   /** Where it was warmest when last painted; and whether this painting is for a change in that. */
@@ -112,11 +113,13 @@ export class Weather {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     private readonly climateAt: Climate,
     private readonly heightAt: (dir: Vec3) => number,
     readonly map: GPUTexture,
   ) {
-    this.systems = new Systems(climateAt);
+    this.stale = [{ centre: [1, 0, 0], radius: Math.PI * body.radius }];
+    this.systems = new Systems(body, climateAt);
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
     this.sweepBuffer = buffer(SWEEP_FLOATS * 4, GPUBufferUsage.UNIFORM);
     this.systemBuffer = buffer(this.systemData.byteLength, GPUBufferUsage.UNIFORM);
@@ -227,7 +230,7 @@ export class Weather {
 
   /** How much the player's start is still given fair weather at a drift, 0 to 1. */
   fairAt(drift: number): number {
-    return this.settingsNow.seed === 0 ? Math.max(0, 1 - Math.abs(drift) / PLANET.dayLength) : 0;
+    return this.settingsNow.seed === 0 ? Math.max(0, 1 - Math.abs(drift) / this.body.day) : 0;
   }
 
   /** The map is being renewed for a change, so what was on screen is out of date. */
@@ -284,7 +287,7 @@ export class Weather {
   readGround(): void {
     if (this.stale.length === 0) return;
     const end = performance.now() + GROUND_MS;
-    const near = this.stale.map(({ centre, radius }) => ({ centre, cos: Math.cos(Math.min(Math.PI, radius / PLANET.radius + 2 / GROUND)) }));
+    const near = this.stale.map(({ centre, radius }) => ({ centre, cos: Math.cos(Math.min(Math.PI, radius / this.body.radius + 2 / GROUND)) }));
     const at = (face: number, x: number, y: number): Vec3 => cubeDirection(face, (x / GROUND) * 2 - 1, (y / GROUND) * 2 - 1);
     while (this.texel < this.ground.length) {
       const i = this.texel++;
@@ -345,16 +348,17 @@ export class Weather {
     const s = this.sweep;
     s[0] = Math.cos(angle);
     s[1] = Math.sin(angle);
+    const length = CYCLE_DAYS * this.body.day;
     // Two patterns half a cycle apart; the first is whole and at rest at time zero.
     for (let phase = 0; phase < 2; phase++) {
-      const turns = drift / CYCLE + 0.5 * (1 - phase);
+      const turns = drift / length + 0.5 * (1 - phase);
       const cycle = Math.floor(turns);
       const age = turns - cycle;
       s[2 + phase] = 1 - Math.abs(2 * age - 1);
-      s[4 + phase] = (age - 0.5) * CYCLE;
+      s[4 + phase] = (age - 0.5) * length;
       s[6 + phase] = ((cycle + 0.5 * phase + 0.7 * seed) * GOLDEN_ANGLE) % (2 * Math.PI);
     }
-    s[8] = 1 / PLANET.radius;
+    s[8] = 1 / this.body.radius;
     s[9] = share;
     s[10] = this.fairAt(drift);
     // Moist air fills the sky sooner than dry air empties it.

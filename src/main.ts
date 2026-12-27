@@ -1,7 +1,7 @@
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
 import { HOME, TERRA } from "./bodies/home.ts";
-import { PLANET, SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3 } from "./contracts.ts";
+import type { EngineStats, FrameTargets, ShadowCaster, Vec3 } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
 import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
@@ -64,28 +64,28 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const { temperature, moisture } = climateAt(TERRA.radius, dir, height, paint.at(dir));
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
-  const cloudField = new Clouds(device, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)), (dir) => bare.baseHeightAt(dir));
+  const cloudField = new Clouds(device, TERRA, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)), (dir) => bare.baseHeightAt(dir));
   paint.onChange(({ regions, climate }) => cloudField.paintChanged(regions, climate));
   const shadows = new TreeShadows(device);
   const producer = new PlanetProducer(device, TERRA, vectors, paint);
   const relief = new Relief(device, TERRA, producer, paint);
   paint.onChange(({ regions }) => relief.invalidate(regions));
   const air = new Air();
-  const wind = new Wind(device, cloudField.weather, air, (dir) => bare.heightAt(dir));
-  const precipitation = new Precipitation(device, cloudField.weather, wind, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)));
-  const localAir = new LocalAir((dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)), (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
+  const wind = new Wind(device, TERRA, cloudField.weather, air, (dir) => bare.heightAt(dir));
+  const precipitation = new Precipitation(device, TERRA, cloudField.weather, wind, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)));
+  const localAir = new LocalAir(TERRA, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)), (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
   const airPlace = newPlace();
-  const sky = new Sky(device, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
+  const sky = new Sky(device, TERRA, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
-  const clouds = new CloudRenderer(device, uniforms.layout, cloudField, lighting);
-  const fall = new Fall(device, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
+  const clouds = new CloudRenderer(device, TERRA, uniforms.layout, cloudField, lighting);
+  const fall = new Fall(device, TERRA, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
-  const ocean = new Ocean(device, heightField, wind, cloudField.weather);
+  const ocean = new Ocean(device, TERRA, heightField, wind, cloudField.weather);
   const sim = new Simulators(device, TERRA, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius), (at, radius) => roads.rails(at, radius));
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
-  const lightning = new Lightning(device, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
-  const scene = new Scene(device, uniforms, lighting);
+  const lightning = new Lightning(device, TERRA, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
+  const scene = new Scene(device, TERRA, uniforms, lighting);
   const broland = { sim, lightning, scene };
   Object.assign(window, { broland });
   const tracks = new TrackWindow(device, sim.tracks, (dir) => heightField.heightAt(dir));
@@ -108,7 +108,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     },
   };
   paint.onChange(({ regions }) => roads.invalidate(regions));
-  const plants = new Plants(device, PLANET.seed, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
+  const plants = new Plants(device, TERRA, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   clearView();
@@ -130,7 +130,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   /** Leaves the camera flying `metres` above the sea or the ground, in the afternoon if it is dark there. */
   const hover = (dir: Vec3, metres: number): void => {
     navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
-    const height = PLANET.radius + Math.max(0, heightField.heightAt(dir)) + metres;
+    const height = TERRA.radius + Math.max(0, heightField.heightAt(dir)) + metres;
     navigator.loadState({ ...navigator.saveState(), walking: false, position: [dir[0] * height, dir[1] * height, dir[2] * height] });
     if (dot(dir, normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
   };
@@ -141,7 +141,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const north = normalize([-tower[2] * tower[0], -tower[2] * tower[1], 1 - tower[2] * tower[2]]);
     const east = cross(north, tower);
     const from = (turn: number, metres: number): Vec3 =>
-      normalize(addScaled(addScaled(tower, north, (Math.cos(turn) * metres) / PLANET.radius), east, (Math.sin(turn) * metres) / PLANET.radius));
+      normalize(addScaled(addScaled(tower, north, (Math.cos(turn) * metres) / TERRA.radius), east, (Math.sin(turn) * metres) / TERRA.radius));
     // Outside the storm, whose flashes spread over 10 km either way.
     const away = 15_000;
     let at = from(0, away), least = Infinity;

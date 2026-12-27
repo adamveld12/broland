@@ -181,7 +181,7 @@ Exported by `src/contracts.ts`:
 | `ShadowCaster`, `ShadowCascade` | Whatever casts tree shadows |
 | `HeightField`, `TileProducer`, `TileTextures`, `TileId` | Terrain |
 | `EngineStats` | CPU and GPU ms, tile counts, GPU bytes, render scale |
-| `HDR_FORMAT`, `DEPTH_FORMAT`, `FRAME_UNIFORM_SIZE`, `PLANET`, `SUN`, `AU` | Constants |
+| `HDR_FORMAT`, `DEPTH_FORMAT`, `FRAME_UNIFORM_SIZE`, `SUN`, `AU` | Constants |
 
 `src/frame.ts` exports `FrameUniforms` (`layout`, `bindGroup`, `write(view, width, height)`), `SceneTargets` (`resize`, `color`, `depth`) and `NEAR`.
 

@@ -1,6 +1,5 @@
-import { bodyWgsl } from "../../bodies/body.ts";
-import { TERRA } from "../../bodies/home.ts";
-import { CLOUDS, PLANET, type CloudField, type CloudLayer, type FrameTargets, type Lighting, type Vec3, type ViewState } from "../../contracts.ts";
+import { bodyWgsl, type Body } from "../../bodies/body.ts";
+import { CLOUDS, type CloudField, type CloudLayer, type FrameTargets, type Lighting, type Vec3, type ViewState } from "../../contracts.ts";
 import frameShader from "../../frame.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
@@ -60,6 +59,7 @@ export class CloudRenderer implements CloudLayer {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     frameLayout: GPUBindGroupLayout,
     private readonly field: CloudField & { readonly velocity: Vec3; readonly weather: { readonly drift: number; readonly repainting: boolean } },
     private readonly lighting: Lighting,
@@ -96,16 +96,14 @@ export class CloudRenderer implements CloudLayer {
     };
     this.marchPipeline = pipeline(
       "cloud march",
-      `${bodyWgsl(TERRA)}${frameShader}
-${commonSrc}
-${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
+      `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
       "march",
       [frameLayout, this.marchLayout, lighting.layout, field.layout],
       ["rgba16float", "rg32float"],
     );
     this.resolvePipeline = pipeline(
       "cloud resolve",
-      `${frameShader}\n${commonSrc}\n${resolveSrc}`,
+      `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${resolveSrc}`,
       "resolve",
       [frameLayout, this.resolveLayout],
       ["rgba16float", "r32float", "rg32float"],
@@ -121,7 +119,7 @@ ${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
     const [px, py, pz] = view.surfacePos;
     const radius = Math.hypot(px, py, pz);
     const basis = cameraBasis(view);
-    if (!visible(radius, basis, px, py, pz, view.fovY, width / height, height)) {
+    if (!visible(this.body.radius, radius, basis, px, py, pz, view.fovY, width / height, height)) {
       this.hasHistory = false;
       if (!this.cleared) {
         encoder.beginRenderPass({
@@ -179,7 +177,7 @@ ${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
     // How far the clock was set, which moves the sun and not the clouds.
     const set = Math.abs(view.time - view.weatherTime - this.prevOffset);
     const turnedCos = basis[6] * prev[6] + basis[7] * prev[7] + basis[8] * prev[8];
-    const altitude = Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - PLANET.radius;
+    const altitude = Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - this.body.radius;
     // A jump, not flight: the history shows somewhere else.
     const cut = !this.hasHistory || moved > Math.max(2_000, 0.1 * altitude) || turnedCos < 0.5 || simDt > 900 || set > 900;
 
@@ -296,15 +294,15 @@ function cameraBasis(view: ViewState): Float64Array {
 }
 
 /** Whether any view ray can reach the cloud shell, on a planet big enough to see. */
-function visible(radius: number, basis: Float64Array, px: number, py: number, pz: number, fovY: number, aspect: number, height: number): boolean {
+function visible(planetRadius: number, radius: number, basis: Float64Array, px: number, py: number, pz: number, fovY: number, aspect: number, height: number): boolean {
   const corner = Math.atan(Math.tan(fovY / 2) * Math.hypot(1, aspect));
   const fromNadir = Math.acos(Math.max(-1, Math.min(1, -(basis[6] * px + basis[7] * py + basis[8] * pz) / radius)));
-  const top = PLANET.radius + CLOUDS.top;
+  const top = planetRadius + CLOUDS.top;
   if (radius > top) {
     const disc = Math.asin(top / radius);
     return fromNadir - corner < disc && (2 * disc * height) / fovY > MIN_PIXELS;
   }
   // Under the clouds and looking only at the sea.
-  const altitude = radius - PLANET.radius;
-  return !(altitude > 0 && altitude < CLOUDS.base && fromNadir + corner < Math.asin(PLANET.radius / radius));
+  const altitude = radius - planetRadius;
+  return !(altitude > 0 && altitude < CLOUDS.base && fromNadir + corner < Math.asin(planetRadius / radius));
 }

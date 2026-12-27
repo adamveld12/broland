@@ -28,7 +28,6 @@ struct Pass {
 @group(1) @binding(0) var<uniform> pass_u: Pass;
 @group(1) @binding(1) var sceneDepth: texture_depth_2d;
 
-const R = 6360000.0;
 const CLOUD_BASE = 1200.0;
 const CLOUD_TOP = 9000.0;
 const FAR = 1e9;
@@ -77,7 +76,7 @@ fn sceneDistance(pixel: vec2u) -> f32 {
 // planet radii are subtracted.
 fn sphere(mu: f32, a: f32) -> vec2f {
   let b = frame.camRadius * mu;
-  let c = (frame.camAltitude - a) * (2.0 * R + frame.camAltitude + a);
+  let c = (frame.camAltitude - a) * (2.0 * body_RADIUS + frame.camAltitude + a);
   let disc = b * b - c;
   if (disc <= 0.0) { return vec2f(FAR, -FAR); }
   let q = -(b + select(-1.0, 1.0, b >= 0.0) * sqrt(disc));

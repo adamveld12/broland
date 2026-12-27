@@ -7,7 +7,8 @@
  * Never more than three peaks of light in any second, for people with
  * photosensitive epilepsy, and one flash at a time.
  */
-import { DEPTH_FORMAT, HDR_FORMAT, PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { normalize } from "../nav/math.ts";
 import type { Flash, Precipitation } from "../precipitation/index.ts";
@@ -73,6 +74,7 @@ export class Lightning {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     frameLayout: GPUBindGroupLayout,
     private readonly precipitation: Pick<Precipitation, "flashes" | "here">,
     private readonly heightAt: (dir: Vec3) => number,
@@ -195,7 +197,8 @@ export class Lightning {
     const east = normalize([-up[1], up[0], 0]);
     const north: Vec3 = [-up[2] * east[1], up[2] * east[0], up[0] * east[1] - up[1] * east[0]];
     const ground = Math.max(0, this.heightAt(up));
-    const foot: Vec3 = [up[0] * (PLANET.radius + ground), up[1] * (PLANET.radius + ground), up[2] * (PLANET.radius + ground)];
+    const radius = this.body.radius + ground;
+    const foot: Vec3 = [up[0] * radius, up[1] * radius, up[2] * radius];
     // East, north and up from the foot.
     const jagged = (from: number[], to: number[], halvings: number): number[][] => {
       let points = [from, to];

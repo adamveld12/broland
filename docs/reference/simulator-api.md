@@ -165,7 +165,7 @@ remove(); // stops it
 |---|---|
 | `scene.device` | The `GPUDevice`. |
 | `scene.frame` | `layout` of bind group 0 and the `wgsl` that declares it (`struct Frame`, `frame.viewProj`, `frame.viewport`, `frame.sunDir`). Group 0 is already bound when `draw` is called. |
-| `scene.lighting` | `wgsl`, `layout` and `bindGroup` of the sun and sky, group 2. Prepend `frame.wgsl`, then this, then your shader. |
+| `scene.lighting` | `wgsl`, `layout` and `bindGroup` of the sun and sky, group 2. Prepend `frame.wgsl`, then this, then your shader. It declares `body_RADIUS` (metres) and `body_GRAVITY` (m/s²). |
 | `scene.colorFormat`, `scene.depthFormat` | Targets of the pass: linear HDR radiance and reversed depth (`depthCompare: "greater"`). |
 | `scene.sampleCount` | Samples a pixel of the main pass, which is the engine's [4-sample one](frame.md#order-of-a-frame). Every pipeline that `draw` uses needs `multisample: { count: scene.sampleCount }`; one without it fails validation and nothing of the frame is drawn. WebKit runs its fragment shader once a sample. |
 | `scene.add(draw, also?)` | Calls `draw(pass, view)` every frame in the main pass, before the rivers and lakes. Returns a function that removes it and what is in `also`. A callback that throws removes them all and the error is logged. |

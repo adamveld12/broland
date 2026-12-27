@@ -4,7 +4,6 @@
  * patches of a few metres, and its crests and scree.
  */
 import type { Vec3 } from "../contracts.ts";
-import { TERRA } from "../bodies/home.ts";
 import { BIOMES, biomeAt, climateAt, lastBreakup, smoothstep } from "../planet/biomes.ts";
 import { iceCarries } from "../rivers/ice.ts";
 import { DIRT, GRASS, material, MAX_SINK, SAND, SNOW } from "../tracks/tiles.ts";
@@ -57,14 +56,14 @@ const SAND_SINK = 0.12;
 const shares = new Float32Array(BIOMES.length);
 
 /**
- * The land at a unit direction. `height` is metres above the sea, `rise` the
+ * The land at a unit direction of a world of `radius`. `height` is metres above the sea, `rise` the
  * slope as rise over run, `loose` the share of dune sand or dry wash there.
  */
-export function landAt(dir: Vec3, height: number, rise: number, loose: number, paint: Float32Array | null, out: Land): Land {
+export function landAt(radius: number, dir: Vec3, height: number, rise: number, loose: number, paint: Float32Array | null, out: Land): Land {
   const flat = 1 / Math.hypot(1, rise), steep = 1 - flat;
-  const { temperature, moisture } = climateAt(TERRA.radius, dir, height, paint);
+  const { temperature, moisture } = climateAt(radius, dir, height, paint);
   const breakup = lastBreakup();
-  biomeAt(TERRA.radius, dir, height, rise, shares, paint);
+  biomeAt(radius, dir, height, rise, shares, paint);
   const alpine = shares[ALPINE], wet = shares[WETLAND] > 0.5;
   let biome = 0;
   for (let i = 1; i < shares.length; i++) if (shares[i] > shares[biome]) biome = i;

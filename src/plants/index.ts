@@ -19,6 +19,7 @@ import { Quads } from "./quads.ts";
 import { Sway } from "./sway.ts";
 import type { Air } from "../sky/air.ts";
 import type { Wind } from "../wind/index.ts";
+import type { Body } from "../bodies/body.ts";
 import { Views } from "./views.ts";
 import type { FromWorker, ToWorker } from "./worker.ts";
 
@@ -109,7 +110,7 @@ export class Plants implements ShadowCaster {
 
   constructor(
     private readonly device: GPUDevice,
-    seed: number,
+    body: Body,
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
     casterLayout: GPUBindGroupLayout,
@@ -132,7 +133,7 @@ export class Plants implements ShadowCaster {
       this.off = true;
       console.error(`Plants are off: ${PLANTS_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
-    this.send({ type: "init", seed });
+    this.send({ type: "init", body });
     this.layers = LAYERS.map((spec) => new Layer(device, spec));
     this.library = new Library(device);
 
@@ -156,7 +157,7 @@ export class Plants implements ShadowCaster {
         { binding: 11, visibility: vertex, buffer: { type: "uniform" } },
       ],
     });
-    this.scene = { frameLayout, groupLayout, casterLayout, lighting };
+    this.scene = { body, frameLayout, groupLayout, casterLayout, lighting };
   }
 
   /** Metres to which trees are drawn one by one. */

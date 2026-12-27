@@ -21,7 +21,8 @@
  * fn wind_gust(d: vec3f, altitude: f32, offset: vec3f, ground: f32) -> vec3f
  * fn wind_at(d: vec3f, altitude: f32, offset: vec3f, ground: f32) -> vec3f
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Air } from "../sky/air.ts";
 import { START, type Weather } from "../weather/index.ts";
@@ -120,13 +121,13 @@ export class Wind {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     private readonly weather: Pick<Weather, "settings" | "time" | "driftAt" | "fairAt" | "systems">,
     private readonly air: Pick<Air, "settings">,
     private readonly heightAt: (dir: Vec3) => number,
   ) {
     this.wgsl = withBelts(source)
       .replaceAll("${SYSTEMS}", String(SYSTEMS))
-      .replace("${RADIUS}", PLANET.radius.toFixed(1))
       .replace("${START}", START.join(", "))
       .replace("${GRADIENT}", GRADIENT.toFixed(6))
       .replace("${SWIRL}", SWIRL.toFixed(3))
@@ -163,7 +164,7 @@ export class Wind {
     const hx = mean[0] - along * dir[0], hy = mean[1] - along * dir[1], hz = mean[2] - along * dir[2];
     const speed = Math.hypot(hx, hy, hz);
     if (terrain && near > 0 && speed > 0) {
-      const step = REACH / PLANET.radius / speed;
+      const step = REACH / this.body.radius / speed;
       const upwind = this.groundAt(dir[0] - hx * step, dir[1] - hy * step, dir[2] - hz * step);
       const downwind = this.groundAt(dir[0] + hx * step, dir[1] + hy * step, dir[2] + hz * step);
       // Air goes up the windward side and down behind, and slackens close behind steep ground.
@@ -254,7 +255,7 @@ export class Wind {
 
   private openSea([x, y, z]: Vec3): boolean {
     if (this.heightAt([x, y, z]) > -500) return false;
-    const away = 50_000 / PLANET.radius;
+    const away = 50_000 / this.body.radius;
     return [[away, 0, 0], [-away, 0, 0], [0, away, 0], [0, -away, 0], [0, 0, away], [0, 0, -away]].every(([a, b, c]) => {
       const l = Math.hypot(x + a, y + b, z + c);
       return this.heightAt([(x + a) / l, (y + b) / l, (z + c) / l]) < -20;
@@ -370,13 +371,13 @@ export class Wind {
   }
 
   private salt(cycle: number, phase: number): number {
-    return Math.imul(2 * cycle + phase, 0x9e3779b1) ^ Math.imul(this.weather.settings.seed + PLANET.seed, 0x85ebca6b);
+    return Math.imul(2 * cycle + phase, 0x9e3779b1) ^ Math.imul(this.weather.settings.seed + this.body.seed, 0x85ebca6b);
   }
 
   private addGust(dir: Vec3, altitude: number, above: number, time: number, shelter: number, out: Out): void {
     const noise = this.noise, carry = this.carry;
     noise.fill(0);
-    const radius = PLANET.radius + altitude;
+    const radius = this.body.radius + altitude;
     let total = 0;
     for (let k = 0; k < 2; k++) {
       const turns = time / CARRY + 0.5 * k;

@@ -1,5 +1,5 @@
 // Distances in the atmosphere code are kilometres.
-const sky_RG = 6360.0;
+const sky_RG = body_RADIUS / 1000.0;
 const sky_PI = 3.14159265359;
 // Sunlight above the air, linear sRGB of luminance 10: the extraterrestrial
 // spectrum of ASTM G173-03 weighted by the CIE 1931 2 degree observer.

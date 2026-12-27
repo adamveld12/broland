@@ -27,7 +27,8 @@
  * fn precip_temperature(d: vec3f, height: f32) -> f32   // C, the day's mean
  */
 import { windAngle } from "../clouds/field/index.ts";
-import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
+import type { Vec3, ViewState } from "../contracts.ts";
 import { dot, normalize, rotate } from "../nav/math.ts";
 import { cubeDirection, type Weather } from "../weather/index.ts";
 import { snowShare } from "../weather/local.ts";
@@ -150,17 +151,17 @@ export class Precipitation {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     private readonly weather: Weather,
     wind: Wind,
     private readonly climateAt: Climate,
   ) {
     this.wgsl = source
-      .replace("${RADIUS}", PLANET.radius.toFixed(1))
       .replace("${STEADY_SHARE}", STEADY_SHARE.toFixed(3))
       .replace("${SHOWER_SHARE}", SHOWER_SHARE.toFixed(3))
       .replace("${DEPTH_SPAN}", DEPTH_SPAN.toFixed(1));
     const passes = passesSource.replace("${CARRIED}", CARRIED.toFixed(1)).replaceAll("${DEPTH_SPAN}", DEPTH_SPAN.toFixed(1));
-    const module = device.createShaderModule({ label: "precipitation", code: wind.wgsl + this.wgsl + localSource + passes });
+    const module = device.createShaderModule({ label: "precipitation", code: bodyWgsl(body) + wind.wgsl + this.wgsl + localSource + passes });
     const pipeline = (entryPoint: string) => device.createComputePipeline({ layout: "auto", compute: { module, entryPoint } });
     this.paint = pipeline("history");
     this.probe = pipeline("probe");
@@ -212,7 +213,7 @@ export class Precipitation {
     }
     const { temperature: warm, humidity } = weather.settings;
     const drift = weather.drift;
-    const angle = windAngle(drift);
+    const angle = windAngle(this.body.radius, drift);
     this.params.set([
       Math.cos(angle), Math.sin(angle), warm, clouds ? 1 : 0, (drift / SHOWER_LIFE) % 4096, humidity,
     ]);
@@ -241,12 +242,12 @@ export class Precipitation {
   /** The flashes from `from` to `to` weather seconds around the camera, in order. */
   flashes(from: number, to: number): Flash[] {
     const found: Flash[] = [];
-    const salt = this.weather.settings.seed + PLANET.seed;
+    const salt = this.weather.settings.seed + this.body.seed;
     this.cells.forEach(({ face, x, y }, i) => {
       if (this.rates[i] <= 0) return;
       const u = ((x + 0.5) / CELLS) * 2 - 1, v = ((y + 0.5) / CELLS) * 2 - 1;
       // The cell's area over that of a circle of 10 km.
-      const share = (PLANET.radius * (2 / CELLS)) ** 2 / (1 + u * u + v * v) ** 1.5 / (Math.PI * 10_000 ** 2);
+      const share = (this.body.radius * (2 / CELLS)) ** 2 / (1 + u * u + v * v) ** 1.5 / (Math.PI * 10_000 ** 2);
       const chance = Math.min(1, (this.rates[i] / 60) * share);
       for (let second = Math.floor(from); second < to; second++) {
         const random = (k: number): number => hash(face * 8 + k, x, y, second, salt);
@@ -254,9 +255,9 @@ export class Precipitation {
         const time = second + random(1);
         if (time < from || time >= to) continue;
         const q = cubeDirection(face, ((x + random(2)) / CELLS) * 2 - 1, ((y + random(3)) / CELLS) * 2 - 1);
-        const angle = windAngle(this.weather.driftAt(time));
+        const angle = windAngle(this.body.radius, this.weather.driftAt(time));
         const c = Math.cos(angle), s = Math.sin(angle);
-        const radius = PLANET.radius + 2500 + 4500 * random(4);
+        const radius = this.body.radius + 2500 + 4500 * random(4);
         found.push({
           time,
           position: [(c * q[0] - s * q[1]) * radius, (s * q[0] + c * q[1]) * radius, q[2] * radius],
@@ -347,7 +348,7 @@ export class Precipitation {
     });
     const rough = await this.most(coarse, worth);
     if (!rough) return null;
-    const step = 2000 / PLANET.radius;
+    const step = 2000 / this.body.radius;
     const around = Array.from({ length: 61 * 61 }, (_, i): Vec3 => {
       const x = (i % 61) - 30, y = Math.floor(i / 61) - 30;
       const east = normalize([-rough[1], rough[0], 0]);
@@ -401,7 +402,7 @@ export class Precipitation {
     const ground = altitudeGround === null ? 0 : Math.max(0, altitude - altitudeGround);
     const cells = altitude > AIR ? this.scout(view, up, altitude) : this.around(up);
     this.points.set([...up, altitude, ...up, ground]);
-    const angle = windAngle(this.weather.drift);
+    const angle = windAngle(this.body.radius, this.weather.drift);
     const c = Math.cos(angle), s = Math.sin(angle);
     cells.forEach(({ face, x, y }, i) => {
       const q = cubeDirection(face, ((x + 0.5) / CELLS) * 2 - 1, ((y + 0.5) / CELLS) * 2 - 1);
@@ -442,14 +443,14 @@ export class Precipitation {
    * over what the camera sees, so that in a second or two the storms there are found.
    */
   private scout(view: ViewState, up: Vec3, altitude: number): Cell[] {
-    const angle = windAngle(this.weather.drift);
+    const angle = windAngle(this.body.radius, this.weather.drift);
     const c = Math.cos(angle), s = Math.sin(angle);
     const inWind = (v: Vec3): Vec3 => [c * v[0] + s * v[1], c * v[1] - s * v[0], v[2]];
     const [x, y, z] = inWind(up);
     const forward = inWind(rotate(view.orientation, [0, 0, -1]));
-    const horizon = Math.acos(PLANET.radius / (PLANET.radius + altitude));
+    const horizon = Math.acos(this.body.radius / (this.body.radius + altitude));
     const reach = Math.min(SCOUT_REACH, horizon);
-    const height = 1 + altitude / PLANET.radius;
+    const height = 1 + altitude / this.body.radius;
     const inSight = ({ face, x: i, y: j }: Cell): boolean => {
       const d = cubeDirection(face, ((i + 0.5) / CELLS) * 2 - 1, ((j + 0.5) / CELLS) * 2 - 1);
       const to = normalize([d[0] - x * height, d[1] - y * height, d[2] - z * height]);
@@ -476,7 +477,7 @@ export class Precipitation {
 
   /** The lightning cells around a surface direction, in wind coordinates, nearest first. */
   private around([x, y, z]: Vec3): Cell[] {
-    const angle = windAngle(this.weather.drift);
+    const angle = windAngle(this.body.radius, this.weather.drift);
     const c = Math.cos(angle), s = Math.sin(angle);
     const home = cellOf([c * x + s * y, c * y - s * x, z]);
     const found = new Map<string, Cell>();

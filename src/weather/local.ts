@@ -6,7 +6,8 @@
  * same air is dry in the afternoon and damp at dawn. Cloud and rain are the
  * camera's for every point. local.wgsl has the same formulas for the GPU.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import type { Weather } from "./index.ts";
@@ -79,6 +80,7 @@ export class LocalAir {
   private warmest: readonly [number, number] = [0, 0];
 
   constructor(
+    private readonly body: Body,
     private readonly climateAt: Climate,
     private readonly heightAt: (dir: Vec3) => number,
     private readonly weather: Pick<Weather, "settings">,
@@ -131,7 +133,7 @@ export class LocalAir {
   private look(dir: Vec3, place: Place): void {
     const { at } = place;
     const now = performance.now();
-    const moved = Math.hypot(dir[0] - at[0], dir[1] - at[1], dir[2] - at[2]) * PLANET.radius;
+    const moved = Math.hypot(dir[0] - at[0], dir[1] - at[1], dir[2] - at[2]) * this.body.radius;
     if (moved < STEP && now - place.time < AGE) return;
     at.set(dir);
     place.time = now;
@@ -144,7 +146,7 @@ export class LocalAir {
     const flat = Math.hypot(dir[0], dir[1]) || 1;
     const east = [-dir[1] / flat, dir[0] / flat];
     for (let i = 0; i < 8; i++) {
-      const r = ((i % 2 ? 1 : 0.5) * AROUND) / PLANET.radius;
+      const r = ((i % 2 ? 1 : 0.5) * AROUND) / this.body.radius;
       const e = r * Math.cos((i * Math.PI) / 4), n = r * Math.sin((i * Math.PI) / 4);
       const x = dir[0] + e * east[0] - n * dir[2] * east[1], y = dir[1] + e * east[1] + n * dir[2] * east[0], z = dir[2] + n * flat;
       const size = Math.hypot(x, y, z);

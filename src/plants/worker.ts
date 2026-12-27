@@ -2,10 +2,10 @@
  * Decides which cells exist, builds them and hands them to the main thread, so
  * that generation and its garbage never delay a frame.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { faceOf, project } from "../cube.ts";
 import { PaintStore, type PaintDelta } from "../paint/index.ts";
-import { TERRA } from "../bodies/home.ts";
 import { CpuHeightField } from "../planet/index.ts";
 import { FeatureSnapshot, type FeatureData } from "../vector/snapshot.ts";
 import type { VectorRegion } from "../vector/types.ts";
@@ -14,7 +14,7 @@ import {
 } from "./place.ts";
 
 export type ToWorker =
-  | { type: "init"; seed: number }
+  | { type: "init"; body: Body }
   | { type: "view"; pos: Vec3; altitude: number | null; speed: number }
   | { type: "exclude"; dir: Vec3; trees: number; shrubs: number }
   /** Rivers, lakes and roads around the camera, and where they changed since the last message. */
@@ -79,9 +79,9 @@ class Layer {
   claim(cell: Cell, pos: Vec3): boolean {
     if (this.free.length === 0) {
       let farthest: Cell | null = null;
-      let distance = groundDistance(pos, cell.ox, cell.oy, cell.oz);
+      let distance = groundDistance(body.radius, pos, cell.ox, cell.oy, cell.oz);
       for (const other of this.slots) {
-        const d = groundDistance(pos, other!.ox, other!.oy, other!.oz);
+        const d = groundDistance(body.radius, pos, other!.ox, other!.oy, other!.oz);
         if (d > distance) {
           farthest = other;
           distance = d;
@@ -97,17 +97,17 @@ class Layer {
 }
 
 /** Ground distance from the point below `pos` to the point below the cell. */
-function groundDistance(pos: Vec3, x: number, y: number, z: number): number {
+function groundDistance(radius: number, pos: Vec3, x: number, y: number, z: number): number {
   // Not Math.hypot: V8 runs it many times slower, and this runs for every listed cell.
-  const a = PLANET.radius / Math.sqrt(pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2]);
-  const b = PLANET.radius / Math.sqrt(x * x + y * y + z * z);
+  const a = radius / Math.sqrt(pos[0] * pos[0] + pos[1] * pos[1] + pos[2] * pos[2]);
+  const b = radius / Math.sqrt(x * x + y * y + z * z);
   const dx = pos[0] * a - x * b, dy = pos[1] * a - y * b, dz = pos[2] * a - z * b;
   return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /** Lists every cell of a layer within its range of `pos`, nearest first. */
-function wantedCells(spec: LayerSpec, pos: Vec3): Wanted[] {
-  const n = cellsPerFace(spec);
+function wantedCells(radius: number, spec: LayerSpec, pos: Vec3): Wanted[] {
+  const n = cellsPerFace(radius, spec);
   const [px, py, pz] = pos;
   // (s, t) of a direction on a face, the inverse of faceDirection.
   const coords = (face: number, d: ArrayLike<number>): [number, number] => {
@@ -142,7 +142,7 @@ function wantedCells(spec: LayerSpec, pos: Vec3): Wanted[] {
         seen.add(key);
       }
       faceDirection(face, (2 * (i + 0.5)) / n - 1, (2 * (j + 0.5)) / n - 1, dir);
-      const distance = groundDistance(pos, dir[0], dir[1], dir[2]);
+      const distance = groundDistance(radius, pos, dir[0], dir[1], dir[2]);
       if (distance < limit) list.push({ key, face, i, j, distance });
     }
   }
@@ -155,6 +155,8 @@ const layers = LAYERS.map((spec) => new Layer(spec));
 const features = new FeatureSnapshot();
 const paint = new PaintStore();
 let builder: CellBuilder;
+/** The world, from the first message. */
+let body: Body;
 /** Whether the cell being built replaces a resident one. */
 let rebuilding = false;
 /** Key of the cell being built. */
@@ -188,10 +190,10 @@ function moveTo(next: Vec3, altitude: number | null, speed: number): void {
     // The list reaches 0.75 cells past the range, so it stays complete until then.
     if (moved < spec.size / 2 && layer.wanted.length > 0) continue;
     layer.at = next;
-    layer.wanted = wantedCells(spec, next);
+    layer.wanted = wantedCells(body.radius, spec, next);
     layer.cursor = 0;
     for (const cell of layer.cells.values()) {
-      if (groundDistance(next, cell.ox, cell.oy, cell.oz) > spec.range + spec.size * 2) layer.evict(cell);
+      if (groundDistance(body.radius, next, cell.ox, cell.oy, cell.oz) > spec.range + spec.size * 2) layer.evict(cell);
     }
   }
 }
@@ -204,12 +206,12 @@ function exclude(dir: Vec3, trees: number, shrubs: number): void {
   radii[LAYER_TREE] = trees;
   builder.exclude(dir, radii);
   building = null;
-  const at: Vec3 = [dir[0] * PLANET.radius, dir[1] * PLANET.radius, dir[2] * PLANET.radius];
+  const at: Vec3 = [dir[0] * body.radius, dir[1] * body.radius, dir[2] * body.radius];
   for (const layer of layers) {
     const radius = radii[layer.spec.id];
     if (radius === 0) continue;
     for (const cell of layer.cells.values()) {
-      if (groundDistance(at, cell.ox, cell.oy, cell.oz) < radius + layer.spec.size) {
+      if (groundDistance(body.radius, at, cell.ox, cell.oy, cell.oz) < radius + layer.spec.size) {
         layer.evict(cell);
       }
     }
@@ -219,11 +221,11 @@ function exclude(dir: Vec3, trees: number, shrubs: number): void {
 
 /** Marks the cells that changed features or paint reach. */
 function outdate(changed: readonly VectorRegion[]): void {
-  const R = PLANET.radius;
+  const R = body.radius;
   for (const layer of layers) {
     for (const cell of layer.cells.values()) {
       const reach = layer.spec.size * 0.75;
-      if (!changed.some((r) => groundDistance([r.centre[0] * R, r.centre[1] * R, r.centre[2] * R], cell.ox, cell.oy, cell.oz) < reach + r.radius)) continue;
+      if (!changed.some((r) => groundDistance(R, [r.centre[0] * R, r.centre[1] * R, r.centre[2] * R], cell.ox, cell.oy, cell.oz) < reach + r.radius)) continue;
       layer.stale.add(cell.key);
     }
   }
@@ -232,7 +234,7 @@ function outdate(changed: readonly VectorRegion[]): void {
 }
 
 function start(layer: Layer, key: number, rebuild: boolean): void {
-  const n = cellsPerFace(layer.spec);
+  const n = cellsPerFace(body.radius, layer.spec);
   builder.start(layer.spec, key, Math.floor(key / (n * n)), key % n, Math.floor((key % (n * n)) / n));
   building = layer;
   buildingKey = key;
@@ -246,7 +248,7 @@ function startStale(): boolean {
   for (const layer of layers) {
     for (const k of layer.stale) {
       const cell = layer.cells.get(k)!;
-      const d = groundDistance(pos!, cell.ox, cell.oy, cell.oz);
+      const d = groundDistance(body.radius, pos!, cell.ox, cell.oy, cell.oz);
       if (d < distance) {
         best = layer;
         key = k;
@@ -368,8 +370,10 @@ onmessage = ({ data }: MessageEvent<ToWorker>): void => {
     reported = -1;
     reportedTrees = -1;
   }
-  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(TERRA, features, paint), features);
-  else if (data.type === "features") {
+  if (data.type === "init") {
+    body = data.body;
+    builder = new CellBuilder(body, new CpuHeightField(body, features, paint), features);
+  } else if (data.type === "features") {
     features.load(data.data);
     outdate(data.changed);
   } else if (data.type === "paint") {
