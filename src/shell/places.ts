@@ -46,7 +46,7 @@ export const TERRA_PLACES: Places = [
   ["Lunar eclipse", { lat: -34.41, lon: -166.12, time: 173_662_200, toward: "Luna" }],
 ];
 
-export const MARS_PLACES: Places = [
+const MARS_PLACES: Places = [
   ...START,
   ["Canyon rim", { lat: -12.20107, lon: 286.83086, facing: 0 }],
   ["Canyon floor", { lat: -12.05, lon: 286.5, facing: 200 }],
@@ -60,6 +60,18 @@ export const MARS_PLACES: Places = [
   ["Hellas basin", { lat: -42, lon: 70 }],
   ["Northern plains", { lat: 40, lon: 150 }],
 ];
+
+const PHOBOS_PLACES: Places = [
+  ...START,
+  ["Rim of Stickney", { lat: -2.6, lon: 290.35, facing: 84, time: 3_060 }],
+];
+
+const DEIMOS_PLACES: Places = [
+  ...START,
+];
+
+/** Of the worlds of bare ground, by name. */
+export const BARE_PLACES: Readonly<Record<string, Places>> = { Mars: MARS_PLACES, Phobos: PHOBOS_PLACES, Deimos: DEIMOS_PLACES };
 
 export class PlacesMenu {
   private readonly root: HTMLElement;

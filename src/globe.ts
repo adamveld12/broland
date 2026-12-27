@@ -31,7 +31,7 @@ import { Rocks } from "./rocks/index.ts";
 import { Roads } from "./roads/index.ts";
 import type { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
-import { MARS_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
+import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
 import type { Simulators } from "./sim/index.ts";
 import { dustOn, landAt } from "./sim/surface.ts";
 import { AridWeather } from "./weather/arid.ts";
@@ -577,7 +577,8 @@ function* makeBare(shared: Shared, placed: Placed): Making {
     placed, field, readings, light,
     made: balls.made,
     lightning: null,
-    suitable: () => true,
+    // On a small moon, where its planet is in sight.
+    suitable: body.axes ? ([x]) => x > 0.45 && x < 0.85 : () => true,
     world: null,
     get stats() {
       return { ...terrain.stats, gpuBytes: owned.bytes };
@@ -606,7 +607,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
         iceAt: () => -Infinity, treesAt: () => [], railsAt: () => [],
       });
       scene.enter(body, lighting);
-      places = new PlacesMenu(controls, arid ? MARS_PLACES : START, (place) => {
+      places = new PlacesMenu(controls, BARE_PLACES[body.name] ?? START, (place) => {
         const spot = place && typeof place === "object" ? place : null;
         if (spot?.time !== undefined) navigator.setTime(spot.time);
         navigator.goTo(spot);

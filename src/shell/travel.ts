@@ -8,7 +8,7 @@ import { selectRow } from "../studio/controls.ts";
 import { button, element, onKey, press } from "./dom.ts";
 import { MarkLayer, type Marker } from "./markers.ts";
 
-/** Metres above the nearest body from which the others are marked. */
+/** Metres above the nearest body from which the others are marked, or half its radius if that is less. */
 const MARKED_ABOVE = 100_000;
 const TEXT_INTERVAL_MS = 100;
 
@@ -61,7 +61,7 @@ export class TravelControls {
     const nearest = travel.nearest(position, time);
     for (const { placed, centre } of this.marks) bodyState(this.system, placed, time, centre, this.velocity);
     const below = this.marks.find(({ placed }) => placed === nearest)!.centre;
-    const high = length(sub(position, below, this.offset)) - nearest.body.radius > MARKED_ABOVE;
+    const high = length(sub(position, below, this.offset)) - nearest.body.radius > Math.min(MARKED_ABOVE, nearest.body.radius / 2);
     for (const { placed, marker, centre } of this.marks) {
       marker.visible = high && placed !== nearest;
       if (!marker.visible) continue;

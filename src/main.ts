@@ -1,6 +1,7 @@
 import { airFloor } from "./bodies/body.ts";
 import { HOME } from "./bodies/home.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
+import { upAt } from "./bodies/shape.ts";
 import { placedOf } from "./bodies/system.ts";
 import type { EngineStats } from "./contracts.ts";
 import { Crossing } from "./crossing.ts";
@@ -48,15 +49,17 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const first = finish(makeGlobe(shared, placed));
   navigator.begin(first.field, first.suitable);
   // The clock starts at a full moon in the middle of an eclipse, which leaves the Moon dark.
-  if (placed.parent) navigator.setTime(6 * 3600);
-  else if (placed.body.sea) {
-    // A low sun behind and a nearly full Luna well above the trees ahead.
-    navigator.setTime(324_600);
+  if (placed.parent === "Terra") navigator.setTime(6 * 3600);
+  // A low sun behind and a nearly full Luna well above the trees ahead.
+  if (placed.body.sea) navigator.setTime(324_600);
+  // From a small moon, its planet.
+  const sight = placed.body.sea ? "Luna" : placed.body.axes && placed.parent;
+  if (sight) {
     const neighbours = new Neighbours(HOME, placed);
     neighbours.update(navigator.view);
-    const up = normalize(navigator.view.surfacePos);
-    const { offset } = neighbours.all.find((other) => other.placed.body.name === "Luna")!;
-    // Tilted up a little, so that Luna is above the middle and the ground stays in the picture.
+    const up = upAt(placed.body, navigator.view.surfacePos);
+    const { offset } = neighbours.all.find((other) => other.placed.body.name === sight)!;
+    // Tilted up a little, so that it is above the middle and the ground stays in the picture.
     navigator.face(normalize(addScaled(normalize(addScaled(offset, up, -dot(offset, up))), up, 0.33)));
     navigator.keepStart();
   }
