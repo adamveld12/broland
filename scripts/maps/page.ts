@@ -13,7 +13,8 @@ import { CpuHeightField } from "../../src/planet/terrain.ts";
 import { Precipitation } from "../../src/precipitation/index.ts";
 import { createDevice } from "../../src/shell/device.ts";
 import { Air } from "../../src/sky/air.ts";
-import { HIGHS, LOWS, STATE, SYSTEMS } from "../../src/weather/systems.ts";
+import { seasonOf } from "../../src/weather/heat.ts";
+import { HIGHS, LOWS, STATE, SYSTEMS, TROPICS } from "../../src/weather/systems.ts";
 import { Wind } from "../../src/wind/index.ts";
 import sampleSource from "./sample.wgsl" with { type: "text" };
 
@@ -153,6 +154,7 @@ async function main(): Promise<void> {
     bodyState(HOME, terra, time, position, velocity);
     const toSurface = quatConjugate(bodyRotation(HOME, terra, time), [0, 0, 0, 1]);
     const sun = normalize(rotate(toSurface, [-position[0], -position[1], -position[2]]));
+    weather.season = seasonOf(HOME, terra, time);
     const encoder = device.createCommandEncoder();
     weather.update(time, sun, (drift) => windAngle(R, drift), encoder);
     // From far out, where nothing is looked up around the camera.
@@ -306,7 +308,7 @@ async function main(): Promise<void> {
     });
 
   const tempStops: Stops = [[-30, [90, 40, 140]], [-20, [50, 70, 180]], [-10, [70, 140, 210]], [0, [200, 230, 240]], [10, [140, 200, 110]], [20, [240, 210, 80]], [30, [210, 60, 40]], [40, [120, 10, 30]]];
-  await save("temperature", { title: "Day-mean air temperature at the ground or sea, °C (climateAt; does not change with time)", stops: tempStops },
+  await save("temperature", { title: "Yearly mean of the air temperature at the ground or sea, °C (climateAt; the season is added to it)", stops: tempStops },
     (x, y) => coast(x, y) ? [0, 0, 0] : ramp(tempStops, temperature[y * W + x]));
   const moistStops: Stops = [[0, [150, 100, 50]], [0.2, [200, 165, 100]], [0.4, [225, 220, 160]], [0.6, [130, 195, 130]], [0.8, [40, 140, 160]], [1, [20, 60, 140]]];
   await save("moisture", { title: "Surface moisture, 0 to 1 (climateAt; does not change with time)", stops: moistStops },
@@ -398,6 +400,33 @@ async function main(): Promise<void> {
       return f > 0.005 && !coast(x, y) ? over(basemap(x, y), ramp(flashStops, f), Math.min(1, 0.5 + f)) : basemap(x, y);
     });
 
+  // ---- Pressure at the maps' time ----
+  await log("pressure");
+  const hpa = new Float32Array(PIXELS);
+  for (let i = 0; i < PIXELS; i++) hpa[i] = wind.pressureAt([dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2]]);
+  /** hPa between two isobars. */
+  const ISOBAR = 4;
+  const lineOf = (x: number, y: number) => Math.floor(hpa[Math.min(H - 1, y) * W + (x % W)] / ISOBAR);
+  const pressureStops: Stops = [[950, [90, 30, 110]], [970, [60, 60, 160]], [990, [60, 130, 190]], [1005, [130, 190, 200]], [1013, [225, 225, 215]], [1020, [235, 190, 120]], [1030, [205, 100, 50]]];
+  await save("pressure", { title: "Air pressure at sea level, hPa, with isobars every 4 hPa; L low, H high, T tropical cluster of 5 hPa or more", stops: pressureStops },
+    (x, y) => {
+      const at = lineOf(x, y);
+      if (at !== lineOf(x + 1, y) || at !== lineOf(x, y + 1)) return [40, 40, 50];
+      return coast(x, y) ? [110, 110, 110] : ramp(pressureStops, hpa[y * W + x]);
+    },
+    (c) => {
+      c.fillStyle = "#101014";
+      c.font = "bold 24px sans-serif";
+      c.textAlign = "center";
+      c.textBaseline = "middle";
+      for (let s = 0; s < LOWS + HIGHS + TROPICS; s++) {
+        const at = s * STATE;
+        if (Math.abs(states[at + 10]) < 5) continue;
+        const [px, py] = onMap([states[at], states[at + 1], states[at + 2]]);
+        c.fillText(s < LOWS ? "L" : s < LOWS + HIGHS ? "H" : "T", px, py);
+      }
+    });
+
   // ---- Wind at the maps' time ----
   await log("wind");
   const flow = new Float32Array(WIND_W * WIND_H * 2);
@@ -415,7 +444,7 @@ async function main(): Promise<void> {
     const i = 2 * (Math.min(WIND_H - 1, Math.floor((y / H) * WIND_H)) * WIND_W + Math.min(WIND_W - 1, Math.floor((x / W) * WIND_W)));
     return [flow[i], flow[i + 1]];
   };
-  const windStops: Stops = [[0, [20, 30, 60]], [3, [40, 90, 140]], [6, [50, 150, 130]], [9, [130, 180, 70]], [12, [230, 190, 50]], [16, [230, 100, 40]], [22, [200, 30, 80]]];
+  const windStops: Stops = [[0, [20, 30, 60]], [3, [40, 90, 140]], [6, [50, 150, 130]], [9, [130, 180, 70]], [12, [230, 190, 50]], [16, [230, 100, 40]], [22, [200, 30, 80]], [30, [250, 170, 250]]];
   await save("wind", { title: "Mean wind 10 m above ground or sea, m/s, without gusts; arrows point where the air goes, length by speed", stops: windStops },
     (x, y) => coast(x, y) ? [220, 220, 220] : ramp(windStops, Math.hypot(...flowAt(x, y))),
     (c) => {
@@ -535,7 +564,7 @@ async function main(): Promise<void> {
       world: "Terra, fresh world: seed 0, humidity 0, temperature 0, stability 0, wind 1; nothing painted or drawn",
       grid: "2048x1024 equirectangular pixel centres, weighted by cos(latitude); longitude -180 at the left edge, north at the top",
       rain: "precip_rate of src/precipitation/precipitation.wgsl at the ground's height (sea level over sea), run on the GPU on the weather map of src/weather/map.wgsl; one point per pixel and time",
-      times: `24 weather times over one year of 365.25 days: ${TIMES.join(", ")} s`,
+      times: `24 weather times over one year of 365.25 days, each in its season: ${TIMES.join(", ")} s`,
       lightning: "precip_lightning (flashes a minute within 10 km) / 60 / (pi * 10 km squared), integrated over the sphere",
       wind: "Wind.local at 10 m above ground or sea, gusts off, terrain shelter and lift on; 360x180 grid, mean over the 24 times",
       mapTimeWeatherSeconds: MAP_TIME,

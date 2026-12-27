@@ -167,16 +167,16 @@ The GPU cost has not been measured. The **Thunderstorm** entry in the places men
 
 ## How often Terra flashes, compared with Earth
 
-Averaged over 24 moments of a year, the rate integrates to **769 flashes a second** over the whole planet, 274 of them over land (`docs/images/map-stats.json`). Earth has about **45 a second**. Terra flashes about 17 times as often.
+Averaged over 24 moments of a year, the rate integrates to **400 flashes a second** over the whole planet, 141 of them over land (`docs/images/map-stats.json`). Earth has about **45 a second**. Terra flashes about 9 times as often.
 
-The stats explain how this comes about. Only 0.53 % of the planet has any flashing at a given moment, about 2.7 million km². Over that area the average rate is about 5.4 flashes a minute within 10 km, close to the maximum of 8.
+The stats explain how this comes about. Only 0.30 % of the planet has any flashing at a given moment, about 1.5 million km². Over that area the average rate is about 5 flashes a minute within 10 km, close to the maximum of 8.
 
 - **The rate is that of a vigorous storm, applied to every point of an area.** A few flashes a minute is reasonable for one thunderstorm. The formula gives that to every 10 km circle of a tower region, and in the map these regions can be hundreds of kilometres across. Real regions of that size hold separate storms with calm gaps between them.
 - **The gaps between showers are ignored.** The rate reads `mean`, the smoothed rain, not the local rain with its showers a few kilometres wide. Places between showers flash as much as places inside them.
 - **The thresholds saturate.** Cloud of type 0.99 or higher with cover near 1 gets practically the full rate. There is no stage of a storm with a weak rate other than the edges of the two `smoothstep` ramps.
-- **Land and sea are treated alike.** On Earth most lightning is over land. Here 36 % is over land, close to the 38.5 % of the surface that is land.
+- **Land and sea are treated alike.** On Earth most lightning is over land. Here 35 % is over land, close to the 38.5 % of the surface that is land.
 
-With the same weather, a peak of about 0.5 instead of 8 would give Earth's global total. The engine has not been changed. The difference is hard to notice from the ground, because the display shows one flash at a time and at most three light peaks a second. It does affect `heard`, which lists every flash.
+With the same weather, a peak of about 0.9 instead of 8 would give Earth's global total. The engine has not been changed. The difference is hard to notice from the ground, because the display shows one flash at a time and at most three light peaks a second. It does affect `heard`, which lists every flash.
 
 ## What is faked
 

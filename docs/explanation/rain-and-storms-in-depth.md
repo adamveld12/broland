@@ -12,34 +12,34 @@ All maps are equirectangular, with longitude −180° at the left edge and north
 
 ### Rain statistics
 
-The mean rain over the globe is **0.092 mm/h, which is 2.2 mm a day or 809 mm a year**. A figure of 3 mm a day has been quoted for Terra; that is closer to Earth's (about 2.7 to 3 mm a day, about 1000 mm a year).
+The mean rain over the globe is **0.078 mm/h, which is 1.9 mm a day or 687 mm a year**. Earth has more: about 2.7 to 3 mm a day, about 1000 mm a year.
 
-These figures average 24 times spread over one year, weighted by area.
+These figures average 24 times spread over one year, each in its season, weighted by area.
 
 | Quantity | Value |
 |---|---|
-| Mean, whole globe | 0.092 mm/h (2.2 mm/day, 809 mm/year) |
-| Mean over land / sea | 0.095 / 0.091 mm/h |
-| Lowest and highest global mean of the 24 times | 0.083 and 0.103 mm/h |
-| Area with any rain or snow | 9.2 % |
-| Area above 0.1 mm/h | 7.6 % |
+| Mean, whole globe | 0.078 mm/h (1.9 mm/day, 687 mm/year) |
+| Mean over land / sea | 0.082 / 0.076 mm/h |
+| Lowest and highest global mean of the 24 times | 0.066 and 0.095 mm/h |
+| Area with any rain or snow | 8.1 % |
+| Area above 0.1 mm/h | 6.8 % |
 | Mean where above 0.1 mm/h | 1.2 mm/h |
-| Median / 95th percentile where raining | 0.72 / 2.0 mm/h |
-| 95th / 99th percentile over all area | 0.60 / 2.0 mm/h |
+| Median / 95th percentile where raining | 0.73 / 2.0 mm/h |
+| 95th / 99th percentile over all area | 0.43 / 2.0 mm/h |
 | Highest sample | 29 mm/h |
-| Mean cloud cover | 25 % |
-| Area more than half covered | 24 % |
+| Mean cloud cover | 22 % |
+| Area more than half covered | 21 % |
 
 | Latitude band | North | South |
 |---|---|---|
-| 0–10° | 0.191 | 0.115 |
-| 10–20° | 0.056 | 0.057 |
-| 20–30° | 0.013 | 0.019 |
-| 30–40° | 0.055 | 0.076 |
-| 40–50° | 0.142 | 0.182 |
-| 50–60° | 0.163 | 0.157 |
-| 60–70° | 0.057 | 0.076 |
-| 70–80° | 0.054 | 0.018 |
+| 0–10° | 0.163 | 0.082 |
+| 10–20° | 0.033 | 0.036 |
+| 20–30° | 0.009 | 0.014 |
+| 30–40° | 0.035 | 0.058 |
+| 40–50° | 0.127 | 0.164 |
+| 50–60° | 0.164 | 0.159 |
+| 60–70° | 0.067 | 0.078 |
+| 70–80° | 0.054 | 0.017 |
 | 80–90° | 0.068 | 0.198 |
 
 Values are in mm/h, each a mean over the 24 times.
@@ -82,6 +82,10 @@ phase    = 2π·seconds_alive / (2.5·day) + 2π·size    // size: the random nu
 ```
 
 `fed` is the share of what a warm sea gives: it rises from 0 at a sea temperature of 25.5 °C to 1 at 28 °C and falls to 0 over land. About one cluster in eight becomes a storm. A system grows over the first quarter of its life and fades over the last third. With the planet radius of 6360 km (`src/bodies/home.ts`), lows are about 290 to 1600 km in radius and clusters about 250 to 570 km. When one disappears its strength is already zero, so the next can start somewhere else with no visible jump.
+
+![Storm systems over cloud cover](../images/map-storm-systems.webp)
+
+**The systems** at the maps' time, over cloud cover. A circle is one radius and a thicker line is a stronger system. Yellow L is a low, blue H a high and red T a tropical cluster. Lows lie in the cloudy belts of the middle latitudes. Highs lie nearer the equator, under mostly clear sky.
 
 The cloud effect reaches 2.6 radii. The large comma and S shapes of cloud at the lows are their arms and fronts. Not all cloud belongs to a system: much of it is the background pattern.
 
@@ -187,7 +191,7 @@ local = steady · smoothstep(0.25, 0.55, n) + showers · smoothstep(0.52, 0.85, 
 
 The thresholds are what make the two feel different. Steady rain fills most of its area evenly. Showers need high noise values, so they are separate cells with dry gaps, peaked in the middle. The noise is offset by `drift / 2400`, so showers form and dissolve in tens of minutes.
 
-Where an average over tens of kilometres is wanted (ground history, lightning), `precip_mean` uses `0.75·steady + 0.16·showers` and skips the noise. Over the 24 sample times that average gives 0.105 mm/h after evaporation, against 0.092 mm/h for the local formula.
+Where an average over tens of kilometres is wanted (ground history, lightning), `precip_mean` uses `0.75·steady + 0.16·showers` and skips the noise. Over the 24 sample times that average gives 0.086 mm/h after evaporation, against 0.078 mm/h for the local formula.
 
 ### 6. Evaporation and virga
 

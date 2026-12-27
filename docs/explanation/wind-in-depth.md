@@ -8,6 +8,10 @@ The sun heats the planet unevenly, heat sets the pressure, and pressure drives t
 
 Winds circle lows and highs. A place has calm days and gales. Trades blow from the east in the tropics and westerlies from the west in the middle latitudes.
 
+![World map of the wind](../images/map-wind.webp)
+
+**Wind** at 10 m, without gusts, at one moment (weather time 324 600 s, weather seed 0, default controls). Arrows point where the air goes. Dark blue is calm, green about 6 to 9 m/s, orange 16, red 22. Rings with a calm middle are lows. The strong patches beside highs are where the pressure falls fastest. Land is darker than the sea beside it, because friction slows the air.
+
 Mean speed by 10° of latitude, over the sea at 10 m over a year, without gusts, both hemispheres together:
 
 | Latitude | m/s |
@@ -34,6 +38,10 @@ The season is a number from −1 (the height of the north's winter) to 1 (the he
 ```
 pressure = 1013 hPa + belts(latitude, season) + sum of centres(place, time)
 ```
+
+![World map of the air pressure](../images/map-pressure.webp)
+
+**Pressure** at sea level at the same moment as the wind map. Lines join places of equal pressure, 4 hPa apart. Where they are close together, the wind is strong. L is a low and H a high of 5 hPa or more. The striped background is the belts.
 
 **Belts** (`src/weather/pressure.ts`) are bell curves in latitude: a trough of 5 hPa at the equator, highs of 8 hPa at 31°, troughs of 30 hPa at 65° and weak highs of 4 hPa at the poles. They move up to 6° north and south with the season.
 
@@ -231,6 +239,7 @@ The [simulator API](../reference/simulator-api.md) returns `wind` in each sample
 ## Limits
 
 - Not a flow solution. Air is not conserved and does not bend around mountains.
+- A strong high close to the equator can drive trades above 20 m/s under a clear sky, as on the right of the wind map. On Earth that is rare outside tropical storms.
 - No hurricanes' core or eye.
 - No fronts with a sudden change of wind.
 - No sea breeze, valley wind or thunderstorm outflow.
