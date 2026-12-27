@@ -24,9 +24,11 @@ const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 
 
 /**
  * The nodes of a GLB without textures, node rotations or scales. Indices and
- * normals may be left out, as glTF allows.
+ * normals may be left out, as glTF allows. What a node has of a material named
+ * in `apart` is a part of its own, under the material's name, so that it can be
+ * lit with `glow`.
  */
-export async function loadGlb(url: string): Promise<Part[]> {
+export async function loadGlb(url: string, apart: readonly string[] = []): Promise<Part[]> {
   const file = await (await fetch(url)).arrayBuffer();
   // A 12 byte header, then a JSON chunk and a binary chunk, each behind its length and type.
   const jsonLength = new DataView(file).getUint32(12, true);
@@ -50,11 +52,15 @@ export async function loadGlb(url: string): Promise<Part[]> {
   };
 
   // Cameras and empty nodes have nothing to draw.
-  return gltf.nodes.filter((node: { mesh?: number }) => node.mesh !== undefined).map((node: { name: string; mesh: number; translation?: Vec3 }) => {
-    const part: Part = { name: node.name, pivot: node.translation ?? [0, 0, 0], vertices: [], indices: [] };
+  return gltf.nodes.filter((node: { mesh?: number }) => node.mesh !== undefined).flatMap((node: { name: string; mesh: number; translation?: Vec3 }) => {
+    const parts = new Map<string, Part>();
     for (const primitive of gltf.meshes[node.mesh].primitives) {
       // Glass is left out, so that one can see through it.
       if (gltf.materials[primitive.material].alphaMode === "BLEND") continue;
+      const { name: materialName } = gltf.materials[primitive.material];
+      const name = apart.includes(materialName) ? materialName : node.name;
+      let part = parts.get(name);
+      if (!part) parts.set(name, (part = { name, pivot: node.translation ?? [0, 0, 0], vertices: [], indices: [] }));
       const material = gltf.materials[primitive.material].pbrMetallicRoughness;
       const colour = material.baseColorFactor?.slice(0, 3) ?? [1, 1, 1];
       const positions = read(primitive.attributes.POSITION);
@@ -65,7 +71,7 @@ export async function loadGlb(url: string): Promise<Part[]> {
       const indices = primitive.indices === undefined ? positions.map((_, i) => i) : read(primitive.indices).map(([i]) => i);
       for (const i of indices) part.indices.push(first + i);
     }
-    return part;
+    return [...parts.values()];
   });
 }
 
