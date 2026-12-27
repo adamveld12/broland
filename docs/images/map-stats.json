@@ -1,0 +1,466 @@
+{
+  "method": {
+    "command": "bun scripts/render-maps.ts",
+    "world": "Terra, fresh world: seed 0, humidity 0, temperature 0, stability 0, wind 1; nothing painted or drawn",
+    "grid": "2048x1024 equirectangular pixel centres, weighted by cos(latitude); longitude -180 at the left edge, north at the top",
+    "rain": "precip_rate of src/precipitation/precipitation.wgsl at the ground's height (sea level over sea), run on the GPU on the weather map of src/weather/map.wgsl; one point per pixel and time",
+    "times": "24 weather times over one year of 365.25 days: 657450, 1990350, 3323250, 4656150, 5989050, 7235550, 8568450, 9901350, 11234250, 12567150, 13813650, 15146550, 16479450, 17812350, 19145250, 20391750, 21724650, 23057550, 24390450, 25723350, 26969850, 28302750, 29635650, 30968550 s",
+    "lightning": "precip_lightning (flashes a minute within 10 km) / 60 / (pi * 10 km squared), integrated over the sphere",
+    "wind": "Wind.local at 10 m above ground or sea, gusts off, terrain shelter and lift on; 360x180 grid, mean over the 24 times",
+    "mapTimeWeatherSeconds": 324600
+  },
+  "rain": {
+    "meanMmPerHourAllArea": 0.09228,
+    "meanMmPerDay": 2.215,
+    "meanMmPerYear": 808.9,
+    "meanMmPerHourLand": 0.09511,
+    "meanMmPerHourSea": 0.09051,
+    "meanMmPerHourFromCoarseAreaMean_precip_mean": 0.1045,
+    "shareOfAreaRainingAtAll": 0.09179,
+    "shareOfAreaAbove0_1MmPerHour": 0.07649,
+    "meanMmPerHourWhereAbove0_1": 1.198,
+    "percentilesMmPerHourAllArea": {
+      "p50": 0,
+      "p95": 0.601,
+      "p99": 1.99
+    },
+    "percentilesMmPerHourWhereRainingAtAll": {
+      "p50": 0.724,
+      "p95": 2.01
+    },
+    "maxMmPerHour": 29.35,
+    "meanMmPerHourByLatitude": [
+      {
+        "fromLat": 80,
+        "toLat": 90,
+        "mean": 0.06824
+      },
+      {
+        "fromLat": 70,
+        "toLat": 80,
+        "mean": 0.05357
+      },
+      {
+        "fromLat": 60,
+        "toLat": 70,
+        "mean": 0.05728
+      },
+      {
+        "fromLat": 50,
+        "toLat": 60,
+        "mean": 0.1625
+      },
+      {
+        "fromLat": 40,
+        "toLat": 50,
+        "mean": 0.1421
+      },
+      {
+        "fromLat": 30,
+        "toLat": 40,
+        "mean": 0.05523
+      },
+      {
+        "fromLat": 20,
+        "toLat": 30,
+        "mean": 0.01328
+      },
+      {
+        "fromLat": 10,
+        "toLat": 20,
+        "mean": 0.05603
+      },
+      {
+        "fromLat": 0,
+        "toLat": 10,
+        "mean": 0.191
+      },
+      {
+        "fromLat": -10,
+        "toLat": 0,
+        "mean": 0.1149
+      },
+      {
+        "fromLat": -20,
+        "toLat": -10,
+        "mean": 0.05716
+      },
+      {
+        "fromLat": -30,
+        "toLat": -20,
+        "mean": 0.01942
+      },
+      {
+        "fromLat": -40,
+        "toLat": -30,
+        "mean": 0.07562
+      },
+      {
+        "fromLat": -50,
+        "toLat": -40,
+        "mean": 0.1818
+      },
+      {
+        "fromLat": -60,
+        "toLat": -50,
+        "mean": 0.1567
+      },
+      {
+        "fromLat": -70,
+        "toLat": -60,
+        "mean": 0.07562
+      },
+      {
+        "fromLat": -80,
+        "toLat": -70,
+        "mean": 0.01817
+      },
+      {
+        "fromLat": -90,
+        "toLat": -80,
+        "mean": 0.1978
+      }
+    ],
+    "earthForComparison": "about 2.7 to 3 mm a day, about 1000 mm a year"
+  },
+  "lightning": {
+    "meanFlashesPerSecondGlobal": 768.8,
+    "meanFlashesPerSecondOverLand": 273.5,
+    "shareOfAreaWithAnyFlashing": 0.00526
+  },
+  "cloud": {
+    "meanCover": 0.2474,
+    "shareOfAreaOverHalfCovered": 0.2411
+  },
+  "windByLatitude": [
+    {
+      "fromLat": 80,
+      "toLat": 90,
+      "meanSpeedMs": 1.26,
+      "meanEastwardMs": -1.26
+    },
+    {
+      "fromLat": 70,
+      "toLat": 80,
+      "meanSpeedMs": 2.07,
+      "meanEastwardMs": -1.9
+    },
+    {
+      "fromLat": 60,
+      "toLat": 70,
+      "meanSpeedMs": 6.24,
+      "meanEastwardMs": 6.05
+    },
+    {
+      "fromLat": 50,
+      "toLat": 60,
+      "meanSpeedMs": 8.69,
+      "meanEastwardMs": 8.25
+    },
+    {
+      "fromLat": 40,
+      "toLat": 50,
+      "meanSpeedMs": 11.2,
+      "meanEastwardMs": 10.8
+    },
+    {
+      "fromLat": 30,
+      "toLat": 40,
+      "meanSpeedMs": 6.65,
+      "meanEastwardMs": 6.56
+    },
+    {
+      "fromLat": 20,
+      "toLat": 30,
+      "meanSpeedMs": 3.62,
+      "meanEastwardMs": -3.02
+    },
+    {
+      "fromLat": 10,
+      "toLat": 20,
+      "meanSpeedMs": 6.04,
+      "meanEastwardMs": -5.6
+    },
+    {
+      "fromLat": 0,
+      "toLat": 10,
+      "meanSpeedMs": 5.63,
+      "meanEastwardMs": -5.41
+    },
+    {
+      "fromLat": -10,
+      "toLat": 0,
+      "meanSpeedMs": 5.44,
+      "meanEastwardMs": -5.21
+    },
+    {
+      "fromLat": -20,
+      "toLat": -10,
+      "meanSpeedMs": 5.87,
+      "meanEastwardMs": -5.45
+    },
+    {
+      "fromLat": -30,
+      "toLat": -20,
+      "meanSpeedMs": 3.58,
+      "meanEastwardMs": -2.97
+    },
+    {
+      "fromLat": -40,
+      "toLat": -30,
+      "meanSpeedMs": 6.5,
+      "meanEastwardMs": 6.39
+    },
+    {
+      "fromLat": -50,
+      "toLat": -40,
+      "meanSpeedMs": 10.5,
+      "meanEastwardMs": 10.1
+    },
+    {
+      "fromLat": -60,
+      "toLat": -50,
+      "meanSpeedMs": 9.44,
+      "meanEastwardMs": 8.92
+    },
+    {
+      "fromLat": -70,
+      "toLat": -60,
+      "meanSpeedMs": 7.04,
+      "meanEastwardMs": 6.76
+    },
+    {
+      "fromLat": -80,
+      "toLat": -70,
+      "meanSpeedMs": 2.16,
+      "meanEastwardMs": -1.97
+    },
+    {
+      "fromLat": -90,
+      "toLat": -80,
+      "meanSpeedMs": 1.25,
+      "meanEastwardMs": -1.25
+    }
+  ],
+  "terrain": {
+    "landFraction": 0.3848,
+    "elevationMinM": -5963,
+    "elevationMaxM": 8597,
+    "elevationMeanM": -1241,
+    "landMeanM": 838.3,
+    "seaFloorMeanM": -2541,
+    "note": "CpuHeightField.heightAt at 2048x1024 pixel centres (about 20 km apart at the equator), so min and max are of the samples, not of every peak and trench."
+  },
+  "climate": {
+    "meanTemperatureC": 11.58,
+    "meanLandTemperatureC": 7.743,
+    "meanMoisture": 0.5916,
+    "meanLandMoisture": 0.4834,
+    "biomeShareOfLand": {
+      "rainforest": 0.0977,
+      "savanna": 0.131,
+      "desert": 0.135,
+      "shrubland": 0.0509,
+      "steppe": 0.0678,
+      "temperateForest": 0.0835,
+      "wetland": 0.0389,
+      "borealForest": 0.107,
+      "tundra": 0.165,
+      "alpine": 0.123
+    }
+  },
+  "perTime": [
+    {
+      "weatherSeconds": 657450,
+      "meanMmPerHour": 0.08671,
+      "shareAreaAbove0_1": 0.07493,
+      "maxMmPerHour": 28.26,
+      "flashesPerSecond": 636.3,
+      "meanCloudCover": 0.2493
+    },
+    {
+      "weatherSeconds": 1990350,
+      "meanMmPerHour": 0.0838,
+      "shareAreaAbove0_1": 0.06989,
+      "maxMmPerHour": 29.3,
+      "flashesPerSecond": 756,
+      "meanCloudCover": 0.2379
+    },
+    {
+      "weatherSeconds": 3323250,
+      "meanMmPerHour": 0.09031,
+      "shareAreaAbove0_1": 0.07614,
+      "maxMmPerHour": 28.79,
+      "flashesPerSecond": 589.7,
+      "meanCloudCover": 0.2492
+    },
+    {
+      "weatherSeconds": 4656150,
+      "meanMmPerHour": 0.1008,
+      "shareAreaAbove0_1": 0.08094,
+      "maxMmPerHour": 28.44,
+      "flashesPerSecond": 962.3,
+      "meanCloudCover": 0.254
+    },
+    {
+      "weatherSeconds": 5989050,
+      "meanMmPerHour": 0.09317,
+      "shareAreaAbove0_1": 0.07611,
+      "maxMmPerHour": 28.45,
+      "flashesPerSecond": 821.1,
+      "meanCloudCover": 0.2456
+    },
+    {
+      "weatherSeconds": 7235550,
+      "meanMmPerHour": 0.1029,
+      "shareAreaAbove0_1": 0.08337,
+      "maxMmPerHour": 28.98,
+      "flashesPerSecond": 980.8,
+      "meanCloudCover": 0.2588
+    },
+    {
+      "weatherSeconds": 8568450,
+      "meanMmPerHour": 0.09029,
+      "shareAreaAbove0_1": 0.07321,
+      "maxMmPerHour": 28.76,
+      "flashesPerSecond": 840.4,
+      "meanCloudCover": 0.2416
+    },
+    {
+      "weatherSeconds": 9901350,
+      "meanMmPerHour": 0.08644,
+      "shareAreaAbove0_1": 0.07336,
+      "maxMmPerHour": 28.43,
+      "flashesPerSecond": 609.3,
+      "meanCloudCover": 0.2409
+    },
+    {
+      "weatherSeconds": 11234250,
+      "meanMmPerHour": 0.1009,
+      "shareAreaAbove0_1": 0.08218,
+      "maxMmPerHour": 28.35,
+      "flashesPerSecond": 904,
+      "meanCloudCover": 0.2586
+    },
+    {
+      "weatherSeconds": 12567150,
+      "meanMmPerHour": 0.08945,
+      "shareAreaAbove0_1": 0.07521,
+      "maxMmPerHour": 28.64,
+      "flashesPerSecond": 699,
+      "meanCloudCover": 0.243
+    },
+    {
+      "weatherSeconds": 13813650,
+      "meanMmPerHour": 0.09331,
+      "shareAreaAbove0_1": 0.07781,
+      "maxMmPerHour": 28.99,
+      "flashesPerSecond": 811.5,
+      "meanCloudCover": 0.2499
+    },
+    {
+      "weatherSeconds": 15146550,
+      "meanMmPerHour": 0.09463,
+      "shareAreaAbove0_1": 0.07766,
+      "maxMmPerHour": 28.82,
+      "flashesPerSecond": 868.1,
+      "meanCloudCover": 0.2541
+    },
+    {
+      "weatherSeconds": 16479450,
+      "meanMmPerHour": 0.08263,
+      "shareAreaAbove0_1": 0.07021,
+      "maxMmPerHour": 28.21,
+      "flashesPerSecond": 635.8,
+      "meanCloudCover": 0.2369
+    },
+    {
+      "weatherSeconds": 17812350,
+      "meanMmPerHour": 0.09895,
+      "shareAreaAbove0_1": 0.08174,
+      "maxMmPerHour": 28.9,
+      "flashesPerSecond": 844,
+      "meanCloudCover": 0.2591
+    },
+    {
+      "weatherSeconds": 19145250,
+      "meanMmPerHour": 0.08651,
+      "shareAreaAbove0_1": 0.07122,
+      "maxMmPerHour": 28.26,
+      "flashesPerSecond": 748.5,
+      "meanCloudCover": 0.2409
+    },
+    {
+      "weatherSeconds": 20391750,
+      "meanMmPerHour": 0.09731,
+      "shareAreaAbove0_1": 0.07913,
+      "maxMmPerHour": 29.24,
+      "flashesPerSecond": 951.9,
+      "meanCloudCover": 0.2539
+    },
+    {
+      "weatherSeconds": 21724650,
+      "meanMmPerHour": 0.0894,
+      "shareAreaAbove0_1": 0.07543,
+      "maxMmPerHour": 28.15,
+      "flashesPerSecond": 563.9,
+      "meanCloudCover": 0.2401
+    },
+    {
+      "weatherSeconds": 23057550,
+      "meanMmPerHour": 0.09307,
+      "shareAreaAbove0_1": 0.0747,
+      "maxMmPerHour": 28.46,
+      "flashesPerSecond": 1016,
+      "meanCloudCover": 0.2447
+    },
+    {
+      "weatherSeconds": 24390450,
+      "meanMmPerHour": 0.09492,
+      "shareAreaAbove0_1": 0.0778,
+      "maxMmPerHour": 28.78,
+      "flashesPerSecond": 937.2,
+      "meanCloudCover": 0.2494
+    },
+    {
+      "weatherSeconds": 25723350,
+      "meanMmPerHour": 0.0991,
+      "shareAreaAbove0_1": 0.0816,
+      "maxMmPerHour": 28.42,
+      "flashesPerSecond": 781.6,
+      "meanCloudCover": 0.2521
+    },
+    {
+      "weatherSeconds": 26969850,
+      "meanMmPerHour": 0.09747,
+      "shareAreaAbove0_1": 0.07864,
+      "maxMmPerHour": 29.35,
+      "flashesPerSecond": 956.8,
+      "meanCloudCover": 0.254
+    },
+    {
+      "weatherSeconds": 28302750,
+      "meanMmPerHour": 0.08709,
+      "shareAreaAbove0_1": 0.07503,
+      "maxMmPerHour": 28.63,
+      "flashesPerSecond": 410.2,
+      "meanCloudCover": 0.2414
+    },
+    {
+      "weatherSeconds": 29635650,
+      "meanMmPerHour": 0.08577,
+      "shareAreaAbove0_1": 0.07221,
+      "maxMmPerHour": 28.84,
+      "flashesPerSecond": 672.4,
+      "meanCloudCover": 0.2345
+    },
+    {
+      "weatherSeconds": 30968550,
+      "meanMmPerHour": 0.08982,
+      "shareAreaAbove0_1": 0.0772,
+      "maxMmPerHour": 28.78,
+      "flashesPerSecond": 455.6,
+      "meanCloudCover": 0.2484
+    }
+  ]
+}
