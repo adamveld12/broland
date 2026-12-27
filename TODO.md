@@ -62,6 +62,10 @@ Also see Any game.
 - [ ] Collision for a taken camera (all games). It passes through ground and water, so each game samples under it and lifts it. [`docs/reference/simulator-api.md`, `examples/bush-planes/camera.ts`]
 - [ ] The sun, local time and camera position readable directly (sailing, bush planes). Both games read them from the view inside a scene draw callback. [`examples/sailing/main.ts`, `examples/bush-planes/main.ts`]
 
+## Weather tuning
+
+- [ ] More rain on average. Terra's global mean is 2.2 mm a day; Earth's is about 2.7 to 3. [`src/precipitation/precipitation.wgsl`, `src/weather/map.wgsl`, `docs/explanation/rain-and-storms-in-depth.md`]
+- [ ] About 50% fewer lightning flashes: from 769 a second over the globe to about 385 (Earth has about 45). [`src/precipitation/precipitation.wgsl`, `docs/explanation/lightning-in-depth.md`]
 ## World files and editing
 
 - [ ] Looking up roads from code (car, bush planes). `sim` only says whether a point is on a road. [`src/sim/index.ts`]
