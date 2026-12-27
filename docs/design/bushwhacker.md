@@ -6,6 +6,7 @@ A multiplayer version of the bush planes example. Status: the relay server (`rel
 
 - Hundreds to a few thousand players in one shared world.
 - A name at the start, then fly: no accounts and no rooms.
+- The six aircraft of the bush planes example: `kestrel`, `osprey`, `lynx`, `veyra`, `torren` and `torrenpolar`.
 - Positions, attitude, speed and lamps over UDP, as few bytes and packets as is practical.
 - A list at the bottom right: the number of players, and the 10 nearest within 150 km.
 
@@ -50,22 +51,29 @@ Other planes are drawn 150 ms in the past when their updates come at 10 Hz. At 1
 
 ### Other players' planes
 
-Built from the same GLB files when they load, with no new artwork:
+To be built from the same GLB files when they load, with no new artwork. Cockpits, instrument panels and controls are left out, and control surfaces stay at neutral. Parts that move or can be hidden are meshes of their own; everything else is merged into a body.
 
-- **Body:** fuselage, wings, control surfaces at neutral, wheels or skis, merged into one mesh. No cockpit gauges, instrument panel, stick or throttle. The Kestrel's wheels (46% of its 7,300 triangles) are replaced by plain ones.
-- **Propeller:** one mesh, spun at a rate guessed from airspeed.
-- **Lamps:** one mesh, each lamp lit by its bit.
+| Plane | Instanced meshes | Draws | Exterior triangles, full model |
+|---|---|---|---|
+| `kestrel`, `osprey`, `lynx` | one body, propeller and lamps for all three, from `tandem.glb`; wheels, floats and skis, one each | 6 | 10,162 / 9,998 / 9,734 |
+| `veyra` | body with both fans still, landing gear, lamps | 3 | 9,668 |
+| `torren` | body, landing gear, propellers (four instances a plane), ramp, cargo door, lamps | 6 | 10,400 |
+| `torrenpolar` | as `torren`, with eight-blade propellers, and skis | 7 | 10,960 |
 
-Each plane type is drawn with three instanced draws, nine in all, however many planes there are. A plane's instance holds its placement, propeller angle and lamp bits: under 100 bytes. `examples/shared/model.ts` has no instancing today; this adds it.
+That is 22 draws at most, however many planes there are. The triangle counts are from [MESH-BUDGET.md](../../examples/bush-planes/assets/MESH-BUDGET.md) and include gear, propellers or fans, glass and lamps; 100 planes drawn at once are about a million triangles. A plane's instance holds its placement, propeller angle and lamp bits: under 100 bytes. `examples/shared/model.ts` has no instancing today; this adds it.
 
-Models are drawn out to about 1 km. Beyond that a plane of 10 m is a few pixels, and gets a marker.
+- **Propellers** spin at a rate guessed from airspeed. The Veyra's fans are not turned.
+- **Landing gear** of `veyra` and the transports is hidden when retracted, and so are the skis.
+- **Ramp and cargo door** of the transports are drawn open or closed, moving over a few seconds when the bit changes.
+
+Models are drawn out to about 1 km for the planes of about 10 m, and farther for the 40 m transports, up to the 5 km within which updates come at 10 Hz. Beyond that a plane gets a marker.
 
 ### Start
 
 1. The player gives a name (1 to 24 characters) and picks a plane.
-2. The game picks an airfield at random among the six within 150 km of Alder Field, so that a new player has company.
+2. The game picks an airfield at random that suits the plane. For bush planes these are the ones within 150 km of Alder Field, so that a new player has company. `veyra` and the transports may use only long fields on land (at least `LONG`, from `airfields-shared.ts`), and `torrenpolar` also the long snow field.
 
-`airfields.json` holds 23 airfields, 9 of them with no other within 150 km. More are to be added in the clusters before the random choice widens: add them to the JSON and run `airfields.ts`.
+Changing between wheels, skis and floats changes the plane's ID. A join is sent only once on a connection, so the game connects again with the new ID.
 
 ### Player list
 
@@ -95,7 +103,7 @@ The browser makes an offer with two data channels, waits for its ICE candidates 
 | server | `{"type":"leave","ids":[3]}`: gone, or no longer near |
 | server | `{"type":"count","players":43}`, every 2 s |
 
-`plane` is `kestrel`, `osprey` or `lynx`.
+`plane` is `kestrel`, `osprey`, `lynx`, `veyra`, `torren` or `torrenpolar`.
 
 ### State packet
 
@@ -108,6 +116,10 @@ Little-endian, 23 bytes, client to server at 10 Hz.
 | 14 | roll, pitch, yaw | 3 × i16 | π/32768 rad |
 | 20 | speed | u16 | 0.1 m/s |
 | 22 | lamps | u8 | bits: 0 navigation, 1 strobe, 2 taxi, 3 landing |
+
+The relay copies `lamps` as it is. For gear, skis and ramp the game is to use the free bits: 4 gear down, 5 skis down, 6 ramp open. The packet and the relay need nothing new for this.
+
+The fields are wide enough for every aircraft: the speed reaches 6,553 m/s (the Veyra cruises at about 217 m/s), and the relay accepts positions up to 200 km above sea level (the Veyra's ceiling is about 13 km).
 
 Attitude is against east, north and up at the plane: yaw is the heading, clockwise from north; pitch is positive nose up; roll is positive right wing down.
 
@@ -142,6 +154,6 @@ Players use port 8080. A second port, 9090, holds the names of who is playing an
 ## Order of work
 
 1. Relay server and image. Done.
-2. Instancing in `examples/shared/model.ts` and the simplified planes.
+2. Instancing in `examples/shared/model.ts` and the other players' planes.
 3. The game: entities, joining, sending and receiving, the list, random start, editor off.
 4. A load test with simulated players, then more airfields.

@@ -22,7 +22,8 @@ const (
 	sessionHistory = 1000
 )
 
-var planes = [...]string{"kestrel", "osprey", "lynx"}
+// The aircraft IDs of examples/bush-planes/assets.
+var planes = [...]string{"kestrel", "osprey", "lynx", "veyra", "torren", "torrenpolar"}
 
 func planeIndex(plane string) int { return slices.Index(planes[:], plane) }
 

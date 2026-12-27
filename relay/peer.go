@@ -256,7 +256,7 @@ func (p *peer) onControl(msg webrtc.DataChannelMessage) {
 		return
 	}
 	if planeIndex(join.Plane) < 0 {
-		p.reject("plane must be kestrel, osprey or lynx", "protocol")
+		p.reject("plane must be one of "+strings.Join(planes[:], ", "), "protocol")
 		return
 	}
 
