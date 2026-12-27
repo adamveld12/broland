@@ -17,6 +17,9 @@ const SAG = 0.6;
 const GRIP: Record<SurfaceKind, number> = { road: 1, rock: 0.9, dirt: 0.8, grass: 0.65, sand: 0.6, water: 0.4, snow: 0.35, ice: 0.12 };
 /** Where tires leave no track. */
 const HARD: ReadonlySet<SurfaceKind> = new Set(["road", "rock", "ice", "water"]);
+/** Speed, m/s, under which a vehicle with no throttle parks, and how far a parked tire gives under its own load on a wall. */
+const PARKED = 0.7;
+const GIVE = 0.02;
 /** Rolling resistance added to the tire's own where it sinks all the way, and the share of grip then lost. */
 const SINK_DRAG = 0.12;
 const SINK_SLIP = 0.35;
@@ -38,6 +41,8 @@ interface Wheel {
   compression: number;
   /** Where the tire touched the ground last, null in the air or where it leaves no track. */
   track: Vec3 | null;
+  /** Where a parked tire stuck to the ground, null while it rolls. */
+  stuck: Vec3 | null;
 }
 
 export interface Vehicle {
@@ -55,6 +60,8 @@ export interface Vehicle {
   steer: number;
   roll: number;
   braking: boolean;
+  /** Tires stick to the ground: from standing still, or being put down, until the throttle. */
+  parked: boolean;
   powertrain: Powertrain;
   wheels: Wheel[];
   /** Under the wheels. */
@@ -80,7 +87,7 @@ const horizontalFrame = (up: Vec3): [Vec3, Vec3] => {
   return [east, cross(up, east)];
 };
 
-/** Stands the vehicle on the ground at `at`, upright, its nose `heading` radians east of north. */
+/** Stands the vehicle on the ground at `at`, square to the slope, its nose `heading` radians east of north. */
 export function place(spec: Spec, world: World, at: Vec3, heading: number, gearbox = powertrain(spec)): Vehicle {
   const vertical = unit(at);
   const [east, north] = horizontalFrame(vertical);
@@ -96,16 +103,22 @@ export function place(spec: Spec, world: World, at: Vec3, heading: number, gearb
     steer: 0,
     roll: 0,
     braking: false,
+    parked: true,
     powertrain: gearbox,
-    wheels: spec.wheels.map(() => ({ compression: 0, track: null })),
+    wheels: spec.wheels.map(() => ({ compression: 0, track: null, stuck: null })),
     surface: "grass",
     flooded: false,
     blow: { speed: 0, age: Infinity },
   };
   // Over every wheel, so that none starts under a bank.
-  const samples = world.probe.sample(spec.wheels.map((w) => placed(vehicle, [w.center[0], 2 * spec.radius, w.center[2]])));
-  const ground = Math.max(...samples.map((s) => s.ground));
-  vehicle.position = scale(vertical, R + ground + centre(spec)[1] + 0.05);
+  const points = spec.wheels.map((w) => placed(vehicle, [w.center[0], 2 * spec.radius, w.center[2]]));
+  const land = ground(points, world.probe.sample(points), vertical);
+  const foot = scale(vertical, R + altitude(at));
+  const height = Math.max(...points.map((_, i) => land.height(i, foot)));
+  vehicle.up = land.normal;
+  vehicle.back = unit(flat(vehicle.back, vehicle.up));
+  vehicle.right = cross(vehicle.up, vehicle.back);
+  vehicle.position = add(scale(vertical, R + height), vehicle.up, centre(spec)[1] + 0.05);
   return vehicle;
 }
 
@@ -266,6 +279,8 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
     const forwardSpeed = speed(v);
     const { thrust, braking } = drive(spec, box, input, forwardSpeed, v.flooded, h);
     v.braking = braking;
+    const throttle = input.power !== 0 && !input.brake && box.fuelL > 0;
+    v.parked = !throttle && (v.parked || length(v.velocity) < PARKED);
     const lock = (spec.maxSteer * Math.PI) / 180;
     const base = Math.max(...spec.wheels.map((w) => w.center[2])) - Math.min(...spec.wheels.map((w) => w.center[2]));
     // Less lock at speed, so that the keys do not throw it over.
@@ -290,6 +305,7 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
       if (compression <= -sag) {
         loads[i] = 0;
         state.track = null;
+        state.stuck = null;
         return;
       }
       const bump = Math.max(0, compression - spec.travel) * stiffness * 8;
@@ -304,11 +320,27 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
       const slip = dot(velocity, side);
       const { kind, wetness } = sample.surface;
       const mu = GRIP[kind] * (1 - 0.2 * wetness) * (1 - SINK_SLIP * sample.soft);
+      const sideways = mu * (0.75 + 0.25 * spec.engine.gripG) * normal;
+      // Friction that only opposes speed would let a parked vehicle creep down a slope: each
+      // tire is tied to its spot instead, which is dragged along when the pull is more than it holds.
+      if (v.parked) {
+        state.stuck ??= contact;
+        const stretch = flat(sub(contact, state.stuck), land.normal);
+        const stick = load / GIVE;
+        let hold = add(scale(stretch, -stick), flat(velocity, land.normal), -1.4 * Math.sqrt((stick * spec.mass) / n));
+        const pull = length(hold);
+        if (pull > sideways) {
+          hold = scale(hold, sideways / pull);
+          state.stuck = add(state.stuck, stretch, 1 - sideways / pull);
+        }
+        push(add(scale(land.normal, normal), hold), arm);
+        return;
+      }
+      state.stuck = null;
       // Along: the engine, then whatever stops a wheel, never past standing still.
       const resist = (rolling + SINK_DRAG * sample.soft) * normal + (braking ? spec.engine.brakeG * mu * normal : 0);
       let along = (driven[i] ? thrust / driving : 0) - clamp(rollingSpeed * (spec.mass / n) * 80, -resist, resist);
-      const sideways = mu * (0.75 + 0.25 * spec.engine.gripG) * normal;
-      // Grip builds with the slip angle; at a crawl with the slip itself, so that it holds on a slope.
+      // Grip builds with the slip angle; at a crawl with the slip itself.
       let across = -clamp((slip / Math.max(Math.abs(rollingSpeed), 1.5)) * 9, -1, 1) * sideways;
       // One patch of rubber holds both: past its limit they share it.
       const use = Math.hypot(along / (mu * Math.max(spec.engine.gripG, spec.engine.brakeG) * normal || 1), across / (sideways || 1));

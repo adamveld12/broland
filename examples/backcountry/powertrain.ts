@@ -47,10 +47,11 @@ export function drive(spec: Spec, p: Powertrain, { power, brake }: Command, spee
   const rpmWheel = Math.abs(speed) * 30 / (Math.PI * radius);
   const auto = p.mode === "auto";
   if (auto) {
-    if (speed < -0.5 || (speed <= 0.5 && command < 0)) {
+    // Only the pedal selects reverse: rolling back down a hill does not.
+    if (speed <= 0.5 && command < 0) {
       p.gear = -1;
       p.shift = 0;
-    } else if (p.gear < 1) {
+    } else if (speed >= -0.5 && p.gear < 1) {
       p.gear = 1;
       p.shift = 0;
     }
