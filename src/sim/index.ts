@@ -43,7 +43,12 @@ export interface Hull {
    * every step: the speed comes from the moves.
    */
   move(position: Point, forward: Vec3, up?: Vec3): void;
-  /** Takes the hull out of the water, with its wake. */
+  /**
+   * The hull has left the water: it cuts no hole and makes no more waves, while those of its
+   * track run on and fade. The next `move` puts it back with a new track.
+   */
+  lift(): void;
+  /** Takes the hull away, with its wake. */
   close(): void;
 }
 
@@ -142,7 +147,7 @@ export interface Probe {
 
 /** Points that all probes may hold together. */
 const MAX_POINTS = 128;
-const POINT_FLOATS = 12;
+const POINT_FLOATS = 16;
 const RESULT_FLOATS = 8;
 const READBACKS = 4;
 /** A point, or the camera, that moved further than this between steps (m) has no history. */
@@ -289,6 +294,7 @@ export class Simulators {
     const made = this.ocean.wake.hull(shape);
     const hull: Hull = {
       move: (at, forward, up) => made.move(position(at), forward, up),
+      lift: () => made.lift(),
       close: () => this.ocean.wake.remove(made),
     };
     this.hulls.set(hull, made);
@@ -460,7 +466,7 @@ export class Simulators {
         sample.water = null;
         sample.ready = true;
         sample.depth = 0;
-      } else this.fillWater(slot, sample, p, dir);
+      } else this.fillWater(slot, sample, p, dir, probe.options.wakes === true);
       const ice = !onDeck && slot.inland > Math.max(slot.ground, 0) ? this.iceAt(dir) : -Infinity;
       sample.ice = iceCover(ice);
       surfaceAt(slot.land, {
@@ -495,18 +501,19 @@ export class Simulators {
     if (at >= 0) this.probes.splice(at, 1);
   }
 
-  private fillWater(slot: Slot, sample: Sample, p: Vec3, up: Vec3): void {
+  private fillWater(slot: Slot, sample: Sample, p: Vec3, up: Vec3, wakes: boolean): void {
     const inland = slot.inland > Math.max(slot.ground, 0);
     sample.depth = Math.max(0, (inland ? slot.inland : 0) - slot.ground);
     const age = this.waveTime - slot.time;
-    const read = !inland && sample.depth > 0 && age <= STALE && distance(p, slot.at) < FAR / 10;
+    // Lakes and rivers are level and still but for wakes, so only they are worth a reading.
+    const read = (!inland || wakes) && sample.depth > 0 && age <= STALE && distance(p, slot.at) < FAR / 10;
     sample.ready = inland || sample.depth === 0 || read;
     if (!inland && !read) {
       sample.water = null;
       return;
     }
     const water = (sample.water ??= { height: 0, normal: [0, 0, 0], velocity: [0, 0, 0], rise: 0 });
-    if (inland) {
+    if (!read) {
       water.height = slot.inland;
       water.rise = 0;
       for (let c = 0; c < 3; c++) {
@@ -521,7 +528,7 @@ export class Simulators {
     const level = dot(n, up);
     // The tangent plane at the reading, less the drop of the point's own height along the vertical.
     const lifted = dot(up, p) - dot(up, slot.at);
-    water.height = slot.height + age * slot.rise - aside / level + lifted;
+    water.height = (inland ? slot.inland : 0) + slot.height + age * slot.rise - aside / level + lifted;
     for (let c = 0; c < 3; c++) {
       water.normal[c] = n[c];
       water.velocity[c] = slot.velocity[c];
@@ -557,9 +564,13 @@ export class Simulators {
         this.owners[i] = slot;
         slot.dispatched = this.waveTime;
         slot.camera.set(camera);
-        const depth = slot.inland > Math.max(slot.ground, 0) ? 0 : Math.max(0, -slot.ground);
+        const inland = slot.inland > Math.max(slot.ground, 0);
+        const level = inland ? slot.inland : 0;
+        const depth = inland ? 0 : Math.max(0, -slot.ground);
+        const surface = R + level;
         data.set(
-          [x * R - camera[0], y * R - camera[1], z * R - camera[2], depth, x, y, z, kept ? span : -1, ...shift, feels],
+          [x * surface - camera[0], y * surface - camera[1], z * surface - camera[2], depth, x, y, z, kept ? span : -1,
+            ...shift, feels, level, inland ? slot.inland - slot.ground : 0, 0, 0],
           i * POINT_FLOATS,
         );
         slots.push(slot);

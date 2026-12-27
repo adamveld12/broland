@@ -1,15 +1,18 @@
 // The water at many points, from the same waves and displacement that draw it.
 // Appended to Ocean.wgsl. Offsets are metres from the camera in surface axes.
+// Lakes and rivers are level and still, so only the made waves move them.
 // The waves of hulls and splashes (waves-made.wgsl, prepended) are felt only by points that
 // ask, and never a hull's own by its own points: it would shake itself.
 
 struct sim_Point {
-  // xyz: the place at sea level, w: depth of the water
+  // xyz: the place at sea level, or on a lake or river at its height, w: depth of the sea
   at: vec4f,
   // xyz: vertical there, w: seconds of waves since this slot was last read, negative without a last read
   up: vec4f,
   // xyz: how far the camera has moved since then, w: 0 to feel no wakes, 1 all, 2 + i all but hull i's
   shift: vec4f,
+  // x: height of a lake's or river's surface above the sea, y: its depth, 0 on the sea
+  inland: vec4f,
 }
 
 struct sim_State {
@@ -39,8 +42,9 @@ const sim_HULLS = 4u;
 const sim_SPLASHES = 68u;
 const sim_POINTS = 196u;
 
-// The height of the made waves at a place on the flat sea, from the camera.
-fn sim_made(offset: vec3f, feels: f32, depth: f32) -> f32 {
+// The height of the made waves at a place on the flat water, from the camera. `water`:
+// its height above the sea and the share of the waves that it keeps.
+fn sim_made(offset: vec3f, feels: f32, water: vec2f) -> f32 {
   if (feels < 0.5) { return 0.0; }
   let q = offset - sim_wakes[1].xyz;
   let p = vec2f(dot(q, sim_wakes[2].xyz), dot(q, sim_wakes[3].xyz));
@@ -49,12 +53,13 @@ fn sim_made(offset: vec3f, feels: f32, depth: f32) -> f32 {
     if (i + 2u == u32(feels)) { continue; }
     let o = sim_HULLS + 4u * i;
     let hull = sim_wakes[o];
-    if (hull.y < 2.0) { continue; }
+    if (hull.y < 2.0 || abs(sim_wakes[o + 3u].y - water.x) > made_LEVEL) { continue; }
     let more = sim_wakes[o + 1u];
     let at = sim_wakes[o + 2u];
     let from_it = p - at.xy;
     // A wake's trail is at most this long, and its V a third as wide.
-    if (dot(from_it, from_it) < 1e6) {
+    let lifted = sim_wakes[o + 3u].z > 0.5;
+    if (!lifted && dot(from_it, from_it) < 1e6) {
       let starboard = vec2f(at.w, -at.z);
       height += made_near(vec2f(dot(from_it, at.zw), dot(from_it, starboard)), more.z, more.w,
         sim_wakes[o + 3u].x, hull.z, hull.w, more.xy).x;
@@ -62,35 +67,39 @@ fn sim_made(offset: vec3f, feels: f32, depth: f32) -> f32 {
     // The nearest stretch of the track, newest points first.
     var least = 1e12;
     var track = vec4f(0.0);
+    // Ahead of where a hull left the water there is no track.
+    var beyond = false;
     let first = sim_POINTS + 2u * u32(hull.x);
     for (var j = 0u; j + 1u < u32(hull.y); j++) {
       let a = sim_wakes[first + 2u * j];
       let b = sim_wakes[first + 2u * j + 2u];
       let along = a.xy - b.xy;
-      let t = clamp(dot(p - b.xy, along) / max(dot(along, along), 1e-6), 0.0, 1.0);
+      let raw = dot(p - b.xy, along) / max(dot(along, along), 1e-6);
+      let t = clamp(raw, 0.0, 1.0);
       let off = p - (b.xy + t * along);
       let d = dot(off, off);
       if (d < least) {
         least = d;
+        beyond = lifted && j == 0u && raw > 1.0;
         let forward = normalize(along + vec2f(1e-6, 0.0));
         let age = mix(sim_wakes[first + 2u * j + 3u].x, sim_wakes[first + 2u * j + 1u].x, t);
         track = vec4f(mix(b.z, a.z, t), dot(off, vec2f(forward.y, -forward.x)), mix(b.w, a.w, t), age);
       }
     }
-    height += made_trail(track.x, track.y, track.z, track.w, hull.z, hull.w, more.xy).x;
+    if (!beyond) { height += made_trail(track.x, track.y, track.z, track.w, hull.z, hull.w, more.xy).x; }
   }
   for (var i = 0u; i < u32(sim_wakes[0].y); i++) {
     let at = sim_wakes[sim_SPLASHES + 2u * i];
     let shape = sim_wakes[sim_SPLASHES + 2u * i + 1u];
     let r = distance(p, at.xy);
-    if (r < 120.0) { height += made_splash(r, at.z, shape.x, shape.y).x; }
+    if (r < 120.0 && abs(at.w - water.x) <= made_LEVEL) { height += made_splash(r, at.z, shape.x, shape.y).x; }
   }
-  return height * ocean_calm() * ocean_wakeShore(depth);
+  return height * water.y;
 }
 
-// The sea's displacement of a point of the flat sea, with the made waves where they are felt.
-fn sim_displace(source: vec3f, vertical: vec3f, depth: f32, feels: f32) -> vec3f {
-  return ocean_displace(source, vertical, 0.0, depth) + vertical * sim_made(source, feels, depth);
+// The displacement of a point of the flat water, with the made waves where they are felt.
+fn sim_displace(source: vec3f, vertical: vec3f, depth: f32, feels: f32, water: vec2f) -> vec3f {
+  return ocean_displace(source, vertical, 0.0, depth) + vertical * sim_made(source, feels, water);
 }
 
 @compute @workgroup_size(1)
@@ -99,6 +108,9 @@ fn sim_probe(@builtin(global_invocation_id) id: vec3u) {
   let vertical = point.up.xyz;
   let depth = point.at.w;
   let feels = point.shift.w;
+  // The sea's high waves swallow a wake; inland water has none.
+  var water = vec2f(point.inland.x, ocean_wakeShore(point.inland.y));
+  if (point.inland.y <= 0.0) { water = vec2f(0.0, ocean_calm() * ocean_wakeShore(depth)); }
   // Waves move water sideways: find the point of the flat sea that ends up at the place.
   var source = point.at.xyz;
   var moved = vec3f(0.0);
@@ -106,13 +118,13 @@ fn sim_probe(@builtin(global_invocation_id) id: vec3u) {
     moved = ocean_displace(source, vertical, 0.0, depth);
     source = point.at.xyz - (moved - vertical * dot(moved, vertical));
   }
-  moved = sim_displace(source, vertical, depth, feels);
+  moved = sim_displace(source, vertical, depth, feels, water);
 
   let basis = ocean_basis(vertical);
   let x = basis.x * sim_REACH;
   let y = basis.y * sim_REACH;
-  let along = 2.0 * x + sim_displace(source + x, vertical, depth, feels) - sim_displace(source - x, vertical, depth, feels);
-  let across = 2.0 * y + sim_displace(source + y, vertical, depth, feels) - sim_displace(source - y, vertical, depth, feels);
+  let along = 2.0 * x + sim_displace(source + x, vertical, depth, feels, water) - sim_displace(source - x, vertical, depth, feels, water);
+  let across = 2.0 * y + sim_displace(source + y, vertical, depth, feels, water) - sim_displace(source - y, vertical, depth, feels, water);
   let normal = normalize(cross(along, across));
 
   // The same water as last time, followed to now.
@@ -120,7 +132,7 @@ fn sim_probe(@builtin(global_invocation_id) id: vec3u) {
   let dt = point.up.w;
   if (dt > 0.0) {
     let last = sim_states[id.x];
-    velocity = (sim_displace(last.source.xyz - point.shift.xyz, vertical, depth, feels) - last.moved.xyz) / dt;
+    velocity = (sim_displace(last.source.xyz - point.shift.xyz, vertical, depth, feels, water) - last.moved.xyz) / dt;
   }
   sim_states[id.x] = sim_State(vec4f(source, 0.0), vec4f(moved, 0.0));
   sim_results[id.x] = sim_Result(vec4f(velocity, dot(moved, vertical)), vec4f(normal, 0.0));

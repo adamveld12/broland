@@ -1,6 +1,7 @@
 // River and lake surfaces, with waves from the sprites of Yu, Neyret, Bruneton
-// and Holzschuch 2009, section 5.2 (algorithm 3). Sky's lighting and
-// sprites.wgsl are prepended.
+// and Holzschuch 2009, section 5.2 (algorithm 3). Sky's lighting, sprites.wgsl and
+// the ocean's surface.wgsl are prepended; with its `ocean_WAKE` set they show the
+// wakes of hulls.
 
 @group(1) @binding(0) var<uniform> params: Params;
 @group(1) @binding(1) var<storage, read> sprites: array<Sprite>;
@@ -149,6 +150,8 @@ fn coverage_of(in: Varyings, ddx: vec3f, ddy: vec3f) -> f32 {
 @fragment
 fn depth_fs(in: Varyings) {
   if (coverage_of(in, dpdx(in.offset), dpdy(in.offset)) <= 0.002) { discard; }
+  // The colour pass tests for this depth, so it draws nothing here either.
+  if (ocean_WAKE && ocean_inHull(in.offset)) { discard; }
 }
 
 @fragment
@@ -208,6 +211,18 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     // Two unrelated patterns lose contrast when mixed.
     slope /= sqrt(share * share + (1.0 - share) * (1.0 - share));
   }
+  // Broken up by the steeper waves.
+  var foam = in.water.w * smoothstep(0.06, 0.22, length(slope) + 0.08 * in.water.w);
+
+  // The wakes of hulls and splashes, as on the sea. Inland water is not calmed by the sea's waves.
+  if (ocean_WAKE) {
+    let at = ocean_wakeAt(in.offset, in.height);
+    let shore = at.z * ocean_wakeShore(depth);
+    let wake = ocean_wakeTexel(at, ddx, ddy);
+    let gradient = ocean_wake.east.xyz * wake.g + ocean_wake.north.xyz * wake.b;
+    slope += vec2f(dot(gradient, wind), dot(gradient, cross_wind)) * shore * ocean_WAKE_CONTRAST;
+    foam = max(foam, ocean_churned(in.offset, wake.a * shore, sqrt(length(cross(ddx, ddy)))));
+  }
   var normal = normalize(up - wind * slope.x - cross_wind * slope.y);
 
   // What the normal does not show, whether faded or shorter than a few pixels,
@@ -229,8 +244,6 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let level = mirrored - up * rise;
   normal = normalize(toEye + level * sqrt((1.0 - lifted * lifted) / max(dot(level, level), 1e-6)) + up * lifted);
 
-  // Broken up by the steeper waves.
-  let foam = in.water.w * smoothstep(0.06, 0.22, length(slope) + 0.08 * in.water.w);
   // Inland water carries silt and is no deeper than a few metres, but its own
   // colour should be that of deep water, not of a sunlit shallow: tint as if
   // the deeper parts were much deeper. The bed below still uses the true depth.

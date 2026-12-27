@@ -93,7 +93,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   });
   vectors.onChange((regions) => terrain.invalidate(regions));
   paint.onChange(({ regions }) => terrain.invalidate(regions));
-  const rivers = new Rivers(device, vectors, uniforms.layout, lighting, precipitation);
+  const rivers = new Rivers(device, vectors, uniforms.layout, lighting, precipitation, ocean);
   navigator.iceAt = (dir) => rivers.iceAt(dir);
   const roads = new Roads(device, vectors, heightField, uniforms.layout, lighting, shadows.casterLayout);
   // Trees and bridges share the shadow maps.

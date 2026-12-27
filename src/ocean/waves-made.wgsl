@@ -1,5 +1,5 @@
 // The waves that hulls and splashes make, at a point: what wake.wgsl draws into the
-// window of the sea and what src/sim/probe.wgsl reads for things that float.
+// window of the water and what src/sim/probe.wgsl reads for things that float.
 //
 // Behind a hull they are Kelvin's ship waves: the stationary phase of a point source on
 // deep water, one at the bow and a negative one at the stern, added with their phases,
@@ -12,6 +12,8 @@ const made_G = 9.81;
 const made_TAU = 6.283185307;
 // Metres a texel of the window, under which waves are faded out.
 const made_TEXEL = ${TEXEL};
+// Metres of height within which a hull and water are in the same water.
+const made_LEVEL = ${LEVEL}.0;
 // Seconds for which a track keeps its waves.
 const made_TRAIL = ${TRAIL}.0;
 // Waves die of viscosity, the short ones first: 2νk² for their height, and k√(νω/2)/2 more

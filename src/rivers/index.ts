@@ -2,7 +2,7 @@
  * Rivers and lakes drawn over the terrain, with advected waves after Yu,
  * Neyret, Bruneton and Holzschuch 2009, "Scalable real-time animation of rivers".
  */
-import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Lighting, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Lighting, type OceanSurface, type Vec3, type ViewState } from "../contracts.ts";
 import { faceOf } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Precipitation } from "../precipitation/index.ts";
@@ -67,8 +67,10 @@ interface Mesh {
 
 export class Rivers {
   /** Depth first, then colour where it matches: one surface per pixel where meshes overlap. */
-  private readonly depthPipeline: GPURenderPipeline;
-  private readonly pipeline: GPURenderPipeline;
+  private readonly pipelines: readonly GPURenderPipeline[];
+  /** The same with the wakes of hulls, built when a hull first shows. */
+  private wakePipelines: readonly GPURenderPipeline[] | null = null;
+  private readonly compile: (wakes: boolean) => readonly GPURenderPipeline[];
   private readonly bindGroup: GPUBindGroup;
   private readonly waves: WaveTextures;
   private readonly params: Mirror;
@@ -116,6 +118,7 @@ export class Rivers {
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
     private readonly precipitation: Pick<Precipitation, "temperatureAt">,
+    private readonly ocean: OceanSurface,
   ) {
     this.waves = new WaveTextures(device);
     this.params = new Mirror(device, device.createBuffer({
@@ -149,11 +152,11 @@ export class Rivers {
     });
 
     const ice = `${iceConstants()}\nconst ice_PERIOD: f32 = ${PERIOD};\n${iceSource}`;
-    const module = device.createShaderModule({ label: "rivers", code: `${frameShader}\n${lighting.wgsl}\n${spriteSource}\n${ice}\n${source}` });
+    const module = device.createShaderModule({ label: "rivers", code: `${frameShader}\n${lighting.wgsl}\n${ocean.wgsl}\n${spriteSource}\n${ice}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const descriptor: GPURenderPipelineDescriptor = {
       label: "rivers",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, lighting.layout] }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, lighting.layout, ocean.layout] }),
       vertex: {
         module,
         entryPoint: "vs",
@@ -178,18 +181,26 @@ export class Rivers {
           },
         ],
       },
-      fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT, blend: { color: blend, alpha: blend } }] },
       // Sharp bends and lake outlines wind either way.
       primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "equal" },
     };
-    this.pipeline = device.createRenderPipeline(descriptor);
-    this.depthPipeline = device.createRenderPipeline({
-      ...descriptor,
-      label: "rivers depth",
-      fragment: { module, entryPoint: "depth_fs", targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-    });
+    this.compile = (wakes) => {
+      const constants = { ocean_WAKE: wakes ? 1 : 0 };
+      return [
+        device.createRenderPipeline({
+          ...descriptor,
+          label: "rivers depth",
+          fragment: { module, entryPoint: "depth_fs", constants, targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
+          depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+        }),
+        device.createRenderPipeline({
+          ...descriptor,
+          fragment: { module, entryPoint: "fs", constants, targets: [{ format: HDR_FORMAT, blend: { color: blend, alpha: blend } }] },
+          depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "equal" },
+        }),
+      ];
+    };
+    this.pipelines = this.compile(false);
   }
 
   get gpuBytes(): number {
@@ -279,8 +290,9 @@ export class Rivers {
     if (this.drawn.length === 0) return;
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lighting.bindGroup);
+    pass.setBindGroup(3, this.ocean.bindGroup);
     pass.setVertexBuffer(0, this.instances);
-    for (const pipeline of [this.depthPipeline, this.pipeline]) {
+    for (const pipeline of this.ocean.hulls ? (this.wakePipelines ??= this.compile(true)) : this.pipelines) {
       pass.setPipeline(pipeline);
       for (let i = 0; i < this.drawn.length; i++) {
         const mesh = this.drawn[i];

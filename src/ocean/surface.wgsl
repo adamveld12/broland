@@ -34,8 +34,8 @@ struct ocean_Params {
 // The smooth wind at 10 m, baked by windmap.wgsl.
 @group(3) @binding(5) var<storage, read> ocean_windMap: array<vec4f>;
 
-// Set in the pipelines that draw the sea while there are hulls in it (wake.ts). Without it
-// nothing below about hulls runs, and simulators never feel a wake.
+// Set in the pipelines that draw the sea, lakes and rivers while there are hulls in the water
+// (wake.ts). Without it nothing below about hulls runs, and simulators never feel a wake.
 override ocean_WAKE: bool = false;
 
 struct ocean_Hull {
@@ -54,7 +54,8 @@ struct ocean_Hull {
 struct ocean_Wake {
   // xyz: middle of the window from the camera, w: hulls
   centre: vec4f,
-  // xyz: the window's axes, w of the first: one over its side
+  // xyz: the window's axes, w of the first: one over its side, of the second: the height
+  // above the sea of the water it shows
   east: vec4f,
   north: vec4f,
   hulls: array<ocean_Hull, ocean_HULLS>,
@@ -64,13 +65,22 @@ struct ocean_Wake {
 @group(3) @binding(6) var ocean_wakeMap: texture_2d<f32>;
 @group(3) @binding(7) var<uniform> ocean_wake: ocean_Wake;
 
-// Where a point lies in the wake's window, and the share of the wake that is kept there:
-// none beyond its edges.
-fn ocean_wakeAt(offset: vec3f) -> vec3f {
+// Where a point of water this high above the sea lies in the wake's window, and the share of
+// the wake that is kept there: none beyond its edges, or in water at another height.
+fn ocean_wakeAt(offset: vec3f, level: f32) -> vec3f {
   let q = offset - ocean_wake.centre.xyz;
   let uv = vec2f(0.5) + vec2f(dot(q, ocean_wake.east.xyz), -dot(q, ocean_wake.north.xyz)) * ocean_wake.east.w;
   let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-  return vec3f(uv, smoothstep(0.0, 0.06, edge));
+  let same = 1.0 - smoothstep(8.0, 12.0, abs(level - ocean_wake.north.w));
+  return vec3f(uv, smoothstep(0.0, 0.06, edge) * same);
+}
+
+// The window's texel at `at`, over a pixel whose offset changes by dx and dy.
+fn ocean_wakeTexel(at: vec3f, dx: vec3f, dy: vec3f) -> vec4f {
+  let per = ocean_wake.east.w;
+  return textureSampleGrad(ocean_wakeMap, ocean_repeat, at.xy,
+    vec2f(dot(dx, ocean_wake.east.xyz), -dot(dx, ocean_wake.north.xyz)) * per,
+    vec2f(dot(dy, ocean_wake.east.xyz), -dot(dy, ocean_wake.north.xyz)) * per);
 }
 
 // Waves made by a hull are lost among high ones.
@@ -88,7 +98,7 @@ fn ocean_wakeShore(depth: f32) -> f32 {
 // slope on water, which reflects the same at all steep angles.
 const ocean_WAKE_CONTRAST = 1.5;
 
-// The sea is not inside a hull.
+// Water is not inside a hull.
 fn ocean_inHull(offset: vec3f) -> bool {
   for (var i = 0; i < i32(ocean_wake.centre.w); i++) {
     let hull = ocean_wake.hulls[i];
@@ -173,7 +183,7 @@ fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> 
   let bound = ocean_params.more.x;
   var height = clamp(d.z, -bound, bound);
   if (ocean_WAKE) {
-    let at = ocean_wakeAt(offset);
+    let at = ocean_wakeAt(offset, 0.0);
     // Two texels of the window between vertices, as for the grids.
     let lod = max(log2(2.0 * spacing * ocean_wake.east.w * f32(textureDimensions(ocean_wakeMap).x)), 0.0);
     height += textureSampleLevel(ocean_wakeMap, ocean_clamp, at.xy, lod).r * at.z * ocean_calm() * ocean_wakeShore(depth);
@@ -285,6 +295,15 @@ fn ocean_streaks(uv: vec2f) -> f32 {
   return smoothstep(0.74, 0.92, line) * smoothstep(0.25, 0.85, gap) * 34.0;
 }
 
+// The share of a pixel that is white on water churned by a hull, `left` of it being foam.
+fn ocean_churned(offset: vec3f, left: f32, footprint: f32) -> f32 {
+  if (left <= 0.005) { return 0.0; }
+  // Torn and laced as the whitecaps are, and never quite closed, so that the waves show in it.
+  let uv = ocean_uv(offset, 1) - ocean_params.drift.xy;
+  let patchy = 0.7 * left + 0.3 * left * ocean_noise(fract(uv) * 700.0, vec2i(700));
+  return ocean_torn(uv, patchy, patchy, footprint, true).x;
+}
+
 fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f32) -> ocean_Surface {
   let ux = ocean_plane(dx);
   let uy = ocean_plane(dy);
@@ -355,12 +374,9 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
   // Height of the wake here, on which the shore's wash rides.
   var lift = 0.0;
   if (ocean_WAKE) {
-    let at = ocean_wakeAt(offset);
-    let per = ocean_wake.east.w;
+    let at = ocean_wakeAt(offset, 0.0);
     let shore = at.z * ocean_wakeShore(depth);
-    let wake = textureSampleGrad(ocean_wakeMap, ocean_repeat, at.xy,
-      vec2f(dot(dx, ocean_wake.east.xyz), -dot(dx, ocean_wake.north.xyz)) * per,
-      vec2f(dot(dy, ocean_wake.east.xyz), -dot(dy, ocean_wake.north.xyz)) * per);
+    let wake = ocean_wakeTexel(at, dx, dy);
     let gradient = ocean_wake.east.xyz * wake.g + ocean_wake.north.xyz * wake.b;
     slope += ocean_plane(gradient) * ocean_calm() * shore * ocean_WAKE_CONTRAST;
     lift = wake.r * at.z * ocean_calm();
@@ -368,12 +384,7 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     // Churned water has lost its ripples, which leaves a smooth patch after the foam has gone.
     // Among high waves the patch would show as a flat grey band.
     variance *= 1.0 - 0.6 * saturate(2.5 * left) * ocean_calm();
-    if (left > 0.005) {
-      // Torn and laced as the whitecaps are, and never quite closed, so that the waves show in it.
-      let patchy = 0.7 * left + 0.3 * left * ocean_noise(fract(ocean_uv(offset, 1) - ocean_params.drift.xy) * 700.0, vec2i(700));
-      churned = ocean_torn(ocean_uv(offset, 1) - ocean_params.drift.xy, patchy, patchy,
-        sqrt(length(cross(dx, dy))), true).x;
-    }
+    churned = ocean_churned(offset, left, sqrt(length(cross(dx, dy))));
   }
 
   // Whitecaps: the drawn ones, and their mean where they are smaller than a pixel.

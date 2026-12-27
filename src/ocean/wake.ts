@@ -1,10 +1,11 @@
 /**
  * Hulls and splashes in the water: where each hull is and was, the window of the
- * sea around the one nearest the camera that their waves and foam are drawn into
- * (wake.wgsl), the shapes that keep the sea out of hulls (surface.wgsl), and the
- * tracks that floating things feel (src/sim/probe.wgsl).
+ * water around the one nearest the camera that their waves and foam are drawn into
+ * (wake.wgsl), the shapes that keep water out of hulls (surface.wgsl), and the
+ * tracks that floating things feel (src/sim/probe.wgsl). The sea, lakes and rivers
+ * read them; each shows only what is near its own height.
  */
-import type { Vec3, ViewState } from "../contracts.ts";
+import { PLANET, type Vec3, type ViewState } from "../contracts.ts";
 import mipsSource from "./mips.wgsl" with { type: "text" };
 import madeSource from "./waves-made.wgsl" with { type: "text" };
 import wakeSource from "./wake.wgsl" with { type: "text" };
@@ -27,6 +28,8 @@ const POINTS = 160;
 const FASTEST = 60;
 /** Seconds over which speed and stirring are smoothed. */
 const SMOOTHING = 0.4;
+/** Metres of height within which hulls, splashes and water are in the same water. */
+const LEVEL = 10;
 /** Above this altitude, or this far from the camera, nothing of a hull can be seen. */
 const UNSEEN_ALTITUDE = 6000;
 const UNSEEN_DISTANCE = 20_000;
@@ -50,7 +53,8 @@ export const FELT_BYTES = (HEAD + MAX_HULLS * (POINTS + 2) * POINT) * 4;
 const RIPPLE = Math.sqrt((9.81 * 2 * Math.PI) / 2.2);
 
 /** The shared wave functions, for the shaders that evaluate them. */
-export const WAVES_MADE = madeSource.replace("${TEXEL}", `${TEXEL}`).replace("${TRAIL}", `${TRAIL}`);
+export const WAVES_MADE = madeSource.replace("${TEXEL}", `${TEXEL}`).replace("${TRAIL}", `${TRAIL}`)
+  .replace("${LEVEL}", `${LEVEL}`);
 
 export interface HullShape {
   /** Metres along, across and below the water. */
@@ -93,6 +97,8 @@ export class WakeHull {
   time = 0;
   /** Newest first. */
   readonly trail: TrackPoint[] = [];
+  /** Out of the water since its last move, which ends its track. */
+  lifted = false;
   readonly outline: readonly number[];
 
   constructor(private readonly wake: Wake, readonly shape: HullShape) {
@@ -104,11 +110,26 @@ export class WakeHull {
     });
   }
 
+  /** In the water, or out of it with waves left behind. */
+  get shows(): boolean {
+    return this.position !== null && (!this.lifted || this.wake.time - this.time <= TRAIL);
+  }
+
+  lift(): void {
+    this.lifted = true;
+  }
+
   /**
    * The hull is now at `position`, the middle of its waterline, with its bow towards
    * `forward` and its deck towards `up`, the planet's vertical if left out.
    */
   move(position: Vec3, forward: Vec3, up?: Vec3): void {
+    if (this.lifted) {
+      this.lifted = false;
+      this.position = null;
+      this.trail.length = 0;
+      this.speed = 0;
+    }
     const radius = Math.hypot(position[0], position[1], position[2]);
     const vertical: [number, number, number] = [position[0] / radius, position[1] / radius, position[2] / radius];
     const top = unit(up ?? vertical, vertical);
@@ -253,7 +274,7 @@ export class Wake {
   }
 
   private release(): void {
-    if (this.hulls.length > 0 || this.splashes.length > 0 || !this.window) return;
+    if (this.splashes.length > 0 || !this.window || this.hulls.some((hull) => hull.shows)) return;
     const { map, vertices, quads, drops } = this.window;
     for (const resource of [map, vertices, quads, drops]) resource.destroy();
     this.window = null;
@@ -271,16 +292,23 @@ export class Wake {
     let focus: Vec3 | null = null;
     let least = UNSEEN_DISTANCE;
     for (const hull of this.hulls) {
-      if (!hull.position || far(hull.position) >= least) continue;
+      if (!hull.position || hull.lifted || far(hull.position) >= least) continue;
       [nearest, focus, least] = [hull, hull.position, far(hull.position)];
     }
     if (!nearest) {
+      // Where hulls left the water, and splashes.
+      for (const hull of this.hulls) {
+        if (!hull.shows || far(hull.position!) >= least) continue;
+        [nearest, focus, least] = [hull, hull.position, far(hull.position!)];
+      }
       for (const { position } of this.splashes) {
-        if (far(position) < least) [focus, least] = [position, far(position)];
+        if (far(position) < least) [nearest, focus, least] = [null, position, far(position)];
       }
     }
     if (!focus) return;
     this.active = true;
+    // The window is of one water. What is higher or lower is in another, and stays out of it.
+    const level = altitude(focus);
     const pipelines = (this.pipelines ??= this.compile());
     const window = (this.window ??= this.allocate(pipelines));
     const { at: origin, east, north } = this.plane(camera);
@@ -296,11 +324,12 @@ export class Wake {
     const strips: [first: number, count: number][] = [];
     let quads = 0;
     for (const hull of this.hulls) {
-      if (!hull.position) continue;
+      if (!hull.shows || Math.abs(altitude(hull.position!) - level) > LEVEL) continue;
       const first = vertex;
       vertex = this.ribbon(hull, cx, cy, vertex);
       strips.push([first, vertex - first]);
-      const [x, y] = this.flat(hull.position);
+      if (hull.lifted) continue;
+      const [x, y] = this.flat(hull.position!);
       const bx = dot(hull.forward, east), by = dot(hull.forward, north);
       const l = Math.hypot(bx, by) || 1;
       const { length, beam, wake = 1, foam = 1 } = hull.shape;
@@ -311,6 +340,7 @@ export class Wake {
     }
     let drops = 0;
     for (const { position, radius, height, time } of this.splashes) {
+      if (Math.abs(altitude(position) - level) > LEVEL) continue;
       const [x, y] = this.flat(position);
       const age = this.time - time;
       // As far as the longest of its waves that shows has run.
@@ -330,7 +360,7 @@ export class Wake {
       origin[0] + cx * east[0] + cy * north[0],
       origin[1] + cx * east[1] + cy * north[1],
       origin[2] + cx * east[2] + cy * north[2],
-    ]);
+    ], level);
 
     const pass = encoder.beginRenderPass({
       colorAttachments: [{ view: window.target, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
@@ -368,7 +398,7 @@ export class Wake {
     let end = HEAD;
     this.hulls.forEach((hull, i) => {
       const o = 16 + i * 16;
-      if (!hull.position) {
+      if (!hull.shows) {
         data.fill(0, o, o + 16);
         return;
       }
@@ -378,15 +408,15 @@ export class Wake {
       const l = Math.hypot(bx, by) || 1;
       data.set([(end - HEAD) / POINT, points.length, length, beam], o);
       data.set([wake, foam, hull.speed, hull.stir], o + 4);
-      data.set([...this.flat(hull.position), bx / l, by / l], o + 8);
-      data.set([(this.time * RIPPLE) % (2 * Math.PI), 0, 0, 0], o + 12);
+      data.set([...this.flat(hull.position!), bx / l, by / l], o + 8);
+      data.set([(this.time * RIPPLE) % (2 * Math.PI), altitude(hull.position!), hull.lifted ? 1 : 0, 0], o + 12);
       for (const point of points) {
         data.set(point, end);
         end += POINT;
       }
     });
     this.splashes.forEach(({ position, radius, height, time }, i) => {
-      data.set([...this.flat(position), this.time - time, 0, radius, height, 0, 0], 16 + MAX_HULLS * 16 + i * 8);
+      data.set([...this.flat(position), this.time - time, altitude(position), radius, height, 0, 0], 16 + MAX_HULLS * 16 + i * 8);
     });
     this.device.queue.writeBuffer(buffer, 0, data, 0, end);
   }
@@ -416,12 +446,16 @@ export class Wake {
     const fx = dot(hull.heading, east), fy = dot(hull.heading, north);
     const fl = Math.hypot(fx, fy) || 1;
     const lead = 0.5 * hull.shape.length + 6;
-    const points: Flat[] = [
-      [hx + (fx / fl) * lead, hy + (fy / fl) * lead, -lead, hull.speed, 0],
-      [hx, hy, 0, hull.speed, 0],
-    ];
+    // Where it left the water, its waves run on from as a stopped hull's do.
+    const since = this.time - hull.time;
+    const points: Flat[] = hull.lifted
+      ? [[hx, hy, hull.speed * since, hull.speed, since]]
+      : [
+        [hx + (fx / fl) * lead, hy + (fy / fl) * lead, -lead, hull.speed, 0],
+        [hx, hy, 0, hull.speed, 0],
+      ];
     let along = 0;
-    let previous = points[1];
+    let previous = points[points.length - 1];
     for (const point of hull.trail) {
       const [x, y] = this.flat(point.position);
       const step = Math.hypot(x - previous[0], y - previous[1]);
@@ -468,13 +502,13 @@ export class Wake {
     return vertex;
   }
 
-  private writeUniform(camera: Vec3, middle: Vec3): void {
+  private writeUniform(camera: Vec3, middle: Vec3, level: number): void {
     const data = this.data;
     const { east, north } = this.anchor!;
     let n = 0;
     for (const hull of this.hulls) {
       const p = hull.position;
-      if (!p || hull.shape.cut === false) continue;
+      if (!p || hull.lifted || hull.shape.cut === false) continue;
       const { length, beam, draught } = hull.shape;
       const up = hull.up;
       const along = dot(hull.forward, up);
@@ -493,7 +527,7 @@ export class Wake {
     }
     data.set([middle[0] - camera[0], middle[1] - camera[1], middle[2] - camera[2], n], 0);
     data.set([...east, 1 / SIDE], 4);
-    data.set([...north, 0], 8);
+    data.set([...north, level], 8);
     this.device.queue.writeBuffer(this.uniform, 0, data, 0, 12 + n * SHAPE);
   }
 
@@ -572,6 +606,7 @@ export class Wake {
 }
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const altitude = (p: Vec3) => Math.hypot(p[0], p[1], p[2]) - PLANET.radius;
 const cross = (a: Vec3, b: Vec3): [number, number, number] =>
   [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 

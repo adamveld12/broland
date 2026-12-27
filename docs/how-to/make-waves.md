@@ -1,6 +1,6 @@
 # Make waves
 
-Hulls leave a wake on the sea and splashes send out rings. Both are on `window.broland.sim`; lengths are in metres and speeds in metres a second.
+Hulls leave a wake on the sea, on lakes and on rivers, and splashes send out rings. Both are on `window.broland.sim`; lengths are in metres and speeds in metres a second.
 
 ![Two wakes crossing, seen from above](../images/ocean-wake.webp)
 *Two hulls crossing: their waves add up, crest on crest and crest on trough.*
@@ -22,6 +22,7 @@ A splash rings out ahead, and a wake runs north from under you. `hull.close()` t
 ```ts
 const hull = broland.sim.hull({ length, beam, draught, outline?, wake?, foam?, cut? });
 hull.move(position, forward, up?); // every step
+hull.lift(); // out of the water
 hull.close();
 ```
 
@@ -30,9 +31,11 @@ hull.close();
 | `length`, `beam`, `draught` | Size along, across and below the water. |
 | `outline` | Widths as shares of the beam at equal steps from stern to bow. A pointed bow if left out. |
 | `wake`, `foam` | Strengths of its waves and its foam: 1 if left out, 0 for none. |
-| `cut` | Keep the sea out of the hull. True if left out; set it false when you draw nothing there, or you see a hole. |
+| `cut` | Keep the water out of the hull. True if left out; set it false when you draw nothing there, or you see a hole. |
 | `position` | The middle of the waterline: a surface-axes position or `{ lat, lon, height }`. |
 | `forward`, `up` | Towards the bow and towards the deck, surface axes. `up` is the planet's vertical if left out. |
+
+`lift` is for a hull that leaves the water, such as a floatplane taking off: it cuts no hole and makes no more waves, what is behind it fades over 50 s, and the next `move` puts it back with a new track.
 
 The speed comes from the moves, so call `move` every step, also while the hull lies still. A jump of more than 20 m in a step starts a new wake.
 
@@ -63,8 +66,10 @@ Up to 16 hulls at once. Their waves add with their phases, so wakes that cross i
 
 ## Limits
 
-- The sea only: rivers and lakes stay flat.
-- Waves and foam are drawn in one window 512 m wide around the hull nearest the camera (without hulls, the nearest splash), placed mostly astern of it. A hull or splash outside the window is not drawn, though probes still feel it. A track keeps its waves for 50 s.
+- On rivers and lakes the surface stays level: wakes show in its reflections and foam. Probes with `wakes: true` still ride them. Ice shows none.
+- A wake stays in water at about its hull's height: water more than 8 to 12 m higher or lower shows none of it, and probes there feel none past 10 m.
+- Wakes do not follow a river's current.
+- Waves and foam are drawn in one window 512 m wide around the hull nearest the camera (without hulls, the nearest splash), placed mostly astern of it. A hull or splash outside the window, or more than 10 m above or below that one, is not drawn, though probes still feel it. A track keeps its waves for 50 s.
 - Nothing is drawn above 6 km or further than 20 km from the camera.
 - Wakes are not reflected from shores or hulls, and do not bend around coasts.
 - Waves shorter than about 2 m are left out, and high seas hide the rest.

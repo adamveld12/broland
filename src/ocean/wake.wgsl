@@ -1,5 +1,5 @@
-// Draws what hulls and splashes do to the sea into a window of it seen from above, which
-// surface.wgsl reads: r height (m), g and b its slopes to the window's east and north, a foam.
+// Draws what hulls and splashes do to water into a window of it seen from above, which
+// surface.wgsl and rivers.wgsl read: r height (m), g and b its slopes to the window's east and north, a foam.
 // Heights and slopes add up, so that wakes interfere where they cross; foam takes the most.
 // Appended to waves-made.wgsl.
 

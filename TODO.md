@@ -55,7 +55,7 @@ Also see Any game.
 - [ ] Loading terrain, rivers and lakes away from the camera, and waiting for it (bush planes, any game with distant actors). Generated rivers and lakes exist only near the camera, so samples must be taken there. [`docs/reference/simulator-api.md`]
 - [ ] An event for when the world is ready (bush planes, sailing). The bush plane game polls for `broland.world`, and the sailing game polls only for `broland`. [`src/main.ts`, `examples/bush-planes/main.ts`, `examples/sailing/main.ts`]
 - [ ] Loading of textured, animated or node-transformed models (sailing, bush planes, car, airplane). `broland.scene` gives a raw render pass, the example's loader reads plain-colour GLB meshes, and games build other shapes in code. [`src/scene.ts`, `examples/shared/model.ts`]
-- [ ] Moving water in rivers and lakes (bush planes, sailing, car). Samples read them flat and still. [`docs/reference/rivers-and-lakes.md`, `src/sim/index.ts`]
+- [ ] Moving water in rivers and lakes (bush planes, sailing, car). Samples read them flat and still, but for wakes and splashes. [`docs/reference/rivers-and-lakes.md`, `src/sim/index.ts`]
 - [ ] Queries for the nearest coast, lake or flat ground (sailing, bush planes, car, airplane). The games use hand-picked places or ask the player to fly to one. [`examples/sailing/main.ts`, `examples/bush-planes/main.ts`, `docs/tutorials/fly-an-airplane.md`]
 - [ ] Labels and markers in the world (bush planes, sailing). The games draw their own cones, beacons, buoys and flag. [`examples/bush-planes/markers.ts`, `examples/sailing/main.ts`]
 - [ ] Collision for a taken camera (all games). It passes through ground and water, so each game samples under it and lifts it. [`docs/reference/simulator-api.md`, `examples/bush-planes/camera.ts`]
