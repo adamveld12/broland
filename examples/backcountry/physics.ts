@@ -1,0 +1,368 @@
+/**
+ * One vehicle as a rigid body in surface axes: a spring and damper and a
+ * slipping tire at every wheel, hard points that carry it when it rolls over,
+ * and tree trunks as solid cylinders. Fixed substeps over ground read once a
+ * frame and carried on by its slope.
+ */
+import type { Point, Probe, Sample, SurfaceKind, Tree } from "../../src/sim/index.ts";
+import type { Spec, Vec3 } from "./fleet.ts";
+import { drive, powertrain, type Command, type Powertrain } from "./powertrain.ts";
+import { add, clamp, cross, dot, flat, length, map3, R, scale, sub, unit } from "./vec.ts";
+
+const G = 9.81;
+const SUBSTEP = 1 / 240;
+/** Share of a wheel's travel that its own load takes up. */
+const SAG = 0.6;
+/** How much of their load tires hold on each surface. */
+const GRIP: Record<SurfaceKind, number> = { road: 1, rock: 0.9, dirt: 0.8, grass: 0.65, sand: 0.6, water: 0.4, snow: 0.35, ice: 0.12 };
+/** Where tires leave no track. */
+const HARD: ReadonlySet<SurfaceKind> = new Set(["road", "rock", "ice", "water"]);
+/** Rolling resistance added to the tire's own where it sinks all the way, and the share of grip then lost. */
+const SINK_DRAG = 0.12;
+const SINK_SLIP = 0.35;
+
+export interface Input extends Command {
+  /** -1 to 1, positive to the right. */
+  steer: number;
+}
+
+/** What the world is to the vehicle: `press` stamps the track of a tire. */
+export interface World {
+  probe: Probe;
+  trees(at: Vec3, radius: number): readonly Tree[];
+  press(from: Point, to: Point, width: number, load: number): void;
+}
+
+interface Wheel {
+  /** Metres the spring is squeezed from where it stands on level ground; the least while in the air. */
+  compression: number;
+  /** Where the tire touched the ground last, null in the air or where it leaves no track. */
+  track: Vec3 | null;
+}
+
+export interface Vehicle {
+  readonly spec: Spec;
+  /** Centre of mass and its speed, surface axes. */
+  position: Vec3;
+  velocity: Vec3;
+  /** The model's x, y and z axes: its nose is towards -back. */
+  right: Vec3;
+  up: Vec3;
+  back: Vec3;
+  /** Turning about those axes, rad/s. */
+  spin: Vec3;
+  /** Road wheel angle, radians, positive to the right, and how far the wheels have rolled. */
+  steer: number;
+  roll: number;
+  braking: boolean;
+  powertrain: Powertrain;
+  wheels: Wheel[];
+  /** Under the wheels. */
+  surface: SurfaceKind;
+  flooded: boolean;
+  /** Speed of the last blow from a tree, m/s, and seconds since. */
+  blow: { speed: number; age: number };
+}
+
+/** The height and fore-and-aft place of the centre of mass in the model. */
+export const centre = (spec: Spec): Vec3 =>
+  [0, spec.boxes[0].center[1], spec.wheels.reduce((sum, w) => sum + w.center[2], 0) / spec.wheels.length];
+
+/** A place in the model, as a place in surface axes. */
+export function placed(v: Vehicle, [x, y, z]: Vec3): Vec3 {
+  const [, cy, cz] = centre(v.spec);
+  return add(add(add(v.position, v.right, x), v.up, y - cy), v.back, z - cz);
+}
+
+const altitude = (p: Vec3): number => length(p) - R;
+const horizontalFrame = (up: Vec3): [Vec3, Vec3] => {
+  const east = unit([-up[1], up[0], 0]);
+  return [east, cross(up, east)];
+};
+
+/** Stands the vehicle on the ground at `at`, upright, its nose `heading` radians east of north. */
+export function place(spec: Spec, world: World, at: Vec3, heading: number, gearbox = powertrain(spec)): Vehicle {
+  const vertical = unit(at);
+  const [east, north] = horizontalFrame(vertical);
+  const forward = add(scale(north, Math.cos(heading)), east, Math.sin(heading));
+  const vehicle: Vehicle = {
+    spec,
+    position: scale(vertical, R + altitude(at)),
+    velocity: [0, 0, 0],
+    right: cross(forward, vertical),
+    up: vertical,
+    back: scale(forward, -1),
+    spin: [0, 0, 0],
+    steer: 0,
+    roll: 0,
+    braking: false,
+    powertrain: gearbox,
+    wheels: spec.wheels.map(() => ({ compression: 0, track: null })),
+    surface: "grass",
+    flooded: false,
+    blow: { speed: 0, age: Infinity },
+  };
+  // Over every wheel, so that none starts under a bank.
+  const samples = world.probe.sample(spec.wheels.map((w) => placed(vehicle, [w.center[0], 2 * spec.radius, w.center[2]])));
+  const ground = Math.max(...samples.map((s) => s.ground));
+  vehicle.position = scale(vertical, R + ground + centre(spec)[1] + 0.05);
+  return vehicle;
+}
+
+/** Heading of the nose, radians east of north. */
+export function heading(v: Vehicle): number {
+  const [east, north] = horizontalFrame(unit(v.position));
+  return Math.atan2(-dot(v.back, east), -dot(v.back, north));
+}
+
+/** Speed along the nose, m/s. */
+export const speed = (v: Vehicle): number => -dot(v.velocity, v.back);
+
+export const rolledOver = (v: Vehicle): boolean => dot(v.up, unit(v.position)) < 0.25;
+
+/** Points of the body that touch the ground: the corners of its boxes, then the outer side of each tire. */
+function hardPoints(spec: Spec): { at: Vec3; wheel: number | null }[] {
+  const corners = spec.boxes.flatMap(({ center, size }) =>
+    Array.from({ length: 8 }, (_, i) => ({
+      at: map3(center, (c, axis) => c + ((i >> axis) & 1 ? 0.5 : -0.5) * size[axis]),
+      wheel: null as number | null,
+    })));
+  return [...corners, ...spec.wheels.map(({ center }, wheel) => ({
+    at: [center[0] + Math.sign(center[0]) * spec.width / 2, center[1], center[2]] as Vec3,
+    wheel,
+  }))];
+}
+
+/** The boxes that trees meet: the body's, and one over the wheels. */
+function solids(spec: Spec): Spec["boxes"] {
+  const x = Math.max(...spec.wheels.map((w) => Math.abs(w.center[0]))) * 2 + spec.width;
+  const z = spec.wheels.map((w) => w.center[2]);
+  const [first, last] = [Math.min(...z), Math.max(...z)];
+  return [...spec.boxes, {
+    center: [0, spec.radius * 1.2, (first + last) / 2],
+    size: [x, spec.radius * 1.4, last - first + 1.6 * spec.radius],
+  }];
+}
+
+/** Ground under a sample point, level with its neighbours by the slope of the lot. */
+interface Ground {
+  height(sample: number, at: Vec3): number;
+  normal: Vec3;
+}
+
+function ground(points: readonly Vec3[], samples: readonly Sample[], vertical: Vec3): Ground {
+  const [east, north] = horizontalFrame(vertical);
+  const xs = points.map((p) => dot(sub(p, points[0]), east));
+  const ys = points.map((p) => dot(sub(p, points[0]), north));
+  const mean = (list: readonly number[]) => list.reduce((a, b) => a + b, 0) / list.length;
+  const [mx, my, mh] = [mean(xs), mean(ys), mean(samples.map((s) => s.ground))];
+  let xx = 0, xy = 0, yy = 0, xh = 0, yh = 0;
+  samples.forEach((s, i) => {
+    const x = xs[i] - mx, y = ys[i] - my, h = s.ground - mh;
+    xx += x * x;
+    xy += x * y;
+    yy += y * y;
+    xh += x * h;
+    yh += y * h;
+  });
+  const det = xx * yy - xy * xy;
+  // A step or a deck's edge is no slope to lean on.
+  const gx = det > 1e-6 ? clamp((xh * yy - yh * xy) / det, -1.5, 1.5) : 0;
+  const gy = det > 1e-6 ? clamp((yh * xx - xh * xy) / det, -1.5, 1.5) : 0;
+  return {
+    height: (i, at) => {
+      const d = sub(at, points[i]);
+      return samples[i].ground + gx * dot(d, east) + gy * dot(d, north);
+    },
+    normal: unit(add(add(vertical, east, -gx), north, -gy)),
+  };
+}
+
+/** Moments of inertia about the model's axes, of a box as long and wide as the body. */
+function inertia(spec: Spec): Vec3 {
+  const length = spec.boxes[0].size[2];
+  const width = Math.max(...spec.wheels.map((w) => Math.abs(w.center[0]))) * 2;
+  const top = Math.max(...spec.boxes.map((b) => b.center[1] + b.size[1] / 2));
+  const k = spec.mass / 12;
+  return [k * (top * top + length * length), k * (width * width + length * length), k * (width * width + top * top)];
+}
+
+const inBody = (v: Vehicle, a: Vec3): Vec3 => [dot(a, v.right), dot(a, v.up), dot(a, v.back)];
+const inSurface = (v: Vehicle, [x, y, z]: Vec3): Vec3 => add(add(scale(v.right, x), v.up, y), v.back, z);
+/** The speed of the body at `arm` from the centre of mass. */
+const velocityAt = (v: Vehicle, arm: Vec3): Vec3 => add(v.velocity, cross(inSurface(v, v.spin), arm));
+
+/** A blow from a trunk on the body, which is then moved clear of it. */
+function strike(v: Vehicle, moments: Vec3, tree: Tree, box: Spec["boxes"][number], h: number): void {
+  const vertical = unit(v.position);
+  const middle = placed(v, box.center);
+  const axis = add(tree.point, vertical, clamp(dot(sub(middle, tree.point), vertical), 0, tree.height));
+  const local = inBody(v, sub(axis, middle));
+  const near = map3(local, (c, i) => clamp(c, -box.size[i] / 2, box.size[i] / 2));
+  const contact = add(middle, inSurface(v, near));
+  const apart = sub(contact, axis);
+  const inside = near.every((c, i) => c === local[i]);
+  if (!inside && length(apart) >= tree.trunk) return;
+  let normal = unit(flat(inside ? scale(v.velocity, -1) : apart, vertical));
+  if (!length(normal)) normal = unit(flat(sub(v.position, tree.point), vertical));
+  const depth = inside ? length(v.velocity) * h + 0.02 : tree.trunk - length(apart);
+  v.position = add(v.position, normal, depth);
+  // Mostly level with the centre of mass: the whole frame takes the blow, and it does not throw the vehicle.
+  const arm = add(sub(contact, v.position), vertical, 0.9 * dot(sub(v.position, contact), vertical));
+  const velocity = velocityAt(v, arm);
+  const closing = -dot(velocity, normal);
+  if (closing <= 0) return;
+  const turn = (impulse: Vec3): Vec3 => map3(inBody(v, cross(arm, impulse)), (c, i) => c / moments[i]);
+  const give = 1 / v.spec.mass + dot(cross(inSurface(v, turn(normal)), arm), normal);
+  const j = (1.15 * closing) / give;
+  // Bark drags along the side it meets.
+  const sliding = flat(velocity, normal);
+  const impulse = add(scale(normal, j), sliding, -Math.min((0.25 * j) / (length(sliding) || 1), 0.3 * v.spec.mass));
+  v.velocity = add(v.velocity, impulse, 1 / v.spec.mass);
+  v.spin = add(v.spin, turn(impulse));
+  if (closing > 1) v.blow = { speed: Math.max(closing, v.blow.age < 1 ? v.blow.speed : 0), age: 0 };
+}
+
+/** Moves the vehicle `dt` seconds. */
+export function step(v: Vehicle, world: World, input: Input, dt: number): void {
+  if (dt <= 0) return;
+  const { spec, powertrain: box } = v;
+  const count = Math.ceil(dt / SUBSTEP);
+  const h = dt / count;
+  const [, , axle] = centre(spec);
+  const hard = hardPoints(spec);
+  const boxes = solids(spec);
+  const moments = inertia(spec);
+  const n = spec.wheels.length;
+  const driven = spec.wheels.map((w) => spec.drive !== "RWD" || w.center[2] > axle);
+  const driving = driven.filter(Boolean).length;
+  const load = (spec.mass * G) / n;
+  const sag = SAG * spec.travel;
+  const stiffness = load / sag;
+  const damping = 0.9 * Math.sqrt((stiffness * spec.mass) / n);
+  const reach = Math.max(...boxes.map((b) => Math.hypot(...b.center) + Math.hypot(...b.size) / 2));
+
+  // Read the ground where the points will be half way through the step, at the height of the hubs: decks are found from above.
+  const lead = scale(v.velocity, dt / 2);
+  const feet = spec.wheels.map((w) => add(placed(v, [w.center[0], spec.radius, w.center[2]]), lead));
+  const corners = hard.filter((p) => p.wheel === null).map((p) => add(placed(v, p.at), lead));
+  const points = [...feet, ...corners];
+  const samples = world.probe.sample(points);
+  const land = ground(points, samples, unit(v.position));
+  const trees = world.trees(v.position, 12 + length(v.velocity) * dt);
+  const rolling = spec.engine.rolling;
+  const loads = new Array<number>(n).fill(0);
+  let deepest = 0;
+
+  for (let step = 0; step < count; step++) {
+    const vertical = unit(v.position);
+    const rho = clamp(samples[0].airDensity || 1.225, 0.5, 1.6);
+    let force = add(scale(vertical, -G * spec.mass), v.velocity, -0.5 * rho * spec.engine.cdA * length(v.velocity));
+    let torque: Vec3 = [0, 0, 0];
+    const push = (f: Vec3, arm: Vec3): void => {
+      force = add(force, f);
+      torque = add(torque, cross(arm, f));
+    };
+    const forwardSpeed = speed(v);
+    const { thrust, braking } = drive(spec, box, input, forwardSpeed, v.flooded, h);
+    v.braking = braking;
+    const lock = (spec.maxSteer * Math.PI) / 180;
+    const base = Math.max(...spec.wheels.map((w) => w.center[2])) - Math.min(...spec.wheels.map((w) => w.center[2]));
+    // Less lock at speed, so that the keys do not throw it over.
+    const target = clamp(input.steer, -1, 1) * Math.min(lock, Math.atan((9 * base) / Math.max(1, forwardSpeed * forwardSpeed)));
+    v.steer += clamp(target - v.steer, -h * lock * 2.5, h * lock * 2.5);
+
+    deepest = 0;
+    spec.wheels.forEach((wheel, i) => {
+      const at = placed(v, [wheel.center[0], 0, wheel.center[2]]);
+      const state = v.wheels[i];
+      const depth = Math.min(spec.radius, (land.height(i, at) - altitude(at)) * dot(land.normal, vertical));
+      const lean = dot(v.up, land.normal);
+      const compression = lean > 0.35 ? depth / lean : -Infinity;
+      const sample = samples[i];
+      const water = sample.water ? sample.water.height - altitude(at) : 0;
+      deepest = Math.max(deepest, water);
+      state.compression = Math.max(-sag, Math.min(spec.travel, compression));
+      const contact = add(at, land.normal, Math.max(0, depth));
+      const arm = sub(contact, v.position);
+      const velocity = velocityAt(v, arm);
+      if (water > 0) push(scale(velocity, (-Math.min(water, 3 * spec.radius) * 0.98 * spec.mass) / n), arm);
+      if (compression <= -sag) {
+        loads[i] = 0;
+        state.track = null;
+        return;
+      }
+      const bump = Math.max(0, compression - spec.travel) * stiffness * 8;
+      const normal = Math.max(0, stiffness * (compression + sag) + bump - damping * dot(velocity, land.normal));
+      loads[i] = normal;
+
+      const angle = v.steer * wheel.steer;
+      const heading = add(scale(v.back, -Math.cos(angle)), v.right, Math.sin(angle));
+      const ahead = unit(flat(heading, land.normal));
+      const side = cross(ahead, land.normal);
+      const rollingSpeed = dot(velocity, ahead);
+      const slip = dot(velocity, side);
+      const { kind, wetness } = sample.surface;
+      const mu = GRIP[kind] * (1 - 0.2 * wetness) * (1 - SINK_SLIP * sample.soft);
+      // Along: the engine, then whatever stops a wheel, never past standing still.
+      const resist = (rolling + SINK_DRAG * sample.soft) * normal + (braking ? spec.engine.brakeG * mu * normal : 0);
+      let along = (driven[i] ? thrust / driving : 0) - clamp(rollingSpeed * (spec.mass / n) * 80, -resist, resist);
+      const sideways = mu * (0.75 + 0.25 * spec.engine.gripG) * normal;
+      // Grip builds with the slip angle; at a crawl with the slip itself, so that it holds on a slope.
+      let across = -clamp((slip / Math.max(Math.abs(rollingSpeed), 1.5)) * 9, -1, 1) * sideways;
+      // One patch of rubber holds both: past its limit they share it.
+      const use = Math.hypot(along / (mu * Math.max(spec.engine.gripG, spec.engine.brakeG) * normal || 1), across / (sideways || 1));
+      if (use > 1) {
+        along /= use;
+        across /= use;
+      }
+      push(add(add(scale(land.normal, normal), ahead, along), side, across), arm);
+      v.roll -= (rollingSpeed * h) / spec.radius / n;
+    });
+
+    hard.forEach(({ at: local, wheel }, i) => {
+      const at = placed(v, local);
+      const sample = wheel ?? n + i;
+      const depth = (land.height(sample, at) - altitude(at)) * dot(land.normal, vertical);
+      if (depth <= 0) return;
+      const arm = sub(at, v.position);
+      const velocity = velocityAt(v, arm);
+      const normal = Math.max(0, spec.mass * (350 * Math.min(depth, 0.2) - 8 * dot(velocity, land.normal)));
+      const sliding = flat(velocity, land.normal);
+      const drag = Math.min(0.6 * normal, length(sliding) * spec.mass * 2);
+      push(add(scale(land.normal, normal), unit(sliding), -drag), arm);
+    });
+
+    v.velocity = add(v.velocity, force, h / spec.mass);
+    const moment = inBody(v, torque);
+    const momentum = map3(v.spin, (w, i) => w * moments[i]);
+    const gyro = cross(v.spin, momentum);
+    v.spin = map3(v.spin, (w, i) => (w + ((moment[i] - gyro[i]) / moments[i]) * h) * (1 - 0.3 * h));
+    const turn = inSurface(v, v.spin);
+    v.position = add(v.position, v.velocity, h);
+    v.back = unit(add(v.back, cross(turn, v.back), h));
+    v.up = unit(flat(add(v.up, cross(turn, v.up), h), v.back));
+    v.right = cross(v.up, v.back);
+
+    for (const tree of trees) {
+      if (length(flat(sub(tree.point, v.position), vertical)) > reach + tree.trunk) continue;
+      for (const solid of boxes) strike(v, moments, tree, solid, h);
+    }
+  }
+
+  v.flooded = deepest > spec.radius * 1.8;
+  v.surface = samples[0].surface.kind;
+  v.blow.age += dt;
+  spec.wheels.forEach((wheel, i) => {
+    const state = v.wheels[i];
+    if (!loads[i] || HARD.has(samples[i].surface.kind)) {
+      state.track = null;
+      return;
+    }
+    const at = placed(v, [wheel.center[0], 0, wheel.center[2]]);
+    const touch = scale(unit(at), R + land.height(i, at));
+    if (state.track && length(sub(touch, state.track)) < 0.05) return;
+    if (state.track) world.press(state.track, touch, spec.width, clamp(loads[i] / load, 0, 1));
+    state.track = touch;
+  });
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>BROLAND backcountry</title>
+    <link rel="preload" href="DMMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+    <!-- The build fills in the names: the engine's style and script, then the game's. -->
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="game.css">
+  </head>
+  <body class="h-ui">
+    <canvas id="view" tabindex="0"></canvas>
+    <div id="ui"></div>
+    <div id="loading">
+      <h1>BROLAND</h1>
+      <p>Backcountry example</p>
+      <label class="h-progress"><span class="h-label">Loading</span><output>0%</output><progress value="0" max="100" aria-label="Loading"></progress></label>
+    </div>
+    <script type="module" src="main.js"></script>
+    <script type="module" src="game.js"></script>
+  </body>
+</html>

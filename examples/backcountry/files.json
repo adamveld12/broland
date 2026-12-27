@@ -1,0 +1,8 @@
+{
+  "quarry.glb": "assets/models/quarry.glb",
+  "pika.glb": "assets/models/pika.glb",
+  "ranger.glb": "assets/models/ranger.glb",
+  "birch.glb": "assets/models/birch.glb",
+  "dune.glb": "assets/models/dune.glb",
+  "world.planet": "world.planet"
+}

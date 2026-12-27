@@ -1,0 +1,818 @@
+[
+  {
+    "id": "quarry",
+    "name": "Quarry 88",
+    "model": "models/quarry.glb",
+    "mass": 20500,
+    "axles": [
+      -3.6,
+      -1.72,
+      1.64,
+      3.48
+    ],
+    "track": 2.33,
+    "radius": 0.77,
+    "width": 0.48510000000000003,
+    "maxSteer": 29,
+    "travel": 0.2387,
+    "eye": [
+      -0.66456,
+      2.75,
+      -3.79
+    ],
+    "wheels": [
+      {
+        "node": "wheel_0L",
+        "center": [
+          -1.165,
+          0.77,
+          -3.6
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_0R",
+        "center": [
+          1.165,
+          0.77,
+          -3.6
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_1L",
+        "center": [
+          -1.165,
+          0.77,
+          -1.72
+        ],
+        "steer": 0.6
+      },
+      {
+        "node": "wheel_1R",
+        "center": [
+          1.165,
+          0.77,
+          -1.72
+        ],
+        "steer": 0.6
+      },
+      {
+        "node": "wheel_2L",
+        "center": [
+          -1.165,
+          0.77,
+          1.64
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_2R",
+        "center": [
+          1.165,
+          0.77,
+          1.64
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_3L",
+        "center": [
+          -1.165,
+          0.77,
+          3.48
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_3R",
+        "center": [
+          1.165,
+          0.77,
+          3.48
+        ],
+        "steer": 0
+      }
+    ],
+    "boxes": [
+      {
+        "center": [
+          0,
+          1.39,
+          -0.25
+        ],
+        "size": [
+          2.2436,
+          0.43,
+          9.5
+        ]
+      },
+      {
+        "center": [
+          0,
+          2.5,
+          -3.94
+        ],
+        "size": [
+          2.84,
+          1.6600000000000001,
+          2.12
+        ]
+      }
+    ],
+    "gauges": [
+      {
+        "node": "FuelNeedle",
+        "sweepRad": 4.56,
+        "signal": "fuel"
+      },
+      {
+        "node": "SpeedNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 180
+      },
+      {
+        "node": "WheelNeedle",
+        "sweepRad": 4.56,
+        "signal": "rpm",
+        "fullScaleRpm": 3000
+      },
+      {
+        "node": "AuxRightNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 180
+      }
+    ],
+    "tankL": 380,
+    "idleLPH": 4,
+    "powerLPH": 135,
+    "steeringRatio": 8,
+    "drive": "AWD",
+    "headlamps": [
+      [
+        -1.09766,
+        1.93,
+        -5.12
+      ],
+      [
+        1.09766,
+        1.93,
+        -5.12
+      ]
+    ],
+    "engine": {
+      "hp": 640,
+      "efficiency": 0.83,
+      "ratios": [
+        52,
+        36,
+        25,
+        17.4,
+        12.2,
+        8.6,
+        6.2,
+        4.6
+      ],
+      "reverse": 57,
+      "idle": 650,
+      "launch": 1480,
+      "peakRpm": 1850,
+      "upshift": 2190,
+      "downshift": 1200,
+      "redline": 2400,
+      "cdA": 8.4,
+      "rolling": 0.026,
+      "gripG": 0.6,
+      "brakeG": 0.79,
+      "shiftTime": 0.26
+    }
+  },
+  {
+    "id": "pika",
+    "name": "Pika 44",
+    "model": "models/pika.glb",
+    "mass": 2850,
+    "axles": [
+      -1.35,
+      1.35
+    ],
+    "track": 1.6,
+    "radius": 0.49,
+    "width": 0.3087,
+    "maxSteer": 37,
+    "travel": 0.1519,
+    "eye": [
+      -0.45396000000000003,
+      2.19,
+      -1.15
+    ],
+    "wheels": [
+      {
+        "node": "wheel_0L",
+        "center": [
+          -0.8,
+          0.49,
+          -1.35
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_0R",
+        "center": [
+          0.8,
+          0.49,
+          -1.35
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_1L",
+        "center": [
+          -0.8,
+          0.49,
+          1.35
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_1R",
+        "center": [
+          0.8,
+          0.49,
+          1.35
+        ],
+        "steer": 0
+      }
+    ],
+    "boxes": [
+      {
+        "center": [
+          0,
+          0.8299999999999998,
+          0.050000000000000044
+        ],
+        "size": [
+          1.5326,
+          0.43,
+          4.82
+        ]
+      },
+      {
+        "center": [
+          0,
+          1.8499999999999999,
+          -1.5499999999999998
+        ],
+        "size": [
+          1.94,
+          1.48,
+          1.62
+        ]
+      }
+    ],
+    "gauges": [
+      {
+        "node": "FuelNeedle",
+        "sweepRad": 4.56,
+        "signal": "fuel"
+      },
+      {
+        "node": "SpeedNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 180
+      },
+      {
+        "node": "WheelNeedle",
+        "sweepRad": 4.56,
+        "signal": "rpm",
+        "fullScaleRpm": 6000
+      },
+      {
+        "node": "AuxRightNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 180
+      }
+    ],
+    "tankL": 80,
+    "idleLPH": 0.9,
+    "powerLPH": 36,
+    "steeringRatio": 6,
+    "drive": "AWD",
+    "headlamps": [
+      [
+        -0.74981,
+        1.3699999999999999,
+        -2.48
+      ],
+      [
+        0.74981,
+        1.3699999999999999,
+        -2.48
+      ]
+    ],
+    "engine": {
+      "hp": 145,
+      "efficiency": 0.85,
+      "ratios": [
+        23,
+        15.2,
+        10.5,
+        8.35,
+        6.9
+      ],
+      "reverse": 28,
+      "idle": 800,
+      "launch": 2650,
+      "peakRpm": 4350,
+      "upshift": 4900,
+      "downshift": 2600,
+      "redline": 5300,
+      "cdA": 3.15,
+      "rolling": 0.028,
+      "gripG": 0.72,
+      "brakeG": 0.86,
+      "shiftTime": 0.18
+    }
+  },
+  {
+    "id": "ranger",
+    "name": "Ranger 88",
+    "model": "models/ranger.glb",
+    "mass": 11100,
+    "axles": [
+      -3.44,
+      -1.7,
+      1.66,
+      3.38
+    ],
+    "track": 2.06,
+    "radius": 0.68,
+    "width": 0.42840000000000006,
+    "maxSteer": 32,
+    "travel": 0.21080000000000002,
+    "eye": [
+      -0.59436,
+      2.5700000000000003,
+      -3.3899999999999997
+    ],
+    "wheels": [
+      {
+        "node": "wheel_0L",
+        "center": [
+          -1.03,
+          0.68,
+          -3.44
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_0R",
+        "center": [
+          1.03,
+          0.68,
+          -3.44
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_1L",
+        "center": [
+          -1.03,
+          0.68,
+          -1.7
+        ],
+        "steer": 0.6
+      },
+      {
+        "node": "wheel_1R",
+        "center": [
+          1.03,
+          0.68,
+          -1.7
+        ],
+        "steer": 0.6
+      },
+      {
+        "node": "wheel_2L",
+        "center": [
+          -1.03,
+          0.68,
+          1.66
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_2R",
+        "center": [
+          1.03,
+          0.68,
+          1.66
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_3L",
+        "center": [
+          -1.03,
+          0.68,
+          3.38
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_3R",
+        "center": [
+          1.03,
+          0.68,
+          3.38
+        ],
+        "steer": 0
+      }
+    ],
+    "boxes": [
+      {
+        "center": [
+          0,
+          1.2100000000000002,
+          0.020000000000000018
+        ],
+        "size": [
+          2.0066,
+          0.43,
+          9.239999999999998
+        ]
+      },
+      {
+        "center": [
+          0,
+          2.3400000000000003,
+          -3.4299999999999997
+        ],
+        "size": [
+          2.54,
+          1.7000000000000002,
+          2.34
+        ]
+      }
+    ],
+    "gauges": [
+      {
+        "node": "FuelNeedle",
+        "sweepRad": 4.56,
+        "signal": "fuel"
+      },
+      {
+        "node": "SpeedNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 180
+      },
+      {
+        "node": "WheelNeedle",
+        "sweepRad": 4.56,
+        "signal": "rpm",
+        "fullScaleRpm": 3000
+      },
+      {
+        "node": "AuxRightNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 180
+      }
+    ],
+    "tankL": 260,
+    "idleLPH": 2.8,
+    "powerLPH": 104,
+    "steeringRatio": 8,
+    "drive": "AWD",
+    "headlamps": [
+      [
+        -0.9817100000000001,
+        1.7500000000000002,
+        -4.72
+      ],
+      [
+        0.9817100000000001,
+        1.7500000000000002,
+        -4.72
+      ]
+    ],
+    "engine": {
+      "hp": 460,
+      "efficiency": 0.83,
+      "ratios": [
+        48,
+        33,
+        23,
+        16,
+        11.2,
+        8,
+        5.8,
+        4.35
+      ],
+      "reverse": 54,
+      "idle": 700,
+      "launch": 1560,
+      "peakRpm": 2000,
+      "upshift": 2350,
+      "downshift": 1290,
+      "redline": 2550,
+      "cdA": 7.6,
+      "rolling": 0.028,
+      "gripG": 0.66,
+      "brakeG": 0.8,
+      "shiftTime": 0.22
+    }
+  },
+  {
+    "id": "birch",
+    "name": "Birch 71",
+    "model": "models/birch.glb",
+    "mass": 1320,
+    "axles": [
+      -1.1,
+      1.1
+    ],
+    "track": 1.45,
+    "radius": 0.38,
+    "width": 0.2394,
+    "maxSteer": 36,
+    "travel": 0.1178,
+    "eye": [
+      -0.37,
+      1.41,
+      0.195
+    ],
+    "wheels": [
+      {
+        "node": "wheel_0L",
+        "center": [
+          -0.725,
+          0.38,
+          -1.1
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_0R",
+        "center": [
+          0.725,
+          0.38,
+          -1.1
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_1L",
+        "center": [
+          -0.725,
+          0.38,
+          1.1
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_1R",
+        "center": [
+          0.725,
+          0.38,
+          1.1
+        ],
+        "steer": 0
+      }
+    ],
+    "boxes": [
+      {
+        "center": [
+          0,
+          0.644,
+          0
+        ],
+        "size": [
+          1.62,
+          0.58,
+          3.7
+        ]
+      },
+      {
+        "center": [
+          0,
+          1.312,
+          0.575
+        ],
+        "size": [
+          1.51,
+          0.69,
+          2.33
+        ]
+      }
+    ],
+    "gauges": [
+      {
+        "node": "SpeedNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 180
+      },
+      {
+        "node": "WheelNeedle",
+        "sweepRad": 4.56,
+        "signal": "rpm",
+        "fullScaleRpm": 7000
+      },
+      {
+        "node": "FuelNeedle",
+        "sweepRad": 4.56,
+        "signal": "fuel"
+      }
+    ],
+    "tankL": 42,
+    "idleLPH": 0.7,
+    "powerLPH": 32,
+    "steeringRatio": 6,
+    "drive": "AWD",
+    "headlamps": [
+      [
+        -0.608,
+        0.732,
+        -1.924
+      ],
+      [
+        0.608,
+        0.732,
+        -1.924
+      ]
+    ],
+    "engine": {
+      "hp": 125,
+      "efficiency": 0.86,
+      "ratios": [
+        16.1,
+        10.6,
+        7.6,
+        5.9,
+        4.93
+      ],
+      "reverse": 22,
+      "idle": 850,
+      "launch": 3100,
+      "peakRpm": 5400,
+      "upshift": 6050,
+      "downshift": 3200,
+      "redline": 6500,
+      "cdA": 1.18,
+      "rolling": 0.022,
+      "gripG": 0.84,
+      "brakeG": 1,
+      "shiftTime": 0.15
+    }
+  },
+  {
+    "id": "dune",
+    "name": "Dune 2",
+    "model": "models/dune.glb",
+    "mass": 690,
+    "axles": [
+      -1.34,
+      1.34
+    ],
+    "track": 1.867,
+    "radius": 0.428,
+    "width": 0.37664,
+    "maxSteer": 33,
+    "travel": 0.18,
+    "eye": [
+      -0.319,
+      1.308,
+      0.245
+    ],
+    "wheels": [
+      {
+        "node": "wheel_0L",
+        "center": [
+          -0.9335,
+          0.428,
+          -1.34
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_0R",
+        "center": [
+          0.9335,
+          0.428,
+          -1.34
+        ],
+        "steer": 1
+      },
+      {
+        "node": "wheel_1L",
+        "center": [
+          -0.9335,
+          0.428,
+          1.34
+        ],
+        "steer": 0
+      },
+      {
+        "node": "wheel_1R",
+        "center": [
+          0.9335,
+          0.428,
+          1.34
+        ],
+        "steer": 0
+      }
+    ],
+    "boxes": [
+      {
+        "center": [
+          0,
+          0.55,
+          0
+        ],
+        "size": [
+          1.16,
+          0.37,
+          3.98
+        ]
+      },
+      {
+        "center": [
+          0,
+          1.17,
+          0.16
+        ],
+        "size": [
+          1.27,
+          0.88,
+          1.23
+        ]
+      }
+    ],
+    "gauges": [
+      {
+        "node": "SpeedNeedle",
+        "sweepRad": 4.56,
+        "signal": "speed",
+        "fullScaleKmh": 300
+      },
+      {
+        "node": "WheelNeedle",
+        "sweepRad": 4.56,
+        "signal": "rpm",
+        "fullScaleRpm": 8000
+      },
+      {
+        "node": "FuelNeedle",
+        "sweepRad": 4.56,
+        "signal": "fuel"
+      }
+    ],
+    "tankL": 32,
+    "idleLPH": 1.8,
+    "powerLPH": 150,
+    "steeringRatio": 3.8,
+    "drive": "RWD",
+    "headlamps": [
+      [
+        -0.448,
+        0.98,
+        -1.055
+      ],
+      [
+        0.448,
+        0.98,
+        -1.055
+      ]
+    ],
+    "engine": {
+      "hp": 600,
+      "efficiency": 0.87,
+      "ratios": [
+        15.8,
+        10.8,
+        8.05,
+        6.3,
+        5.25,
+        4.45
+      ],
+      "reverse": 34,
+      "idle": 950,
+      "launch": 4400,
+      "peakRpm": 6350,
+      "upshift": 7480,
+      "downshift": 4480,
+      "redline": 7750,
+      "cdA": 1.42,
+      "rolling": 0.035,
+      "gripG": 2.05,
+      "brakeG": 1.42,
+      "shiftTime": 0.075
+    }
+  }
+]
