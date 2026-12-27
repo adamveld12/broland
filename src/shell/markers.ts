@@ -1,4 +1,3 @@
-import type { Body } from "../bodies/body.ts";
 import { AU, SUN, type Quat, type ViewState } from "../contracts";
 import { element } from "./dom";
 
@@ -141,7 +140,7 @@ export class Markers {
   private height = 0;
   private inset = 0;
 
-  constructor(private readonly body: Body, root: HTMLElement) {
+  constructor(root: HTMLElement) {
     this.layer = element(root, "div", "markers");
     this.layer.hidden = true;
     this.sun = new Marker(this.layer, "Sun");
@@ -161,7 +160,8 @@ export class Markers {
     this.layer.hidden = !this.layer.hidden;
   }
 
-  update(view: ViewState, textDue: boolean): void {
+  /** `radius` is that of the body the camera is at. */
+  update(view: ViewState, radius: number, textDue: boolean): void {
     const s = view.surfacePos;
     this.startPos ??= [s[0], s[1], s[2]];
     if (this.layer.hidden || this.width === 0) return;
@@ -173,7 +173,7 @@ export class Markers {
     this.place(this.planet, view, -s[0], -s[1], -s[2]);
     this.planet.visible =
       (view.altitudeSea === null || view.altitudeSea > 2_000_000) &&
-      this.discWidth(this.body.radius, this.planet.distance, view.fovY) <= 300;
+      this.discWidth(radius, this.planet.distance, view.fovY) <= 300;
 
     const a = this.startPos;
     const dx = a[0] - s[0];
@@ -186,7 +186,7 @@ export class Markers {
     const t = length2 > 0 ? Math.max(0, Math.min(1, -(s[0] * dx + s[1] * dy + s[2] * dz) / length2)) : 0;
     const occluded =
       Math.hypot(s[0] + t * dx, s[1] + t * dy, s[2] + t * dz) <
-      Math.min(this.body.radius, Math.hypot(a[0], a[1], a[2])) - 10;
+      Math.min(radius, Math.hypot(a[0], a[1], a[2])) - 10;
 
     this.placeLabels();
     for (const marker of this.all) marker.draw(marker === this.start && occluded, textDue);

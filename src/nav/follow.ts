@@ -59,7 +59,7 @@ export function route(body: Body, star: Star, field: HeightField, target: Target
     const climb = Math.max(0, Math.min(1, (1.5 * radius - r) / (0.5 * radius)));
     normalize(addScaled(tangent(out, u, along), u, climb, out), out);
   }
-  const x = Math.max(0, Math.min(1, (r - groundRadius(radius, field, u)) / CLEAR));
+  const x = Math.max(0, Math.min(1, (r - groundRadius(radius, field, u, Math.min(sea, 0))) / CLEAR));
   const blend = x * x * (3 - 2 * x);
   normalize(addScaled(scale(u, 1 - blend, ahead), out, blend, out), out);
   return distance - STOP * star.radius;
@@ -104,5 +104,5 @@ function routeToStart(radius: number, field: HeightField, start: Vec3, pos: Vec3
     }
   }
 
-  return length(addScaled(scale(goal, groundRadius(radius, field, goal) + HOVER, ahead), pos, -1, ahead));
+  return length(addScaled(scale(goal, groundRadius(radius, field, goal, Math.min(sea, 0)) + HOVER, ahead), pos, -1, ahead));
 }

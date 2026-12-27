@@ -126,7 +126,7 @@ for (const field of airfields as Airfield[]) {
 
 // Mid morning at the start of the game.
 const DAY = TERRA.day;
-const frames = new Frames(SYSTEM.bodies[0]!, SYSTEM.star);
+const frames = new Frames(SYSTEM, SYSTEM.bodies[0]!);
 let time = 0;
 for (let i = 0; i < 4; i++) {
   const sun = frames.convertPosition([0, 0, 0], "system", "surface", time);

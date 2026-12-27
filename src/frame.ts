@@ -1,4 +1,3 @@
-import type { Body } from "./bodies/body.ts";
 import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, SCENE_SAMPLES, type Quat, type ViewState } from "./contracts.ts";
 import type { MainLight } from "./sky/light.ts";
 import resolveShader from "./resolve.wgsl" with { type: "text" };
@@ -13,7 +12,7 @@ export class FrameUniforms {
   private readonly buffer: GPUBuffer;
   private readonly data = new Float32Array(FRAME_UNIFORM_SIZE / 4);
 
-  constructor(private readonly device: GPUDevice, private readonly body: Body) {
+  constructor(private readonly device: GPUDevice) {
     this.layout = device.createBindGroupLayout({
       entries: [{
         binding: 0,
@@ -36,8 +35,8 @@ export class FrameUniforms {
     return this.data.subarray(0, 16);
   }
 
-  /** `light` is the main light, the sun or at night a moon. */
-  write(view: ViewState, light: Pick<MainLight, "offset" | "angularRadius">, width: number, height: number): void {
+  /** `sea` is the radius of the body the camera is at, `light` its main light: the sun, or at night a moon. */
+  write(view: ViewState, sea: number, light: Pick<MainLight, "offset" | "angularRadius">, width: number, height: number): void {
     const d = this.data;
     writeViewProjection(d, view.orientation, view.fovY, width / height);
 
@@ -58,7 +57,7 @@ export class FrameUniforms {
     d[40] = width;
     d[41] = height;
     d[42] = view.weatherTime % 3600;
-    d[43] = radius - this.body.radius;
+    d[43] = radius - sea;
     this.device.queue.writeBuffer(this.buffer, 0, d);
   }
 }

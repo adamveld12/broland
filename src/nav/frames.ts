@@ -1,11 +1,10 @@
 /**
  * A body's motion as a function of time, and conversions between the three frames.
  *
- * System and planet axes are parallel; the orbit lies in their x-y plane,
- * counter-clockwise seen from +z. The body's spin axis (north) is surface +z,
- * tilted from the orbit normal about planet +x. It turns eastward.
+ * System and planet axes are parallel. The body's spin axis (north) is surface +z.
  */
-import { GRAVITATION, type Body, type Placed, type Star } from "../bodies/body.ts";
+import type { Body, Placed, System } from "../bodies/body.ts";
+import { bodyRotation, bodySpin, bodyState, orbitalPeriod, placedOf } from "../bodies/system.ts";
 import type { FrameId, Quat, Vec3 } from "../contracts";
 import { add, copy, cross, quatConjugate, quatCopy, quatFromAxisAngle, quatMul, rotate, sub, type MQuat, type MVec3 } from "./math";
 
@@ -16,6 +15,7 @@ const tilt: MQuat = [0, 0, 0, 1];
 const rot: MQuat = [0, 0, 0, 1];
 const tmp: MVec3 = [0, 0, 0];
 const planetP: MVec3 = [0, 0, 0];
+const unused: MVec3 = [0, 0, 0];
 
 /** Rotation from a body's surface axes to planet (and system) axes; its orbit plays no part. */
 export function surfaceRotation({ day, tilt: angle }: Body, time: number, out: MQuat = [0, 0, 0, 1]): MQuat {
@@ -24,42 +24,32 @@ export function surfaceRotation({ day, tilt: angle }: Body, time: number, out: M
 }
 
 export class Frames {
-  /** Seconds once round the star. */
+  /** Seconds once round the star; a moon's is its planet's. */
   readonly year: number;
-  private readonly body: Body;
-  private readonly axis: number;
-  private readonly orbitRate: number;
   /** Angular velocity of the surface frame, in planet axes. */
   private readonly spin: Vec3;
 
-  constructor({ body, orbit }: Placed, star: Star) {
-    this.year = 2 * Math.PI * Math.sqrt(orbit.axis ** 3 / (GRAVITATION * star.mass));
-    this.axis = orbit.axis;
-    this.body = body;
-    this.orbitRate = (2 * Math.PI) / this.year;
-    this.spin = rotate(quatFromAxisAngle(X_AXIS, body.tilt), [0, 0, (2 * Math.PI) / body.day]);
+  constructor(private readonly system: System, private readonly placed: Placed) {
+    let round = placed;
+    while (round.parent !== undefined) round = placedOf(system, round.parent);
+    this.year = orbitalPeriod(system, round);
+    this.spin = bodySpin(system, placed);
   }
 
   /** Body centre in the system frame. */
   planetPosition(time: number, out: MVec3 = [0, 0, 0]): MVec3 {
-    const a = time * this.orbitRate;
-    out[0] = this.axis * Math.cos(a);
-    out[1] = this.axis * Math.sin(a);
-    out[2] = 0;
+    bodyState(this.system, this.placed, time, out, unused);
     return out;
   }
 
   planetVelocity(time: number, out: MVec3 = [0, 0, 0]): MVec3 {
-    const a = time * this.orbitRate;
-    out[0] = -this.axis * this.orbitRate * Math.sin(a);
-    out[1] = this.axis * this.orbitRate * Math.cos(a);
-    out[2] = 0;
+    bodyState(this.system, this.placed, time, unused, out);
     return out;
   }
 
   /** Rotation from surface axes to planet (and system) axes. */
   surfaceRotation(time: number, out: MQuat = [0, 0, 0, 1]): MQuat {
-    return surfaceRotation(this.body, time, out);
+    return bodyRotation(this.system, this.placed, time, out);
   }
 
   convertPosition(p: Vec3, from: FrameId, to: FrameId, time: number, out: MVec3 = [0, 0, 0]): MVec3 {

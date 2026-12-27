@@ -56,6 +56,14 @@ export class Studio {
     this.panel.add(tab);
   }
 
+  /** Puts the tool away and takes the tabs of a world that is left. */
+  clear(): void {
+    this.panel.clear();
+    this.useTool();
+    this.tools.clear();
+    this.history.clear();
+  }
+
   /** Call once per frame, after the camera has moved. */
   update(view: ViewState): void {
     this.tool?.update(view, this.panel.covers);

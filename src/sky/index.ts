@@ -142,6 +142,14 @@ export interface GroundAir {
   readonly cover: number;
 }
 
+/** What the ground's shaders read of the rain. */
+export type SkyWeather = Pick<Precipitation, "wgsl" | "buffer" | "weatherView" | "climateView" | "historyView" | "sampler">;
+
+/** Colour of the ground that throws light back, and the share of it that reaches shadows where there is no sky to light them. */
+const groundWgsl = ({ airHeight }: Body): string => airHeight > 0
+  ? "const sky_GROUND = vec3f(0.22, 0.22, 0.14);\nconst sky_AROUND = 0.0;"
+  : "const sky_GROUND = vec3f(0.12, 0.116, 0.11);\nconst sky_AROUND = 0.15;";
+
 export class Sky {
   /** What draws into the composite pass with the sky's functions builds on this: its groups 0 to 2 are bound there. */
   readonly composing: { readonly module: GPUShaderModule; readonly layouts: readonly GPUBindGroupLayout[] };
@@ -205,9 +213,9 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, private readonly body: Body, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: Precipitation, shadow?: CloudField["shadow"]) {
+  constructor(device: GPUDevice, private readonly body: Body, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: SkyWeather, shadow?: CloudField["shadow"]) {
     this.device = device;
-    this.lightingWgsl = `${common}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${lightingSrc}`;
+    this.lightingWgsl = `${common}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${groundWgsl(body)}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const transmittance = this.table("sky transmittance", 256, 64);

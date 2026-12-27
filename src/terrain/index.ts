@@ -41,6 +41,8 @@ const LEVELS_AT = 12;
 /** Frames a late tile takes to grow out of its parent: 0.25 s at 60 fps. */
 const FADE_FRAMES = 15;
 const MAX_REQUESTS = SLOTS * 4;
+/** Tiles no larger than this, metres, are not split. A small world sees further round itself, and would run out of slots. */
+const FINEST_TILE = 50;
 /** Tiles a first view takes, about. */
 const FIRST_VIEW = 300;
 
@@ -124,6 +126,7 @@ export class Terrain {
   private readonly producedKeys = new Float64Array(MOST_PRODUCED);
   private produced = 0;
   private readonly fixedBytes: number;
+  private readonly finest: number;
 
   constructor(
     private readonly device: GPUDevice,
@@ -134,6 +137,7 @@ export class Terrain {
     options: TerrainOptions,
   ) {
     this.camera = new Camera(body);
+    this.finest = Math.min(MAX_LEVEL, Math.ceil(Math.log2(tileSize(body.radius, 0) / FINEST_TILE)));
     const texture = (format: GPUTextureFormat, side: number) => device.createTexture({
       size: [side, side, SLOTS],
       format,
@@ -153,6 +157,7 @@ export class Terrain {
       .replaceAll("${GRAIN_CELLS}", String(GRAIN_CELLS))
       .replace("${GRAIN_SLOPE}", `${GRAIN_SLOPE}.0`)
       .replace("${SUB}", String(PATCH_SUB))
+      .replace("${SEA}", String(body.sea))
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
     const module = device.createShaderModule({
@@ -405,7 +410,7 @@ export class Terrain {
     const fade = Math.max(0, FADE_FRAMES - (this.frame - this.born[slot]));
     if (fade > 0) this.fading = true;
 
-    if (level < MAX_LEVEL && this.drawn < SLOTS) {
+    if (level < this.finest && this.drawn < SLOTS) {
       const distance = this.camera.distance(chord2);
       if (distance < this.camera.splitDistance(level)) {
         const standIns = this.requestChildren(face, level, x, y, slot, distance);

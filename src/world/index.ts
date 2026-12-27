@@ -42,6 +42,7 @@ export class World {
   private moved = false;
   private loading = false;
   private timer = 0;
+  private watch = 0;
   private pose = "";
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
@@ -89,18 +90,28 @@ export class World {
       }
     });
     this.pose = this.cameraPose();
-    setInterval(() => {
+    this.watch = window.setInterval(() => {
       const pose = this.cameraPose();
       if (pose === this.pose) return;
       this.pose = pose;
       this.moved = true;
       this.schedule();
     }, CAMERA_CHECK);
-    addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden" && this.status.dirty) void this.flush();
-    });
+    addEventListener("visibilitychange", this.hidden);
     this.notify();
   }
+
+  /** Ends the saving, with what is not yet saved. */
+  async stop(): Promise<void> {
+    clearInterval(this.watch);
+    removeEventListener("visibilitychange", this.hidden);
+    this.moved ||= this.cameraPose() !== this.pose;
+    await this.flush();
+  }
+
+  private readonly hidden = (): void => {
+    if (document.visibilityState === "hidden" && this.status.dirty) void this.flush();
+  };
 
   async newWorld(): Promise<void> {
     await this.run(async () => {

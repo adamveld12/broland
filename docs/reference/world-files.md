@@ -206,7 +206,7 @@ See [Sky and atmosphere](sky-and-atmosphere.md).
 | `encode`, `decode`, `WorldDocument` | `src/world/file.ts` | The file format. |
 | `readSaved`, `writeSaved` | `src/world/store.ts` | IndexedDB. |
 
-To save a new kind of data, add a `Section` to the list given to `World` in `src/main.ts`. Files that contain it are rejected by builds that do not know the key.
+To save a new kind of data, add a `Section` to the list given to `World` in `src/globe.ts`. Files that contain it are rejected by builds that do not know the key.
 
 ## Constants that matter
 

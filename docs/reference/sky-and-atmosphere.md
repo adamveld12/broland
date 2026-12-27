@@ -133,7 +133,7 @@ The water's sky map is a 512 × 512 stereographic map with mips (`src/sky/skymap
 | 1 | Tables, if the air changed | table sizes | `src/sky/luts.wgsl` |
 | 2 | Sky map and light meter, if out of date | 512² | `src/sky/skymap.wgsl` |
 | 3 | Sky-view table | 192 × 108 | `src/sky/atmosphere.wgsl` |
-| 4 | Scene, then [clouds](clouds.md) | | `src/main.ts` |
+| 4 | Scene, then [clouds](clouds.md) | | `src/globe.ts` |
 | 5 | Aerial perspective, 12 steps | half | `sky_aerialHalf` |
 | 6 | Air in front of clouds, 4 steps | half | `sky_cloudHaze` |
 | 7 | Light shafts, then a blur | half | `src/sky/shafts.wgsl` |
@@ -167,7 +167,7 @@ Fog is an exponential layer on the low ground near the camera (`sky_fogged`):
 | Extinction at the foot | 0.012 × fog² per metre, fog 0 to 1 |
 | Height in which it thins out | 40 m + 0.7 × (ground − lowest ground) |
 | Fades away | camera 2000 to 6000 m above the fog's foot |
-| Wind | `src/main.ts` removes it between 3 and 8 m/s |
+| Wind | `src/globe.ts` removes it between 3 and 8 m/s |
 | Sunlight on it | 1 − 0.8 × cloud cover |
 
 Haze and fog ease towards new values with a 3 s time constant and jump when the camera moves more than 10 km in one frame. Fog is applied in the composite only: reflections do not contain it.

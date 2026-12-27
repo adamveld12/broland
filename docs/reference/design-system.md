@@ -89,7 +89,7 @@ export class HarbourTab implements Tab {
 }
 ```
 
-Register it in `src/main.ts`. Tabs appear in the order added.
+Register it in `open` of the world it belongs to, in `src/globe.ts`. Tabs appear in the order added.
 
 ```ts
 studio.add(new HarbourTab(harbour));

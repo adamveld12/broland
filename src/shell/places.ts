@@ -5,8 +5,13 @@ import { element } from "./dom";
 /** Degrees north and east; null is the start, "storm" wherever the sea is rough just now, "rain" where it pours, "thunder" near the tower that flashes most. */
 export type Place = { readonly lat: number; readonly lon: number } | "storm" | "rain" | "thunder" | null;
 
-const PLACES: readonly (readonly [string, Place])[] = [
-  ["Start", null],
+export type Places = readonly (readonly [name: string, place: Place])[];
+
+/** On every body. */
+export const START: Places = [["Start", null]];
+
+export const TERRA_PLACES: Places = [
+  ...START,
   ["Temperate forest", { lat: -32.469, lon: -164.538 }],
   ["Rainforest", { lat: -20.12, lon: 175.539 }],
   ["Savanna", { lat: -14.147, lon: -160.152 }],
@@ -23,12 +28,13 @@ const PLACES: readonly (readonly [string, Place])[] = [
 ];
 
 export class PlacesMenu {
+  private readonly root: HTMLElement;
   private readonly note: HTMLElement;
 
-  constructor(parent: HTMLElement, go: (place: Place) => void) {
-    const places = new Map(PLACES);
-    const body = element(parent, "div", "places");
-    const menu = selectRow(body, "Go to", [["", "Choose a place"], ...PLACES.map(([name]) => [name, name] as const)], (name) => {
+  constructor(parent: HTMLElement, list: Places, go: (place: Place) => void) {
+    const places = new Map(list);
+    const body = this.root = element(parent, "div", "places");
+    const menu = selectRow(body, "Go to", [["", "Choose a place"], ...list.map(([name]) => [name, name] as const)], (name) => {
       const place = places.get(name);
       this.say("");
       if (place !== undefined) go(place);
@@ -38,6 +44,10 @@ export class PlacesMenu {
     this.note = element(body, "p");
     this.note.setAttribute("role", "status");
     this.note.hidden = true;
+  }
+
+  remove(): void {
+    this.root.remove();
   }
 
   /** Shows why the camera stayed, until the next choice. */

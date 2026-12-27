@@ -91,6 +91,9 @@ export interface GroundFeatures {
   edges(dir: Vec3): GroundEdges;
 }
 
+/** What navigation, the simulators and the tools ask of a world's ground. */
+export type GroundField = Pick<CpuHeightField, keyof CpuHeightField>;
+
 export class CpuHeightField implements HeightField {
   private readonly terrain: Terrain;
   private readonly warp = new Float64Array(3);

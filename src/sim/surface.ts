@@ -82,6 +82,16 @@ export function landAt(radius: number, dir: Vec3, height: number, rise: number, 
   return out;
 }
 
+/** `landAt` for a world without air: dust, and bare rock where it is steep. */
+export const dustAt: typeof landAt = (_radius, _dir, _height, rise, _loose, _paint, out) => {
+  out.flat = 1 / Math.hypot(1, rise);
+  out.kind = 1 - out.flat > STEEP ? "rock" : "dirt";
+  out.soil = 0;
+  out.thaw = 1;
+  out.snowfield = false;
+  return out;
+};
+
 /** What is at a point besides its land. */
 export interface Cover {
   /** Signed metres to the nearest roadway and river or lake, negative inside. */

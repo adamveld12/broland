@@ -1,0 +1,524 @@
+/** Everything that belongs to one body: made as a whole, a system at a time, and freed as a whole. */
+import { noAir, noRain, noRelief, noSea, noTrees, noWind } from "./absent.ts";
+import { Balls } from "./bodies/balls.ts";
+import type { Placed, System } from "./bodies/body.ts";
+import { Neighbours } from "./bodies/neighbours.ts";
+import { Clouds } from "./clouds/field/index.ts";
+import { CloudRenderer } from "./clouds/render/index.ts";
+import { SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
+import { Editor } from "./editor/index.ts";
+import { Fall } from "./fall/index.ts";
+import type { FrameUniforms, SceneTargets } from "./frame.ts";
+import { Lightning } from "./lightning/index.ts";
+import { normalize, type Navigator } from "./nav/index.ts";
+import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
+import type { SpawnFilter } from "./nav/spawn.ts";
+import { Ocean } from "./ocean/index.ts";
+import { Owned } from "./owned.ts";
+import { PaintStore, paintSection } from "./paint/index.ts";
+import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
+import { BrushTool } from "./paint/tool.ts";
+import { smoothstep } from "./planet/biomes.ts";
+import { FlatField, FlatProducer } from "./planet/flat.ts";
+import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
+import type { GroundField } from "./planet/terrain.ts";
+import { Plants } from "./plants/index.ts";
+import { Precipitation } from "./precipitation/index.ts";
+import { Rehearsal } from "./rehearsal.ts";
+import { Relief } from "./relief/index.ts";
+import { Rivers } from "./rivers/index.ts";
+import { Roads } from "./roads/index.ts";
+import { Scene } from "./scene.ts";
+import { TreeShadows } from "./shadows/index.ts";
+import { PlacesMenu, START, TERRA_PLACES } from "./shell/index.ts";
+import { Simulators } from "./sim/index.ts";
+import { Air, PRESETS } from "./sky/air.ts";
+import { Sky } from "./sky/index.ts";
+import { MainLight } from "./sky/light.ts";
+import { AirTab } from "./studio/air.ts";
+import type { Studio } from "./studio/index.ts";
+import { SkyTab } from "./studio/sky.ts";
+import { WorldTab } from "./studio/world.ts";
+import { Terrain } from "./terrain/index.ts";
+import { TrackWindow } from "./tracks/window.ts";
+import { Vectors } from "./vector/index.ts";
+import { featureSection } from "./vector/section.ts";
+import { LocalAir, newPlace } from "./weather/local.ts";
+import { Wind } from "./wind/index.ts";
+import { World } from "./world/index.ts";
+
+/** What outlives a world, and every world uses. */
+export interface Shared {
+  readonly device: GPUDevice;
+  readonly format: GPUTextureFormat;
+  readonly canvas: HTMLCanvasElement;
+  readonly ui: HTMLElement;
+  readonly system: System;
+  readonly uniforms: FrameUniforms;
+  readonly targets: SceneTargets;
+  readonly navigator: Navigator;
+}
+
+export interface Tick {
+  /** Real seconds the waves move on. */
+  readonly waveStep: number;
+  /** Milliseconds since the last frame. */
+  readonly elapsed: number;
+}
+
+/** What the flight data shows of the air and sea at the camera. */
+export interface Readings {
+  /** East, north and up; null where there is no air to speak of. */
+  wind(): Vec3 | null;
+  /** The sea's state while the camera is low over the sea. */
+  waves(): { readonly significantHeight: number; readonly peakPeriod: number } | null;
+  readonly air: { readonly temperature: number; readonly humidity: number };
+  readonly falling: { readonly rate: number; readonly snow: number } | null;
+}
+
+/** Call the methods of a frame in the order they are listed. */
+export interface Globe {
+  readonly placed: Placed;
+  readonly sim: Simulators;
+  readonly scene: Scene;
+  readonly lightning: Lightning | null;
+  readonly field: GroundField;
+  /** Where the player may start. */
+  readonly suitable: SpawnFilter;
+  /** What is saved and edited; null before `open` and on a body that cannot be edited. */
+  readonly world: World | null;
+  readonly stats: Omit<EngineStats, "cpuMs" | "gpuMs" | "renderScale">;
+  /** Share loaded, 1 only when the view is complete. */
+  readonly progress: number;
+  readonly exposure: number;
+  /** The sun, or at night a moon. */
+  readonly light: MainLight;
+  readonly readings: Readings;
+
+  /** Takes the page: the places to go to and the editor's tabs. The camera must be at this body. */
+  open(controls: HTMLElement, studio: Studio): void;
+  /** Gives the page back and saves what is not yet saved. */
+  close(): Promise<void>;
+  /** Frees all of it. Call between frames, once closed. */
+  destroy(): void;
+
+  /** Before the camera moves: a game's vehicle and its camera are then of the same frame. */
+  simulate(tick: Tick): void;
+  /** Finds the other bodies and the light, and loads what lies around the camera. */
+  follow(view: ViewState): void;
+  prepare(encoder: GPUCommandEncoder, view: ViewState, tick: Tick): void;
+  /** Draws what is solid, and the water, into the scene's colour and depth. */
+  draw(encoder: GPUCommandEncoder, view: ViewState): void;
+  /** Adds the air and what is in it to the scene, which `frame.hdr` holds; returns the finished image. */
+  finish(frame: FrameTargets, view: ViewState): GPUTextureView;
+  /** After the frame's commands are submitted. */
+  collect(): void;
+}
+
+/** Yields between systems, so that the making can be spread over frames. */
+export type Making = Generator<undefined, Globe, undefined>;
+
+export const makeGlobe = (shared: Shared, placed: Placed): Making =>
+  placed.body.airHeight > 0 ? makeLiving(shared, placed) : makeAirless(shared, placed);
+
+/**
+ * Makes a world while another is shown: its shaders first, then a system a frame.
+ * Only what a world makes when it first needs it, as the plants' pipelines, is left out.
+ */
+export async function makeAside(shared: Shared, placed: Placed): Promise<Globe> {
+  const spread = async (making: Making): Promise<Globe> => {
+    for (;;) {
+      await new Promise(requestAnimationFrame);
+      const step = making.next();
+      if (step.done) return step.value;
+    }
+  };
+  const rehearsal = new Rehearsal(shared.device);
+  (await spread(makeGlobe({ ...shared, device: rehearsal.device }, placed))).destroy();
+  const pipelines = await rehearsal.compile();
+  const globe = await spread(makeGlobe(shared, placed));
+  // Kept until here: the world's own are found by them.
+  pipelines.length = 0;
+  return globe;
+}
+
+/** Above this many metres the camera is in space. */
+export const SPACE = 50_000;
+
+/**
+ * What shades heavily and has few edges is drawn with one sample: WebKit runs
+ * a fragment shader once for every sample. What is thin follows with four.
+ */
+function drawScene({ uniforms, targets }: Shared, encoder: GPUCommandEncoder, ground: (pass: GPURenderPassEncoder) => void, thin: ((pass: GPURenderPassEncoder) => void) | null): void {
+  const base = encoder.beginRenderPass({
+    colorAttachments: [{ view: thin ? targets.base : targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
+    depthStencilAttachment: { view: targets.depth, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+  });
+  base.setBindGroup(0, uniforms.bindGroup);
+  ground(base);
+  base.end();
+  if (!thin) return;
+  const pass = targets.beginSamples(encoder);
+  pass.setBindGroup(0, uniforms.bindGroup);
+  thin(pass);
+  pass.end();
+  targets.resolveDepth(encoder);
+}
+
+/** A body with air, sea and life. */
+function* makeLiving(shared: Shared, placed: Placed): Making {
+  const { uniforms, targets, navigator, canvas, ui, format, system } = shared;
+  const { body } = placed;
+  const owned = new Owned(shared.device);
+  const { device } = owned;
+  const paint = new PaintStore();
+  const vectors = new Vectors(body, paint);
+  const heightField = new CpuHeightField(body, vectors, paint);
+  /** The painted ground without features, which the editor and the brush work against. */
+  const bare = new CpuHeightField(body, undefined, paint);
+  const climate = (dir: Vec3, height: number) => climateAt(body.radius, dir, height, paint.at(dir));
+  yield;
+  const cloudField = new Clouds(device, body, climate, (dir) => bare.baseHeightAt(dir));
+  paint.onChange(({ regions, climate: changed }) => cloudField.paintChanged(regions, changed));
+  yield;
+  const shadows = new TreeShadows(device);
+  const producer = new PlanetProducer(device, body, vectors, paint);
+  yield;
+  const relief = new Relief(device, body, producer, paint);
+  paint.onChange(({ regions }) => relief.invalidate(regions));
+  yield;
+  const air = new Air();
+  const wind = new Wind(device, body, cloudField.weather, air, (dir) => bare.heightAt(dir));
+  const precipitation = new Precipitation(device, body, cloudField.weather, wind, climate);
+  const localAir = new LocalAir(body, climate, (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
+  const airPlace = newPlace();
+  yield;
+  const sky = new Sky(device, body, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
+  const neighbours = new Neighbours(system, placed);
+  const light = new MainLight(body);
+  const balls = new Balls(device, sky.composing, neighbours, body);
+  const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
+  yield;
+  const clouds = new CloudRenderer(device, body, uniforms.layout, cloudField, lighting);
+  yield;
+  const fall = new Fall(device, body, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
+  clouds.rain = fall.curtain;
+  yield;
+  const ocean = new Ocean(device, body, heightField, wind, cloudField.weather);
+  yield;
+  const sim = new Simulators(device, body, system, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius), (at, radius) => roads.rails(at, radius));
+  vectors.onChange(() => sim.invalidate());
+  paint.onChange(() => sim.invalidate());
+  const lightning = new Lightning(device, body, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
+  // What a game makes is its own to free.
+  const scene = new Scene(shared.device, body, uniforms, lighting);
+  const tracks = new TrackWindow(device, sim.tracks, (dir) => heightField.heightAt(dir));
+  yield;
+  const terrain = new Terrain(device, body, producer, uniforms.layout, sky.lightingWgsl, {
+    ocean,
+    tracks,
+    lightingLayout: sky.lightingLayout,
+    lightingBindGroup: sky.lightingBindGroup,
+  });
+  vectors.onChange((regions) => terrain.invalidate(regions));
+  paint.onChange(({ regions }) => terrain.invalidate(regions));
+  yield;
+  const rivers = new Rivers(device, body, vectors, uniforms.layout, lighting, precipitation, ocean);
+  yield;
+  const roads = new Roads(device, body, vectors, heightField, uniforms.layout, lighting, shadows.casterLayout);
+  // Trees and bridges share the shadow maps.
+  const casters: ShadowCaster = {
+    drawShadow(pass, cascade) {
+      plants.drawShadow(pass, cascade);
+      roads.drawShadow(pass, cascade);
+    },
+  };
+  paint.onChange(({ regions }) => roads.invalidate(regions));
+  yield;
+  const plants = new Plants(device, body, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
+
+  // Keep the first view of a place clear of trees and shrubs.
+  const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
+  const say = (text: string): void => places?.say(text);
+  const goToRain = async (): Promise<void> => {
+    const dir = await precipitation.rainyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
+    if (!dir) return say("It rains nowhere on land just now.");
+    navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
+    clearView();
+  };
+  /** Leaves the camera flying `metres` above the sea or the ground, in the afternoon if it is dark there. */
+  const hover = (dir: Vec3, metres: number): void => {
+    navigator.goTo({ lat: (Math.asin(dir[2]) * 180) / Math.PI, lon: (Math.atan2(dir[1], dir[0]) * 180) / Math.PI });
+    const height = body.radius + Math.max(0, heightField.heightAt(dir)) + metres;
+    navigator.loadState({ ...navigator.saveState(), walking: false, position: [dir[0] * height, dir[1] * height, dir[2] * height] });
+    if (dot(dir, normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
+  };
+  /** Flies above the trees 15 km from the tower with the most flashes, looking at it from where no ridge hides it. */
+  const goToThunder = async (): Promise<void> => {
+    const tower = await precipitation.stormyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
+    if (!tower) return say("There is no thunderstorm anywhere just now.");
+    const north = normalize([-tower[2] * tower[0], -tower[2] * tower[1], 1 - tower[2] * tower[2]]);
+    const east = cross(north, tower);
+    const from = (turn: number, metres: number): Vec3 =>
+      normalize(addScaled(addScaled(tower, north, (Math.cos(turn) * metres) / body.radius), east, (Math.sin(turn) * metres) / body.radius));
+    // Outside the storm, whose flashes spread over 10 km either way.
+    const away = 15_000;
+    let at = from(0, away), least = Infinity;
+    for (let i = 0; i < 16; i++) {
+      const turn = (i / 16) * 2 * Math.PI;
+      const stand = from(turn, away);
+      const height = bare.heightAt(stand);
+      const ridge = Math.max(...[0.97, 0.9, 0.8, 0.65, 0.45, 0.2].map((share) => bare.heightAt(from(turn, share * away)))) - height;
+      // Rather on land, if the storm is by the coast.
+      const cost = Math.max(0, ridge) + (height > 2 ? 0 : 300);
+      if (cost < least) {
+        at = stand;
+        least = cost;
+      }
+    }
+    hover(at, heightField.heightAt(at) > 0 ? 60 : 30);
+    const level = normalize(addScaled(tower, at, -dot(tower, at)));
+    // Tilted up to take in the tower above the horizon.
+    const forward = normalize(addScaled(level, at, 0.2));
+    const right = normalize(cross(forward, at));
+    navigator.loadState({ ...navigator.saveState(), orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)) });
+    clearView();
+  };
+  /** Flies 10 m above the sea in the strong winds of the strongest low. */
+  const goToStorm = (): void => {
+    const dir = wind.stormAtSea();
+    if (!dir) return say("There is no storm at sea just now.");
+    hover(dir, 10);
+  };
+  const windHere: [number, number, number] = [0, 0, 0];
+  let airHere = localAir.at([1, 0, 0], Infinity, airPlace);
+  let places: PlacesMenu | null = null;
+  let world: World | null = null;
+
+  return {
+    placed, sim, scene, lightning, light,
+    field: heightField,
+    suitable: (dir, height) => {
+      const { temperature, moisture } = climate(dir, height);
+      return temperature > 10 && temperature < 24 && moisture > 0.55;
+    },
+    get world() {
+      return world;
+    },
+    get stats() {
+      return { ...terrain.stats, gpuBytes: owned.bytes };
+    },
+    get progress() {
+      if (terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled) return 1;
+      return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
+    },
+    get exposure() {
+      return sky.exposure;
+    },
+    get readings() {
+      return {
+        wind: () => {
+          const { altitudeSea, surfacePos } = navigator.view;
+          if (air.settings.density === 0 || altitudeSea === null || altitudeSea > SPACE) return null;
+          return wind.local(normalize(surfacePos), altitudeSea, undefined, windHere);
+        },
+        waves: () => {
+          const { altitudeSea, surfacePos } = navigator.view;
+          if (altitudeSea === null || altitudeSea > 1000 || heightField.heightAt(normalize(surfacePos)) >= 0) return null;
+          return ocean.state;
+        },
+        air: airHere,
+        falling: precipitation.here,
+      };
+    },
+
+    open(controls, studio) {
+      navigator.iceAt = (dir) => rivers.iceAt(dir);
+      clearView();
+      places = new PlacesMenu(controls, TERRA_PLACES, (place) => {
+        if (place === "storm") goToStorm();
+        else if (place === "rain") void goToRain();
+        else if (place === "thunder") void goToThunder();
+        else navigator.goTo(place);
+        clearView();
+      });
+      const { history } = studio;
+      const tools = { device, body, format, canvas, ui, heightField, bare, paint, history, frameLayout: uniforms.layout };
+      const editor = new Editor({ ...tools, features: vectors });
+      const brush = new BrushTool(tools);
+      const opened = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), cloudField.weather.section, air.section], navigator });
+      world = opened;
+      studio.add(editor.tab, editor.toolFor(false));
+      studio.add(editor.roadsTab, editor.toolFor(true));
+      studio.add(new TerrainTab(brush), brush);
+      studio.add(new BiomesTab(brush), brush);
+      studio.add(new SkyTab(navigator, cloudField.weather, history));
+      studio.add(new AirTab(air, history));
+      studio.add(new WorldTab(opened, (load) => studio.replace(load)));
+    },
+    async close() {
+      places?.remove();
+      await world?.stop();
+    },
+    destroy() {
+      vectors.destroy();
+      plants.destroy();
+      owned.destroy();
+    },
+
+    simulate({ waveStep }) {
+      ocean.wake.advance(waveStep);
+      sim.update(navigator.view, waveStep, navigator.jumps);
+      navigator.setWater(ocean.heightAtCamera, ocean.maxHeight);
+    },
+    follow(view) {
+      neighbours.update(view);
+      light.update(view, neighbours);
+      vectors.update(view.surfacePos);
+    },
+    prepare(encoder, view, { waveStep, elapsed }) {
+      localAir.update(view.sunOffset);
+      airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
+      ocean.update(view, waveStep, encoder);
+      sim.dispatch(encoder);
+      // After the simulators' steps, which move their hulls.
+      ocean.wake.update(view, encoder);
+      rivers.update(view, targets.width, targets.height, waveStep, encoder);
+      plants.update(view, targets.width / targets.height, encoder, waveStep);
+      roads.update(view, targets.width / targets.height);
+      // After the simulators' steps, which press the ruts.
+      const here = precipitation.here;
+      tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
+      terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
+      shadows.update(view, light.offset, encoder, casters);
+      cloudField.present = air.settings.clouds;
+      cloudField.update(view, light.offset, encoder);
+      wind.update(view.surfacePos);
+      precipitation.update(view, encoder, cloudField.present, airHere.temperature);
+      fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, plants);
+      relief.update(view, light.offset, encoder);
+      // The air on the ground, for the haze and fog. Wind stirs fog away.
+      const under = normalize(view.surfacePos);
+      const { humidity } = localAir.at(under, airPlace.ground, airPlace);
+      const breeze = wind.at(under, airPlace.ground + 10, { gusts: false });
+      const fog = localAir.fog(under, airPlace) * (1 - smoothstep(3, 8, Math.hypot(...breeze)));
+      const groundAir = { humidity, fog, height: airPlace.ground, low: airPlace.low, cover: precipitation.here?.cover ?? 0.3 };
+      lightning.update(view, cloudField.weather.time, sky.flash);
+      clouds.lit = lightning.lit;
+      sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
+    },
+    draw(encoder, view) {
+      drawScene(shared, encoder, (pass) => {
+        terrain.draw(pass);
+        roads.draw(pass, false);
+        // Water over a game's things has to be drawn after them, at four samples.
+        if (!scene.occupied) rivers.draw(pass);
+      }, plants.inView || roads.thin || scene.occupied ? (pass) => {
+        plants.draw(pass);
+        roads.draw(pass, true);
+        scene.draw(pass, view);
+        if (scene.occupied) {
+          pass.setBindGroup(0, uniforms.bindGroup);
+          rivers.draw(pass, SCENE_SAMPLES);
+        }
+      } : null);
+    },
+    finish(frame, view) {
+      const { encoder } = frame;
+      if (cloudField.present) clouds.render(frame, view);
+      const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, cloudField.present ? clouds : undefined,
+        (pass) => {
+          balls.draw(pass, cloudField.present);
+          fall.draw(pass, targets.depth, uniforms.bindGroup);
+        },
+        cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
+      scene.drawTransparent(encoder, image, targets.depth, view);
+      return image;
+    },
+    collect: () => sim.collect(),
+  };
+}
+
+/** A body of bare ground under a black sky. */
+function* makeAirless(shared: Shared, placed: Placed): Making {
+  const { uniforms, targets, navigator, system } = shared;
+  const { body } = placed;
+  const owned = new Owned(shared.device);
+  const { device } = owned;
+  // STAND-INS until src/planet/airless-producer.ts lands. Then, with a PaintStore: AirlessField(body, paint),
+  // AirlessProducer(device, body, paint) and Relief(device, body, producer, paint).
+  const field: GroundField = new FlatField(body);
+  const producer = new FlatProducer(device);
+  const relief = noRelief(device);
+  yield;
+  const air = new Air();
+  // Made in the Earth's air, which the exposure is measured against.
+  const sky = new Sky(device, body, uniforms.layout, air, noTrees(device), relief, noRain(device));
+  const neighbours = new Neighbours(system, placed);
+  const light = new MainLight(body);
+  const balls = new Balls(device, sky.composing, neighbours, body);
+  air.set(PRESETS.none);
+  const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
+  yield;
+  const sea = noSea(device, body);
+  const clock = { time: 0 };
+  const sim = new Simulators(device, body, system, sea, noWind, clock, air, field, noAir, { here: null }, () => -Infinity, navigator, () => [], () => []);
+  const scene = new Scene(shared.device, body, uniforms, lighting);
+  const tracks = new TrackWindow(device, sim.tracks, (dir) => field.heightAt(dir));
+  const terrain = new Terrain(device, body, producer, uniforms.layout, sky.lightingWgsl, {
+    ocean: sea,
+    tracks,
+    lightingLayout: sky.lightingLayout,
+    lightingBindGroup: sky.lightingBindGroup,
+  });
+  const groundAir = { humidity: 0, fog: 0, height: 0, low: 0, cover: 0 };
+  const readings: Readings = { wind: () => null, waves: () => null, air: noAir.at(), falling: null };
+  let places: PlacesMenu | null = null;
+
+  return {
+    placed, sim, scene, field, readings, light,
+    lightning: null,
+    suitable: () => true,
+    world: null,
+    get stats() {
+      return { ...terrain.stats, gpuBytes: owned.bytes };
+    },
+    get progress() {
+      return terrain.settled ? 1 : Math.min(0.05 + 0.95 * terrain.progress, 0.99);
+    },
+    get exposure() {
+      return sky.exposure;
+    },
+    open(controls) {
+      navigator.iceAt = () => -Infinity;
+      places = new PlacesMenu(controls, START, () => navigator.goTo(null));
+    },
+    async close() {
+      places?.remove();
+    },
+    destroy: () => owned.destroy(),
+    simulate({ waveStep }) {
+      sim.update(navigator.view, waveStep, navigator.jumps);
+    },
+    follow(view) {
+      neighbours.update(view);
+      light.update(view, neighbours);
+    },
+    prepare(encoder, view) {
+      clock.time = view.weatherTime;
+      // After the simulators' steps, which press the ruts.
+      tracks.update(view, clock.time, navigator.jumps, 0, 0);
+      terrain.update(view, encoder, targets.width / targets.height, 1);
+      sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
+    },
+    draw(encoder, view) {
+      drawScene(shared, encoder, (pass) => terrain.draw(pass), scene.occupied ? (pass) => scene.draw(pass, view) : null);
+    },
+    finish(frame, view) {
+      const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, undefined, (pass) => balls.draw(pass, false));
+      scene.drawTransparent(frame.encoder, image, targets.depth, view);
+      return image;
+    },
+    collect() {},
+  };
+}

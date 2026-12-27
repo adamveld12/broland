@@ -122,6 +122,10 @@ export class Vectors implements VectorFeatures {
     });
   }
 
+  destroy(): void {
+    this.worker.terminate();
+  }
+
   /** The basins around the camera are loaded and shaped, or no more will come. */
   get settled(): boolean {
     return this.failed || (!this.busy && this.releveller.idle);

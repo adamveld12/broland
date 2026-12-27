@@ -116,6 +116,16 @@ export class Panel {
     if (!this.page || localStorage.getItem(TAB_KEY) === tab.id) this.show(page, false);
   }
 
+  /** Takes every tab away, before those of another world are added. */
+  clear(): void {
+    for (const { button: tab, body } of this.pages) {
+      tab.remove();
+      body.remove();
+    }
+    this.pages.length = 0;
+    this.page = null;
+  }
+
   setOpen(open: boolean): void {
     this.open = open;
     this.render();

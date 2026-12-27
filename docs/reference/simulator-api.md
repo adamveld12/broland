@@ -275,7 +275,7 @@ if (broland.world.name !== "My airfields") {
 
 ## How it works
 
-`Simulators.update` runs once a frame after the ocean (`src/main.ts`). It calls the step listeners, then dispatches one compute pass for the points they sampled.
+`Simulators.update` runs once a frame before the camera moves (`src/globe.ts`). It calls the step listeners, then dispatches one compute pass for the points they sampled.
 
 **Ground.** `probe.sample` asks the CPU height field (`src/planet/terrain.ts`, `CpuHeightField`) for the height of the finest terrain tiles, with the vector features (`src/vector/shape.ts`) and painting applied. It asks again when a point has moved 1 cm, when roads, rivers or lakes change or load, and when paint changes. A still point costs no lookup.
 

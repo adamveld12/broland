@@ -88,7 +88,7 @@ The readout shows the wind at the camera below 50 km. The **Storm at sea** place
 | Sea state | Smooth, 10 m, sea, now and up to 4 days back | Waves and swell | `src/ocean/state.ts` |
 | Sea surface and foam | Smooth, 10 m, baked map | Wave direction on screen | `src/ocean/windmap.wgsl` |
 | Plants | Smooth, 10 m above the ground at the camera | Lean, sway, flutter | `src/plants/sway.ts` |
-| Fog | Smooth, 10 m | Clears fog from 3 m/s, all of it at 8 m/s | `src/main.ts` |
+| Fog | Smooth, 10 m | Clears fog from 3 m/s, all of it at 8 m/s | `src/globe.ts` |
 | Simulator samples | Full wind at the point | Sailing, flight | `src/sim/index.ts` |
 
 Rivers and lakes do not read it: their wind waves use a fixed west wind. Sand ripples also have a fixed direction.

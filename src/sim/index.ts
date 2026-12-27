@@ -17,7 +17,7 @@ import type { Navigator } from "../nav/index.ts";
 import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
 import { FELT_BYTES, WAVES_MADE, type HullShape, type SplashShape, type WakeHull } from "../ocean/wake.ts";
-import type { CpuHeightField } from "../planet/terrain.ts";
+import type { GroundField } from "../planet/terrain.ts";
 import type { Tree } from "../plants/index.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import type { Rail } from "../roads/rails.ts";
@@ -28,7 +28,7 @@ import type { Weather } from "../weather/index.ts";
 import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/local.ts";
 import type { Wind } from "../wind/index.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
-import { landAt, rutIn, surfaceAt, type Land, type Surface } from "./surface.ts";
+import { dustAt, landAt, rutIn, surfaceAt, type Land, type Surface } from "./surface.ts";
 
 export type { BodyWorld, State, World } from "../bodies/worlds.ts";
 export type { HullShape, SplashShape } from "../ocean/wake.ts";
@@ -284,23 +284,28 @@ export class Simulators {
   private current: BodyWorld;
   private told: BodyWorld;
   private clock = 0;
+  /** Height of still water, below everything where there is no sea. */
+  private readonly still: number;
+  private readonly landAt: typeof landAt;
 
   constructor(
     private readonly device: GPUDevice,
     world: Body,
     system: System,
-    private readonly ocean: Ocean,
-    private readonly wind: Wind,
+    private readonly ocean: Pick<Ocean, "wgsl" | "layout" | "bindGroup" | "state" | "wake">,
+    private readonly wind: Pick<Wind, "at">,
     private readonly weather: Pick<Weather, "time">,
     private readonly air: Pick<Air, "settings">,
-    private readonly field: CpuHeightField,
-    private readonly localAir: LocalAir,
+    private readonly field: GroundField,
+    private readonly localAir: Pick<LocalAir, "at">,
     private readonly precipitation: Pick<Precipitation, "here">,
     private readonly iceAt: (dir: Vec3) => number,
     private readonly navigator: Pick<Navigator, "hold">,
     private readonly treesAt: (at: Vec3, radius: number) => Tree[],
     private readonly railsAt: (at: Vec3, radius: number) => Rail[],
   ) {
+    this.still = world.sea ? 0 : -Infinity;
+    this.landAt = world.airHeight > 0 ? landAt : dustAt;
     this.camera = [world.radius, 0, 0];
     this.tracks = new TrackStore(world.radius);
     this.worlds = new Worlds(system);
@@ -447,7 +452,7 @@ export class Simulators {
     if (deck > -Infinity && radius - this.current.radius >= deck - DECK_STEP) return;
     const inland = this.field.waterAt(dir);
     const { road, water } = this.field.edges(dir);
-    const land = landAt(this.current.radius, dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
+    const land = this.landAt(this.current.radius, dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
       { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 });
     const here = this.precipitation.here;
     const surface = surfaceAt(land, {
@@ -547,7 +552,8 @@ export class Simulators {
     if (others + points.length > MAX_POINTS) throw new Error(`probes hold at most ${MAX_POINTS} points together`);
     const { slots, samples } = probe;
     slots.length = samples.length = points.length;
-    probe.pending = points.length > 0;
+    // Only water is read from the GPU.
+    probe.pending = points.length > 0 && this.still === 0;
     const here = this.precipitation.here;
     for (let i = 0; i < points.length; i++) {
       const slot = (slots[i] ??= newSlot());
@@ -571,7 +577,7 @@ export class Simulators {
       }
       if (!(distance(dir, slot.landAt) * this.current.radius < LAND_STEP)) {
         slot.landAt.set(dir);
-        landAt(this.current.radius, dir, slot.ground, this.rise(dir, slot.ground), slot.loose, this.field.paint?.at(dir) ?? null, slot.land);
+        this.landAt(this.current.radius, dir, slot.ground, this.rise(dir, slot.ground), slot.loose, this.field.paint?.at(dir) ?? null, slot.land);
       }
 
       // Read where the point will be by the time the answer arrives.
@@ -635,7 +641,7 @@ export class Simulators {
 
   private fillWater(slot: Slot, sample: Sample, p: Vec3, up: Vec3, wakes: boolean): void {
     const inland = slot.inland > Math.max(slot.ground, 0);
-    sample.depth = Math.max(0, (inland ? slot.inland : 0) - slot.ground);
+    sample.depth = Math.max(0, (inland ? slot.inland : this.still) - slot.ground);
     const age = this.waveTime - slot.time;
     // Lakes and rivers are level and still but for wakes, so only they are worth a reading.
     const read = (!inland || wakes) && sample.depth > 0 && age <= STALE && distance(p, slot.at) < FAR / 10;

@@ -20,8 +20,6 @@
 @group(2) @binding(19) var precip_history: texture_cube<f32>;
 @group(2) @binding(20) var precip_sampler: sampler;
 
-const sky_GROUND = vec3f(0.22, 0.22, 0.14);
-
 // Water, after Bruneton, Neyret and Holzschuch 2010, "Real-time Realistic Ocean
 // Lighting using Seamless Transitions from Geometry to BRDF", following
 // ocean.glsl of their demo (licence in ../ocean/LICENSE): Gaussian slopes of
@@ -232,7 +230,7 @@ fn sky_lightShaded(offset: vec3f, lift: f32, trees: bool) -> sky_Light {
   let scattered = clearSun * (max(muS, 0.0) * (deck - cloud.x) * relief.y);
   let flash = sky_flash(offset);
   // Part of a flash comes by way of the cloud and air, from all round.
-  let diffuse = skyE * deck + scattered + sky_FLASH * (flash.w * (0.3 + 0.3 * max(dot(flash.xyz, up), 0.0)));
+  let diffuse = skyE * deck + scattered + sky_GROUND * clearSun * (sky_AROUND * max(muS, 0.0)) + sky_FLASH * (flash.w * (0.3 + 0.3 * max(dot(flash.xyz, up), 0.0)));
   return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE, diffuse,
     cloud.x * relief.x);
 }

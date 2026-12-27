@@ -47,6 +47,7 @@ export class Library {
   private indices: GPUBuffer | null = null;
   private tile = 0;
   private byte = 0;
+  private readonly worker = startWorker(FLORA_WORKER_URL);
 
   constructor(private readonly device: GPUDevice) {
     this.table = device.createBuffer({ label: "species", size: TABLE_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -54,7 +55,7 @@ export class Library {
       this.data.set(right, BASIS_AT + view * 8);
       this.data.set(toEye, BASIS_AT + view * 8 + 4);
     });
-    const worker = startWorker(FLORA_WORKER_URL);
+    const { worker } = this;
     worker.onmessage = ({ data }: MessageEvent<Flora | number>) => {
       if (typeof data === "number") {
         this.built = data;
@@ -68,6 +69,10 @@ export class Library {
       this.failed = true;
       console.error(`Plants are off: ${FLORA_WORKER_URL} failed. ${event.message ?? "It could not be loaded."}`);
     };
+  }
+
+  destroy(): void {
+    this.worker.terminate();
   }
 
   /** Share of the way to `loaded`; most of it is the worker's. */

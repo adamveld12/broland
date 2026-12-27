@@ -13,20 +13,32 @@ const STIFFNESS = 12;
 const MEAN_TIME = 8;
 
 export class Water {
+  /** Height of still water: 0, or below everything on a body without a sea. */
+  readonly still: number;
   /** The latest wave height, above sea level. */
-  level = 0;
+  level: number;
   private previous = 0;
   private rate = 0;
   private eyeRate = 0;
   /** No wave is higher than this. */
-  max = 0;
+  max: number;
   /** Smoothed surface, metres above sea level. */
-  mean = 0;
+  mean: number;
   /** Lowest height above sea level for a floating eye. */
-  eye = FREEBOARD;
+  eye: number;
+
+  constructor(private readonly sea: boolean) {
+    this.still = this.level = this.max = this.mean = sea ? 0 : -Infinity;
+    this.eye = this.still + FREEBOARD;
+  }
+
+  /** The highest water to expect: the wave here, or with a share of 1 the highest anywhere. */
+  bound(share: number): number {
+    return this.sea ? this.level + (this.max - this.level) * share : this.still;
+  }
 
   step(dt: number): void {
-    if (dt <= 0) return;
+    if (dt <= 0 || !this.sea) return;
     const raw = Math.max(-MAX_RATE, Math.min(MAX_RATE, (this.level - this.previous) / dt));
     this.previous = this.level;
     this.rate += (raw - this.rate) * (1 - Math.exp(-dt / RATE_TIME));

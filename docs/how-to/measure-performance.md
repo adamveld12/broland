@@ -12,14 +12,14 @@ Find out what a change costs in GPU time and memory, against the budget of 7 ms 
 | Row | Read it as |
 |---|---|
 | GPU | GPU time of a frame, a few frames old. Compare with 7 ms |
-| GPU memory | What the systems report, in MiB. 2.5 GB is about 2380 MiB |
+| GPU memory | All buffers and textures of the world, in MiB. 2.5 GB is about 2380 MiB |
 | Render scale | GPU times compare only at the same scale |
 | CPU | JavaScript time of a frame |
 | FPS, 1% low | Smoothness, capped by the display |
 
 What the GPU time leaves out: the editor overlay and uploads made outside passes. It needs `timestamp-query`; otherwise it reads `n/a`.
 
-What GPU memory leaves out: it is a sum of counts kept by terrain, plants, shadows, rain and snow, ocean, clouds, rivers, roads, relief, wind and precipitation. Sky's textures, the scene colour and depth, and small buffers are not in it. It is a lower bound.
+What GPU memory leaves out: the scene colour and depth, post-processing, and what a game makes itself. It is a lower bound.
 
 The render scale drops only when frames pass 16.6 ms, so within the budget it stays at 100%.
 

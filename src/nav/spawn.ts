@@ -22,8 +22,8 @@ function slope(radius: number, field: HeightField, dir: Vec3, height: number): n
 /** Whether a place on land is somewhere the player should start. */
 export type SpawnFilter = (dir: Vec3, height: number) => boolean;
 
-/** Unit direction in surface axes; `sun` is the unit direction to the sun. */
-export function findSpawn(radius: number, field: HeightField, sun: Vec3, suitable: SpawnFilter): MVec3 {
+/** Unit direction in surface axes; `sun` is the unit direction to the sun, `sea` the height of still water. */
+export function findSpawn(radius: number, field: HeightField, sun: Vec3, sea: number, suitable: SpawnFilter): MVec3 {
   const dir: MVec3 = [0, 0, 0];
   const land: MVec3 = [...sun] as MVec3;
   let haveLand = false;
@@ -35,12 +35,12 @@ export function findSpawn(radius: number, field: HeightField, sun: Vec3, suitabl
     const elevation = dot(dir, sun);
     if (elevation < 0.35 || elevation > 0.85) continue;
     const height = field.heightAt(dir);
-    if (height <= 0) continue;
+    if (height <= sea) continue;
     if (!haveLand) {
       set(dir[0], dir[1], dir[2], land);
       haveLand = true;
     }
-    if (height >= 20 && height <= 1500 && suitable(dir, height) && slope(radius, field, dir, height) < 0.15) return dir;
+    if (height >= sea + 20 && height <= 1500 && suitable(dir, height) && slope(radius, field, dir, height) < 0.15) return dir;
   }
   return land;
 }

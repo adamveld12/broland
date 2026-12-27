@@ -1,5 +1,6 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
-import { gravityOf, type Body, type Placed, type Star } from "../bodies/body.ts";
+import { gravityOf, type Body, type Placed, type Star, type System } from "../bodies/body.ts";
+import { sphereOfInfluence } from "../bodies/system.ts";
 import { DECK_STEP, LIGHT_SPEED, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
 import { iceCarries } from "../rivers/ice";
 import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
@@ -94,7 +95,9 @@ export class Navigator {
   /** Radius of the body's sphere of influence. */
   private readonly influence: number;
   private readonly input: Input;
-  private readonly field: HeightField;
+  private readonly star: Star;
+  /** What is walked on and flown over: the ground of the globe that is shown. */
+  field!: HeightField;
   /** Shift and the wheel as the speed feels them, eased. */
   private boost = 0;
   private wheel = 1;
@@ -116,7 +119,7 @@ export class Navigator {
   private swim = false;
   /** Water depth under a walking player, 0 on land. */
   private depth = 0;
-  private readonly water = new Water();
+  private readonly water: Water;
   /** `Rivers.iceAt`; nothing freezes until it is set. */
   iceAt: (dir: Vec3) => number = () => -Infinity;
   private followed: Target | null = null;
@@ -149,22 +152,17 @@ export class Navigator {
   private readonly sunOffset: MVec3 = [0, 0, 0];
   private readonly state: Mutable<ViewState>;
 
-  constructor(
-    placed: Placed,
-    private readonly star: Star,
-    canvas: HTMLCanvasElement,
-    heightField: HeightField,
-    suitableSpawn: SpawnFilter,
-  ) {
-    const { body, orbit } = placed;
+  /** It has no place until `begin`. */
+  constructor(system: System, placed: Placed, canvas: HTMLCanvasElement) {
+    const { body } = placed;
     this.body = body;
-    this.frames = new Frames(placed, star);
+    this.star = system.star;
+    this.water = new Water(body.sea);
+    this.frames = new Frames(system, placed);
     this.yearDays = Math.floor(this.frames.year / body.day);
     this.gravity = gravityOf(body);
-    this.influence = orbit.axis * (body.mass / star.mass) ** 0.4;
-    this.field = heightField;
+    this.influence = sphereOfInfluence(system, placed);
     this.input = new Input(canvas);
-    this.spawn(suitableSpawn);
     this.state = {
       time: 0,
       weatherTime: 0,
@@ -182,6 +180,14 @@ export class Navigator {
       swimming: false,
       boost: false,
     };
+  }
+
+  /** Stands the player on `field` at a suitable place to start. */
+  begin(field: HeightField, suitable: SpawnFilter): void {
+    this.field = field;
+    const dir = findSpawn(this.body.radius, field, this.sunDirection(), this.water.still, suitable);
+    scale(dir, groundRadius(this.body.radius, field, dir, this.water.still), this.start);
+    this.stand(dir);
     this.publish();
   }
 
@@ -388,12 +394,6 @@ export class Navigator {
     set(0, 0, 0, this.vel);
   }
 
-  private spawn(suitable: SpawnFilter): void {
-    const dir = findSpawn(this.body.radius, this.field, this.sunDirection(), suitable);
-    scale(dir, groundRadius(this.body.radius, this.field, dir), this.start);
-    this.stand(dir);
-  }
-
   /** Unit direction from the planet to the sun, surface frame. */
   private sunDirection(): MVec3 {
     return normalize(this.frames.convertPosition([0, 0, 0], "system", "surface", this.time));
@@ -402,7 +402,7 @@ export class Navigator {
   /** Puts the camera at eye height above the ground in direction `dir`. */
   private stand(dir: Vec3): void {
     const sun = this.sunDirection();
-    scale(dir, groundRadius(this.body.radius, this.field, dir) + EYE_HEIGHT, this.pos);
+    scale(dir, groundRadius(this.body.radius, this.field, dir, this.water.still) + EYE_HEIGHT, this.pos);
 
     // Face the horizon, 60 degrees off the sun so the ground is side-lit.
     const toSun = normalize(addScaled(sun, dir, -dot(sun, dir)));
@@ -573,8 +573,7 @@ export class Navigator {
     const to = this.frames.convertPosition(pos, frame, "surface", t1, b);
     // The wave height is local and late, so fast flight keeps above any wave instead.
     const fast = Math.max(0, Math.min(1, (length(this.vel) - WAVE_BOUND_FROM) / (WAVE_BOUND_FULL - WAVE_BOUND_FROM)));
-    const sea = this.water.level + (this.water.max - this.water.level) * fast;
-    if (sweepPlanet(this.body, this.field, from, to, c, sea)) {
+    if (sweepPlanet(this.body, this.field, from, to, c, this.water.bound(fast))) {
       this.frames.convertPosition(c, "surface", frame, t1, pos);
       normalize(c, c);
       if (frame !== "surface") rotate(this.frames.surfaceRotation(t1, this.q), c, c);
@@ -651,7 +650,7 @@ export class Navigator {
       terrain = deck;
       inland = -Infinity;
     }
-    this.depth = Math.max(0, Math.max(inland, 0) - terrain);
+    this.depth = Math.max(0, Math.max(inland, this.water.still) - terrain);
     // Stand on the ground or float, whichever holds the eye higher, without a corner between them.
     const standing = terrain + EYE_HEIGHT;
     const afloat = inland > this.water.mean ? inland + this.water.eye - this.water.level : this.water.eye;

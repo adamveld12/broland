@@ -160,6 +160,12 @@ export class Plants implements ShadowCaster {
     this.scene = { body, frameLayout, groupLayout, casterLayout, lighting };
   }
 
+  /** Ends the workers; the buffers and textures go with the device's owner. */
+  destroy(): void {
+    this.worker.terminate();
+    this.library.destroy();
+  }
+
   /** Metres to which trees are drawn one by one. */
   get treeRange(): number {
     return this.drawing?.quads.range ?? LAYERS[LAYER_TREE].range;

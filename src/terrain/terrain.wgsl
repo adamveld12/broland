@@ -45,6 +45,9 @@ override TRACKS: u32 = 0u;
 // Patch quads per side of a mesh quad.
 const SUB = ${SUB}u;
 
+// Ground below 0 is under water; without a sea it is ground like any other.
+const SEA = ${SEA};
+
 const FADE_FRAMES = 15.0;
 
 const R = body_RADIUS;
@@ -72,6 +75,11 @@ struct Varyings {
 
 fn load_height(v: vec2i, slot: u32) -> vec2f {
   return textureLoad(heightTex, v + 2, slot, 0).rg;
+}
+
+// Height of the ground, or of the sea over it.
+fn above_sea(height: f32) -> f32 {
+  return select(height, max(height, 0.0), SEA);
 }
 
 // A tile's corners relative to the camera and their verticals.
@@ -192,12 +200,12 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
     own = load_height(g, slot);
     ends = vec2f(load_height(g - step, slot).g, load_height(g + step, slot).g);
   }
-  let parent = 0.5 * (max(ends.x, 0.0) + max(ends.y, 0.0));
+  let parent = 0.5 * (above_sea(ends.x) + above_sea(ends.y));
   let raw = mix(own.r, own.g, morph);
   // The parent's chord lies this far under the sphere between its vertices.
   let edge = t.corner[1] - t.corner[0];
   let chordSag = f32(odd.x + odd.y) * dot(edge, edge) * 4.0 / (f32(QUADS * QUADS) * 8.0 * R);
-  let h = mix(max(own.r, 0.0), parent, morph) - morph * chordSag - skirt;
+  let h = mix(above_sea(own.r), parent, morph) - morph * chordSag - skirt;
 
   // Waves are not linear between vertices, so a morphing odd vertex blends its
   // own wave with those of its two parent vertices, each evaluated exactly as
@@ -207,7 +215,7 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   let heights = vec3f(select(raw, own.r, between > 0.0), ends);
   var wave = vec3f(0.0);
   for (var i = 0; i < 3; i++) {
-    if (weights[i] <= 0.0 || heights[i] >= 0.0) { continue; }
+    if (!SEA || weights[i] <= 0.0 || heights[i] >= 0.0) { continue; }
     let to = array<f32, 3>(0.0, -1.0, 1.0)[i];
     let p = sphere_point(t, f + to * vec2f(step) / f32(QUADS));
     wave += weights[i] * water_displace(p.base + p.m * (p.sag / p.k), p.m / p.k, -heights[i]);
@@ -527,7 +535,7 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   // Sand stays dark and a little glossy just above the water. The band fades
   // where it is thinner than a pixel.
   let h = in.heightMorph.x;
-  let wet = (1.0 - smoothstep(0.08, 0.35, h)) * min(1.0, 0.35 / max(heightWidth, 1e-6));
+  let wet = f32(SEA) * (1.0 - smoothstep(0.08, 0.35, h)) * min(1.0, 0.35 / max(heightWidth, 1e-6));
   let roughness = mix(albedo.a, 0.4, select(0.0, wet, h > 0.0));
   let open = sky_standOpenness(cover.x / forest_GEOMETRIC_SHARE * forest_MAX_DENSITY, 10.0);
   // The cover a little towards the sun, within the textures' border of two texels.
@@ -643,7 +651,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let texel = sqrt((dot(dx, dx) + dot(dy, dy)) / max(dot(gridDx, gridDx) + dot(gridDy, gridDy), 1e-12)) / SPLIT;
   let sunPixels = forest_sunPixels(dx, dy, normalize(in.vertical), max(forest_RELIEF_REACH, texel * (1.0 + in.heightMorph.y)));
   // The shore is cut per pixel from the interpolated height.
-  let water = saturate(-h / max(SHORE_DEPTH, heightWidth));
+  let water = f32(SEA) * saturate(-h / max(SHORE_DEPTH, heightWidth));
   if (ocean_WAKE && water > 0.0 && ocean_inHull(in.offset)) { discard; }
   var color = vec3f(0.0);
   if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, dx, dy, sunPixels); }

@@ -16,10 +16,10 @@ const up: MVec3 = [0, 0, 0];
 
 /**
  * Distance from the centre of a body of `radius` to what is below `p` (surface frame): the
- * terrain, the water (`sea` is its height), or a bridge deck that `p` is at or
+ * terrain, the water (`sea` is its height, -Infinity without any), or a bridge deck that `p` is at or
  * above, within DECK_STEP.
  */
-export function groundRadius(radius: number, field: HeightField, p: Vec3, sea = 0): number {
+export function groundRadius(radius: number, field: HeightField, p: Vec3, sea: number): number {
   normalize(p, unit);
   const deck = field.deckAt?.(unit) ?? -Infinity;
   if (length(p) - radius >= deck - DECK_STEP && deck > -Infinity) return radius + deck;
@@ -40,7 +40,7 @@ function lift(radius: number, field: HeightField, p: MVec3, sea: number): void {
  * Moves from `from` towards `to` (surface frame). Writes the reachable position
  * into `out` and returns true when the ground was in the way.
  */
-export function sweepPlanet({ radius, maxHeight }: Body, field: HeightField, from: Vec3, to: Vec3, out: MVec3, sea = 0): boolean {
+export function sweepPlanet({ radius, maxHeight }: Body, field: HeightField, from: Vec3, to: Vec3, out: MVec3, sea: number): boolean {
   const shell = radius + maxHeight + CLEARANCE;
   copy(from, start);
   let hit = clearance(radius, field, start, sea) < -EPSILON;

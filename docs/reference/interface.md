@@ -54,7 +54,7 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 | CPU | Smoothed time the frame's JavaScript takes, up to the HUD update |
 | GPU | Last timed frame; `n/a` without timestamp queries |
 | Tiles drawn, cached, pending | Terrain tiles |
-| GPU memory | Sum of what most systems report, MiB; see [Measure performance](../how-to/measure-performance.md) |
+| GPU memory | All buffers and textures of the world, MiB; see [Measure performance](../how-to/measure-performance.md) |
 | Heap memory | JavaScript heap; `N/A` where the browser does not report it |
 | Render scale | Width of the scene as a share of the canvas's; above 100 % with super resolution |
 
@@ -294,7 +294,7 @@ If the device cannot start or is lost, a card "The planet engine stopped" shows 
 
 ## How it works
 
-- `#ui` is a layer over the canvas. `src/main.ts` creates `Hud`, `TimeControl`, `PlacesMenu` and `Studio` in it.
+- `#ui` is a layer over the canvas. `src/main.ts` creates `Hud`, `TimeControl` and `Studio` in it; the world shown adds its `PlacesMenu` and tabs (`src/globe.ts`).
 - `Hud.update` runs once a frame. It measures frame intervals, moves the markers every frame and rewrites text every 100 ms, only where it changed.
 - `Studio` (`src/studio/index.ts`) owns the panel, the undo history and the active `CanvasTool`. It listens for keys in the capture phase, so a key a tool takes does nothing else.
 - `Panel` mounts a tab's content the first time it shows and calls its `refresh` each frame while visible.
@@ -304,7 +304,7 @@ If the device cannot start or is lost, a card "The planet engine stopped" shows 
 
 | Export | File | Use |
 |---|---|---|
-| `Hud`, `TimeControl`, `PlacesMenu`, `showFatal`, `holdLoading` | `src/shell/index.ts` | Built by `main.ts` |
+| `Hud`, `TimeControl`, `PlacesMenu`, `showFatal`, `holdLoading` | `src/shell/index.ts` | Built by `main.ts`, the menu by `globe.ts` |
 | `TimeControl.timeScale` | `src/shell/time.ts` | 0 when paused |
 | `Studio.add(tab, tool?)`, `Studio.history`, `Studio.replace(load)` | `src/studio/index.ts` | New tabs, undo, loading another world |
 | `Tab`, `CanvasTool`, `Edit`, `Section` | `src/studio/types.ts` | Contracts for editor parts |

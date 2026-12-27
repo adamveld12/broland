@@ -67,7 +67,7 @@ export class Camera {
     const R = this.body.radius;
     [this.x, this.y, this.z] = view.surfacePos;
     this.radius = Math.hypot(this.x, this.y, this.z);
-    this.ground = view.altitudeGround === null ? 0 : Math.max(0, this.radius - R - view.altitudeGround);
+    this.ground = view.altitudeGround === null ? 0 : Math.max(this.body.sea ? 0 : -Infinity, this.radius - R - view.altitudeGround);
     this.altitude = this.radius - R - this.ground;
     const [x, y, z, w] = view.orientation;
     const b = this.basis;
@@ -151,9 +151,10 @@ export class Camera {
   visible(dirs: Float64Array, chord2: number, lo: number, hi: number): boolean {
     // Water is drawn at sea level, moved by waves in any direction.
     const R = this.body.radius, occluder = R + this.body.minHeight;
-    const waves = lo < 0 ? this.waveHeight : 0;
-    lo = lo < 0 ? -waves : lo;
-    hi = Math.max(hi, waves);
+    const wet = lo < 0 && this.body.sea;
+    const waves = wet ? this.waveHeight : 0;
+    lo = wet ? -waves : lo;
+    if (this.body.sea) hi = Math.max(hi, waves);
     const angle = 2 * Math.asin(Math.min(1, Math.sqrt(chord2) / 2));
     if (angle > Math.acos(Math.min(1, occluder / this.radius)) + Math.acos(occluder / (R + hi))) return false;
 

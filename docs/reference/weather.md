@@ -1,6 +1,6 @@
 # Weather
 
-The weather is the clock, the five controls, the moving storm systems, the global cloud map and the air at a point (temperature, dew point, humidity, haze, fog). The code is in `src/weather/`; `src/main.ts` connects it to the rest of the engine. For the chain of cause and effect, see [How the weather fits together](../explanation/how-the-weather-fits-together.md).
+The weather is the clock, the five controls, the moving storm systems, the global cloud map and the air at a point (temperature, dew point, humidity, haze, fog). The code is in `src/weather/`; `src/globe.ts` connects it to the rest of the engine. For the chain of cause and effect, see [How the weather fits together](../explanation/how-the-weather-fits-together.md).
 
 ![The planet from orbit with spiral storm systems and fronts](../images/weather-orbit.webp)
 *Cloud systems seen from orbit.*
@@ -67,7 +67,7 @@ Pausing the weather freezes systems, clouds, showers, lightning and the ground's
 
 ### Places menu
 
-The Places menu (`src/main.ts`) has three weather destinations.
+The Places menu (`src/globe.ts`) has three weather destinations.
 
 | Entry | Where it goes | If none |
 |---|---|---|
@@ -79,7 +79,7 @@ If it is dark at the destination of the storm or thunderstorm entry, the clock i
 
 ## How it works
 
-Order within a frame (`src/main.ts`): local air at the camera, ocean, simulators, …, cloud field (which repaints the weather map), wind, precipitation, falling particles, haze and fog, lightning, sky.
+Order within a frame (`src/globe.ts`): local air at the camera, ocean, simulators, …, cloud field (which repaints the weather map), wind, precipitation, falling particles, haze and fog, lightning, sky.
 
 ### Climate
 
@@ -156,7 +156,7 @@ It is multiplied by `1 − 0.6·cover`, shrinks toward the poles, and falls to 1
 
 ### Haze and fog
 
-`src/main.ts` computes them from the air under the camera; `src/sky/index.ts` and `src/sky/atmosphere.wgsl` draw them.
+`src/globe.ts` computes them from the air under the camera; `src/sky/index.ts` and `src/sky/atmosphere.wgsl` draw them.
 
 ![Hazy humid air](../images/weather-humid-haze.webp)
 *Damp air multiplies the dust.*

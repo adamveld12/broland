@@ -1,12 +1,13 @@
 # Architecture
 
-BROLAND is one page with no runtime dependencies. TypeScript decides what to do, WGSL does the heavy work, and `src/main.ts` wires the modules together. This page explains how they fit and why.
+BROLAND is one page with no runtime dependencies. TypeScript decides what to do, WGSL does the heavy work, `src/globe.ts` wires the modules of one world together, and `src/main.ts` runs the frame. This page explains how they fit and why.
 
 ## The shape
 
 ```mermaid
 flowchart TD
-  main["main.ts: builds everything, runs the frame"]
+  main["main.ts: device, camera and page, runs the frame"]
+  globe["globe.ts: all systems of one body"]
   subgraph ui["Interface"]
     shell["shell"]
     studio["studio"]
@@ -32,11 +33,12 @@ flowchart TD
   sim["sim"]
   contracts["contracts.ts"]
 
-  main --> ui
-  main --> view
-  main --> model
+  main --> globe
   main --> nav
-  main --> sim
+  globe --> ui
+  globe --> view
+  globe --> model
+  globe --> sim
   ui --> model
   ui --> nav
   view --> model
@@ -68,14 +70,23 @@ flowchart TD
 
 The diagram is a summary. The order of work in one frame is in [The frame](../reference/frame.md).
 
+## One world at a time
+
+A `Globe` (`src/globe.ts`) is everything that belongs to one body. The device, targets, post-processing, readouts, editor panel and camera outlive it.
+
+- `makeGlobe` yields between systems. `makeAside` uses that to make a world while another is shown: it first runs the making against a device that only notes the pipelines (`src/rehearsal.ts`), compiles those in the background, then makes one system a frame.
+- `src/owned.ts` counts the GPU memory made through a globe's device and frees all of it in `destroy()`. A system needs a `destroy` of its own only for workers.
+- A body without air has no sea, weather or plants. `src/absent.ts` stands in for what the ground's shaders and the simulators read of them.
+- No module keeps anything of a world in a constant or variable of its own, as two can exist at once.
+
 ## What may import what
 
 The compiler does not enforce layers. These are the habits the code follows.
 
 - `src/contracts.ts` imports nothing from the engine. Anything may import it.
-- Only `main.ts` knows every module. Nothing imports `main.ts`.
+- Only `globe.ts` and `main.ts` know every module. Nothing else imports them.
 - The model (`planet`, `vector`, `paint`, weather) runs without the renderers that show it. It is what collision, the editor and simulators ask.
-- A renderer takes another system through an interface in `contracts.ts` (`Lighting`, `CloudField`, `OceanSurface`, `ShadowCaster`, `ReliefMap`, `TreeShadowMap`, `HeightField`, `TileProducer`) or through a type-only import, and `main.ts` passes the object in.
+- A renderer takes another system through an interface in `contracts.ts` (`Lighting`, `CloudField`, `OceanSurface`, `ShadowCaster`, `ReliefMap`, `TreeShadowMap`, `HeightField`, `TileProducer`) or through a type-only import, and `globe.ts` passes the object in.
 - `nav` depends on a `HeightField`, not on the planet. Its one other dependency is the rule for when ice carries a walker.
 - Editor parts plug into `studio` through `Tab`, `CanvasTool` and `Section` (`src/studio/types.ts`).
 - Small maths is shared from `src/nav/math.ts` and `src/cube.ts`.
