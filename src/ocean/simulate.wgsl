@@ -128,7 +128,8 @@ fn spectrum(@builtin(global_invocation_id) id: vec3u) {
     let k = n * (TAU / params.grid[g].z);
     let len = length(k);
     let w = sqrt(body_GRAVITY * len * (1.0 + len * len / (370.0 * 370.0)));
-    turns[g] = fract(turns[g] + w * params.more.y / TAU);
+    // Backwards, as the transform's waves are exp(i(kx + phase)): so they travel along k, downwind.
+    turns[g] = fract(turns[g] - w * params.more.y / TAU);
     let s0 = size[g] * select(s[g / 2u].xy, s[g / 2u].zw, g % 2u == 1u);
     let s0c = sizec[g] * select(sc[g / 2u].xy, sc[g / 2u].zw, g % 2u == 1u);
     h[g] = getSpectrum(turns[g], s0, s0c);
