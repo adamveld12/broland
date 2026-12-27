@@ -12,7 +12,7 @@ The game starts walking, at a gentle, sunlit, mild and moist place on land. On T
 
 ### Looking
 
-Click the view to capture the mouse, or drag. In edit mode, drag with the right button. A pixel of mouse travel is 0.002 rad.
+Click the view to capture the mouse, or drag. In edit mode, drag with the right button, or with the left where the tool takes no hold ([Editor](editor.md)). A pixel of mouse travel is 0.002 rad.
 
 Near the ground the planet's vertical rules: the view levels itself and pitch stops at 1.55 rad (89°). This is full below 2 km above the ground and fades to nothing at 50 km, where the camera turns freely.
 

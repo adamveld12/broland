@@ -3,6 +3,7 @@ import type { Eye } from "./cockpit.ts";
 import type { Vec3 } from "../../src/contracts.ts";
 import type { Probe, Simulators } from "../../src/sim/index.ts";
 import type { Pose } from "./flight.ts";
+import { Zoom } from "../shared/zoom.ts";
 
 export const VIEWS = ["Chase", "Tail", "Pilot", "Side"] as const;
 
@@ -16,6 +17,8 @@ const unit = (v: Vec3): Vec3 => {
 
 export class Camera {
   view = 0;
+  /** How far out the chase, tail and side eyes are; the pilot's stays put. */
+  readonly zoom = new Zoom();
   /** How far a drag has turned the view, radians. */
   yaw = 0;
   pitch = 0;
@@ -66,8 +69,8 @@ export class Camera {
     } else {
       const wanted: Vec3 = view === "Tail"
         // Fixed behind the tail, banking with the plane.
-        ? add(add([0, 0, 0], towards(forward, right, up, Math.PI + this.yaw, this.pitch), 11), up, 2.8)
-        : add(add([0, 0, 0], towards(nose, east, vertical, (view === "Side" ? Math.PI / 2 : Math.PI) + this.yaw, (view === "Side" ? 0.08 : 0.16) + this.pitch), view === "Side" ? 20 : 19), vertical, 1);
+        ? add(add([0, 0, 0], towards(forward, right, up, Math.PI + this.yaw, this.pitch), this.zoom.distance(11)), up, 2.8)
+        : add(add([0, 0, 0], towards(nose, east, vertical, (view === "Side" ? Math.PI / 2 : Math.PI) + this.yaw, (view === "Side" ? 0.08 : 0.16) + this.pitch), this.zoom.distance(view === "Side" ? 20 : 19)), vertical, 1);
       const share = this.offset ? 1 - Math.exp(-dt * (view === "Tail" ? 10 : 4)) : 1;
       this.offset = add(this.offset ?? wanted, add(wanted, this.offset ?? wanted, -1), share);
       eye = add(position, this.offset, 1);
@@ -78,7 +81,7 @@ export class Camera {
     // Never under the ground or water; the pilot's eye stays in its seat.
     const [below] = this.ground.sample([eye]);
     const radius = Math.hypot(...eye);
-    const floor = this.sim.body.radius + Math.max(below.ground, below.water?.height ?? -Infinity) + CLEAR;
+    const floor = this.sim.body.radius + Math.max(below.ground, below.water?.height ?? -Infinity) + CLEAR + this.zoom.lift;
     if (view !== "Pilot" && radius < floor) eye = add(eye, unit(eye), floor - radius);
     this.sim.look({ position: eye, forward: look, up: roll });
   }

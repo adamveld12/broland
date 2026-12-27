@@ -6,7 +6,7 @@ This page shows how to place a mountain, shape the ground and paint biomes. All 
 
 1. Fly over open land. Move with `W`, `A`, `S`, `D`, go up with `Space` and down with `C`, and change speed with the mouse wheel.
 2. Rise a few kilometres and look down.
-3. Press `V`. Drag with the right mouse button to turn the view. Drag with the left button to paint.
+3. Press `V`. Drag with the left button to paint. To turn the view, drag with the right button, or hold `Space` and drag with the left.
 
 ## Place a mountain
 

@@ -110,7 +110,7 @@ While a simulator holds the camera (`sim.look`, see [Simulator API](simulator-ap
 
 ## World editor
 
-V or **Edit world (V)** opens it, in the design system's pop-out tray at the right. The tray is not modal, so the view beside it still takes the mouse; **×** closes it and leaves edit mode. In edit mode the mouse is not captured: the left button works the tool of the tab showing, and the right button turns the view.
+V or **Edit world (V)** opens it, in the design system's pop-out tray at the right. The tray is not modal, so the view beside it still takes the mouse; **×** closes it and leaves edit mode. In edit mode the mouse is not captured: the left button works the tool of the tab showing or, where the tool takes no hold, turns the view; the right button always turns it.
 
 The panel has eight tabs in lines of three, three and two (Features, Roads, Terrain; Biomes, Sky, Air; World, Settings), the tab's content and a footer with **Undo**, **Redo** and **Own window** / **Dock**. The last tab used is remembered in this browser. **Own window** moves the panel into a popup; if the browser blocks it, a message says so. With the panel in its own window and edit mode off, the footer says "Edit mode is off; press V."
 
@@ -270,7 +270,7 @@ Movement is described in [Navigation](navigation.md).
 | Key | Action |
 |---|---|
 | Click the view | Capture the mouse (not in edit mode); Esc releases it, as browsers do |
-| Drag | Turn the view (left button; right button in edit mode) |
+| Drag | Turn the view (left or right button in edit mode; see [Editor](editor.md)) |
 | W A S D | Move |
 | Space, C | Up, down; Space jumps when walking. On a button the keyboard has reached, Space presses it instead |
 | Q, E | Roll, when flying |

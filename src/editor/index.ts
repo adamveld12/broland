@@ -220,6 +220,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       },
       stop: () => this.stop(),
       down: (p) => this.down(p),
+      click: (p) => this.press(p.x, p.y, p.time),
       move: (p) => this.move(p),
       up: (p) => this.up(p),
       cancel: () => this.cancel(),
@@ -246,9 +247,12 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     this.canvas.style.cursor = "";
   }
 
-  down(p: ToolPointer): void {
+  /** Takes only a press on a point or a line; placing and deselecting wait for the click. */
+  down(p: ToolPointer): boolean {
     this.move(p);
+    if (this.tool !== "select" || !this.hit(p.x, p.y)) return false;
     this.press(p.x, p.y, p.time);
+    return true;
   }
 
   move({ x, y, alt }: ToolPointer): void {

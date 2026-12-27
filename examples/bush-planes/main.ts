@@ -26,7 +26,7 @@ const degrees = (radians: number): string => `${String(Math.round((radians / DEG
 const kilometres = (m: number): string => (m < 1000 ? `${m.toFixed(0)} m` : `${(m / 1000).toFixed(1)} km`);
 const duration = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 /** The keys of the game, which the engine's own shortcuts must not see. */
-const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE", "KeyF", "KeyT", "KeyH", "KeyI", "KeyL", "KeyN", "KeyB", "KeyG", "KeyC", "KeyR"];
+const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE", "KeyF", "KeyT", "KeyH", "KeyI", "KeyL", "KeyN", "KeyB", "KeyX", "KeyC", "KeyR"];
 /** Where the browser keeps whether the game helps to fly. */
 const ASSIST = "bush-planes-assist";
 /** Of the flaps, a press of the key. */
@@ -157,7 +157,7 @@ async function start(broland: Broland): Promise<void> {
     if (event.repeat) return;
     if (event.code === "KeyC") camera.next();
     else if (event.code === "KeyR") startOver();
-    else if (event.code === "KeyG") descending = !descending;
+    else if (event.code === "KeyX") descending = !descending;
     else if (event.code === "KeyF") set.flaps = clamp(set.flaps + (event.shiftKey ? -NOTCH : NOTCH), 0, 1);
     else if (event.code === "KeyH") {
       set.assist = !set.assist;
@@ -172,6 +172,7 @@ async function start(broland: Broland): Promise<void> {
     if (edit.away || !(event.buttons & 1)) return;
     camera.drag(event.movementX, event.movementY);
   });
+  camera.zoom.listen(canvas, () => !edit.away);
   // A click would make the engine capture the mouse, which the game has no use for.
   window.addEventListener("click", (event) => {
     if (event.target === canvas && !broland.editing) event.stopPropagation();

@@ -9,6 +9,7 @@ import { card, element, onKey } from "../../src/shell/dom.ts";
 import { editing } from "../shared/editing.ts";
 import { painter } from "../shared/model.ts";
 import { discs } from "../shared/spin.ts";
+import { Zoom } from "../shared/zoom.ts";
 import "../shared/broland.ts";
 import { CLOSE, HELM, HULL, loadBoat, type Motion } from "./boat.ts";
 import { buoyParts, flagParts } from "./buoys.ts";
@@ -126,7 +127,7 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
   const keys = element(body, "ul");
   for (const [key, what] of [
     ["A D ← →", "Rudder"], ["W S", "Engine"], ["Q E ↑ ↓", "Both sheets in, out"], ["Z X", "Mainsheet in, out"],
-    [", .", "Genoa sheet in, out"], ["1 2", "Mainsail, genoa"], ["C ⇧C", "Next, last camera"], ["Drag", "Look around"],
+    [", .", "Genoa sheet in, out"], ["1 2", "Mainsail, genoa"], ["C ⇧C", "Next, last camera"], ["Drag", "Look around"], ["Wheel", "Zoom"],
     ["R P", "Start over, pause"],
   ]) {
     const item = element(keys, "li");
@@ -148,6 +149,8 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     yaw += event.movementX * 0.005;
     pitch = clamp(pitch + event.movementY * 0.004, -0.2, 1.1);
   });
+  const zoom = new Zoom();
+  zoom.listen(canvas, () => !edit.away);
   // A click would make the engine capture the mouse, which the game has no use for.
   window.addEventListener("click", (event) => {
     if (event.target === canvas && !window.broland!.editing) event.stopPropagation();
@@ -256,9 +259,11 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     } else if (close) {
       // Carried too, on a ball round what it looks at; under water if that is where it lands.
       const around = close.from * DEG + yaw;
-      const above = clamp(close.above * DEG + pitch, -0.3, 1.45);
+      const reach = zoom.distance(close.distance);
+      // Zoomed out it stays above the water.
+      const above = clamp(close.above * DEG + pitch, reach > close.distance ? 0.05 : -0.3, 1.45);
       const out = [Math.cos(around) * Math.cos(above), Math.sin(above), Math.sin(around) * Math.cos(above)];
-      const position = aboard(now, close.at.map((a, c) => a + out[c] * close.distance));
+      const position = aboard(now, close.at.map((a, c) => a + out[c] * reach));
       const forward = aboard(now, close.at).map((a, c) => a - position[c]) as unknown as Vec3;
       pose = { position, forward, up: home.up };
       cameraPoint = position;
@@ -266,14 +271,14 @@ async function start(sim: Simulators, scene: Scene): Promise<void> {
     } else {
       const side = view === 2;
       const elevation = clamp((side ? 0.08 : 0.2) + pitch, 0.02, 1.3);
-      const wanted = bearing(now.heading + yaw + (side ? 90 : 180) * DEG, elevation, side ? 32 : 38);
+      const wanted = bearing(now.heading + yaw + (side ? 90 : 180) * DEG, elevation, zoom.distance(side ? 32 : 38));
       wanted[2] += 2;
       const target = [0, 0, 8];
       const share = eye ? 1 - Math.exp(-elapsed * 4) : 1;
       eye = wanted.map((w, c) => (eye ? eye[c] : w) + (w - (eye ? eye[c] : w)) * share);
       aim = target.map((w, c) => (aim.length ? aim[c] : w) + (w - (aim.length ? aim[c] : w)) * share);
       // Never under the water or the ground.
-      const floor = Math.max(below.ground, below.water?.height ?? 0) + 1;
+      const floor = Math.max(below.ground, below.water?.height ?? 0) + 1 + zoom.lift;
       const height = Math.max(level + eye[2], floor);
       const position = home.point(now.east + eye[0], now.north + eye[1], height);
       cameraPoint = position;

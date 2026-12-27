@@ -21,7 +21,7 @@ const KEYS = [
   ["F", "Flaps down, up with Shift"], ["T", "Trim nose up, down with Shift"], ["B", "Brake"], ["I", "Engine on, off"],
   ["H", "Assistance on, off: stall, brake and ground handling help"],
   ["L", "Taxi and landing lights"], ["N", "Navigation lights and strobe"],
-  ["G", "Gentle descent"], ["C", "Camera"], ["Drag", "Look around"], ["R", "Start over"], ["V", "Edit the world"],
+  ["X", "Gentle descent"], ["C", "Camera"], ["Drag", "Look around"], ["Wheel", "Zoom"], ["R", "Start over"], ["V", "Edit the world"],
 ];
 
 /** A readout list: each call adds a line, of `kind` if given, and returns what sets it. */

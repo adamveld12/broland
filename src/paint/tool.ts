@@ -135,7 +135,7 @@ export class BrushTool implements CanvasTool {
     this.options.canvas.style.cursor = "";
   }
 
-  down(p: ToolPointer): void {
+  down(p: ToolPointer): boolean {
     this.cancel();
     this.move(p);
     this.gesture = {
@@ -144,6 +144,7 @@ export class BrushTool implements CanvasTool {
     };
     // At once, so that a click needs no frame and lands where the ring shows.
     if (this.view) this.advance(this.view);
+    return true;
   }
 
   move({ x, y, shift }: ToolPointer): void {

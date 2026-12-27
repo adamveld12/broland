@@ -131,6 +131,7 @@ async function start(broland: Broland): Promise<void> {
   canvas.addEventListener("pointermove", (event) => {
     if (!edit.away && event.buttons & 1) camera.drag(event.movementX, event.movementY);
   });
+  camera.zoom.listen(canvas, () => !edit.away);
   // A click would make the engine capture the mouse, which the game has no use for.
   window.addEventListener("click", (event) => {
     if (event.target === canvas && !broland.editing) event.stopPropagation();

@@ -6,6 +6,9 @@ import { History } from "./history.ts";
 import { Panel } from "./panel.ts";
 import type { CanvasTool, Tab, ToolPointer } from "./types.ts";
 
+/** A press that moves no farther than this, in CSS pixels, is a click. */
+const CLICK_PX = 3;
+
 export interface StudioOptions {
   canvas: HTMLCanvasElement;
   ui: HTMLElement;
@@ -20,6 +23,9 @@ export class Studio {
   editing = false;
   /** The left button is down on the canvas. */
   private pressed = false;
+  /** Where a press that turns the view began; `click` while it may still be the tool's click. */
+  private turning: { x: number; y: number; click: boolean } | null = null;
+  private spaceHeld = false;
   private replacing = false;
   private readonly canvas: HTMLCanvasElement;
   private readonly ui: HTMLElement;
@@ -90,6 +96,7 @@ export class Studio {
   }
 
   private toggle(): void {
+    this.stopTurning();
     this.editing = !this.editing;
     this.navigator.pointerLook = !this.editing;
     if (this.editing && document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -105,6 +112,7 @@ export class Studio {
     if (next === this.tool) return;
     this.tool?.stop();
     this.pressed = false;
+    this.stopTurning();
     this.tool = next;
     next?.start();
   }
@@ -121,6 +129,11 @@ export class Studio {
     this.history.redo();
   }
 
+  private stopTurning(): void {
+    this.turning = null;
+    this.navigator.leftTurns = false;
+  }
+
   /** A gesture under way becomes a step. */
   private endGesture(): void {
     this.pressed = false;
@@ -134,25 +147,46 @@ export class Studio {
     });
     const release = (e: PointerEvent): void => {
       // Another button may be released first, or last.
-      if (!e.isPrimary || !this.pressed || e.buttons & 1) return;
-      this.pressed = false;
-      this.tool?.up(at(e));
+      if (!e.isPrimary || e.buttons & 1) return;
+      if (this.turning) {
+        if (this.turning.click) this.tool?.click?.(at(e));
+        this.stopTurning();
+      } else if (this.pressed) {
+        this.pressed = false;
+        this.tool?.up(at(e));
+      }
     };
     canvas.addEventListener("pointerdown", (e) => {
-      if (!e.isPrimary || !this.tool || e.button !== 0) return;
+      if (!e.isPrimary || !this.editing || e.button !== 0) return;
       (document.activeElement as HTMLElement | null)?.blur();
       canvas.setPointerCapture(e.pointerId);
-      this.pressed = true;
-      this.tool.down(at(e));
+      // With Space the press is not offered to the tool, so that a brush can turn the view too.
+      if (!this.spaceHeld && this.tool?.down(at(e))) this.pressed = true;
+      else {
+        this.turning = { x: e.offsetX, y: e.offsetY, click: !this.spaceHeld };
+        this.navigator.leftTurns = true;
+        if (this.spaceHeld) this.navigator.releaseSpace();
+      }
     });
     canvas.addEventListener("pointermove", (e) => {
       if (!e.isPrimary) return;
+      const { turning } = this;
+      if (turning && Math.hypot(e.offsetX - turning.x, e.offsetY - turning.y) > CLICK_PX) turning.click = false;
       this.tool?.move(at(e));
       release(e);
     });
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") this.spaceHeld = true;
+    });
+    window.addEventListener("keyup", (e) => {
+      if (e.code === "Space") this.spaceHeld = false;
+    });
+    window.addEventListener("blur", () => (this.spaceHeld = false));
     canvas.addEventListener("pointerup", release);
     canvas.addEventListener("pointercancel", (e) => {
-      if (e.isPrimary) this.endGesture();
+      if (!e.isPrimary) return;
+      this.stopTurning();
+      this.endGesture();
     });
     canvas.addEventListener("pointerleave", (e) => {
       if (e.isPrimary) this.tool?.leave();

@@ -10,6 +10,8 @@ export class Input {
   private followKey = 0;
   /** Off while the editor owns the left button; the right button turns the view then. */
   pointerLook = true;
+  /** While the editor owns the left button: it has this press to turn the view. */
+  leftTurns = false;
 
   constructor(canvas: HTMLCanvasElement) {
     const locked = () => document.pointerLockElement === canvas;
@@ -18,7 +20,7 @@ export class Input {
       if (this.pointerLook && !locked()) Promise.resolve(canvas.requestPointerLock()).catch(() => {});
     });
     document.addEventListener("mousemove", (e) => {
-      const dragging = e.target === canvas && (e.buttons & (this.pointerLook ? 1 : 2)) !== 0;
+      const dragging = e.target === canvas && (e.buttons & (this.pointerLook ? 1 : this.leftTurns ? 3 : 2)) !== 0;
       if (!locked() && !dragging) return;
       this.mouseX += e.movementX;
       this.mouseY += e.movementY;
@@ -38,7 +40,8 @@ export class Input {
       if (e.code === "KeyF" && !e.repeat) this.toggles++;
       const digit = /^(?:Digit|Numpad)([123])$/.exec(e.code);
       if (digit && !e.repeat) this.followKey = Number(digit[1]);
-      this.keys.add(e.code);
+      // A released Space stays released while it only repeats.
+      if (!(e.code === "Space" && e.repeat && !this.keys.has(e.code))) this.keys.add(e.code);
     });
     window.addEventListener("keyup", (e) => {
       // macOS drops keyup events for keys released while Command is held.
@@ -46,6 +49,11 @@ export class Input {
       else this.keys.delete(e.code);
     });
     window.addEventListener("blur", () => this.keys.clear());
+  }
+
+  /** Forgets a key that is held, until it is pressed again. */
+  release(code: string): void {
+    this.keys.delete(code);
   }
 
   down(code: string): boolean {

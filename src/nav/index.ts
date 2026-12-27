@@ -265,6 +265,16 @@ export class Navigator {
     this.input.pointerLook = on;
   }
 
+  /** While the editor is open: whether the left button, down now, turns the view. */
+  set leftTurns(on: boolean) {
+    this.input.leftTurns = on;
+  }
+
+  /** Space, held to turn the view, stops climbing until it is pressed again. */
+  releaseSpace(): void {
+    this.input.release("Space");
+  }
+
   /** Call once per frame before `update`: the wave height at the camera and the largest possible wave. */
   setWater(waveHeight: number, maxWave: number): void {
     this.water.level = waveHeight;

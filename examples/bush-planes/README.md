@@ -32,6 +32,8 @@ mise exec -- bunx serve dist-examples/bush-planes
 
 `examples/shared/` draws the models (`model.ts`) and the gauges (`screen.ts`), says what the engine leaves on `window` (`broland.ts`) and hands the camera to the editor (`editing.ts`).
 
+The mouse wheel zooms the chase, tail and side cameras, out to 4 km. `G` opens the engine's debug view.
+
 ## Assistance
 
 The kit flies a plane as it would be: it stalls, noses over under hard brakes and drags a wing. Keys are all or nothing, so `pilot.ts` helps by default:
@@ -40,7 +42,7 @@ The kit flies a plane as it would be: it stalls, noses over under hard brakes an
 - On the ground and up to 3 m above it the plane keeps its heading and its wings level while no key says otherwise; the arrows steer.
 - The brakes let go while the tail is up, and hold a plane that is parked.
 
-`H` turns all of it off, and the browser remembers it. The keys then move the kit's controls as they are, and only `Q` and `E` steer on the ground. The gentle descent (`G`) works either way.
+`H` turns all of it off, and the browser remembers it. The keys then move the kit's controls as they are, and only `Q` and `E` steer on the ground. The gentle descent (`X`) works either way.
 
 ## Change the airfields
 

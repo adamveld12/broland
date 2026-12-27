@@ -7,7 +7,7 @@ import type { Powertrain } from "./powertrain.ts";
 
 const KEYS = [
   ["W S", "Drive; brake, then reverse"], ["A D", "Steer"], ["Space", "Brake"], ["Q E", "Gear down, up"],
-  ["L", "Lights"], ["C", "Camera"], ["Drag", "Look around"], ["R", "Recover"], ["V", "Edit the world"],
+  ["L", "Lights"], ["C", "Camera"], ["Drag", "Look around"], ["Wheel", "Zoom"], ["R", "Recover"], ["V", "Edit the world"],
 ];
 
 /** A readout list: each call adds a line and returns what sets it. */

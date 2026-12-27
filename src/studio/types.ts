@@ -26,7 +26,10 @@ export interface CanvasTool {
   start(): void;
   /** Ends any gesture under way and drops hover and drafts. */
   stop(): void;
-  down(p: ToolPointer): void;
+  /** Returns false if it takes nothing hold here: a drag then turns the view, and a click without one is `click`. */
+  down(p: ToolPointer): boolean;
+  /** A press that `down` did not take, released where it was made. */
+  click?(p: ToolPointer): void;
   move(p: ToolPointer): void;
   up(p: ToolPointer): void;
   /** Ends the gesture and records what it did; no `up` follows. */

@@ -6,7 +6,7 @@ This page shows how to draw a road with a junction, then a river that runs into 
 
 1. Open the app and fly over fairly flat land. Move with `W`, `A`, `S`, `D`, go up with `Space` and down with `C`, and change speed with the mouse wheel. See [Navigation](../reference/navigation.md).
 2. Rise to a few hundred metres and look down.
-3. Press `V`, or click **Edit world (V)**. The panel **World editor** opens. Drag with the right mouse button to turn the view.
+3. Press `V`, or click **Edit world (V)**. The panel **World editor** opens. Drag on empty ground to turn the view.
 
 ## Draw a road
 

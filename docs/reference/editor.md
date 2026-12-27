@@ -10,7 +10,7 @@ The editor changes the planet in the 3D view: rivers, lakes, islands, roads and 
 
 ### Edit mode
 
-`V` or the **Edit world (V)** button turns edit mode on and off. In edit mode the left mouse button belongs to the tool of the open tab, and dragging with the right button turns the view. Movement keys and the wheel work as usual; see [Navigation](navigation.md). `H` hides the interface; feature lines and points are then neither drawn nor pickable.
+`V` or the **Edit world (V)** button turns edit mode on and off. In edit mode, dragging with the left button turns the view unless the press takes hold of something: a point or feature line with **Select**, or the ground with a paint brush. Over a brush, hold `Space` while dragging to turn. A click without a drag places or deselects. Dragging with the right button also turns the view. Movement keys and the wheel work as usual; see [Navigation](navigation.md). `H` hides the interface; feature lines and points are then neither drawn nor pickable.
 
 The panel is titled **World editor**. Its footer has **Undo**, **Redo** and **Own window** (moves the panel to a separate window; **Dock** brings it back). The arrow keys, `Home` and `End` move between tabs when a tab button has focus. The browser remembers the last tab.
 
@@ -42,6 +42,7 @@ The panel is titled **World editor**. Its footer has **Undo**, **Redo** and **Ow
 | `Alt` while dragging a handle | Select | Move this handle alone, breaking the smooth joint. |
 | Double-click on a line | Select | Add a point there without changing the shape. |
 | Double-click | drawing | Finish. |
+| Left drag on empty ground, or with `Space` | edit mode | Turn the view. |
 | Right drag | edit mode | Turn the view. |
 
 While a text or number field has focus, keys type into it; `Enter` or `Esc` leaves the field.
