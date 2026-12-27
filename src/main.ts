@@ -1,5 +1,6 @@
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
+import { HOME, TERRA } from "./bodies/home.ts";
 import { PLANET, SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3 } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
@@ -52,14 +53,14 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   };
   void device.lost.then((info) => fail(`The graphics device was lost. Reload the page to continue. ${info.message}`));
 
-  const uniforms = new FrameUniforms(device);
+  const uniforms = new FrameUniforms(device, TERRA);
   const targets = new SceneTargets(device);
   const paint = new PaintStore();
   const vectors = new Vectors(PLANET.seed, paint);
   const heightField = new CpuHeightField(PLANET.seed, vectors, paint);
   /** The painted ground without features, which the editor and the brush work against. */
   const bare = new CpuHeightField(PLANET.seed, undefined, paint);
-  const navigator = new Navigator(canvas, heightField, (dir, height) => {
+  const navigator = new Navigator(HOME.bodies[0]!, HOME.star, canvas, heightField, (dir, height) => {
     const { temperature, moisture } = climateAt(dir, height, paint.at(dir));
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
@@ -80,7 +81,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const fall = new Fall(device, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
-  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius), (at, radius) => roads.rails(at, radius));
+  const sim = new Simulators(device, TERRA, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius), (at, radius) => roads.rails(at, radius));
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
   const lightning = new Lightning(device, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
@@ -111,7 +112,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   clearView();
-  const hud = new Hud(ui);
+  const hud = new Hud(TERRA, ui);
   const timeControl = new TimeControl(hud.controls);
   const places = new PlacesMenu(hud.controls, (place) => {
     if (place === "storm") goToStorm();
@@ -192,7 +193,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const brush = new BrushTool({
     device, format, canvas, ui, paint, heightField, bare, history: studio.history, frameLayout: uniforms.layout,
   });
-  const world = new World({ seed: PLANET.seed, sections: [featureSection(vectors), paintSection(paint), cloudField.weather.section, air.section], navigator });
+  const world = new World(TERRA, { sections: [featureSection(vectors), paintSection(paint), cloudField.weather.section, air.section], navigator });
   studio.add(editor.tab, editor.toolFor(false));
   studio.add(editor.roadsTab, editor.toolFor(true));
   studio.add(new TerrainTab(brush), brush);

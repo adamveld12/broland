@@ -20,7 +20,6 @@ import { Pilot, type Settings } from "./pilot.ts";
 import { rig, type Lamps } from "./rig.ts";
 
 const AIRFIELDS = airfieldList as Airfield[];
-const R = 6_360_000;
 const DEG = Math.PI / 180;
 const clamp = (x: number, low: number, high: number): number => Math.min(high, Math.max(low, x));
 const degrees = (radians: number): string => `${String(Math.round((radians / DEG + 360) % 360) % 360).padStart(3, "0")}°`;
@@ -33,19 +32,20 @@ const ASSIST = "bush-planes-assist";
 /** Of the flaps, a press of the key. */
 const NOTCH = 0.25;
 
-/** Distance and compass bearing from a point of the surface to another. */
-function course(from: Vec3, to: Vec3): [number, number] {
+/** Distance and compass bearing from a point of the surface to another, on a planet of `radius`. */
+function course(radius: number, from: Vec3, to: Vec3): [number, number] {
   const length = Math.hypot(...from), up = from.map((c) => c / length);
   const flat = Math.hypot(up[0], up[1]);
   const east = [-up[1] / flat, up[0] / flat, 0];
   const north = [-up[2] * up[0] / flat, -up[2] * up[1] / flat, flat];
   const d = to.map((c, i) => c - up[i]);
   const e = d[0] * east[0] + d[1] * east[1], n = d[0] * north[0] + d[1] * north[1] + d[2] * north[2];
-  return [R * Math.hypot(...d), Math.atan2(e, n)];
+  return [radius * Math.hypot(...d), Math.atan2(e, n)];
 }
 
 async function start(broland: Broland): Promise<void> {
   const { sim, scene } = broland;
+  const R = sim.body.radius;
   const ui = document.querySelector<HTMLElement>("#ui")!;
   const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
   const paint = painter(scene);
@@ -80,7 +80,7 @@ async function start(broland: Broland): Promise<void> {
   const propeller = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   // Before the plane's own step listener: the editor gets the camera and the game stands still.
   const edit = editing(broland, {
-    subject: () => pose?.position ?? (along(home, 0).map((c) => c * R) as unknown as Vec3),
+    subject: () => pose?.position ?? (along(R, home, 0).map((c) => c * R) as unknown as Vec3),
     opened: () => held.clear(),
   });
 
@@ -214,7 +214,7 @@ async function start(broland: Broland): Promise<void> {
   /** The airfield on whose runway or water lane a place lies. */
   function fieldAt(place: Vec3): Airfield | null {
     for (const field of AIRFIELDS) {
-      const [distance, bearing] = course(along(field, 0), place);
+      const [distance, bearing] = course(R, along(R, field, 0), place);
       const angle = bearing - field.heading * DEG;
       if (Math.abs(distance * Math.cos(angle)) < field.length / 2 + 20 && Math.abs(distance * Math.sin(angle)) < field.width / 2 + 25) return field;
     }
@@ -293,10 +293,10 @@ async function start(broland: Broland): Promise<void> {
     cards.state(`${status} · ${descending ? "descending" : VIEWS[camera.view]}`);
     cards.time(duration(airborne));
     cards.say(message);
-    const fields = AIRFIELDS.filter((f) => suits(id, f)).map((field) => ({ field, to: course(here, along(field, 0)) })).sort((a, b) => a.to[0] - b.to[0]);
+    const fields = AIRFIELDS.filter((f) => suits(id, f)).map((field) => ({ field, to: course(R, here, along(R, field, 0)) })).sort((a, b) => a.to[0] - b.to[0]);
     const text = ([distance, bearing]: [number, number]): string => `${kilometres(distance)} ${degrees(bearing)}`;
     cards.airfields(fields.slice(0, 4).map(({ field, to }) => [field.name, text(to)]));
-    cards.target(goal ? `${text(course(here, along(goal, 0)))}, ${describe(goal).split(", ")[1]}` : "–");
+    cards.target(goal ? `${text(course(R, here, along(R, goal, 0)))}, ${describe(goal).split(", ")[1]}` : "–");
   }
 
   function render(now: Pose): void {

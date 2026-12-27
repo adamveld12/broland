@@ -31,7 +31,7 @@ export class Floats {
       const [f, r, u] = [0, 1, 2].map((axis) => mean((i) => points[i].fru[axis]));
       const at = position.map((c, i) => c + f * forward[i] + r * right[i] + u * up[i]);
       const water = mean((i) => samples[i].water?.height ?? -Infinity);
-      const low = Math.hypot(...at) - 6_360_000;
+      const low = Math.hypot(...at) - this.sim.body.radius;
       const wet = low < water + 0.05;
       float.waited += step.dt;
       if (wet) {

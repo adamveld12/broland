@@ -89,7 +89,7 @@ export function mount(
   hooks: { away(): boolean; controls(state: PlaneState): Controls; render(pose: Pose): void },
 ): { restart(at: Airfield): void; refuel(): void; close(): void } {
   let home = field;
-  const start = (): Point => along(home, START - home.length / 2).map((c) => c * 6_360_000) as unknown as Vec3;
+  const start = (): Point => along(sim.body.radius, home, START - home.length / 2).map((c) => c * sim.body.radius) as unknown as Vec3;
   /** The kit takes one heading for good; this gives its new state that of the runway. */
   const turn = (state: PlaneState): void => void (state.yaw = (home.heading * Math.PI) / 180);
   const trees = treeStrikes(sim);

@@ -1,4 +1,5 @@
-import { AU, LIGHT_SPEED, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
+import type { Body } from "../bodies/body.ts";
+import { AU, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
 import { button, card, clock, element, fold, onKey, press } from "./dom";
 import { Markers } from "./markers";
 
@@ -51,11 +52,13 @@ function showRow(row: Row, visible: boolean): void {
   if (row.value.hidden === visible) row.label.hidden = row.value.hidden = !visible;
 }
 
+/** m/s up to 100, km/h up to a kilometre a second, then km/s with thousands apart. */
 function speedText(speed: number): string {
-  if (speed < 999.95) return `${speed.toFixed(1)} m/s`;
-  if (speed < 0.01 * LIGHT_SPEED) return `${(speed / 1000).toFixed(speed < 99_995 ? 2 : 0)} km/s`;
-  const c = speed / LIGHT_SPEED;
-  return `${c.toFixed(c < 10 ? 3 : 1)} c`;
+  if (speed < 99.95) return `${speed.toFixed(1)} m/s`;
+  if (speed < 999.5) return `${Math.round(speed * 3.6).toLocaleString("en-US")} km/h`;
+  const km = speed / 1000;
+  const digits = km < 9.995 ? 2 : km < 99.95 ? 1 : 0;
+  return `${km.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })} km/s`;
 }
 
 function distanceText(metres: number): string {
@@ -105,9 +108,9 @@ export class Hud {
   private lastFrame = 0;
   private lastText = -Infinity;
 
-  constructor(root: HTMLElement) {
+  constructor(body: Body, root: HTMLElement) {
     // First, so that markers pass behind the panels and never cover their text.
-    this.markers = new Markers(root);
+    this.markers = new Markers(body, root);
     element(root, "div", "crosshair").setAttribute("aria-hidden", "true");
 
     const readout = fold(root, "BROLAND", "readout");
@@ -207,7 +210,7 @@ export class Hud {
     const r = this.readout;
     const frame = FRAMES[view.frame];
     setText(r.speed.label, frame.speed);
-    setText(r.speed.value, speedText(view.speed));
+    setText(r.speed.value, view.boost ? `${speedText(view.speed)} · Shift` : speedText(view.speed));
     setText(r.frame.value, frame.name);
     setText(r.position.label, frame.position);
     setText(

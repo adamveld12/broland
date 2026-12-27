@@ -1,4 +1,5 @@
-import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, PLANET, SCENE_SAMPLES, SUN, type Quat, type ViewState } from "./contracts.ts";
+import type { Body } from "./bodies/body.ts";
+import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, SCENE_SAMPLES, SUN, type Quat, type ViewState } from "./contracts.ts";
 import resolveShader from "./resolve.wgsl" with { type: "text" };
 
 /** Distance of the near plane, metres; a pixel's depth is this over its distance straight ahead. */
@@ -11,7 +12,7 @@ export class FrameUniforms {
   private readonly buffer: GPUBuffer;
   private readonly data = new Float32Array(FRAME_UNIFORM_SIZE / 4);
 
-  constructor(private readonly device: GPUDevice) {
+  constructor(private readonly device: GPUDevice, private readonly body: Body) {
     this.layout = device.createBindGroupLayout({
       entries: [{
         binding: 0,
@@ -55,7 +56,7 @@ export class FrameUniforms {
     d[40] = width;
     d[41] = height;
     d[42] = view.weatherTime % 3600;
-    d[43] = radius - PLANET.radius;
+    d[43] = radius - this.body.radius;
     this.device.queue.writeBuffer(this.buffer, 0, d);
   }
 }

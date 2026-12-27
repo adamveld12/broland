@@ -26,7 +26,7 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 
 | Row | Shows | When |
 |---|---|---|
-| Speed / Ground speed / Speed vs planet / Speed vs sun | m/s, km/s, or fraction of light speed; the label follows the coordinate frame | always |
+| Speed / Ground speed / Speed vs planet / Speed vs sun | m/s, km/h or km/s, followed by "Shift" while it is held ([Navigation](navigation.md#flying)); the label follows the coordinate frame | always |
 | Coordinates | Surface, Planet or Star system | always |
 | Position / Lat, long / From centre / From sun | degrees to four decimals; distance from the planet's centre; AU | always |
 | Altitude | above sea level | inside the planet's sphere of influence |
@@ -254,7 +254,7 @@ Movement is described in [Navigation](navigation.md).
 | W A S D | Move |
 | Space, C | Up, down; Space jumps when walking. On a button the keyboard has reached, Space presses it instead |
 | Q, E | Roll, when flying |
-| Shift | Faster |
+| Shift | Faster; flying, many times faster ([Navigation](navigation.md#flying)) |
 | Wheel | Flight speed |
 | F | Walk or fly |
 | 1, 2, 3 (also numpad) | When flying, follow the sun, planet or start; again to stop |

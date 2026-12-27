@@ -57,6 +57,8 @@ export interface ViewState {
   /** Null outside the sphere of influence. */
   readonly altitudeSea: number | null;
   readonly altitudeGround: number | null;
+  /** Shift is held, which makes flying, walking and swimming faster. */
+  readonly boost: boolean;
   readonly walking: boolean;
   /** Afloat in walk mode. */
   readonly swimming: boolean;

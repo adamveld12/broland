@@ -9,7 +9,6 @@ import type { Probe, Simulators } from "../../src/sim/index.ts";
 import { painter, type Model, type Part } from "../shared/model.ts";
 import { along, type Airfield } from "./airfields-shared.ts";
 
-const R = 6_360_000;
 type Colour = readonly [number, number, number];
 const ORANGE: Colour = [0.9, 0.18, 0.01], WHITE: Colour = [0.8, 0.8, 0.78], RED: Colour = [0.6, 0.02, 0.01];
 const YELLOW: Colour = [0.85, 0.55, 0.02], DARK: Colour = [0.06, 0.06, 0.07];
@@ -100,8 +99,8 @@ export class Markers {
     this.waited = 0;
     const here = unit(camera);
     const distance = (field: Airfield): number => {
-      const up = along(field, 0);
-      return R * Math.hypot(up[0] - here[0], up[1] - here[1], up[2] - here[2]);
+      const up = along(this.sim.body.radius, field, 0);
+      return this.sim.body.radius * Math.hypot(up[0] - here[0], up[1] - here[1], up[2] - here[2]);
     };
     // One airfield at a time: a read holds its points for a few frames, and all probes share 128.
     const near = this.airfields.filter((field) => distance(field) < FAR).sort((a, b) => distance(a) - distance(b));
@@ -114,6 +113,7 @@ export class Markers {
 
   /** Floats the buoys of the lane nearest the camera. */
   private rock(camera: Vec3): void {
+    const R = this.sim.body.radius;
     const away = ({ position }: Marker): number => Math.hypot(...position!.map((c, i) => c - camera[i]));
     const lanes = [...this.fields.values()].map((markers) => markers.filter(({ shape, position }) => shape === "buoy" && position)).filter((buoys) => buoys.length && away(buoys[0]) < NEAR);
     if (!lanes.length) return;
@@ -128,11 +128,12 @@ export class Markers {
   }
 
   private async look(field: Airfield): Promise<void> {
+    const R = this.sim.body.radius;
     this.busy = true;
     let markers = this.fields.get(field);
     if (!markers) {
       markers = layout(field).map(([shape, a, side]): Marker => {
-        const up = along(field, a, side), next = along(field, a + 10, side);
+        const up = along(R, field, a, side), next = along(R, field, a + 10, side);
         return { shape, up, ahead: unit([next[0] - up[0], next[1] - up[1], next[2] - up[2]]), model: this.paint([SHAPES[shape]]), position: null, axes: [] };
       });
     }

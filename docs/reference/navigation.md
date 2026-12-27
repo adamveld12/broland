@@ -27,11 +27,13 @@ Near the ground the planet's vertical rules: the view levels itself and pitch st
 | Shift | Boost |
 | Wheel | Speed multiplier, 0.001 to 4, starts at 1 |
 
-Speed follows the distance to the nearest surface, the ground or the sun:
+Speed follows the distance to the nearest surface, the ground or the sun. The ground it is measured from moves smoothly (time constant 0.5 s), so a ridge passing below does not jerk the speed:
 
-$$v = \text{distance} \times \min(1,\; m \times (\text{Shift} ? 1 : 0.25))$$
+$$v = \text{distance} \times \begin{cases} \min(1,\; 0.25\,m) & \\ 4 \min(1,\; m) & \text{with Shift} \end{cases}$$
 
-per second, where $m$ is the wheel multiplier. So by default you close a quarter of the height each second, and with Shift all of it. The least speed is 2 m/s, lower if $m < 1$; the most is 100 times the speed of light. Velocity approaches the target with a time constant of 0.2 s. There is no gravity and no inertia beyond that.
+per second, where $m$ is the wheel multiplier. So by default you close a quarter of the height each second, and with Shift four times the height. The least speed is 2 m/s, lower if $m < 1$; the most is 100 times the speed of light; Shift raises both four times. Shift and the wheel take effect with a time constant of 0.3 s, and velocity approaches the target with one of 0.2 s. There is no gravity and no inertia beyond that.
+
+The **Speed** readout is in m/s below 100 m/s, in km/h below 1 km/s and in km/s above, and says "Shift" while the key is held.
 
 Space on a button or folding-card title that the keyboard has reached presses it instead of moving. A mouse click leaves no such focus.
 

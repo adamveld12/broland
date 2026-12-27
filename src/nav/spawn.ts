@@ -1,18 +1,18 @@
 /** Deterministic search for a gentle, sunlit spot on land. */
-import { PLANET, type HeightField, type Vec3 } from "../contracts";
+import type { HeightField, Vec3 } from "../contracts";
 import { addScaled, cross, dot, normalize, set, type MVec3 } from "./math";
 
 const CANDIDATES = 40_000;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 const SLOPE_STEP = 10;
 
-function slope(field: HeightField, dir: Vec3, height: number): number {
+function slope(radius: number, field: HeightField, dir: Vec3, height: number): number {
   const east = normalize(cross(Math.abs(dir[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], dir));
   const north = cross(dir, east);
   let worst = 0;
   for (const axis of [east, north]) {
     for (const sign of [-1, 1]) {
-      const near = normalize(addScaled(dir, axis, (sign * SLOPE_STEP) / PLANET.radius));
+      const near = normalize(addScaled(dir, axis, (sign * SLOPE_STEP) / radius));
       worst = Math.max(worst, Math.abs(field.heightAt(near) - height) / SLOPE_STEP);
     }
   }
@@ -23,7 +23,7 @@ function slope(field: HeightField, dir: Vec3, height: number): number {
 export type SpawnFilter = (dir: Vec3, height: number) => boolean;
 
 /** Unit direction in surface axes; `sun` is the unit direction to the sun. */
-export function findSpawn(field: HeightField, sun: Vec3, suitable: SpawnFilter): MVec3 {
+export function findSpawn(radius: number, field: HeightField, sun: Vec3, suitable: SpawnFilter): MVec3 {
   const dir: MVec3 = [0, 0, 0];
   const land: MVec3 = [...sun] as MVec3;
   let haveLand = false;
@@ -40,7 +40,7 @@ export function findSpawn(field: HeightField, sun: Vec3, suitable: SpawnFilter):
       set(dir[0], dir[1], dir[2], land);
       haveLand = true;
     }
-    if (height >= 20 && height <= 1500 && suitable(dir, height) && slope(field, dir, height) < 0.15) return dir;
+    if (height >= 20 && height <= 1500 && suitable(dir, height) && slope(radius, field, dir, height) < 0.15) return dir;
   }
   return land;
 }

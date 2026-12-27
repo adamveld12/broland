@@ -3,7 +3,7 @@
  * rises to a view for editing and is then the player's; on closing, it flies
  * back to where the game had it. The game stands still while `away`.
  */
-import { PLANET, type Vec3, type ViewState } from "../../src/contracts.ts";
+import type { Vec3, ViewState } from "../../src/contracts.ts";
 import type { Scene } from "../../src/scene.ts";
 import type { Simulators } from "../../src/sim/index.ts";
 import {
@@ -68,7 +68,7 @@ export function editing(
     addScaled(addScaled(target, up, HEIGHT, to.position), ahead, -HEIGHT / tangent, to.position);
     // Clear of a hill behind the subject.
     const { ground } = probe.sample([to.position])[0];
-    const low = PLANET.radius + ground + HEIGHT / 3 - length(to.position);
+    const low = sim.body.radius + ground + HEIGHT / 3 - length(to.position);
     if (low > 0) addScaled(to.position, up, low, to.position);
     const forward = normalize(sub(target, to.position));
     const right = normalize(cross(forward, up));

@@ -1,5 +1,6 @@
 import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { createForestTables } from "../forest/index.ts";
+import { TERRA } from "../bodies/home.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
@@ -694,7 +695,7 @@ export class Sky {
     data[6] = o[2] / sunDistance;
     data[7] = sunDistance;
     // Surface axes to the star field's, as a mat3x3f with padded columns.
-    surfaceRotation(view.time, rotation);
+    surfaceRotation(TERRA, view.time, rotation);
     for (let i = 0; i < 3; i++) data.set(rotate(rotation, AXES[i], column), 8 + i * 4);
     data[20] = this.adapt(view, data[0], data[1], data[2], alpha);
   }

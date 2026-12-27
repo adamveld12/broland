@@ -1,5 +1,4 @@
 /** The Sky tab: the local time of day, the season and the weather. */
-import { PLANET } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
 import { button, clock, element, press } from "../shell/dom.ts";
 import type { Weather, WeatherSettings } from "../weather/index.ts";
@@ -44,7 +43,7 @@ export class SkyTab implements Tab {
   constructor(private readonly navigator: Navigator, private readonly weather: Weather, private readonly history: EditHistory) {}
 
   mount(body: HTMLElement): void {
-    const days = Math.floor(PLANET.yearLength / PLANET.dayLength);
+    const days = this.navigator.yearDays;
     this.time = sliderRow(body, "Time of day", 0, 24 - MINUTE, MINUTE, ["0h", "24h"], (hours) => this.navigator.setLocalTime(hours), clock);
     this.day = sliderRow(body, "Season", 0, days - 1, 1, ["1", String(days)], (day) => this.navigator.setDayOfYear(day), (day) => `Day ${day + 1} of ${days}`);
     for (const [key, label, min, max, step, ends, hint, format] of SLIDERS) {

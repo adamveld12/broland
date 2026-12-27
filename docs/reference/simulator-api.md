@@ -26,6 +26,7 @@ Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](
 | `sim.rails(at, radius)` | The guardrails within `radius` metres of `at`, measured along the ground, bridges' included: straight pieces of about 2 m as `{ a, b, height }`, with `a` and `b` at the foot on the face towards the road and `height` in metres to the top of the beam. These are the rails as drawn: they are built within about 500 m of the camera, a little after its roads, and not while a road is being edited. |
 | `sim.press(from, to, width, load)` | Presses a tyre or runner track into soft ground. See [ruts](#ruts). |
 | `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
+| `sim.body` | The world's data: `name`, `radius` of sea level in metres, `mass`, `day` and so on (`src/bodies/body.ts`). Take the radius from here, not from a number of your own. |
 | `sim.look(pose)` | Takes the camera. `sim.look(null)` gives it back. |
 | `sim.hull(shape)` | Puts a hull in the water, with a wake; the water stays out of it. `lift()` takes it out, leaving its wake to fade. See [make waves](../how-to/make-waves.md). |
 | `sim.splash(position, { radius, height })` | Sends out rings of waves. See [make waves](../how-to/make-waves.md). |

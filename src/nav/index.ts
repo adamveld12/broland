@@ -1,9 +1,10 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
-import { DECK_STEP, LIGHT_SPEED, PLANET, SUN, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
+import { gravityOf, type Body, type Placed, type Star } from "../bodies/body.ts";
+import { DECK_STEP, LIGHT_SPEED, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
 import { iceCarries } from "../rivers/ice";
 import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
 import { route, type Target } from "./follow";
-import { convertOrientation, convertPosition, convertVelocity, planetPosition, surfaceRotation } from "./frames";
+import { Frames } from "./frames";
 import { Input } from "./input";
 import {
   add, addScaled, copy, cross, dot, length, normalize, quatConjugate, quatCopy, quatFromAxisAngle,
@@ -24,6 +25,13 @@ const ROLL_RATE = 1.5;
 const MAX_SPEED = 100 * LIGHT_SPEED;
 const MIN_SPEED = 2;
 const ACCEL_TIME = 0.2;
+/** Share of the height flown in a second, at wheel 1; Shift flies this many times it, whatever the height. */
+const CRUISE = 0.25;
+const BOOST = 4;
+/** Time constant with which Shift and the wheel change the speed. */
+const THROTTLE_TIME = 0.3;
+/** Time constant with which the speed follows the height of the ground below, so that a ridge does not jerk it. */
+const TERRAIN_TIME = 0.5;
 const EYE_HEIGHT = 1.8;
 const WALK_SPEED = 5;
 const SPRINT_SPEED = 10;
@@ -40,7 +48,6 @@ const FLOAT_BLEND = 0.2;
 /** Flight speeds between which clearance goes from the wave at the camera to the highest possible wave. */
 const WAVE_BOUND_FROM = 10;
 const WAVE_BOUND_FULL = 50;
-const GRAVITY = 9.81;
 const JUMP_SPEED = 4.5;
 const WALK_TOGGLE_HEIGHT = 50;
 /** Below the first altitude the view levels fully; above the second not at all. */
@@ -49,8 +56,6 @@ const LEVEL_NONE = 50_000;
 /** Frame boundaries, entry and exit apart so that hovering cannot flicker. */
 const SURFACE_ENTER = 90_000;
 const SURFACE_EXIT = 110_000;
-const SOI_ENTER = PLANET.sphereOfInfluence * 0.98;
-const SOI_EXIT = PLANET.sphereOfInfluence * 1.02;
 const FOLLOW_TURN_TIME = 0.8;
 /** Slowest a followed route is flown, so that it can lift off from the ground. */
 const FOLLOW_MIN_SPEED = 20;
@@ -59,9 +64,6 @@ const FOLLOW_MOUSE_LIMIT = 6;
 const FOLLOW_MOUSE_MEMORY = 0.3;
 const TARGETS: readonly Target[] = ["sun", "planet", "start"];
 const ORIGIN: Vec3 = [0, 0, 0];
-const DAY = PLANET.dayLength;
-/** Whole days of the year; the quarter day over counts as the last. */
-const YEAR_DAYS = Math.floor(PLANET.yearLength / DAY);
 const wrap = (x: number, range: number): number => ((x % range) + range) % range;
 
 /** Where the camera is and when, as it is saved. */
@@ -84,8 +86,20 @@ export interface CameraPose {
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export class Navigator {
+  private readonly body: Body;
+  private readonly frames: Frames;
+  /** Whole days of the year; the part of a day over counts as the last. */
+  readonly yearDays: number;
+  private readonly gravity: number;
+  /** Radius of the body's sphere of influence. */
+  private readonly influence: number;
   private readonly input: Input;
   private readonly field: HeightField;
+  /** Shift and the wheel as the speed feels them, eased. */
+  private boost = 0;
+  private wheel = 1;
+  /** Radius of the ground below as the speed feels it, eased; NaN takes it as it is. */
+  private floor = NaN;
   private time = 0;
   /** Time that has run by, unlike `time` not moved by setting the clock: what the weather has lived through. */
   private weatherTime = 0;
@@ -135,7 +149,19 @@ export class Navigator {
   private readonly sunOffset: MVec3 = [0, 0, 0];
   private readonly state: Mutable<ViewState>;
 
-  constructor(canvas: HTMLCanvasElement, heightField: HeightField, suitableSpawn: SpawnFilter) {
+  constructor(
+    placed: Placed,
+    private readonly star: Star,
+    canvas: HTMLCanvasElement,
+    heightField: HeightField,
+    suitableSpawn: SpawnFilter,
+  ) {
+    const { body, orbit } = placed;
+    this.body = body;
+    this.frames = new Frames(placed, star);
+    this.yearDays = Math.floor(this.frames.year / body.day);
+    this.gravity = gravityOf(body);
+    this.influence = orbit.axis * (body.mass / star.mass) ** 0.4;
     this.field = heightField;
     this.input = new Input(canvas);
     this.spawn(suitableSpawn);
@@ -154,6 +180,7 @@ export class Navigator {
       altitudeGround: null,
       walking: this.walking,
       swimming: false,
+      boost: false,
     };
     this.publish();
   }
@@ -266,32 +293,33 @@ export class Navigator {
 
   /** Local solar time, hours, below the camera; from the system frame, at the start point. */
   get localTime(): number {
-    const sun = convertPosition(ORIGIN, "system", "surface", this.time, this.sunAt);
+    const sun = this.frames.convertPosition(ORIGIN, "system", "surface", this.time, this.sunAt);
     const p = this.frame === "system" ? this.start : this.surfacePos;
     return wrap(12 + ((Math.atan2(p[1], p[0]) - Math.atan2(sun[1], sun[0])) * 12) / Math.PI, 24);
   }
 
   /** Days since the start of the year, a whole number: the one nearest the local noon, so it holds all day. */
   get dayOfYear(): number {
-    const noon = this.time + (12 - this.localTime) * (DAY / 24);
-    return Math.min(YEAR_DAYS - 1, Math.floor(wrap(noon + DAY / 2, PLANET.yearLength) / DAY));
+    const { day } = this.body;
+    const noon = this.time + (12 - this.localTime) * (day / 24);
+    return Math.min(this.yearDays - 1, Math.floor(wrap(noon + day / 2, this.frames.year) / day));
   }
 
   /** Moves the clock within the current local day. */
   setLocalTime(hours: number): void {
-    this.setTime(this.time + (hours - this.localTime) * (DAY / 24));
+    this.setTime(this.time + (hours - this.localTime) * (this.body.day / 24));
     this.settle(hours);
   }
 
   /** Moves the clock to another day of the year, keeping the local time. */
   setDayOfYear(day: number): void {
     const hours = this.localTime;
-    this.setTime(this.time + (Math.floor(day) - this.dayOfYear) * DAY);
+    this.setTime(this.time + (Math.floor(day) - this.dayOfYear) * this.body.day);
     this.settle(hours);
     // The orbit has moved the sun by hours, which can end on the day beside.
     const off = Math.floor(day) - this.dayOfYear;
     if (off === 0) return;
-    this.setTime(this.time + Math.sign(Math.abs(off) > 1 ? -off : off) * DAY);
+    this.setTime(this.time + Math.sign(Math.abs(off) > 1 ? -off : off) * this.body.day);
     this.settle(hours);
   }
 
@@ -325,7 +353,7 @@ export class Navigator {
 
   /** Takes up what the orbit adds to a change of the clock, a few minutes a day. */
   private settle(hours: number): void {
-    for (let i = 0; i < 3; i++) this.setTime(this.time + (wrap(hours - this.localTime + 12, 24) - 12) * (DAY / 24));
+    for (let i = 0; i < 3; i++) this.setTime(this.time + (wrap(hours - this.localTime + 12, 24) - 12) * (this.body.day / 24));
   }
 
   /**
@@ -338,9 +366,9 @@ export class Navigator {
     const { q, pos, vel, orient } = this;
     if (this.frame !== "surface") {
       if (this.frame === "planet") {
-        quatMul(surfaceRotation(time), quatConjugate(surfaceRotation(this.time, q), q), q);
+        quatMul(this.frames.surfaceRotation(time), quatConjugate(this.frames.surfaceRotation(this.time, q), q), q);
       } else {
-        quatFromAxisAngle([0, 0, 1], ((time - this.time) / PLANET.yearLength) * 2 * Math.PI, q);
+        quatFromAxisAngle([0, 0, 1], ((time - this.time) / this.frames.year) * 2 * Math.PI, q);
       }
       rotate(q, pos, pos);
       rotate(q, vel, vel);
@@ -356,24 +384,25 @@ export class Navigator {
     this.swim = false;
     this.depth = 0;
     this.followed = null;
+    this.floor = NaN;
     set(0, 0, 0, this.vel);
   }
 
   private spawn(suitable: SpawnFilter): void {
-    const dir = findSpawn(this.field, this.sunDirection(), suitable);
-    scale(dir, groundRadius(this.field, dir), this.start);
+    const dir = findSpawn(this.body.radius, this.field, this.sunDirection(), suitable);
+    scale(dir, groundRadius(this.body.radius, this.field, dir), this.start);
     this.stand(dir);
   }
 
   /** Unit direction from the planet to the sun, surface frame. */
   private sunDirection(): MVec3 {
-    return normalize(convertPosition([0, 0, 0], "system", "surface", this.time));
+    return normalize(this.frames.convertPosition([0, 0, 0], "system", "surface", this.time));
   }
 
   /** Puts the camera at eye height above the ground in direction `dir`. */
   private stand(dir: Vec3): void {
     const sun = this.sunDirection();
-    scale(dir, groundRadius(this.field, dir) + EYE_HEIGHT, this.pos);
+    scale(dir, groundRadius(this.body.radius, this.field, dir) + EYE_HEIGHT, this.pos);
 
     // Face the horizon, 60 degrees off the sun so the ground is side-lit.
     const toSun = normalize(addScaled(sun, dir, -dot(sun, dir)));
@@ -386,12 +415,12 @@ export class Navigator {
   /** Planet centre to camera, in the active frame's axes. */
   private fromPlanet(out: MVec3): MVec3 {
     if (this.frame !== "system") return copy(this.pos, out);
-    return sub(this.pos, planetPosition(this.time, out), out);
+    return sub(this.pos, this.frames.planetPosition(this.time, out), out);
   }
 
   private altitudeGround(): number {
-    const rel = convertPosition(this.pos, this.frame, "surface", this.time, this.c);
-    return length(rel) - groundRadius(this.field, rel, this.water.mean);
+    const rel = this.frames.convertPosition(this.pos, this.frame, "surface", this.time, this.c);
+    return length(rel) - groundRadius(this.body.radius, this.field, rel, this.water.mean);
   }
 
   private turn(axis: MVec3, angle: number): void {
@@ -461,7 +490,7 @@ export class Navigator {
   /** Offset from the camera to the followed point, in the active frame. */
   private toTarget(target: Target, out: MVec3): MVec3 {
     const from: FrameId = target === "sun" ? "system" : target === "planet" ? "planet" : "surface";
-    convertPosition(target === "start" ? this.start : ORIGIN, from, this.frame, this.time, out);
+    this.frames.convertPosition(target === "start" ? this.start : ORIGIN, from, this.frame, this.time, out);
     return sub(out, this.pos, out);
   }
 
@@ -486,8 +515,12 @@ export class Navigator {
   private fly(dt: number, t0: number, t1: number): void {
     const { input, pos, vel, up, target, prevPos } = this;
     const ground = this.altitudeGround();
-    const toSun = length(convertPosition(pos, this.frame, "system", t0, this.a)) - SUN.radius;
-    const distance = Math.max(0, Math.min(ground, toSun));
+    const toSun = length(this.frames.convertPosition(pos, this.frame, "system", t0, this.a)) - this.star.radius;
+    // The height is exact, but the ground it is measured from moves smoothly.
+    const radius = length(this.fromPlanet(this.a));
+    const below = radius - ground;
+    this.floor = Number.isNaN(this.floor) ? below : this.floor + (below - this.floor) * (1 - Math.exp(-dt / TERRAIN_TIME));
+    const distance = Math.max(0, Math.min(radius - this.floor, toSun));
     const x = Math.max(0, Math.min(1, (LEVEL_NONE - ground) / (LEVEL_NONE - LEVEL_FULL)));
     const level = x * x * (3 - 2 * x);
     this.look(level, dt);
@@ -498,9 +531,15 @@ export class Navigator {
     addScaled(target, this.right, input.axis("KeyD", "KeyA"), target);
     addScaled(target, vertical, input.axis("Space", "KeyC"), target);
 
-    const limit = Math.min(MAX_SPEED, Math.max(this.followed ? FOLLOW_MIN_SPEED : MIN_SPEED, distance));
-    const throttle = Math.min(1, input.multiplier * (input.boost ? 1 : 0.25));
-    const speed = Math.max(MIN_SPEED * Math.min(1, input.multiplier), Math.min(MAX_SPEED, distance * throttle));
+    const ease = 1 - Math.exp(-dt / THROTTLE_TIME);
+    this.boost += (Number(input.boost) - this.boost) * ease;
+    this.wheel *= (input.multiplier / this.wheel) ** ease;
+    const factor = BOOST ** this.boost;
+    // The most a second is the whole height, times Shift's factor.
+    const throttle = Math.min(1, this.wheel * CRUISE ** (1 - this.boost)) * factor;
+    const limit = factor * Math.min(MAX_SPEED, Math.max(this.followed ? FOLLOW_MIN_SPEED : MIN_SPEED, distance));
+    const slowest = factor * MIN_SPEED * Math.min(1, this.wheel);
+    const speed = Math.max(slowest, Math.min(factor * MAX_SPEED, distance * throttle));
     scale(normalize(target, target), speed, target);
     if (this.followed && thrust !== 0) this.thrustToTarget(this.followed, thrust, speed, throttle);
 
@@ -516,12 +555,13 @@ export class Navigator {
   /** Adds forward or backward motion along the way to the target, easing to rest on arrival. */
   private thrustToTarget(followed: Target, thrust: number, speed: number, throttle: number): void {
     const { frame, heading } = this;
-    const here = convertPosition(this.pos, frame, "surface", this.time, this.c);
-    const point = followed === "sun" ? convertPosition(ORIGIN, "system", "surface", this.time, this.goal) : this.start;
-    const remaining = route(this.field, followed, point, here, heading, this.water.max);
-    if (frame !== "surface") rotate(surfaceRotation(this.time, this.q), heading, heading);
-    const free = Math.max(FOLLOW_MIN_SPEED * Math.min(1, this.input.multiplier), speed);
-    const forward = thrust > 0 ? Math.min(free, Math.max(0, remaining) * throttle) : -free;
+    const here = this.frames.convertPosition(this.pos, frame, "surface", this.time, this.c);
+    const point = followed === "sun" ? this.frames.convertPosition(ORIGIN, "system", "surface", this.time, this.goal) : this.start;
+    const remaining = route(this.body, this.star, this.field, followed, point, here, heading, this.water.max);
+    if (frame !== "surface") rotate(this.frames.surfaceRotation(this.time, this.q), heading, heading);
+    const free = Math.max(FOLLOW_MIN_SPEED * Math.min(1, this.wheel), speed);
+    // Arrival is not quickened by Shift: closing faster than the height a second would overshoot.
+    const forward = thrust > 0 ? Math.min(free, Math.max(0, remaining) * Math.min(1, throttle)) : -free;
     addScaled(this.target, heading, forward, this.target);
   }
 
@@ -529,24 +569,24 @@ export class Navigator {
     const { frame, pos, prevPos, a, b, c } = this;
 
     // Both ends relative to the planet at their own times, so its motion is swept too.
-    const from = frame === "surface" ? prevPos : convertPosition(convertPosition(prevPos, frame, "planet", t0, a), "planet", "surface", t1, a);
-    const to = convertPosition(pos, frame, "surface", t1, b);
+    const from = frame === "surface" ? prevPos : this.frames.convertPosition(this.frames.convertPosition(prevPos, frame, "planet", t0, a), "planet", "surface", t1, a);
+    const to = this.frames.convertPosition(pos, frame, "surface", t1, b);
     // The wave height is local and late, so fast flight keeps above any wave instead.
     const fast = Math.max(0, Math.min(1, (length(this.vel) - WAVE_BOUND_FROM) / (WAVE_BOUND_FULL - WAVE_BOUND_FROM)));
     const sea = this.water.level + (this.water.max - this.water.level) * fast;
-    if (sweepPlanet(this.field, from, to, c, sea)) {
-      convertPosition(c, "surface", frame, t1, pos);
+    if (sweepPlanet(this.body, this.field, from, to, c, sea)) {
+      this.frames.convertPosition(c, "surface", frame, t1, pos);
       normalize(c, c);
-      if (frame !== "surface") rotate(surfaceRotation(t1, this.q), c, c);
+      if (frame !== "surface") rotate(this.frames.surfaceRotation(t1, this.q), c, c);
       this.stopAgainst(c);
     }
 
-    convertPosition(prevPos, frame, "system", t0, a);
-    convertPosition(pos, frame, "system", t1, b);
-    if (sweepSun(a, b, c)) {
-      convertPosition(c, "system", frame, t1, pos);
+    this.frames.convertPosition(prevPos, frame, "system", t0, a);
+    this.frames.convertPosition(pos, frame, "system", t1, b);
+    if (sweepSun(this.star, a, b, c)) {
+      this.frames.convertPosition(c, "system", frame, t1, pos);
       const normal = normalize(c, c);
-      if (frame === "surface") rotate(quatConjugate(surfaceRotation(t1, this.q), this.q), normal, normal);
+      if (frame === "surface") rotate(quatConjugate(this.frames.surfaceRotation(t1, this.q), this.q), normal, normal);
       this.stopAgainst(normal);
     }
   }
@@ -561,6 +601,7 @@ export class Navigator {
     if (this.walking) {
       this.walking = false;
       this.swim = false;
+      this.floor = NaN;
       return;
     }
     if (this.frame !== "surface" || this.altitudeGround() >= WALK_TOGGLE_HEIGHT) return;
@@ -591,7 +632,7 @@ export class Navigator {
       this.grounded = false;
     }
     if (this.grounded) vertical = 0;
-    else vertical -= GRAVITY * dt;
+    else vertical -= this.gravity * dt;
 
     const radius = length(pos) + vertical * dt;
     addScaled(pos, horizontal, dt, pos);
@@ -606,7 +647,7 @@ export class Navigator {
     }
     // Feet at or above a bridge deck, or a step below, stand on it.
     const deck = this.field.deckAt?.(dir) ?? -Infinity;
-    if (deck > -Infinity && radius - PLANET.radius - EYE_HEIGHT >= deck - DECK_STEP) {
+    if (deck > -Infinity && radius - this.body.radius - EYE_HEIGHT >= deck - DECK_STEP) {
       terrain = deck;
       inland = -Infinity;
     }
@@ -615,7 +656,7 @@ export class Navigator {
     const standing = terrain + EYE_HEIGHT;
     const afloat = inland > this.water.mean ? inland + this.water.eye - this.water.level : this.water.eye;
     const overlap = Math.max(0, FLOAT_BLEND - Math.abs(standing - afloat));
-    const floor = PLANET.radius + Math.max(standing, afloat) + (overlap * overlap) / (4 * FLOAT_BLEND);
+    const floor = this.body.radius + Math.max(standing, afloat) + (overlap * overlap) / (4 * FLOAT_BLEND);
     // Follow the ground downhill unless it drops away faster than a steep slope.
     const reach = this.grounded ? length(horizontal) * dt * 1.5 + 0.2 : 0;
     let r = radius;
@@ -624,7 +665,7 @@ export class Navigator {
       r = floor;
       vertical = 0;
     } else {
-      r = Math.max(r, PLANET.radius + Math.max(terrain + CLEARANCE, afloat));
+      r = Math.max(r, this.body.radius + Math.max(terrain + CLEARANCE, afloat));
     }
     this.swim = this.grounded && this.depth > (this.swim ? STAND_DEPTH : SWIM_DEPTH);
     scale(dir, r, pos);
@@ -640,41 +681,42 @@ export class Navigator {
     // Twice, so a long step can cross from the system frame straight to the surface.
     for (let i = 0; i < 2; i++) {
       const radius = length(this.fromPlanet(this.a));
-      const altitude = radius - PLANET.radius;
+      const altitude = radius - this.body.radius;
       let next = this.frame;
       if (this.frame === "surface") {
         if (altitude > SURFACE_EXIT) next = "planet";
       } else if (this.frame === "planet") {
         if (altitude < SURFACE_ENTER) next = "surface";
-        else if (radius > SOI_EXIT) next = "system";
-      } else if (radius < SOI_ENTER) next = "planet";
+        else if (radius > this.influence * 1.02) next = "system";
+      } else if (radius < this.influence * 0.98) next = "planet";
       if (next === this.frame) return;
 
       const { frame, pos, vel, orient, time } = this;
-      convertVelocity(vel, pos, frame, next, time, vel);
-      convertPosition(pos, frame, next, time, pos);
-      convertOrientation(orient, frame, next, time, orient);
+      this.frames.convertVelocity(vel, pos, frame, next, time, vel);
+      this.frames.convertPosition(pos, frame, next, time, pos);
+      this.frames.convertOrientation(orient, frame, next, time, orient);
       this.frame = next;
     }
   }
 
   private publish(): void {
     const { state, frame, pos, time } = this;
-    convertPosition(pos, frame, "surface", time, this.surfacePos);
-    convertPosition(pos, frame, "planet", time, this.planetPos);
-    add(this.planetPos, planetPosition(time, this.systemPos), this.systemPos);
-    convertOrientation(this.orient, frame, "surface", time, this.viewOrientation);
-    quatConjugate(surfaceRotation(time, this.q), this.q);
+    this.frames.convertPosition(pos, frame, "surface", time, this.surfacePos);
+    this.frames.convertPosition(pos, frame, "planet", time, this.planetPos);
+    add(this.planetPos, this.frames.planetPosition(time, this.systemPos), this.systemPos);
+    this.frames.convertOrientation(this.orient, frame, "surface", time, this.viewOrientation);
+    quatConjugate(this.frames.surfaceRotation(time, this.q), this.q);
     rotate(this.q, set(-this.systemPos[0], -this.systemPos[1], -this.systemPos[2], this.sunOffset), this.sunOffset);
 
     const radius = length(this.surfacePos);
-    const inside = radius < PLANET.sphereOfInfluence;
+    const inside = radius < this.influence;
     state.time = time;
     state.weatherTime = this.weatherTime;
     state.frame = frame;
     state.speed = length(this.vel);
-    state.altitudeSea = inside ? radius - PLANET.radius : null;
-    state.altitudeGround = inside ? radius - groundRadius(this.field, this.surfacePos, this.water.mean) : null;
+    state.altitudeSea = inside ? radius - this.body.radius : null;
+    state.altitudeGround = inside ? radius - groundRadius(this.body.radius, this.field, this.surfacePos, this.water.mean) : null;
+    state.boost = this.input.boost && !this.held;
     state.walking = this.walking;
     state.swimming = this.swimming;
   }

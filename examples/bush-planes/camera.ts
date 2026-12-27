@@ -78,7 +78,7 @@ export class Camera {
     // Never under the ground or water; the pilot's eye stays in its seat.
     const [below] = this.ground.sample([eye]);
     const radius = Math.hypot(...eye);
-    const floor = 6_360_000 + Math.max(below.ground, below.water?.height ?? -Infinity) + CLEAR;
+    const floor = this.sim.body.radius + Math.max(below.ground, below.water?.height ?? -Infinity) + CLEAR;
     if (view !== "Pilot" && radius < floor) eye = add(eye, unit(eye), floor - radius);
     this.sim.look({ position: eye, forward: look, up: roll });
   }

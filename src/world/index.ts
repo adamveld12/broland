@@ -2,6 +2,7 @@
  * The world being edited: the sections of its planet and the camera, saved as
  * one document, automatically in the browser and on request as a file.
  */
+import type { Body } from "../bodies/body.ts";
 import type { Navigator } from "../nav/index.ts";
 import type { Section, SectionData } from "../studio/types.ts";
 import { decode, encode, type WorldDocument } from "./file.ts";
@@ -23,7 +24,6 @@ export interface WorldStatus {
 }
 
 export interface WorldOptions {
-  readonly seed: number;
   readonly sections: readonly Section[];
   readonly navigator: Navigator;
 }
@@ -46,7 +46,7 @@ export class World {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
-  constructor(private readonly options: WorldOptions) {
+  constructor(private readonly body: Body, private readonly options: WorldOptions) {
     for (const section of options.sections) {
       section.onChange(() => {
         if (!this.loading) this.touch();
@@ -142,11 +142,11 @@ export class World {
   private async document(): Promise<WorldDocument> {
     const sections = new Map<string, SectionData>();
     for (const section of this.options.sections) sections.set(section.key, await section.save());
-    return { name: this.title, planets: [{ seed: this.options.seed, sections }], camera: this.options.navigator.saveState() };
+    return { name: this.title, planets: [{ seed: this.body.seed, sections }], camera: this.options.navigator.saveState() };
   }
 
   private async replace({ name, planets: [planet], camera }: WorldDocument): Promise<void> {
-    if (planet.seed !== this.options.seed) throw new Error(`This world is of another planet (seed ${planet.seed}).`);
+    if (planet.seed !== this.body.seed) throw new Error(`This world is of another planet (seed ${planet.seed}).`);
     const known = new Set(this.options.sections.map((s) => s.key));
     const unknown = [...planet.sections.keys()].find((key) => !known.has(key));
     if (unknown) throw new Error(`This world has a part this build does not know: ${unknown}.`);

@@ -10,7 +10,8 @@
  * The water is read from the GPU by the same code that draws it, arrives a frame
  * or two late, and is carried forward to the present with its velocity.
  */
-import { DECK_STEP, PLANET, type Vec3, type ViewState } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import { DECK_STEP, type Vec3, type ViewState } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
 import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
@@ -170,7 +171,6 @@ const GROUND_STEP = 0.01;
 /** Metres a point moves before what the land is made of is looked up again, and over which its slope is taken. */
 const LAND_STEP = 1;
 const GAS = 287.05;
-const R = PLANET.radius;
 const DEG = Math.PI / 180;
 
 /** What the GPU said of one point, and what is remembered of it. */
@@ -252,7 +252,7 @@ interface Flight {
 
 export class Simulators {
   /** The ruts in the snow, which src/tracks/window.ts shows. */
-  readonly tracks = new TrackStore(PLANET.radius);
+  readonly tracks: TrackStore;
   private readonly hulls = new WeakMap<Hull, WakeHull>();
   private readonly listeners = new Set<(step: Step) => void>();
   private readonly probes: PointProbe[] = [];
@@ -268,10 +268,12 @@ export class Simulators {
   private lastWeather = NaN;
   private lastJumps = 0;
   private readonly lastCamera = new Float64Array(3);
-  private camera: Vec3 = [R, 0, 0];
+  private camera: Vec3;
 
   constructor(
     private readonly device: GPUDevice,
+    /** The world that is simulated: its `radius` is where sea level is. */
+    readonly body: Body,
     private readonly ocean: Ocean,
     private readonly wind: Wind,
     private readonly weather: Pick<Weather, "time">,
@@ -283,14 +285,17 @@ export class Simulators {
     private readonly navigator: Pick<Navigator, "hold">,
     private readonly treesAt: (at: Vec3, radius: number) => Tree[],
     private readonly railsAt: (at: Vec3, radius: number) => Rail[],
-  ) {}
+  ) {
+    this.camera = [body.radius, 0, 0];
+    this.tracks = new TrackStore(body.radius);
+  }
 
   /**
    * Takes the camera and puts it at `pose` until called with null. Call it every
    * step, which shows it in that frame: the engine's keys and mouse no longer move it.
    */
   look(pose: Pose | null): void {
-    this.navigator.hold(pose && { position: position(pose.position), forward: pose.forward, up: pose.up });
+    this.navigator.hold(pose && { position: position(this.body.radius, pose.position), forward: pose.forward, up: pose.up });
   }
 
   /** Call when the ground has changed, so that points that stand still look again. */
@@ -306,7 +311,7 @@ export class Simulators {
   hull(shape: HullShape): Hull {
     const made = this.ocean.wake.hull(shape);
     const hull: Hull = {
-      move: (at, forward, up) => made.move(position(at), forward, up),
+      move: (at, forward, up) => made.move(position(this.body.radius, at), forward, up),
       lift: () => made.lift(),
       close: () => this.ocean.wake.remove(made),
     };
@@ -316,7 +321,7 @@ export class Simulators {
 
   /** Throws up the water at a place on the sea: rings of waves run out from it and die. */
   splash(at: Point, shape: SplashShape): void {
-    this.ocean.wake.splash(position(at), shape);
+    this.ocean.wake.splash(position(this.body.radius, at), shape);
   }
 
   /** The sea around the camera, on which all the waves rest; null before the first frame and far above it. */
@@ -360,7 +365,7 @@ export class Simulators {
    * ground; none where the plants have not been built.
    */
   trees(at: Point, radius: number): Tree[] {
-    return this.treesAt(position(at), radius);
+    return this.treesAt(position(this.body.radius, at), radius);
   }
 
   /**
@@ -377,7 +382,7 @@ export class Simulators {
    * water take none.
    */
   press(from: Point, to: Point, width: number, load: number): void {
-    const a = position(from), b = position(to);
+    const a = position(this.body.radius, from), b = position(this.body.radius, to);
     const middle: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
     const radius = Math.hypot(...middle);
     const dir: Vec3 = [middle[0] / radius, middle[1] / radius, middle[2] / radius];
@@ -385,7 +390,7 @@ export class Simulators {
     const pond = this.field.pond, loose = Math.max(this.field.sand, this.field.wash);
     // Ruts are in the terrain, not on the decks above it. `radius` is from the planet's centre.
     const deck = this.field.deckAt(dir);
-    if (deck > -Infinity && radius - R >= deck - DECK_STEP) return;
+    if (deck > -Infinity && radius - this.body.radius >= deck - DECK_STEP) return;
     const inland = this.field.waterAt(dir);
     const { road, water } = this.field.edges(dir);
     const land = landAt(dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
@@ -403,7 +408,7 @@ export class Simulators {
 
   /** East, north and up at a place; without one, at sea level under the camera. */
   frame(at?: Point): LocalFrame {
-    const origin: Vec3 = at ? position(at) : scaled(this.camera, R);
+    const origin: Vec3 = at ? position(this.body.radius, at) : scaled(this.camera, this.body.radius);
     const up = scaled(origin, 1);
     const flat = Math.hypot(up[0], up[1]);
     const east: Vec3 = flat > 1e-9 ? [-up[1] / flat, up[0] / flat, 0] : [0, 1, 0];
@@ -492,12 +497,12 @@ export class Simulators {
         ready: false, water: null, ground: 0, track: 0, soft: 0, surface: { kind: "grass", under: "grass", snow: 0, wetness: 0 },
         depth: 0, ice: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
       });
-      const p = position(points[i]);
+      const p = position(this.body.radius, points[i]);
       const radius = Math.hypot(p[0], p[1], p[2]);
       const dir: Vec3 = [p[0] / radius, p[1] / radius, p[2] / radius];
-      const altitude = radius - R;
+      const altitude = radius - this.body.radius;
 
-      if (!(distance(dir, slot.groundAt) * R < GROUND_STEP)) {
+      if (!(distance(dir, slot.groundAt) * this.body.radius < GROUND_STEP)) {
         slot.groundAt.set(dir);
         slot.ground = this.field.heightAt(dir);
         slot.pond = this.field.pond;
@@ -506,7 +511,7 @@ export class Simulators {
         slot.deck = this.field.deckAt(dir);
         ({ road: slot.road, water: slot.shore } = this.field.edges(dir));
       }
-      if (!(distance(dir, slot.landAt) * R < LAND_STEP)) {
+      if (!(distance(dir, slot.landAt) * this.body.radius < LAND_STEP)) {
         slot.landAt.set(dir);
         landAt(dir, slot.ground, this.rise(dir, slot.ground), slot.loose, this.field.paint?.at(dir) ?? null, slot.land);
       }
@@ -550,8 +555,8 @@ export class Simulators {
 
   /** Slope of the ground at a direction where it is `height`, rise over run. */
   private rise(dir: Vec3, height: number): number {
-    const { east, north } = this.frame(scaled(dir, R));
-    const k = LAND_STEP / R;
+    const { east, north } = this.frame(scaled(dir, this.body.radius));
+    const k = LAND_STEP / this.body.radius;
     const beside = (v: Vec3): number =>
       this.field.heightAt(scaled([dir[0] + k * v[0], dir[1] + k * v[1], dir[2] + k * v[2]], 1)) - height;
     return Math.hypot(beside(east), beside(north)) / LAND_STEP;
@@ -628,7 +633,7 @@ export class Simulators {
         const inland = slot.inland > Math.max(slot.ground, 0);
         const level = inland ? slot.inland : 0;
         const depth = inland ? 0 : Math.max(0, -slot.ground);
-        const surface = R + level;
+        const surface = this.body.radius + level;
         data.set(
           [x * surface - camera[0], y * surface - camera[1], z * surface - camera[2], depth, x, y, z, kept ? span : -1,
             ...shift, feels, level, inland ? slot.inland - slot.ground : 0, 0, 0],
@@ -723,8 +728,8 @@ function scaled(v: Vec3, length: number): Vec3 {
   return [v[0] * k, v[1] * k, v[2] * k];
 }
 
-function position(point: Point): Vec3 {
+function position(sea: number, point: Point): Vec3 {
   if (!("lat" in point)) return point;
-  const lat = point.lat * DEG, lon = point.lon * DEG, radius = R + (point.height ?? 0);
+  const lat = point.lat * DEG, lon = point.lon * DEG, radius = sea + (point.height ?? 0);
   return [radius * Math.cos(lat) * Math.cos(lon), radius * Math.cos(lat) * Math.sin(lon), radius * Math.sin(lat)];
 }

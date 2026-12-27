@@ -1,4 +1,5 @@
-import { AU, PLANET, SUN, type Quat, type ViewState } from "../contracts";
+import type { Body } from "../bodies/body.ts";
+import { AU, SUN, type Quat, type ViewState } from "../contracts";
 import { element } from "./dom";
 
 /** The interface's --scale in style.css; all lengths here are before it. */
@@ -140,7 +141,7 @@ export class Markers {
   private height = 0;
   private inset = 0;
 
-  constructor(root: HTMLElement) {
+  constructor(private readonly body: Body, root: HTMLElement) {
     this.layer = element(root, "div", "markers");
     this.layer.hidden = true;
     this.sun = new Marker(this.layer, "Sun");
@@ -172,7 +173,7 @@ export class Markers {
     this.place(this.planet, view, -s[0], -s[1], -s[2]);
     this.planet.visible =
       (view.altitudeSea === null || view.altitudeSea > 2_000_000) &&
-      this.discWidth(PLANET.radius, this.planet.distance, view.fovY) <= 300;
+      this.discWidth(this.body.radius, this.planet.distance, view.fovY) <= 300;
 
     const a = this.startPos;
     const dx = a[0] - s[0];
@@ -185,7 +186,7 @@ export class Markers {
     const t = length2 > 0 ? Math.max(0, Math.min(1, -(s[0] * dx + s[1] * dy + s[2] * dz) / length2)) : 0;
     const occluded =
       Math.hypot(s[0] + t * dx, s[1] + t * dy, s[2] + t * dz) <
-      Math.min(PLANET.radius, Math.hypot(a[0], a[1], a[2])) - 10;
+      Math.min(this.body.radius, Math.hypot(a[0], a[1], a[2])) - 10;
 
     this.placeLabels();
     for (const marker of this.all) marker.draw(marker === this.start && occluded, textDue);
