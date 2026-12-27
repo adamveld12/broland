@@ -48,7 +48,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   navigator.begin(first.field, first.suitable);
   // The clock starts at a full moon in the middle of an eclipse, which leaves the Moon dark.
   if (placed.parent) navigator.setTime(6 * 3600);
-  else {
+  else if (placed.body.sea) {
     // A low sun behind and a nearly full Luna well above the trees ahead.
     navigator.setTime(324_600);
     const neighbours = new Neighbours(HOME, placed);

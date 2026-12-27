@@ -80,7 +80,7 @@ export class Balls {
       const ball: Ball = { uniform, data: new Float32Array(BALL_BYTES / 4), group: null };
       this.balls.set(neighbour, ball);
       const { body } = neighbour.placed;
-      const map = await (body.airHeight > 0 ? this.planetMap(body) : this.moonMap(body));
+      const map = await (body.sea ? this.planetMap(body) : this.moonMap(body));
       ball.group = device.createBindGroup({
         layout,
         entries: [{ binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: map.createView({ dimension: "cube" }) }, { binding: 2, resource: sampler }],
@@ -105,7 +105,7 @@ export class Balls {
       data.set([-rotation[0], -rotation[1], -rotation[2], rotation[3]], 8);
       // A full planet stands over a moon's night when the moon is on the sun's side of it.
       const shine = beside && parent === beside.name ? EARTHSHINE * 0.5 * (1 + dot(toStar, centre) / length(centre)) : 0;
-      data.set([body.airHeight > 0 ? 0 : 1, shine, body.radius, (0.06 * body.airHeight) / body.radius], 12);
+      data.set([body.sea ? 0 : 1, shine, body.radius, (0.06 * body.airHeight) / body.radius], 12);
       data.set([-centre[0], -centre[1], -centre[2], beside ? shadowRadius(beside) : 0], 16);
       data.set(beside && beside.airHeight > 0 ? COPPER : [0, 0, 0], 20);
       // The star is all but equally far from every body of a planet's family.

@@ -136,7 +136,7 @@ export interface Globe {
 export type Making = Generator<undefined, Globe, undefined>;
 
 export const makeGlobe = (shared: Shared, placed: Placed): Making =>
-  placed.body.airHeight > 0 ? makeLiving(shared, placed) : makeAirless(shared, placed);
+  placed.body.sea ? makeLiving(shared, placed) : makeAirless(shared, placed);
 
 /** Milliseconds of each frame for making a world beside the one shown; a step that takes longer is not cut short. */
 const MAKING_BUDGET = 4;
@@ -516,7 +516,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   };
 }
 
-/** A body of bare ground under a black sky. */
+/** A body of bare ground. */
 function* makeAirless(shared: Shared, placed: Placed): Making {
   const { uniforms, targets, navigator, system, sim, scene } = shared;
   const { body } = placed;
