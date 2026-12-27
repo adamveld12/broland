@@ -18,7 +18,7 @@ export const DENSITY = 1.2;
 /** How far a centre reaches, in its radii. Its wind is strongest at 0.3 of that. */
 const REACH = 2;
 /** hPa, degrees of the middle and of the width of each belt; all but the first lie in both hemispheres. */
-export const BELTS = [[-5, 0, 14], [8, 31, 13], [-24, 64, 15], [4, 90, 18]] as const;
+export const BELTS = [[-5, 0, 14], [8, 31, 13], [-30, 65, 14], [4, 90, 18]] as const;
 /** Degrees that the belts follow the sun by at the height of summer. */
 export const BELT_SHIFT = 6;
 /** Numbers of one centre in `table`. */
@@ -49,7 +49,6 @@ export class Pressure {
   private drift = NaN;
   private seed = NaN;
   private warmth = NaN;
-  private version = NaN;
   private season: Season = EQUINOX;
 
   constructor(private readonly body: Body, private readonly weather: Pick<Weather, "settings" | "season" | "systems">) {}
@@ -57,11 +56,10 @@ export class Pressure {
   /** Moves the centres to where they are once the winds have blown for `drift` seconds. */
   prepare(drift: number): void {
     const { settings: { seed, temperature }, season, systems } = this.weather;
-    if (drift === this.drift && seed === this.seed && temperature === this.warmth && systems.version === this.version && season === this.season) return;
+    if (drift === this.drift && seed === this.seed && temperature === this.warmth && season === this.season) return;
     this.drift = drift;
     this.seed = seed;
     this.warmth = temperature;
-    this.version = systems.version;
     this.season = season;
     this.shift = BELT_SHIFT * season.sea;
     const { states, table } = this;

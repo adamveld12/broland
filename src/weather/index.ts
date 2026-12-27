@@ -93,6 +93,8 @@ export class Weather {
 
   /** The moving lows and clusters, as of `drift`. */
   readonly systems: Systems;
+  /** Counts readings of the climate, for those who keep something made from it. */
+  climateVersion = 0;
   private seasonNow = EQUINOX;
   /** The season when last painted. */
   private seasonPainted = EQUINOX;
@@ -125,7 +127,7 @@ export class Weather {
     readonly map: GPUTexture,
   ) {
     this.stale = [{ centre: [1, 0, 0], radius: Math.PI * body.radius }];
-    this.systems = new Systems(body, climateAt);
+    this.systems = new Systems(body);
     const buffer = (size: number, usage: number) => device.createBuffer({ size, usage: usage | GPUBufferUsage.COPY_DST });
     this.sweepBuffer = buffer(SWEEP_FLOATS * 4, GPUBufferUsage.UNIFORM);
     this.systemBuffer = buffer(this.systemData.byteLength, GPUBufferUsage.UNIFORM);
@@ -289,7 +291,7 @@ export class Weather {
       }
     }
     this.device.queue.writeTexture({ texture: this.moistureMap }, this.moisture, { bytesPerRow: MOIST, rowsPerImage: MOIST }, [MOIST, MOIST, 6]);
-    this.systems.reset();
+    this.climateVersion++;
     this.queued = 3;
   }
 

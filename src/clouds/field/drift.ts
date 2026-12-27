@@ -37,7 +37,7 @@ interface Slot {
   /** The wind at a setting of 1, at the drift `centre`. */
   readonly wind: Wind;
   centre: number;
-  /** The seed, climate and ground it was baked for. */
+  /** The seed and temperature it was baked for. */
   world: string;
   readonly jobs: readonly { readonly buffer: GPUBuffer; readonly group: GPUBindGroup }[];
 }
@@ -123,7 +123,7 @@ export class CloudDrift {
   update(camera: Vec3, encoder: GPUCommandEncoder): void {
     const drift = this.weather.drift;
     const { seed, temperature } = this.weather.settings;
-    const world = `${seed} ${temperature} ${this.weather.systems.version}`;
+    const world = `${seed} ${temperature}`;
     const length = Math.hypot(...camera);
     const up: Vec3 = [camera[0] / length, camera[1] / length, camera[2] / length];
     this.velocity.fill(0);

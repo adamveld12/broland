@@ -96,7 +96,7 @@ fn storms_at(d: vec3f, weight: f32) -> Storms {
     system.twist *= weight;
     let hemisphere = sign(system.kind);
     let tropical = sort > 1.5;
-    // A low deeper than middling spreads wider more than it thickens, which keeps the gaps between its arms.
+    // A low deeper than middling spreads wider more than it thickens.
     let depth = select(max(system.strength, 1.0), 1.0, tropical);
     let thick = system.strength - 0.75 * (depth - 1.0);
     // Reaches nothing at the edge, so that a passing system leaves no step.
@@ -117,8 +117,10 @@ fn storms_at(d: vec3f, weight: f32) -> Storms {
       let trail = -hemisphere * local.y;
       let off = (local.x - 0.35 + 0.3 * trail * trail) / (0.16 + 0.05 * abs(trail));
       let front = system.strength * exp(-min(off * off, 30.0)) * smoothstep(0.1, 0.6, trail) * (1.0 - smoothstep(1.4, 2.3, trail));
-      // The arms meet in the middle, where they would be finer than a texel.
-      s.arms += thick * fall * mix(0.8, 1.3 * spiral + 0.2, smoothstep(0.05, 0.45, away)) + 0.55 * front;
+      // The arms meet in the middle, where they would be finer than a texel. The deeper the low,
+      // the more its gaps fill, as its strongest wind lies among them.
+      let arms = 1.3 * spiral / (depth * depth) + 0.2 + 4.0 * (depth - 1.0);
+      s.arms += thick * fall * mix(0.8, arms, smoothstep(0.05, 0.45, away)) + 0.55 * front;
       s.towers += 0.35 * front;
       s.high += thick * sqrt(fall) * 0.15;
     }

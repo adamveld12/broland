@@ -279,8 +279,9 @@ fn ocean_roughness(u: f32) -> f32 {
 }
 
 // Share of the sea under whitecaps (Monahan and O'Muircheartaigh 1980), none in light wind.
+// Storms were measured to level off at about a tenth.
 fn ocean_coverage(u: f32) -> f32 {
-  return 3.84e-6 * pow(max(u, 0.0), 3.41) * smoothstep(3.5, 5.5, u);
+  return 3.84e-6 * pow(clamp(u, 0.0, 20.0), 3.41) * smoothstep(3.5, 5.5, u);
 }
 
 // Thin, broken and wavering lines of old foam along the wind, 1 on average. Integer

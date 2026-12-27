@@ -209,8 +209,8 @@ export class Precipitation {
   update(view: ViewState, encoder: GPUCommandEncoder, clouds: boolean, temperature: number): void {
     this.temperature = temperature;
     const weather = this.weather;
-    if (weather.systems.version !== this.version) {
-      this.version = weather.systems.version;
+    if (weather.climateVersion !== this.version) {
+      this.version = weather.climateVersion;
       this.sampleClimate();
     }
     const { temperature: warm, humidity } = weather.settings;

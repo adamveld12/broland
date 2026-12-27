@@ -7,7 +7,7 @@
  */
 import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
-import { smoothstep } from "../planet/biomes.ts";
+import { climateAt, smoothstep } from "../planet/biomes.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
 import { contrastAt, seaTemperature, seasonAt, type Season } from "./heat.ts";
 
@@ -48,8 +48,8 @@ export const SYSTEM_WORDS = 4;
 const TRIES = 6;
 const DEGREES = Math.PI / 180;
 /** hPa of the shallowest low and what the rare severe one adds to it. */
-const LOW_DEPTH = 13;
-const LOW_SEVERE = 26;
+const LOW_DEPTH = 17;
+const LOW_SEVERE = 23;
 /** The contrast at 45 degrees in the yearly mean, at which a low has that depth. */
 const USUAL_CONTRAST = 0.8;
 /** hPa of every tropical cluster, the least and most that a storm has, and how many grow into one. */
@@ -165,16 +165,8 @@ interface Birth {
 export class Systems {
   private readonly births: Birth[] = Array.from({ length: SYSTEMS * REMEMBERED }, () => ({ seed: NaN, generation: NaN, lat: 0, lon: 0 }));
   private readonly packing = new Float64Array(SYSTEMS * STATE);
-  /** Counts resets, for those who keep a state. */
-  version = 0;
 
-  constructor(private readonly body: Body, private readonly climateAt: Climate) {}
-
-  /** Forgets where tropical clusters were born, as the climate changed. */
-  reset(): void {
-    for (const birth of this.births) birth.generation = NaN;
-    this.version++;
-  }
+  constructor(private readonly body: Body) {}
 
   /** Writes map.wgsl's systems as they are once the winds have blown for `time` seconds. */
   write(out: Uint32Array, seed: number, time: number, warmth: number, season: Season): void {
@@ -249,8 +241,8 @@ export class Systems {
           // Most are modest, few severe; the severe ones are tighter.
           const rank = hash(seed, i, generation, 23) ** 3;
           radius = (0.1 + 0.13 * size) * (1 - 0.35 * rank) * (0.7 + 0.4 * smoothstep(0, 0.7, age));
-          // The wind of a low grows with about the root of the contrast that feeds it.
-          const contrast = Math.sqrt(contrastAt(z, landAt(coast, x, y, z), season) / USUAL_CONTRAST);
+          // Air from the continents meets the sea's on the way, so half counts as land everywhere.
+          const contrast = contrastAt(z, 0.5, season) / USUAL_CONTRAST;
           depth = -(LOW_DEPTH + LOW_SEVERE * rank) * envelope * contrast;
           cloud = -depth / (12 - 0.45 * depth);
         }
@@ -289,7 +281,8 @@ export class Systems {
     for (let k = 0; k < TRIES; k++) {
       const lat = (4 + 16 * hash(seed, i, generation, 5 + 2 * k)) * DEGREES * (hash(seed, i, generation, 17 + k) < 0.5 ? -1 : 1);
       const lon = 2 * Math.PI * hash(seed, i, generation, 6 + 2 * k);
-      const { moisture } = this.climateAt([Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)], 0);
+      // Without paint, so that editing a world does not change its weather.
+      const { moisture } = climateAt(this.body.radius, [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)], 0);
       if (moisture <= wettest) continue;
       wettest = moisture;
       birth.lat = lat;

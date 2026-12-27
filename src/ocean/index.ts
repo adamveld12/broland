@@ -404,7 +404,7 @@ export class Ocean implements OceanSurface {
     this.anchors.forEach((anchor, g) => p.set(anchor, 8 + 4 * g));
     // Breaking where the second grid folds this many spreads or more: fitted by measurement so that
     // the foam covers what ocean_coverage in surface.wgsl says. Light wind breaks nothing.
-    const threshold = eased.speed > 4 ? Math.max(1.2, 2.87 - 0.062 * eased.speed) : 100;
+    const threshold = eased.speed > 4 ? 2.87 - 0.062 * Math.min(eased.speed, 20) : 100;
     p.set([threshold, eased.speed, CHOP * Math.sqrt(eased.slopes[1]), CHOP * Math.sqrt(eased.slopes[0])], 48);
     if (run) {
       p[25] = this.elapsed;
