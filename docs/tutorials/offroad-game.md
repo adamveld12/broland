@@ -156,7 +156,7 @@ Trees exist only near the camera and only while it is slow and low enough for th
 
 ## 6. Ruts, camera and the step
 
-`sim.press(from, to, width, load)` presses a track from where a wheel was to where it is. `load` is the share, 0 to 1, of the deepest rut the surface takes, so give it the wheel's weight against its share of the car's. Road, rock, ice and water take none, and the call does nothing there. Later samples have the rut taken off `ground` and report it as `track`.
+`sim.press(from, to, width, load)` presses a track from where a wheel was to where it is. `load` is the share, 0 to 1, of the deepest rut the surface takes, so give it the wheel's weight against its share of the car's. Road, rock, ice and water take none, and the call does nothing there. Later samples have the rut taken off `ground` and report it as `track`. More on it: [leave tracks in snow and mud](../how-to/leave-tracks-in-snow-and-mud.md).
 
 ```ts
 function press(samples: readonly Sample[]): void {

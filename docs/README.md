@@ -37,6 +37,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Use the engine in your own page](how-to/use-it-in-your-page.md): one import, nothing to install
 - [Look up the weather](how-to/look-up-weather.md)
 - [Sample the ground](how-to/sample-the-ground.md): road, dirt, grass, sand, rock, snow, ice, water
+- [Leave tracks in snow and mud](how-to/leave-tracks-in-snow-and-mud.md)
 - [Float a boat](how-to/float-a-boat.md)
 - [Fly between worlds](how-to/fly-between-worlds.md)
 - [Make waves](how-to/make-waves.md)
@@ -75,6 +76,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Lightning in depth](explanation/lightning-in-depth.md)
 - [Wind in depth](explanation/wind-in-depth.md)
 - [Terrain in depth](explanation/terrain-in-depth.md)
+- [Snow and mud tracks in depth](explanation/tracks-in-depth.md)
 - [Bushwhacker: flying together](explanation/bushwhacker.md)
 
 ## Design: what was planned, and why

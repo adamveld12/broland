@@ -127,6 +127,8 @@ Fresh snow and `wetness` are the camera's values, read at the ground below it. F
 
 ### Ruts
 
+How to use them: [leave tracks in snow and mud](../how-to/leave-tracks-in-snow-and-mud.md). How they work: [snow and mud tracks in depth](../explanation/tracks-in-depth.md).
+
 ```ts
 sim.press(from, to, width, load)
 ```
