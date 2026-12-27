@@ -9,6 +9,6 @@ struct Frame {
   sunAngularRadius: f32,
   viewport: vec2f,
   time: f32, // wrapped to one hour
-  camAltitude: f32, // above sea level, computed in 64-bit
+  camAltitude: f32, // above sea level, or the foot of the air of a world without one; computed in 64-bit
 }
 @group(0) @binding(0) var<uniform> frame: Frame;

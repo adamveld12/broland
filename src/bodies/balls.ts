@@ -21,7 +21,7 @@ import { smoothstep } from "../planet/biomes.ts";
 const SIDE = 384;
 const LEVELS = Math.floor(Math.log2(SIDE)) + 1;
 /** Bytes of `balls_Ball`. */
-const BALL_BYTES = 112;
+const BALL_BYTES = 128;
 /** What an eye adapted to it sees in the middle of an air's shadow, as a share of the sunlit ball: far more than is there. */
 const COPPER = [0.5, 0.11, 0.035] as const;
 /** Colour of the air at the rim of a world with clouds. */
@@ -100,7 +100,7 @@ export class Balls {
     for (const neighbour of this.order) {
       const { uniform, data, group } = this.balls.get(neighbour)!;
       if (!group || (neighbour === own && faded === 0)) continue;
-      const { placed: { body, parent }, offset, distance, centre, toStar, rotation } = neighbour;
+      const { placed: { body, parent }, offset, distance, centre, toStar, sunlight, rotation } = neighbour;
       // Whose light and shadow it is in.
       const beside = neighbour === own ? ownParent?.placed.body : this.here;
       data.set([offset[0] / distance, offset[1] / distance, offset[2] / distance, body.radius / distance]);
@@ -115,6 +115,7 @@ export class Balls {
       data[23] = Math.asin(SUN.radius / AU);
       data.set(body.arid?.haze ?? BLUE, 24);
       data[27] = neighbour === own ? faded : 0;
+      data[28] = sunlight;
       this.device.queue.writeBuffer(uniform, 0, data);
       pass.setBindGroup(3, group);
       pass.draw(4);

@@ -21,7 +21,7 @@ const sky_BAYER = array<f32, 16>(0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0,
 
 // Share of the sun's light missing at camera + offset (metres), `h` km up.
 fn sky_shaded(offset: vec3f, h: f32) -> f32 {
-  let land = relief_air(sky_reliefMap, sky_sampler, sky_relief, frame.camUp * frame.camRadius + offset, h * 1000.0);
+  let land = relief_air(sky_reliefMap, sky_sampler, sky_relief, frame.camUp * frame.camRadius + offset, h * 1000.0 + body_AIR_FLOOR);
   if (land <= 0.0) { return 1.0; }
   let cloud = cloud_shadow(sky_cloudMap, sky_sampler, sky_cloud, offset, h * 1000.0);
   return 1.0 - land * cloud;

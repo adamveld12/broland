@@ -1,6 +1,6 @@
 // The ground of any world without a sea or life. Mirrors bare.ts, formula for
 // formula. A world puts its own shader after it, which gives land_Own,
-// land_CROWD, land_DEPTH, land_start(), land_kept(), land_colour() and land_face(): see bareCode.
+// land_CROWD, land_DEPTH, land_HOLD, land_start(), land_kept(), land_colour() and land_face(): see bareCode.
 // Needs `body_RADIUS`, the body's height bounds and hash() and corner() of
 // terrain.wgsl before it. As there, no large coordinate is held in f32: positions are
 // metres from the tile centre, and each lattice carries that centre's cell and

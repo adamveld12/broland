@@ -35,7 +35,7 @@ export class FrameUniforms {
     return this.data.subarray(0, 16);
   }
 
-  /** `sea` is the radius of the body the camera is at, `light` its main light: the sun, or at night a moon. */
+  /** `sea` is the radius at the foot of the air of the body the camera is at, `light` its main light: the sun, or at night a moon. */
   write(view: ViewState, sea: number, light: Pick<MainLight, "offset" | "angularRadius">, width: number, height: number): void {
     const d = this.data;
     writeViewProjection(d, view.orientation, view.fovY, width / height);

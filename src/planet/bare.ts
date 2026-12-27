@@ -28,10 +28,10 @@ const OWN_AT = 16;
 const OCTAVE = 8;
 
 /** The shader of a world's ground, with the hash and gradient helpers it shares with terrain.wgsl. Put `bodyWgsl` before it. */
-export const bareCode = ({ body, own, crowd, depth }: Land): string =>
+export const bareCode = ({ body, own, crowd, depth, hold }: Land): string =>
   `const bare_MIN_HEIGHT = ${body.minHeight.toFixed(1)};\nconst bare_MAX_HEIGHT = ${body.maxHeight.toFixed(1)};\n` +
   terrainShader.slice(terrainShader.indexOf("fn hash("), terrainShader.indexOf("fn noise(")) +
-  `const land_CROWD = ${crowd}u;\nconst land_DEPTH = ${depth.toFixed(4)};\n` + shader + own.shader;
+  `const land_CROWD = ${crowd}u;\nconst land_DEPTH = ${depth.toFixed(4)};\nconst land_HOLD = ${hold.toFixed(1)};\n` + shader + own.shader;
 
 /** Bytes of `bare_Tile`. */
 export const tileBytes = ({ own }: Land): number => (OWN_AT + own.words + (NOISES + LEVELS) * OCTAVE) * 4;
@@ -71,6 +71,10 @@ export abstract class Land {
   protected readonly state: State = { height: 0, tone: 0, erased: 0, bright: 0, rays: 0, smooth: 0, base: 0, rough: 1, stony: 1 };
   private readonly last: BareSample = { height: 0, colour: [0, 0, 0] };
 
+  /** Of the last ground asked for: shares under ice and under dunes. */
+  icy = 0;
+  sandy = 0;
+
   constructor(readonly body: Body) {
     this.noises = Array.from({ length: NOISES }, (_, i) => makeOctave(LARGEST_NOISE / 2 ** i, hash(i, body.seed, 1, 0x4e015e)));
     this.levels = Array.from({ length: LEVELS }, (_, i) => makeOctave(LARGEST_CELL / 2 ** i, hash(i, body.seed, 2, 0x4e015e)));
@@ -83,6 +87,8 @@ export abstract class Land {
   /** Large craters in a cell beyond the usual two, and how deep all are against the Moon's. */
   readonly crowd: number = 0;
   readonly depth: number = 1;
+  /** Metres between vertices up to which the large features are worked out at them alone, being smooth between. */
+  readonly hold: number = 1e6;
   /** Share of a crater that weather has left. */
   protected abstract kept(radius: number, age: number): number;
   /** Writes the world's own part of a tile's uniform, from word `at` on. */

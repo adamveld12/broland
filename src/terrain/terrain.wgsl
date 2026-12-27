@@ -51,7 +51,7 @@ const SEA = ${SEA};
 const FADE_FRAMES = 15.0;
 
 const R = body_RADIUS;
-// Bare gravel of a world without air is dust with pebbles in it: fainter.
+// Bare gravel of a world without a sea is dust with pebbles in it: fainter.
 const DUST = ${DUST};
 const QUADS = ${QUADS};
 // Albedo, normal and cover: texels per side and per mesh quad, and the border.

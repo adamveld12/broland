@@ -28,7 +28,7 @@ import type { Weather } from "../weather/index.ts";
 import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/local.ts";
 import type { Wind } from "../wind/index.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
-import { dustAt, landAt, rutIn, surfaceAt, type Land, type Surface } from "./surface.ts";
+import { rutIn, surfaceAt, type Land, type landAt, type Surface } from "./surface.ts";
 
 export type { BodyWorld, State, World } from "../bodies/worlds.ts";
 export type { HullShape, SplashShape } from "../ocean/wake.ts";
@@ -251,6 +251,7 @@ export interface Surroundings {
   readonly precipitation: Pick<Precipitation, "here">;
   /** The ruts in the snow, which src/tracks/window.ts shows. */
   readonly tracks: TrackStore;
+  readonly landAt: typeof landAt;
   iceAt(dir: Vec3): number;
   treesAt(at: Vec3, radius: number): Tree[];
   railsAt(at: Vec3, radius: number): Rail[];
@@ -307,7 +308,6 @@ export class Simulators {
   private clock = 0;
   /** Height of still water, below everything where there is no sea. */
   private still = 0;
-  private landAt = landAt;
 
   /** It has no world until `enter`. */
   constructor(system: System, private readonly navigator: Pick<Navigator, "hold">) {
@@ -338,7 +338,6 @@ export class Simulators {
     this.current = this.worlds.body(at.body.name);
     this.told ??= this.current;
     this.still = at.body.sea ? 0 : -Infinity;
-    this.landAt = at.body.airHeight > 0 ? landAt : dustAt;
     this.gpu = null;
     this.owners.fill(null);
     for (const probe of this.probes) {
@@ -471,7 +470,7 @@ export class Simulators {
     if (deck > -Infinity && radius - this.current.radius >= deck - DECK_STEP) return;
     const inland = field.waterAt(dir);
     const { road, water } = field.edges(dir);
-    const land = this.landAt(this.current.radius, dir, ground, this.rise(dir, ground), loose, field.paint?.at(dir) ?? null,
+    const land = this.at.landAt(this.current.radius, dir, ground, this.rise(dir, ground), loose, field.paint?.at(dir) ?? null,
       { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 });
     const here = this.at.precipitation.here;
     const surface = surfaceAt(land, {
@@ -598,7 +597,7 @@ export class Simulators {
       }
       if (!(distance(dir, slot.landAt) * this.current.radius < LAND_STEP)) {
         slot.landAt.set(dir);
-        this.landAt(this.current.radius, dir, slot.ground, this.rise(dir, slot.ground), slot.loose, field.paint?.at(dir) ?? null, slot.land);
+        this.at.landAt(this.current.radius, dir, slot.ground, this.rise(dir, slot.ground), slot.loose, field.paint?.at(dir) ?? null, slot.land);
       }
 
       // Read where the point will be by the time the answer arrives.
@@ -630,9 +629,11 @@ export class Simulators {
       const { temperature, dewPoint, humidity } = localAir.at(dir, altitude, slot.place);
       sample.temperature = 273.15 + temperature;
       sample.humidity = humidity;
-      sample.pressure = 101_325 * density * Math.exp(-Math.max(0, altitude) / (falloff * 1000));
+      const { pressure, gas } = this.at.body.arid?.climate ?? { pressure: 101_325 * density, gas: GAS };
+      // Without a sea there is air below 0 too.
+      sample.pressure = pressure * Math.exp(-(this.still === 0 ? Math.max(0, altitude) : altitude) / (falloff * 1000));
       // Vapour is lighter than the air it displaces.
-      sample.airDensity = Math.max(0, sample.pressure - 0.378 * density * vapourPressure(dewPoint)) / (GAS * sample.temperature);
+      sample.airDensity = Math.max(0, sample.pressure - 0.378 * density * vapourPressure(dewPoint)) / (gas * sample.temperature);
       sample.rain = here?.rate ?? 0;
       sample.snow = here?.snow ?? 0;
     }

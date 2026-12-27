@@ -10,6 +10,7 @@ struct balls_Ball {
   shadow: vec4f, // xyz: from its centre to the body whose shadow can fall on it, m; w: how wide that is cast, m
   light: vec4f,  // rgb: how an eye adapted to it sees the middle of that shadow; w: the sun's angular radius there
   air: vec4f,    // rgb: colour of the air at its rim; w: 0, or how far the world drawn has faded into this, its ball
+  sunlight: f32, // how bright the sun is there, against 1 AU from it
 }
 
 @group(3) @binding(0) var<uniform> balls_ball: balls_Ball;
@@ -126,7 +127,7 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
   // Against its brightness by night, when the exposure is wide open.
   // A moon is shown brighter than a planet under the same sun: it is dark rock, seen mostly against black.
   let airless = balls_ball.look.x == 1.0;
-  let bright = min(select(1.6, 3.2, airless) / max(sky_u.exposure, 0.01), select(1.0, 1.7, airless));
+  let bright = balls_ball.sunlight * min(select(1.6, 3.2, airless) / max(sky_u.exposure, 0.01), select(1.0, 1.7, airless));
 
   var result = vec4f(0.0);
   let whole = smoothstep(1.0, 2.5, size);
@@ -139,7 +140,7 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
     result = vec4f(mean * spread, min(spread, 1.0)) * (1.0 - whole);
     // Too far to be seen for its size it is seen as a star is, by a power of its light: 1 for Mars at its nearest to Terra.
     let light = dot(mean, vec3f(0.2126, 0.7152, 0.0722));
-    let shown = 0.8 * min(pow(light * s * s / 7e-10, 0.4), 1.5) * (1.0 - smoothstep(0.4, 2.0, size));
+    let shown = 0.8 * min(pow(balls_ball.sunlight * light * s * s / 3e-10, 0.4), 1.5) * (1.0 - smoothstep(0.4, 2.0, size));
     sky_planet = mean / max(light, 1e-9) * shown * pow(max(sky_u.exposure, 0.3), -0.7) * exp(-off * off);
   }
   if (whole > 0.0) {

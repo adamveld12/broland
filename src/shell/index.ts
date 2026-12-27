@@ -6,5 +6,5 @@ export { GpuTimer } from "./gpu-timer";
 export { Hud } from "./hud";
 export { holdLoading } from "./loading";
 export { FramePacer } from "./pacer";
-export { PlacesMenu, START, TERRA_PLACES, type Sight } from "./places";
+export { MARS_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./places";
 export { TimeControl } from "./time";

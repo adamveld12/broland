@@ -30,8 +30,10 @@ import { Rivers } from "./rivers/index.ts";
 import { Roads } from "./roads/index.ts";
 import type { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
-import { PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
+import { MARS_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
 import type { Simulators } from "./sim/index.ts";
+import { dustOn, landAt } from "./sim/surface.ts";
+import { AridWeather } from "./weather/arid.ts";
 import { Air, PRESETS } from "./sky/air.ts";
 import { Sky } from "./sky/index.ts";
 import { MainLight } from "./sky/light.ts";
@@ -136,7 +138,7 @@ export interface Globe {
 export type Making = Generator<undefined, Globe, undefined>;
 
 export const makeGlobe = (shared: Shared, placed: Placed): Making =>
-  placed.body.sea ? makeLiving(shared, placed) : makeAirless(shared, placed);
+  placed.body.sea ? makeLiving(shared, placed) : makeBare(shared, placed);
 
 /** Milliseconds of each frame for making a world beside the one shown; a step that takes longer is not cut short. */
 const MAKING_BUDGET = 4;
@@ -403,7 +405,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     open(controls, studio) {
       navigator.iceAt = (dir) => rivers.iceAt(dir);
       sim.enter({
-        device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts,
+        device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts, landAt,
         iceAt: (dir) => rivers.iceAt(dir), treesAt: (at, radius) => plants.trees(at, radius), railsAt: (at, radius) => roads.rails(at, radius),
       });
       scene.enter(body, lighting);
@@ -516,10 +518,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   };
 }
 
-/** A body of bare ground. */
-function* makeAirless(shared: Shared, placed: Placed): Making {
+/** A body of bare ground, with no more over it than thin air. */
+function* makeBare(shared: Shared, placed: Placed): Making {
   const { uniforms, targets, navigator, system, sim, scene } = shared;
   const { body } = placed;
+  const { arid } = body;
   const owned = new Owned(shared.device);
   const { device } = owned;
   const paint = new PaintStore();
@@ -535,11 +538,12 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
   const neighbours = new Neighbours(system, placed);
   const light = new MainLight(body);
   const balls = new Balls(device, sky.composing, neighbours, body);
-  air.set(PRESETS.none);
+  air.set(arid ? arid.air : PRESETS.none);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   yield;
   const sea = noSea(device, body);
   const clock = { time: 0 };
+  const weather = arid && new AridWeather(body, arid.climate, (dir) => field.heightAt(dir), clock);
   const ruts = new TrackStore(body.radius);
   const tracks = new TrackWindow(device, ruts, (dir) => field.heightAt(dir));
   const terrain = new Terrain(device, body, producer, uniforms.layout, sky.lightingWgsl, {
@@ -549,7 +553,20 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
     lightingBindGroup: sky.lightingBindGroup,
   });
   const groundAir = { humidity: 0, fog: 0, height: 0, low: 0, cover: 0 };
-  const readings: Readings = { wind: () => null, waves: () => null, air: noAir.at(), falling: null };
+  const readings: Readings = weather
+    ? {
+      wind() {
+        const { altitudeSea, surfacePos } = navigator.view;
+        return altitudeSea === null || altitudeSea > SPACE ? null : sim.frame().local(weather.wind.at(normalize(surfacePos), altitudeSea));
+      },
+      waves: () => null,
+      get air() {
+        const { altitudeSea, surfacePos } = navigator.view;
+        return weather.air.at(normalize(surfacePos), altitudeSea ?? Infinity);
+      },
+      falling: { rate: 0, snow: 0 },
+    }
+    : { wind: () => null, waves: () => null, air: noAir.at(), falling: null };
   let places: PlacesMenu | null = null;
 
   return {
@@ -580,11 +597,17 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
     open(controls) {
       navigator.iceAt = () => -Infinity;
       sim.enter({
-        device, body, ocean: sea, wind: noWind, weather: clock, air, field, localAir: noAir, precipitation: { here: null }, tracks: ruts,
+        device, body, ocean: sea, wind: weather?.wind ?? noWind, weather: clock, air, field, localAir: weather?.air ?? noAir,
+        precipitation: { here: null }, tracks: ruts, landAt: dustOn(land),
         iceAt: () => -Infinity, treesAt: () => [], railsAt: () => [],
       });
       scene.enter(body, lighting);
-      places = new PlacesMenu(controls, START, () => navigator.goTo(null));
+      places = new PlacesMenu(controls, arid ? MARS_PLACES : START, (place) => {
+        const spot = place && typeof place === "object" ? place : null;
+        navigator.goTo(spot);
+        if (spot && dot(normalize(navigator.view.surfacePos), normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
+        if (spot?.facing !== undefined) navigator.faceHeading(spot.facing);
+      });
     },
     async close() {
       places?.remove();
@@ -599,6 +622,7 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
     },
     prepare(encoder, view) {
       clock.time = view.weatherTime;
+      weather?.update(view.sunOffset);
       // After the simulators' steps, which press the ruts.
       tracks.update(view, clock.time, navigator.jumps, 0, 0);
       terrain.update(view, encoder, targets.width / targets.height, 1);

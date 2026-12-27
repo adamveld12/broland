@@ -50,7 +50,7 @@ fn directionDelta(vertex: vec2f) -> vec3f {
 fn held_levels() -> i32 {
   let count = i32(floor(log2(bare_LARGEST_CELL / (HOLD * bare.spacing)))) + 1;
   // The two largest share their noise with land_start, so both or neither.
-  return select(min(count, bare_LEVELS), 0, count < 2);
+  return select(min(count, bare_LEVELS), 0, count < 2 || bare.spacing > land_HOLD);
 }
 
 fn painted(height: f32, off: f32, calm: f32) -> f32 {

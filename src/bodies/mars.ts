@@ -1,4 +1,5 @@
 /** Mars, with what lies where on it: roughly the real places, whose shapes the generator makes. */
+import { PRESETS } from "../sky/air.ts";
 import type { Body } from "./body.ts";
 
 const DEG = Math.PI / 180;
@@ -16,6 +17,9 @@ export const MARS: Body = {
   sea: false,
   arid: {
     haze: [0.42, 0.27, 0.16],
+    ground: [0.26, 0.145, 0.08],
+    air: PRESETS.mars,
+    climate: { mean: 213, frost: 148, swing: 36, lapse: 0.0025, vapour: 0.12, pressure: 610, gas: 188.9 },
     high: 1_800,
     low: { lat: 67, lon: 208, long: 89 * DEG, short: 72 * DEG, height: -4_400 },
     // Tharsis.
@@ -54,7 +58,7 @@ export const MARS: Body = {
       // Kasei, a flood's way from the rise to the lowlands.
       { points: [[3, 285, 18_000, -800], [14, 286, 26_000, -1_600], [23, 288.5, 34_000, -2_400], [26, 296, 40_000, -3_300], [27, 305, 50_000, -4_100]] },
       // Chasma Boreale, which cuts into the northern cap.
-      { points: [[85.4, 0, 6_000, -3_600], [84.9, 335, 14_000, -4_300], [83.4, 316, 24_000, -4_700], [80.5, 306, 42_000, -4_850]] },
+      { points: [[85.4, 360, 6_000, -3_600], [84.9, 335, 14_000, -4_300], [83.4, 316, 24_000, -4_700], [80.5, 306, 42_000, -4_850]] },
     ],
     caps: [
       { radius: 540_000, height: 2_900, base: -4_900, troughs: 620, ice: { lat: 90, lon: 0, radius: 550_000 } },

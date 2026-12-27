@@ -1,4 +1,4 @@
-/** Menu of places to jump to: one per biome, a storm, the rain, a thunderstorm and two eclipses. */
+/** Menu of places to jump to: on Terra one per biome, a storm, the rain, a thunderstorm and two eclipses. */
 import { selectRow } from "../studio/controls";
 import { element } from "./dom";
 
@@ -6,6 +6,8 @@ import { element } from "./dom";
 export interface Spot {
   readonly lat: number;
   readonly lon: number;
+  /** Where to look on arrival, degrees clockwise from north. */
+  readonly facing?: number;
 }
 
 /** Something to be seen from a spot at one time of the clock, s: the star or another body, by name. */
@@ -40,6 +42,19 @@ export const TERRA_PLACES: Places = [
   // Both total, at their middle.
   ["Solar eclipse", { lat: 5.818, lon: 36.01, time: 47_243_160, toward: "Sun" }],
   ["Lunar eclipse", { lat: -34.41, lon: -166.12, time: 173_662_200, toward: "Luna" }],
+];
+
+export const MARS_PLACES: Places = [
+  ...START,
+  ["Canyon rim", { lat: -12.285, lon: 286.5, facing: 10 }],
+  ["Canyon floor", { lat: -12.05, lon: 286.5, facing: 200 }],
+  ["Olympus Mons, summit", { lat: 17.945, lon: 226.2, facing: 340 }],
+  ["Olympus Mons, cliff", { lat: 24, lon: 226.2, facing: 200 }],
+  ["Dune field", { lat: 80.2, lon: 180, facing: 20 }],
+  ["North cap", { lat: 86, lon: 120, facing: 300 }],
+  ["Edge of the north cap", { lat: 80.4, lon: 320, facing: 20 }],
+  ["Hellas basin", { lat: -42, lon: 70 }],
+  ["Northern plains", { lat: 40, lon: 150 }],
 ];
 
 export class PlacesMenu {

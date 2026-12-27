@@ -1,3 +1,4 @@
+import { airFloor } from "./bodies/body.ts";
 import { HOME } from "./bodies/home.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
 import { placedOf } from "./bodies/system.ts";
@@ -84,7 +85,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.enter(placed, field, suitable);
     next.exposure = last.exposure;
     orbits.here = placed;
-    uniforms.write(navigator.view, placed.body.radius, light, targets.width, targets.height);
+    uniforms.write(navigator.view, placed.body.radius + airFloor(placed.body), light, targets.width, targets.height);
     motionBlur.turn(navigator.view);
     open(next);
     next.world?.start();
@@ -156,7 +157,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
     const { body } = globe.placed;
     globe.follow(view);
-    uniforms.write(view, body.radius, globe.light, targets.width, targets.height);
+    uniforms.write(view, body.radius + airFloor(body), globe.light, targets.width, targets.height);
     studio.update(view);
 
     const encoder = device.createCommandEncoder();

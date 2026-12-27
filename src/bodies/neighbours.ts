@@ -1,5 +1,5 @@
 /** The other bodies of the system as seen from the camera, once a frame, for whatever draws them or is lit by them. */
-import type { Vec3, ViewState } from "../contracts.ts";
+import { AU, type Vec3, type ViewState } from "../contracts.ts";
 import { addScaled, length, normalize, quatConjugate, quatMul, rotate, scale, sub, type MQuat, type MVec3 } from "../nav/math.ts";
 import type { Placed, System } from "./body.ts";
 import { bodyRotation, bodyState, takeoverRadius } from "./system.ts";
@@ -14,6 +14,8 @@ export interface Neighbour {
   readonly centre: Vec3;
   /** Unit direction from it to the star. */
   readonly toStar: Vec3;
+  /** How bright the star is there, against 1 AU from it. */
+  readonly sunlight: number;
   /** Turns its own surface axes into ours. */
   readonly rotation: Readonly<MQuat>;
 }
@@ -24,13 +26,14 @@ interface Entry {
   distance: number;
   readonly centre: MVec3;
   readonly toStar: MVec3;
+  sunlight: number;
   readonly rotation: MQuat;
 }
 
 export class Neighbours {
   private readonly entries: Entry[];
   /** The body the camera is at, as it is seen from elsewhere. Its `centre` is from its parent's, if it has one. */
-  readonly own: Neighbour & { distance: number };
+  readonly own: Neighbour & { distance: number; sunlight: number };
   /** What the body the camera is at goes round, unless that is the star. */
   readonly parent: Neighbour | undefined;
   /** From the centre of the body the camera is at, to where the nearest other world takes over. */
@@ -47,9 +50,9 @@ export class Neighbours {
 
   constructor(private readonly system: System, private readonly at: Placed) {
     this.entries = system.bodies.filter((placed) => placed !== at).map((placed) => ({
-      placed, offset: [0, 0, 0], distance: 0, centre: [0, 0, 0], toStar: [0, 0, 0], rotation: [0, 0, 0, 1],
+      placed, offset: [0, 0, 0], distance: 0, centre: [0, 0, 0], toStar: [0, 0, 0], sunlight: 1, rotation: [0, 0, 0, 1],
     }));
-    this.own = { placed: at, offset: this.ownOffset, distance: 0, centre: this.ownCentre, toStar: this.ownStar, rotation: [0, 0, 0, 1] };
+    this.own = { placed: at, offset: this.ownOffset, distance: 0, centre: this.ownCentre, toStar: this.ownStar, sunlight: 1, rotation: [0, 0, 0, 1] };
     this.parent = this.entries.find(({ placed }) => placed.body.name === at.parent);
     this.reaches = this.entries.map(({ placed }) => takeoverRadius(system, placed));
     this.ownReach = takeoverRadius(system, at);
@@ -66,6 +69,7 @@ export class Neighbours {
     quatConjugate(bodyRotation(system, this.at, time, back), back);
     for (const entry of this.entries) {
       bodyState(system, entry.placed, time, there, velocity);
+      entry.sunlight = (AU / length(there)) ** 2;
       normalize(scale(rotate(back, there, entry.toStar), -1, entry.toStar), entry.toStar);
       rotate(back, sub(there, here, entry.centre), entry.centre);
       addScaled(entry.centre, surfacePos, -1, entry.offset);
@@ -74,6 +78,7 @@ export class Neighbours {
     }
     scale(surfacePos, -1, this.ownOffset);
     this.own.distance = length(surfacePos);
+    this.own.sunlight = (AU / length(here)) ** 2;
     normalize(scale(rotate(back, here, this.ownStar), -1, this.ownStar), this.ownStar);
     if (this.parent) scale(this.parent.centre, -1, this.ownCentre);
     this.handover = this.ownReach;

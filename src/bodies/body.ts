@@ -64,6 +64,9 @@ export interface System {
 /** m/s² at its surface. */
 export const gravityOf = ({ mass, radius }: Body): number => (GRAVITATION * mass) / radius ** 2;
 
+/** Height from which the air is reckoned up: the sea, or without one the lowest ground. */
+export const airFloor = ({ arid, minHeight }: Body): number => (arid ? minHeight : 0);
+
 /** For shaders: put before the code that uses them, once a module. */
 export const bodyWgsl = (body: Body): string =>
-  `const body_RADIUS = ${body.radius.toFixed(1)};\nconst body_GRAVITY = ${gravityOf(body).toFixed(4)};\n`;
+  `const body_RADIUS = ${body.radius.toFixed(1)};\nconst body_GRAVITY = ${gravityOf(body).toFixed(4)};\nconst body_AIR_FLOOR = ${airFloor(body).toFixed(1)};\n`;

@@ -390,6 +390,14 @@ export class Navigator {
     this.publish();
   }
 
+  /** Turns a standing player's view level, towards `heading` degrees clockwise from north. */
+  faceHeading(heading: number): void {
+    const up = normalize(this.pos);
+    const east = normalize(cross([0, 0, 1], up)), north = cross(up, east);
+    const angle = (heading * Math.PI) / 180;
+    this.face(addScaled(scale(north, Math.cos(angle)), east, Math.sin(angle)));
+  }
+
   /** Local solar time, hours, below the camera; from the system frame, at the start point. */
   get localTime(): number {
     const sun = this.frames.convertPosition(ORIGIN, "system", "surface", this.time, this.sunAt);

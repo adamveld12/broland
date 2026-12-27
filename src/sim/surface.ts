@@ -4,6 +4,7 @@
  * patches of a few metres, and its crests and scree.
  */
 import type { Vec3 } from "../contracts.ts";
+import type { Land as Ground } from "../planet/bare.ts";
 import { BIOMES, biomeAt, climateAt, lastBreakup, smoothstep } from "../planet/biomes.ts";
 import { iceCarries } from "../rivers/ice.ts";
 import { DIRT, GRASS, material, MAX_SINK, SAND, SNOW } from "../tracks/tiles.ts";
@@ -82,13 +83,14 @@ export function landAt(radius: number, dir: Vec3, height: number, rise: number, 
   return out;
 }
 
-/** `landAt` for a world without air: dust, and bare rock where it is steep. */
-export const dustAt: typeof landAt = (_radius, _dir, _height, rise, _loose, _paint, out) => {
+/** `landAt` for bare ground, whose height has just been asked for there: dust, dunes and ice, and bare rock where it is steep. */
+export const dustOn = (land: Pick<Ground, "icy" | "sandy">): typeof landAt => (_radius, _dir, _height, rise, _loose, _paint, out) => {
   out.flat = 1 / Math.hypot(1, rise);
-  out.kind = 1 - out.flat > STEEP ? "rock" : "dirt";
+  const steep = 1 - out.flat > STEEP;
+  out.kind = steep ? "rock" : land.sandy > 0.5 ? "sand" : "dirt";
   out.soil = 0;
   out.thaw = 1;
-  out.snowfield = false;
+  out.snowfield = !steep && land.icy > 0.5;
   return out;
 };
 

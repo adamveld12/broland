@@ -71,7 +71,7 @@ export class MainLight {
       const angle = (Math.acos(Math.max(-1, Math.min(1, cos))) * 180) / Math.PI;
       const phase = 10 ** (-0.4 * (0.026 * angle + 4e-9 * angle ** 4)) * smoothstep(0, 0.05, (1 + cos) / 2);
       // A cloudy body throws back some three times more than bare rock.
-      const shown = ((placed.body.airHeight > 0 ? 3 : 1) * (placed.body.radius / distance) ** 2 / MOON_SIZE) * phase;
+      const shown = ((placed.body.airHeight > 0 ? 3 : 1) * (placed.body.radius / distance) ** 2 / MOON_SIZE) * phase * other.sunlight;
       if (shown > strength) {
         strength = shown;
         moon = other;
@@ -95,7 +95,7 @@ export class MainLight {
     if (this.isSun) {
       copy(sun, this.offset);
       this.angularRadius = sunAngle;
-      const left = smoothstep(SWITCH, SUN_WHOLE, highest);
+      const left = smoothstep(SWITCH, SUN_WHOLE, highest) * neighbours.own.sunlight;
       this.ground.fill(left);
       this.air.fill(left);
       return;

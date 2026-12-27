@@ -1,4 +1,4 @@
-import { bodyWgsl, type Body } from "../bodies/body.ts";
+import { airFloor, bodyWgsl, type Body } from "../bodies/body.ts";
 import { AU, HDR_FORMAT, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { createForestTables } from "../forest/index.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
@@ -72,6 +72,8 @@ const VIEW_TABLE_CEILING = 700;
  */
 const OVERCAST = 0.4;
 const OVERCAST_USED = 0.75;
+/** An eye gets used to most of the difference that another air or a weaker sun makes, by this power of it. */
+const USED = 0.75;
 /** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
 fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {
@@ -145,7 +147,9 @@ export interface GroundAir {
 export type SkyWeather = Pick<Precipitation, "wgsl" | "buffer" | "weatherView" | "climateView" | "historyView" | "sampler">;
 
 /** Colour of the ground that throws light back, and the share of it that reaches shadows where there is no sky to light them. */
-const groundWgsl = ({ airHeight }: Body): string => airHeight > 0
+const groundWgsl = ({ airHeight, arid }: Body): string => arid
+  ? `const sky_GROUND = vec3f(${arid.ground.join(", ")});\nconst sky_AROUND = 0.0;`
+  : airHeight > 0
   ? "const sky_GROUND = vec3f(0.22, 0.22, 0.14);\nconst sky_AROUND = 0.0;"
   : "const sky_GROUND = vec3f(0.12, 0.116, 0.11);\nconst sky_AROUND = 0.15;";
 
@@ -350,7 +354,7 @@ export class Sky {
   prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, ground: GroundAir, light: MainLight): void {
     this.readCurve(encoder);
     this.readMeter();
-    const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - this.body.radius;
+    const altitude = (view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - this.body.radius) - airFloor(this.body);
     const { settings } = this.air;
     this.easeHaze(view, altitude, ground);
     const renewed = this.airShown !== this.air.version || Math.abs(this.haze / this.hazeShown - 1) > HAZE_STEP;
@@ -773,9 +777,8 @@ export class Sky {
     const muSun = (p[0] * sx + p[1] * sy + p[2] * sz) / radius;
     const day = smoothstep(-0.18, 0.2, muSun);
     // Above the cloud tops, leave headroom so their shape shows.
-    const above = smoothstep(2_000, 10_000, altitude);
-    // An eye gets used to most of the difference another air makes, not to all of it.
-    const used = 0.75 * Math.log(this.dimming(muSun)) * (1 - smoothstep(10_000, 60_000, altitude));
+    const above = this.body.arid ? 0 : smoothstep(2_000, 10_000, altitude);
+    const used = USED * Math.log(this.dimming(muSun)) * (1 - smoothstep(10_000, 60_000, altitude));
     const clouded = OVERCAST_USED * Math.log(Math.max(1, OVERCAST / this.metered)) * day * (1 - above);
     // The eye opens as an eclipse closes, though never as far as at night.
     const eclipsed = 2 * smoothstep(0.6, 1, eclipse) * day;
@@ -783,10 +786,12 @@ export class Sky {
     // From space the lit planet and sun dominate; lift only on the close night side.
     const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / this.body.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);
-    let target = mix(ground, space, smoothstep(20_000, 300_000, altitude));
+    // Further from the sun it opens for most of what is missing.
+    const o = view.sunOffset;
+    const far = USED * 2 * Math.log(Math.hypot(o[0], o[1], o[2]) / AU);
+    let target = mix(ground, space, smoothstep(20_000, 300_000, altitude)) + far;
 
     const [x, y, z, w] = view.orientation;
-    const o = view.sunOffset;
     const facing = -(2 * (x * z + w * y) * o[0] + 2 * (y * z - w * x) * o[1] + (1 - 2 * (x * x + y * y)) * o[2]) / (Math.hypot(o[0], o[1], o[2]) || 1);
     const off = Math.acos(Math.max(-1, Math.min(1, facing)));
     const inView = 1 - smoothstep(0, view.fovY, off - alpha);

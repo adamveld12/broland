@@ -6,6 +6,8 @@
  */
 import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
+import type { AirSettings } from "../sky/air.ts";
+import type { AridClimate } from "../weather/arid.ts";
 import { clamp01, EARLY, Land, mix, type Own } from "./bare.ts";
 import { smoothstep } from "./biomes.ts";
 import shader from "./arid.wgsl" with { type: "text" };
@@ -25,6 +27,10 @@ interface Round extends Spot {
 export interface AridLand {
   /** Colour of the dusty air at the rim of its ball, linear. */
   readonly haze: readonly [number, number, number];
+  /** What the ground throws back of the light, on the whole. */
+  readonly ground: readonly [number, number, number];
+  readonly air: AirSettings;
+  readonly climate: AridClimate;
   /** Heights of the two halves, and the ellipse of the low one: half axes in radians, the short one along the meridian. */
   readonly high: number;
   readonly low: Spot & { readonly long: number; readonly short: number; readonly height: number };
@@ -32,7 +38,7 @@ export interface AridLand {
   /** `rise` above the land around, of which `scarp` is the cliff round the foot; `caldera` its radius, `pit` its depth. */
   readonly shields: readonly (Round & { readonly rise: number; readonly scarp: number; readonly caldera: number; readonly pit: number })[];
   readonly basins: readonly (Round & { readonly depth: number })[];
-  /** Points along the floor: degrees north and east, half the floor's width and its height; `chaos` is how far blocks stand on it, 0 to 1. */
+  /** Points along the floor: degrees north and east, going on past 360 where it does, half the floor's width and its height; `chaos` is how far blocks stand on it, 0 to 1. */
   readonly canyons: readonly { readonly points: readonly (readonly [lat: number, lon: number, half: number, floor: number])[]; readonly chaos?: number;
     /** How many side canyons and landslides its walls have. */
     readonly sides?: number; readonly slides?: number }[];
@@ -85,7 +91,6 @@ interface Slide {
   readonly at: Vec3;
   readonly bowl: number;
   readonly run: number;
-  readonly floor: number;
 }
 
 /** The unit direction `metres` from `from`, `turn` radians on from the way to `to`. */
@@ -109,7 +114,7 @@ function makeCanyons({ canyons }: AridLand, { radius, seed }: Body): { troughs: 
     const middle = (i: number): (typeof points)[number] => {
       const [p, q, r, s] = [points[Math.max(i - 1, 0)], points[i], points[i + 1], points[Math.min(i + 2, points.length - 1)]];
       const at = (k: number, swing: number): number => (q[k] + r[k]) / 2 + ((q[k] + r[k] - p[k] - s[k]) / 16) * swing;
-      return [at(0, 1), at(1, Math.abs(p[1] - s[1]) > 180 ? 0 : 1), at(2, 0), at(3, 0)];
+      return [at(0, 1), at(1, 1), at(2, 0), at(3, 0)];
     };
     const bent = points.flatMap((p, i) => (i < points.length - 1 ? [p, middle(i)] : [p]));
     const ways = bent.slice(1).map((to, i) => ({ from: bent[i], to, a: direction({ lat: bent[i][0], lon: bent[i][1] }), b: direction({ lat: to[0], lon: to[1] }) }));
@@ -124,7 +129,7 @@ function makeCanyons({ canyons }: AridLand, { radius, seed }: Body): { troughs: 
       const side = random(1) < 0.5 ? 1 : -1, turn = side * (Math.PI / 2 + 0.7 * (random(2) - 0.5));
       if (i % 3 === 0 && slides.length < falls) {
         const bowl = 9_000 + 9_000 * random(3);
-        slides.push({ at: step(radius, mid, b, turn, half + 0.35 * bowl), bowl, run: Math.min(1.5 * half, 30_000 + 35_000 * random(4)), floor });
+        slides.push({ at: step(radius, mid, b, turn, half + 0.35 * bowl), bowl, run: Math.min(1.5 * half, 30_000 + 35_000 * random(4)) });
         continue;
       }
       // Two reaches, bent, each narrower and higher than the last.
@@ -152,9 +157,8 @@ export class Arid extends Land {
   private readonly n = new Float64Array(NEAR);
   override readonly crowd = CROWD;
   override readonly depth = DEPTH;
-  /** Of the last ground asked for: shares under ice and under dunes. */
-  icy = 0;
-  sandy = 0;
+  // Rims and cliffs are sharp.
+  override readonly hold = 30;
 
   constructor(body: Body, private readonly data: AridLand) {
     super(body);
@@ -206,7 +210,7 @@ export class Arid extends Land {
     }
     for (const s of this.slides) {
       put(...relative(s.at), s.bowl);
-      put(s.run, s.floor, 0, 0);
+      put(s.run, 0, 0, 0);
     }
     data.shields.forEach((s, i) => {
       const { lat, lon } = s;
@@ -290,7 +294,7 @@ export class Arid extends Land {
         const place = turn * count + (k === 1 ? 2.2 : 1.4) * n[5] + 0.7 * n[6];
         const cell = Math.floor(place), t = smoothstep(0, 1, place - cell);
         const a = hash((cell + count) % count, i, k, 0x4c415641), b = hash((cell + 1 + count) % count, i, k, 0x4c415641);
-        flows += (k === 1 ? 0.4 : 0.6) * (mix(a & 1023, b & 1023, t) / 511.5 - 1) * clamp01((distance * 6.2832) / count / (3 * spacing) - 1);
+        flows += (k === 1 ? 0.4 : 0.6) * (mix(a & 1023, b & 1023, t) / 511.5 - 1) * clamp01((distance * 6.2832) / count / (3 * Math.max(spacing, 0.001)) - 1);
       }
       flows *= smoothstep(0.08, 0.3, x) * edge;
       const top = h + rise;
@@ -307,7 +311,7 @@ export class Arid extends Land {
       }
       smooth = Math.max(smooth, edge);
       erased = Math.max(erased, 1.1 * edge);
-      dark += (0.42 + 0.35 * flows - 0.3 * x - dark) * 0.85 * (scarp > 0 ? edge : smoothstep(0, 0.6, 1 - x));
+      dark += (0.62 + 0.45 * flows - 0.35 * x - dark) * 0.85 * (scarp > 0 ? edge : smoothstep(0, 0.6, 1 - x));
     });
 
     // The caps: domes of layers, cut by troughs that wind out from the pole.
@@ -337,15 +341,15 @@ export class Arid extends Land {
       if (cap === 1) h -= 9 * ice * smoothstep(0.12, 0.2, n[13]);
       erased = Math.max(erased, 1.2 * Math.max(dome, ice));
       stony *= 1 - Math.max(0.9 * dome, ice);
-      rough *= 1 - 0.75 * ice;
+      rough *= 1 - 0.85 * ice;
       dark = mix(dark, 0.25, dome);
     }
 
-    // Canyons: the lowest of the slopes that rise from every stretch of floor.
+    // Canyons: walls that rise from the edge of the nearest floor, whose height goes over from one stretch to the next.
     const spurs = 26_000 * n[4] + 17_000 * n[5] - 9000 * Math.abs(n[6]) - 6000 * Math.abs(n[7]) - 3200 * Math.abs(n[8]) - 1600 * Math.abs(n[9]) - 700 * Math.abs(n[10]) - 300 * Math.abs(n[11]) + 4500;
     // They wind: the ground is looked up some way aside.
     const wx = (8000 * n[4] + 3500 * n[6]) / R, wy = (8000 * n[5] - 2200 * n[7]) / R, wz = (7000 * n[5] - 5000 * n[4] + 1500 * n[8]) / R;
-    let wall = Infinity, inside = 0, blocks = 0;
+    let up = Infinity, inside = 0, blocks = 0, level = 0, shares = 0;
     for (const t of this.troughs) {
       const fx = dir[0] - t.at[0] + wx, fy = dir[1] - t.at[1] + wy, fz = dir[2] - t.at[2] + wz;
       const along = clamp01((fx * t.along[0] + fy * t.along[1] + fz * t.along[2]) / (t.along[0] ** 2 + t.along[1] ** 2 + t.along[2] ** 2));
@@ -356,8 +360,10 @@ export class Arid extends Land {
       if (radial > 0.1) continue;
       const beyond = Math.sqrt(Math.max(x * x + y * y + z * z - radial * radial, 0)) * R - half + spurs * Math.min(1, 0.3 + half / 30_000);
       if (beyond > 40_000) continue;
-      const up = Math.max(beyond, 0);
-      wall = Math.min(wall, mix(t.floor[0], t.floor[1], along) + up * (0.3 + 0.34 * clamp01(up / 9000)));
+      up = Math.min(up, Math.max(beyond, 0));
+      const share = Math.exp(-Math.max(beyond, -half) / 12_000) - 0.0357;
+      level += share * mix(t.floor[0], t.floor[1], along);
+      shares += share;
       const floor = 1 - smoothstep(-3000, 1500, beyond);
       inside = Math.max(inside, floor);
       blocks = Math.max(blocks, t.chaos * floor);
@@ -366,11 +372,11 @@ export class Arid extends Land {
     this.slides.forEach((s, i) => {
       const distance = away(dir, s.at) * R;
       if (distance > 2 * s.run) return;
-      const up = Math.max(distance - s.bowl + 0.35 * spurs, 0);
-      wall = Math.min(wall, s.floor + up * (0.3 + 0.34 * clamp01(up / 9000)));
+      up = Math.min(up, Math.max(distance - s.bowl + 0.35 * spurs, 0));
       const f = (distance / s.run) * (1 + 0.3 * n[5] + 0.25 * n[6] + 0.12 * n[7]);
       fallen = Math.max(fallen, clamp01((1 - f) * 22) * (450 + 500 * clamp01(1 - f)) * (1 + 0.5 * n[7] + 0.5 * n[8] + 0.4 * n[9]));
     });
+    const wall = shares > 0 ? level / shares + up * (0.3 + 0.34 * clamp01(up / 9000)) : Infinity;
     if (wall < h) {
       const slope = clamp01((h - wall) / 300);
       const layers = 0.3 * this.weight(9, spacing) * (1 - inside) * clamp01((h - wall) / LAYER);
@@ -380,7 +386,7 @@ export class Arid extends Land {
       erased = Math.max(erased, 1.08 * slope);
       ice *= 1 - slope;
       dust *= 1 - slope;
-      dark = mix(dark, 0.7 + 0.8 * n[4] + 0.5 * n[6], inside * slope);
+      dark = mix(dark, 0.8 + 0.7 * n[4] + 0.5 * n[6], inside * slope);
     }
 
     // Dunes, in rows across the wind: a long back and a short steep face.
@@ -427,7 +433,7 @@ export class Arid extends Land {
     const { tone, bright, rays, base: ice } = this.state;
     const mixed = (dust: number, dark: number, rock: number, sand: number, frost: number, veil: number): number => {
       const ground = mix(mix(mix(dust, dark, rays) * (1 + tone), rock, 0.6 * bright), sand, 0.85 * this.sandy);
-      return mix(ground, mix(frost, veil, rays) * (1 + 0.4 * tone), ice);
+      return mix(ground, mix(frost, veil, rays) * (1 + 0.15 * tone), ice);
     };
     out[0] = mixed(0.39, 0.13, 0.15, 0.095, 0.8, 0.52);
     out[1] = mixed(0.205, 0.084, 0.1, 0.066, 0.79, 0.35);

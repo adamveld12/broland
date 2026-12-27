@@ -24,7 +24,7 @@ struct arid_Trough {
 
 struct arid_Slide {
   at: vec4f,         // w: radius of the bowl it left, m
-  run: vec4f,        // x: how far it ran, m; y: height of the floor
+  run: vec4f,        // x: how far it ran, m
 }
 
 struct arid_Shield {
@@ -161,7 +161,7 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     }
     smooth_ = max(smooth_, edge);
     erased = max(erased, 1.1 * edge);
-    dark += (0.42 + 0.35 * flows - 0.3 * x - dark) * 0.85 * select(smoothstep(0.0, 0.6, 1.0 - x), edge, cliff > 0.0);
+    dark += (0.62 + 0.45 * flows - 0.35 * x - dark) * 0.85 * select(smoothstep(0.0, 0.6, 1.0 - x), edge, cliff > 0.0);
   }
 
   // The caps: domes of layers, cut by troughs that wind out from the pole.
@@ -200,16 +200,18 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     if (!north) { h -= 9.0 * ice * smoothstep(0.12, 0.2, n[13]); }
     erased = max(erased, 1.2 * max(dome, ice));
     stony *= 1.0 - max(0.9 * dome, ice);
-    rough *= 1.0 - 0.75 * ice;
+    rough *= 1.0 - 0.85 * ice;
     dark = mix(dark, 0.25, dome);
   }
 
-  // Canyons: the lowest of the slopes that rise from every stretch of floor.
+  // Canyons: walls that rise from the edge of the nearest floor, whose height goes over from one stretch to the next.
   let spurs = 26000.0 * n[4] + 17000.0 * n[5] - 9000.0 * abs(n[6]) - 6000.0 * abs(n[7]) - 3200.0 * abs(n[8]) - 1600.0 * abs(n[9])
     - 700.0 * abs(n[10]) - 300.0 * abs(n[11]) + 4500.0;
   // They wind: the ground is looked up some way aside.
   let aside = delta + vec3f(8000.0 * n[4] + 3500.0 * n[6], 8000.0 * n[5] - 2200.0 * n[7], 7000.0 * n[5] - 5000.0 * n[4] + 1500.0 * n[8]) / R;
-  var wall = 1e9;
+  var up = 1e6;
+  var level = 0.0;
+  var shares = 0.0;
   var inside = 0.0;
   var blocks = 0.0;
   for (var i = 0; i < arid_TROUGHS; i++) {
@@ -223,8 +225,10 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     let half_ = mix(trough.floor.x, trough.floor.y, along);
     let beyond = sqrt(max(dot(v, v) - radial * radial, 0.0)) * R - half_ + spurs * min(1.0, 0.3 + half_ / 30000.0);
     if (beyond > 40000.0) { continue; }
-    let up = max(beyond, 0.0);
-    wall = min(wall, mix(trough.floor.z, trough.floor.w, along) + up * (0.3 + 0.34 * saturate(up / 9000.0)));
+    up = min(up, max(beyond, 0.0));
+    let share = exp(-max(beyond, -half_) / 12000.0) - 0.0357;
+    level += share * mix(trough.floor.z, trough.floor.w, along);
+    shares += share;
     let floor_ = 1.0 - smoothstep(-3000.0, 1500.0, beyond);
     inside = max(inside, floor_);
     blocks = max(blocks, trough.at.w * floor_);
@@ -234,11 +238,12 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     let slide = bare.own.slides[i];
     let distance = length(delta - slide.at.xyz) * R;
     if (distance > 2.0 * slide.run.x) { continue; }
-    let up = max(distance - slide.at.w + 0.35 * spurs, 0.0);
-    wall = min(wall, slide.run.y + up * (0.3 + 0.34 * saturate(up / 9000.0)));
+    up = min(up, max(distance - slide.at.w + 0.35 * spurs, 0.0));
     let f = distance / slide.run.x * (1.0 + 0.3 * n[5] + 0.25 * n[6] + 0.12 * n[7]);
     fallen = max(fallen, saturate((1.0 - f) * 22.0) * (450.0 + 500.0 * saturate(1.0 - f)) * (1.0 + 0.5 * n[7] + 0.5 * n[8] + 0.4 * n[9]));
   }
+  var wall = 1e9;
+  if (shares > 0.0) { wall = level / shares + up * (0.3 + 0.34 * saturate(up / 9000.0)); }
   if (wall < h) {
     let slope = saturate((h - wall) / 300.0);
     let layers = 0.3 * arid_weight(9, spacing) * (1.0 - inside) * saturate((h - wall) / arid_LAYER);
@@ -248,7 +253,7 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     erased = max(erased, 1.08 * slope);
     ice *= 1.0 - slope;
     dust *= 1.0 - slope;
-    dark = mix(dark, 0.7 + 0.8 * n[4] + 0.5 * n[6], inside * slope);
+    dark = mix(dark, 0.8 + 0.7 * n[4] + 0.5 * n[6], inside * slope);
   }
 
   // Dunes, in rows across the wind: a long back and a short steep face.
@@ -297,7 +302,7 @@ fn land_colour() -> vec3f {
   let s = bare_state;
   let ground = mix(mix(mix(vec3f(0.39, 0.205, 0.1), vec3f(0.13, 0.084, 0.057), s.b.y) * (1.0 + s.a.z), vec3f(0.15, 0.1, 0.075), 0.6 * saturate(s.b.x)),
     vec3f(0.095, 0.066, 0.052), 0.85 * saturate(s.c.z));
-  return mix(ground, mix(vec3f(0.8, 0.79, 0.77), vec3f(0.52, 0.35, 0.24), s.b.y) * (1.0 + 0.4 * s.a.z), saturate(s.b.w));
+  return mix(ground, mix(vec3f(0.8, 0.79, 0.77), vec3f(0.52, 0.35, 0.24), s.b.y) * (1.0 + 0.15 * s.a.z), saturate(s.b.w));
 }
 
 // Layers of `thick` metres, as far as a texel that spans `rise` metres shows them.

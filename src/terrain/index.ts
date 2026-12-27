@@ -152,7 +152,7 @@ export class Terrain {
 
     const code = terrainSource
       .replace("${QUADS}", `${TILE_QUADS}u`)
-      .replace("${DUST}", String(body.airHeight === 0))
+      .replace("${DUST}", String(!body.sea))
       .replace("${TEXELS}", String(TILE_FINE_TEXELS))
       .replace("${SPLIT}", String(TILE_SPLIT))
       .replaceAll("${GRAIN_CELLS}", String(GRAIN_CELLS))
