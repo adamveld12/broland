@@ -127,4 +127,4 @@ Ids start again from 1 after a restart. Each player adds a series, so with many 
 
 ## See also
 
-[Bushwhacker: flying together](../explanation/bushwhacker.md), [the protocol](../../design/bushwhacker.md)
+[Bushwhacker: flying together](../explanation/bushwhacker.md), [the protocol](../design/bushwhacker.md)

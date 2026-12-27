@@ -136,7 +136,7 @@ Upload is 230 bytes/s for each player. These are worked out, not measured: nothi
 
 ### Watching it
 
-Players use port 8080. A second port, 9090, holds the names of who is playing and the metrics, and is meant to stay inside the cluster. Both are described in [Run the Bushwhacker relay](../docs/how-to/run-the-bushwhacker-relay.md).
+Players use port 8080. A second port, 9090, holds the names of who is playing and the metrics, and is meant to stay inside the cluster. Both are described in [Run the Bushwhacker relay](../how-to/run-the-bushwhacker-relay.md).
 
 ## Order of work
 

@@ -72,4 +72,11 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Terrain in depth](explanation/terrain-in-depth.md)
 - [Bushwhacker: flying together](explanation/bushwhacker.md)
 
+## Design: what was planned, and why
+
+- [Bushwhacker](design/bushwhacker.md)
+- [Solar system](design/solar-system.md)
+- [Solar system: build plan](design/build-plan.md)
+- [Crossing preload: timing](design/crossing-preload-timing.md)
+
 Procedures for coding agents are in `.agents/skills/`.

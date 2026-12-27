@@ -15,7 +15,7 @@ Before is `main` (6aac557) with the timing log only; after is this branch.
 
 - Google Chrome, headless, WebGPU on Metal (Apple `metal-3`), 1280×800, production builds.
 - Each crossing logs one `[crossing]` line to the browser console.
-- The camera was put straight 200 km above the other body with `sim.look`, at 37.62° S 164.903° W, and held there. The old world stays on screen until the switch, so `total` is the whole wait. The flight in [fly between worlds](../docs/how-to/fly-between-worlds.md) was not run: there the 30 s look-ahead hides some or all of the wait.
+- The camera was put straight 200 km above the other body with `sim.look`, at 37.62° S 164.903° W, and held there. The old world stays on screen until the switch, so `total` is the whole wait. The flight in [fly between worlds](../how-to/fly-between-worlds.md) was not run: there the 30 s look-ahead hides some or all of the wait.
 - One session is Luna, Terra, Luna, Terra, with 14 s at each. Three sessions per build, each with a new browser profile, builds interleaved. Each value is the median of 6 crossings; first and later visits are alike, as nothing is kept between them.
 - The system's Metal shader cache was warm (one session run first).
 

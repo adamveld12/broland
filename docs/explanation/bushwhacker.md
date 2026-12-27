@@ -1,6 +1,6 @@
 # Bushwhacker: flying together
 
-Bushwhacker is a planned multiplayer version of the [bush plane game](../tutorials/bush-planes.md): hundreds to a few thousand players in one world, who give a name and fly. **The relay server exists, in [relay/](../../relay/README.md). The game does not yet**: nothing you can open in a browser connects to it. This page says how the two are meant to work. The full protocol is in [the design](../../design/bushwhacker.md).
+Bushwhacker is a planned multiplayer version of the [bush plane game](../tutorials/bush-planes.md): hundreds to a few thousand players in one world, who give a name and fly. **The relay server exists, in [relay/](../../relay/README.md). The game does not yet**: nothing you can open in a browser connects to it. This page says how the two are meant to work. The full protocol is in [the design](../design/bushwhacker.md).
 
 ## Each browser flies only its own plane
 

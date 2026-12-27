@@ -1,6 +1,6 @@
 // Command relay is the Bushwhacker multiplayer relay: browsers connect to it
 // over WebRTC data channels and it passes each player's state to the players
-// near them. See design/bushwhacker.md for the protocol.
+// near them. See docs/design/bushwhacker.md for the protocol.
 package main
 
 import (
