@@ -45,8 +45,9 @@ await shut();
 
 - Wait until terrain and plants have loaded and the exposure is still: 5 to 10 seconds after a jump.
 - A shader that fails to compile often leaves a picture that looks nearly right. Read `gpuErrors()` each time.
-- Look from three distances: standing, 100 m up, and a few kilometres up. Many faults show at only one of them.
-- Look while moving, or take two pictures a moment apart: shimmer and popping do not show in one.
+- One look before and one after, at one place, is enough for most changes. Do not repeat captures to study their noise: clouds move and tiles load in another order.
+- For land, plants and clouds look from three distances: standing, 100 m up, and a few kilometres up. Many faults show at only one of them.
+- For anything that can shimmer or pop, look while moving, or take two pictures a moment apart.
 - Judge numbers by measuring and looks by looking. A check that passes over a wrong picture is a wrong check.
 
 ## A lost graphics device or slow frames
