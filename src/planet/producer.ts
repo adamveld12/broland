@@ -73,9 +73,7 @@ export class PlanetProducer implements TileProducer {
   private bindGroups = new WeakMap<TileTextures, GPUBindGroup>();
   private readonly data = new ArrayBuffer(TILE_BYTES);
   private readonly f32 = new Float32Array(this.data);
-  private readonly i32 = new Int32Array(this.data);
   private readonly u32 = new Uint32Array(this.data);
-  private readonly warp = new Float64Array(3);
   private readonly offsets = [0, 0, 0];
   private next = 0;
   private readonly shapes: GPUBuffer;
@@ -236,7 +234,7 @@ export class PlanetProducer implements TileProducer {
    * unpainted. Valid until the next call.
    */
   frameData(centre: Vec3, u: Vec3, v: Vec3, spacing: number): ArrayBuffer {
-    this.writeFrame(centre[0], centre[1], centre[2], u, v, spacing / this.body.radius, spacing);
+    writeFrame(this.data, this.terrain, this.body.radius, centre[0], centre[1], centre[2], u, v, spacing / this.body.radius, spacing);
     this.f32[16] = spacing;
     this.u32[17] = 0;
     this.u32[18] = 0;
@@ -251,7 +249,7 @@ export class PlanetProducer implements TileProducer {
     const cy = axis[1] + uc * u[1] + vc * v[1];
     const cz = axis[2] + uc * u[2] + vc * v[2];
     const spacing = (2 * this.body.radius) / 2 ** tile.level / TILE_QUADS;
-    this.writeFrame(cx, cy, cz, u, v, size / TILE_QUADS, spacing);
+    writeFrame(this.data, this.terrain, this.body.radius, cx, cy, cz, u, v, size / TILE_QUADS, spacing);
     const k = this.body.radius / this.f32[3];
     this.f32[16] = tile.level === 0 ? spacing : 2 * spacing;
     this.centre[0] = cx * k; this.centre[1] = cy * k; this.centre[2] = cz * k;
@@ -260,35 +258,45 @@ export class PlanetProducer implements TileProducer {
     writeDiscTile(this.body, tile, this.data, DISC_OFFSET);
   }
 
-  /** The part of `struct Tile` that depends on where it lies: (cx, cy, cz) is the centre, `quad` in the same units. */
-  private writeFrame(cx: number, cy: number, cz: number, u: Vec3, v: Vec3, quad: number, spacing: number): void {
-    const { f32, i32, u32, warp } = this;
-    const { octaves, sea } = this.terrain;
-    const length = Math.hypot(cx, cy, cz);
-    const k = this.body.radius / length;
-    const px = cx * k, py = cy * k, pz = cz * k;
-    warpAt(octaves, px, py, pz, warp);
-    // The shader subtracts this as f32, so the lattice centres must use the same value.
-    for (let c = 0; c < 3; c++) warp[c] = Math.fround(warp[c]);
+}
 
-    f32[0] = cx; f32[1] = cy; f32[2] = cz; f32[3] = length;
-    f32[4] = u[0]; f32[5] = u[1]; f32[6] = u[2]; f32[7] = quad;
-    f32[8] = v[0]; f32[9] = v[1]; f32[10] = v[2]; f32[11] = sea;
-    f32[12] = warp[0]; f32[13] = warp[1]; f32[14] = warp[2]; f32[15] = spacing;
+const warp = new Float64Array(3);
 
-    for (let i = 0; i < OCTAVE_COUNT; i++) {
-      const o = octaves[i];
-      const warped = i >= WARP_OCTAVES && i < OCTAVE_COUNT - CLIMATE_COUNT;
-      const inv = 1 / o.wavelength;
-      const x = (warped ? px + warp[0] : px) * inv + o.shift[0];
-      const y = (warped ? py + warp[1] : py) * inv + o.shift[1];
-      const z = (warped ? pz + warp[2] : pz) * inv + o.shift[2];
-      const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
-      const at = HEADER_WORDS + i * OCTAVE_WORDS;
-      i32[at] = ix; i32[at + 1] = iy; i32[at + 2] = iz;
-      u32[at + 3] = o.seed;
-      f32[at + 4] = x - ix; f32[at + 5] = y - iy; f32[at + 6] = z - iz;
-      f32[at + 7] = o.wavelength;
-    }
+/** The part of `struct Tile` that depends on where it lies: (cx, cy, cz) is the centre, `quad` in the same units. */
+function writeFrame(data: ArrayBuffer, { octaves, sea }: Terrain, radius: number, cx: number, cy: number, cz: number, u: Vec3, v: Vec3, quad: number, spacing: number): void {
+  const f32 = new Float32Array(data), i32 = new Int32Array(data), u32 = new Uint32Array(data);
+  const length = Math.hypot(cx, cy, cz);
+  const k = radius / length;
+  const px = cx * k, py = cy * k, pz = cz * k;
+  warpAt(octaves, px, py, pz, warp);
+  // The shader subtracts this as f32, so the lattice centres must use the same value.
+  for (let c = 0; c < 3; c++) warp[c] = Math.fround(warp[c]);
+
+  f32[0] = cx; f32[1] = cy; f32[2] = cz; f32[3] = length;
+  f32[4] = u[0]; f32[5] = u[1]; f32[6] = u[2]; f32[7] = quad;
+  f32[8] = v[0]; f32[9] = v[1]; f32[10] = v[2]; f32[11] = sea;
+  f32[12] = warp[0]; f32[13] = warp[1]; f32[14] = warp[2]; f32[15] = spacing;
+
+  for (let i = 0; i < OCTAVE_COUNT; i++) {
+    const o = octaves[i];
+    const warped = i >= WARP_OCTAVES && i < OCTAVE_COUNT - CLIMATE_COUNT;
+    const inv = 1 / o.wavelength;
+    const x = (warped ? px + warp[0] : px) * inv + o.shift[0];
+    const y = (warped ? py + warp[1] : py) * inv + o.shift[1];
+    const z = (warped ? pz + warp[2] : pz) * inv + o.shift[2];
+    const ix = Math.floor(x), iy = Math.floor(y), iz = Math.floor(z);
+    const at = HEADER_WORDS + i * OCTAVE_WORDS;
+    i32[at] = ix; i32[at + 1] = iy; i32[at + 2] = iz;
+    u32[at + 3] = o.seed;
+    f32[at + 4] = x - ix; f32[at + 5] = y - iy; f32[at + 6] = z - iz;
+    f32[at + 7] = o.wavelength;
   }
+}
+
+/** `frameData` without a producer, whose buffers it would not need: a tile of any body. */
+export function frameTile(body: Body, centre: Vec3, u: Vec3, v: Vec3, spacing: number): ArrayBuffer {
+  const data = new ArrayBuffer(TILE_BYTES);
+  writeFrame(data, terrainFor(body), body.radius, centre[0], centre[1], centre[2], u, v, spacing / body.radius, spacing);
+  new Float32Array(data)[16] = spacing;
+  return data;
 }

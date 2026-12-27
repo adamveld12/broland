@@ -1,6 +1,8 @@
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
+import { Balls } from "./bodies/balls.ts";
 import { HOME, TERRA } from "./bodies/home.ts";
+import { Neighbours } from "./bodies/neighbours.ts";
 import type { EngineStats, FrameTargets, ShadowCaster, Vec3 } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
@@ -78,6 +80,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const airPlace = newPlace();
   const sky = new Sky(device, TERRA, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
+  const neighbours = new Neighbours(HOME, HOME.bodies[0]!);
+  const balls = new Balls(device, sky.composing, neighbours, TERRA.name);
   const clouds = new CloudRenderer(device, TERRA, uniforms.layout, cloudField, lighting);
   const fall = new Fall(device, TERRA, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
@@ -269,6 +273,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.setWater(ocean.heightAtCamera, ocean.maxHeight);
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
     uniforms.write(view, targets.width, targets.height);
+    neighbours.update(view);
     vectors.update(view.surfacePos);
     studio.update(view);
 
@@ -346,7 +351,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const frameTargets: FrameTargets = { ...postFrame, hdr: solid };
     if (cloudField.present) clouds.render(frameTargets, view);
     const image = sky.composite(frameTargets, { color: solid, depth: targets.depth }, cloudField.present ? clouds : undefined,
-      (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup),
+      (pass) => {
+        balls.draw(pass, cloudField.present);
+        fall.draw(pass, targets.depth, uniforms.bindGroup);
+      },
       cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
     scene.drawTransparent(encoder, image, targets.depth, view);
     orbits.draw(encoder, image, targets.depth, view, sky.exposure * 2 ** settings.brightness);

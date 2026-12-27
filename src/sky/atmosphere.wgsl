@@ -320,6 +320,11 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
   let dir = normalize(sky_unproject(in.uv, 1.0));
   // Taken before any branch: derivatives need uniform control flow.
   let pixel = length(fwidth(dir)) * 0.7071;
+  return vec4f(sky_compose(in, dir, pixel, vec4f(0.0)), 1.0);
+}
+
+// The finished pixel. `ball` is another body behind it all, see balls.wgsl.
+fn sky_compose(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
   let dsize = vec2f(textureDimensions(sky_depth));
   let depth = textureLoad(sky_depth, vec2u(min(in.uv * dsize, dsize - 1.0)), 0);
   // The scene's alpha is the share of the pixel that geometry covers, its colour
@@ -330,11 +335,11 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
     let scene = textureSampleLevel(sky_scene, sky_sampler, in.uv, 0.0);
     cover = scene.a;
     solid = sky_solid(in, depth, scene.rgb, cover);
-    if (cover >= 1.0) { return vec4f(solid, 1.0); }
+    if (cover >= 1.0) { return solid; }
   }
-  var open = sky_open(in, dir, pixel);
+  var open = sky_open(in, dir, pixel, ball);
   if (sky_u.fog.x > 0.0) { open = sky_fogged(open, 1.0, dir, 50000.0); }
-  return vec4f(solid + open * (1.0 - cover), 1.0);
+  return solid + open * (1.0 - cover);
 }
 
 fn sky_solid(in: sky_Vertex, depth: f32, color: vec3f, cover: f32) -> vec3f {
@@ -356,7 +361,7 @@ fn sky_solid(in: sky_Vertex, depth: f32, color: vec3f, cover: f32) -> vec3f {
 }
 
 // The sky, and the planet's far side of it where no terrain is drawn.
-fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32) -> vec3f {
+fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
   let h = max(frame.camAltitude * 0.001, 0.0005);
   let mu = dot(frame.camUp, dir);
   let sinv = length(cross(frame.camUp, dir));
@@ -401,10 +406,11 @@ fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32) -> vec3f {
       let limb = 1.0 - sqrt(max(0.0, 1.0 - k * k));
       // The disc is so bright that it is dimmed twice: thick cloud hides it, thin cloud glows.
       let through = select(cloud.a, 1.0, behind);
-      color += T * (sky_SUN_E / 10.0) * (1500.0 * disc * through) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
+      color += T * (sky_SUN_E / 10.0) * (1500.0 * disc * through * (1.0 - ball.a)) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
     }
     let skyLum = dot(L, vec3f(0.2126, 0.7152, 0.0722));
-    color += sky_stars(sky_u.toInertial * dir, pixel) * T * exp(-skyLum * 40.0) * (1.0 - disc);
+    color += sky_stars(sky_u.toInertial * dir, pixel) * T * exp(-skyLum * 40.0) * (1.0 - disc) * (1.0 - ball.a);
+    color += T * ball.rgb;
   }
   return max(color * cloud.a + cloud.rgb - sky_shaftsAt(in.position.xy, sky_FAR), vec3f(0.0));
 }

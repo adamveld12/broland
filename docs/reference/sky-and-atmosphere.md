@@ -15,6 +15,7 @@ The sky module draws the air of the planet from the ground to orbit, lights ever
 | Ground fog | A layer of fog in low places, gone when the wind picks up | Weather; only while clouds are on |
 | Light shafts | Shadows of mountains and clouds through the air | Air tab, **Light shafts** |
 | Sun, stars | Sun disc with limb darkening and halo; stars when the sky is dark or in space | Sun position |
+| Moon and planets | Other bodies as lit balls with their phase, behind terrain, cloud and air | Their orbits and the clock |
 | Surface lighting | Sun, skylight, ground bounce, wet and snowy surfaces, water | Shadows, weather |
 | Reflections | The sky and clouds in water | Water roughness |
 | Exposure, bloom, tone mapping | Brightness adapts to day, night, overcast and space | Automatic |
@@ -149,6 +150,8 @@ Passes 1 to 3 are recorded by `Sky.prepare`, 5 to 9 by `Sky.composite`, 10 and 1
 
 **Sun and stars.** The sun's angular radius follows from its distance (0.00465 rad at 1 AU). Thick cloud hides the disc. Stars are procedural, one candidate per cell of a 160 × 160 grid on each cube face, turn with the planet's rotation and fade as the sky brightens. A small night glow (airglow and starlight) scales with the thickness of the air.
 
+**Other bodies.** `src/bodies/balls.ts` draws every body but the one the camera is at as a ball at its true place, size and orientation: a square on screen around each, in the composite pass, farthest first (`balls.wgsl`). The sun and stars are hidden behind it, the air dims it and clouds cover it. Below about two pixels of radius it is drawn as a spot with the disc's light. Each has a cube map of 384 texels a side (4.7 MB), made once at load: for a world without air from the functions of its land, lit by Lommel-Seeliger with relief and faint light from the planet on its night side; for a world with air from the planet's height and colour functions, with a layer of cloud that is not the current weather. By night it is shown dimmer than the open exposure would make it, so that its markings stay.
+
 ### Light shafts
 
 `sky_shafts` marches the part of each view ray below 10 km altitude, up to 300 km, in 32 steps. It adds up the single-scattered sunlight that [terrain](shadows-and-relief.md) and [clouds](clouds.md) keep from each step. The composite takes that amount off the sky and the haze, whose tables know no shadows (Hillaire 2020, section 7). Steps are denser below 3 km. A 4 × 4 Bayer pattern shifts the step positions, and a depth-aware 16-texel blur averages them. The pass runs only when the setting is on, there is gas or dust, the camera is below 200 km and the cosine of the sun from the vertical is above −0.2.
@@ -262,7 +265,7 @@ Not measured. The HUD's GPU time covers the whole frame; see [measure-performanc
 
 ## Limits
 
-- One planet, one sun, no moon.
+- One sun. Another body casts no light or shadow, and its ball does not show painting or edits.
 - The air is the same everywhere. Only haze and fog follow the place, and both are taken from the camera's surroundings for the whole view.
 - Sunlight strength does not change with the distance to the sun.
 - Trees cast no shafts.

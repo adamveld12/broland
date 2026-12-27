@@ -1,0 +1,197 @@
+/**
+ * Draws every other body as a lit ball in the sky, at its true place and size.
+ * Each has a small cube map of its own colours, made once on the GPU.
+ */
+import { HDR_FORMAT, type Vec3 } from "../contracts.ts";
+import { airlessCode, AIRLESS_TILE_BYTES, Airless } from "../planet/airless.ts";
+import { frameTile, terrainCode } from "../planet/producer.ts";
+import { bodyWgsl, type Body } from "./body.ts";
+import type { Neighbour, Neighbours } from "./neighbours.ts";
+import mipShader from "./balls-mip.wgsl" with { type: "text" };
+import moonShader from "./balls-moon.wgsl" with { type: "text" };
+import planetShader from "./balls-planet.wgsl" with { type: "text" };
+import { dot, length } from "../nav/math.ts";
+
+/** Texels a side of a face: 4.7 MB with mips. */
+const SIDE = 384;
+const LEVELS = Math.floor(Math.log2(SIDE)) + 1;
+/** Bytes of `balls_Ball`. */
+const BALL_BYTES = 64;
+/** Light on a moon's night side under a full planet, as a share of sunlight: far more than true, so that it shows. */
+const EARTHSHINE = 0.018;
+
+/** Middle, right and down of each face of a cube map, as the GPU samples it. */
+const FACES: readonly (readonly [Vec3, Vec3, Vec3])[] = [
+  [[1, 0, 0], [0, 0, -1], [0, -1, 0]],
+  [[-1, 0, 0], [0, 0, 1], [0, -1, 0]],
+  [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+  [[0, -1, 0], [1, 0, 0], [0, 0, -1]],
+  [[0, 0, 1], [1, 0, 0], [0, -1, 0]],
+  [[0, 0, -1], [-1, 0, 0], [0, -1, 0]],
+];
+
+interface Ball {
+  readonly uniform: GPUBuffer;
+  readonly data: Float32Array<ArrayBuffer>;
+  /** Null until its map is made. */
+  group: GPUBindGroup | null;
+}
+
+export class Balls {
+  private readonly balls = new Map<Neighbour, Ball>();
+  private readonly pipelines: { clear: GPURenderPipeline; clouded: GPURenderPipeline };
+  private readonly order: Neighbour[];
+
+  /** `here` is the name of the body the camera is at. */
+  constructor(private readonly device: GPUDevice, composing: { readonly module: GPUShaderModule; readonly layouts: readonly GPUBindGroupLayout[] }, neighbours: Neighbours, private readonly here: string) {
+    const visibility = GPUShaderStage.FRAGMENT;
+    const layout = device.createBindGroupLayout({
+      label: "balls",
+      entries: [
+        { binding: 0, visibility: visibility | GPUShaderStage.VERTEX, buffer: {} },
+        { binding: 1, visibility, texture: { viewDimension: "cube" } },
+        { binding: 2, visibility, sampler: {} },
+      ],
+    });
+    const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [...composing.layouts, layout] });
+    const { module } = composing;
+    const pipeline = (clouds: number): GPURenderPipeline => device.createRenderPipeline({
+      label: "balls",
+      layout: pipelineLayout,
+      vertex: { module, entryPoint: "balls_vs" },
+      fragment: { module, entryPoint: "balls_fs", constants: { sky_CLOUDS: clouds }, targets: [{ format: HDR_FORMAT }] },
+      primitive: { topology: "triangle-strip" },
+    });
+    this.pipelines = { clear: pipeline(0), clouded: pipeline(1) };
+    this.order = [...neighbours.all];
+    const sampler = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear" });
+    for (const neighbour of neighbours.all) {
+      const uniform = device.createBuffer({ label: "ball", size: BALL_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const ball: Ball = { uniform, data: new Float32Array(BALL_BYTES / 4), group: null };
+      this.balls.set(neighbour, ball);
+      const { body } = neighbour.placed;
+      void (body.airHeight > 0 ? this.planetMap(body) : this.moonMap(body)).then((map) => {
+        ball.group = device.createBindGroup({
+          layout,
+          entries: [{ binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: map.createView({ dimension: "cube" }) }, { binding: 2, resource: sampler }],
+        });
+      });
+    }
+  }
+
+  /** Into the sky's composite pass, after the sky; `cloudy` as the sky was drawn. */
+  draw(pass: GPURenderPassEncoder, cloudy: boolean): void {
+    pass.setPipeline(cloudy ? this.pipelines.clouded : this.pipelines.clear);
+    this.order.sort((a, b) => b.distance - a.distance);
+    for (const neighbour of this.order) {
+      const { uniform, data, group } = this.balls.get(neighbour)!;
+      if (!group) continue;
+      const { placed: { body, parent }, offset, distance, centre, toStar, rotation } = neighbour;
+      data.set([offset[0] / distance, offset[1] / distance, offset[2] / distance, body.radius / distance]);
+      data.set([toStar[0], toStar[1], toStar[2], distance], 4);
+      data.set([-rotation[0], -rotation[1], -rotation[2], rotation[3]], 8);
+      // A full planet stands over a moon's night when the moon is on the sun's side of it.
+      const shine = parent === this.here ? EARTHSHINE * 0.5 * (1 + dot(toStar, centre) / length(centre)) : 0;
+      data.set([body.airHeight > 0 ? 0 : 1, shine, body.radius, (0.06 * body.airHeight) / body.radius], 12);
+      this.device.queue.writeBuffer(uniform, 0, data);
+      pass.setBindGroup(3, group);
+      pass.draw(4);
+    }
+  }
+
+  private async moonMap(body: Body): Promise<GPUTexture> {
+    const device = this.device;
+    const vectors = (i: 1 | 2): string => `array<vec3f, 6>(${FACES.map((face) => `vec3f(${face[i].join(".0, ")}.0)`).join(", ")})`;
+    const module = device.createShaderModule({
+      label: "ball moon map",
+      code: `const balls_S = ${vectors(1)};\nconst balls_T = ${vectors(2)};\nconst balls_SIDE = ${SIDE}.0;\n${bodyWgsl(body)}${airlessCode(body)}\n${moonShader}`,
+    });
+    const format: GPUTextureFormat = "rg16float";
+    const pipeline = await device.createRenderPipelineAsync({
+      label: "ball moon map",
+      layout: "auto",
+      vertex: { module, entryPoint: "balls_faceVertex" },
+      fragment: { module, entryPoint: "balls_moon", targets: [{ format }] },
+    });
+    const map = this.cube(body, format, GPUTextureUsage.RENDER_ATTACHMENT);
+    const land = new Airless(body);
+    const tile = new ArrayBuffer(AIRLESS_TILE_BYTES);
+    const encoder = device.createCommandEncoder();
+    const buffers = FACES.map(([middle], face) => {
+      const buffer = device.createBuffer({ label: "ball moon face", size: AIRLESS_TILE_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      land.writeTile(middle, tile);
+      device.queue.writeBuffer(buffer, 0, tile);
+      const pass = encoder.beginRenderPass({ colorAttachments: [{ view: layerView(map, face, 0), loadOp: "clear", storeOp: "store" }] });
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({ layout: pipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer } }] }));
+      pass.draw(3, 1, 0, face);
+      pass.end();
+      return buffer;
+    });
+    this.mips(encoder, map);
+    device.queue.submit([encoder.finish()]);
+    for (const buffer of buffers) buffer.destroy();
+    return map;
+  }
+
+  private async planetMap(body: Body): Promise<GPUTexture> {
+    const device = this.device;
+    const module = device.createShaderModule({ label: "ball planet map", code: `${terrainCode(body)}\n${planetShader}` });
+    const pipeline = await device.createComputePipelineAsync({ label: "ball planet map", layout: "auto", compute: { module, entryPoint: "balls_planet" } });
+    const map = this.cube(body, "rgba8unorm", GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT);
+    const out = map.createView({ dimension: "2d-array", mipLevelCount: 1 });
+    const encoder = device.createCommandEncoder();
+    const buffers = FACES.map(([middle, right, down], face) => {
+      const data = frameTile(body, middle, right, down, (2 * body.radius) / SIDE);
+      new Uint32Array(data)[17] = face;
+      const buffer = device.createBuffer({ label: "ball planet face", size: data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(buffer, 0, data);
+      const pass = encoder.beginComputePass();
+      pass.setPipeline(pipeline);
+      pass.setBindGroup(0, device.createBindGroup({
+        layout: pipeline.getBindGroupLayout(0),
+        entries: [{ binding: 0, resource: { buffer } }, { binding: 20, resource: out }],
+      }));
+      pass.dispatchWorkgroups(SIDE / 8, SIDE / 8);
+      pass.end();
+      return buffer;
+    });
+    this.mips(encoder, map);
+    device.queue.submit([encoder.finish()]);
+    for (const buffer of buffers) buffer.destroy();
+    return map;
+  }
+
+  private cube(body: Body, format: GPUTextureFormat, usage: GPUTextureUsageFlags): GPUTexture {
+    return this.device.createTexture({
+      label: `ball map ${body.name}`, size: [SIDE, SIDE, 6], format, mipLevelCount: LEVELS, usage: usage | GPUTextureUsage.TEXTURE_BINDING,
+    });
+  }
+
+  private mips(encoder: GPUCommandEncoder, map: GPUTexture): void {
+    const device = this.device;
+    const module = device.createShaderModule({ label: "ball mips", code: mipShader });
+    const pipeline = device.createRenderPipeline({
+      label: "ball mips",
+      layout: "auto",
+      vertex: { module, entryPoint: "balls_mipVertex" },
+      fragment: { module, entryPoint: "balls_mip", targets: [{ format: map.format }] },
+    });
+    for (let level = 1; level < LEVELS; level++) {
+      for (let face = 0; face < 6; face++) {
+        const pass = encoder.beginRenderPass({ colorAttachments: [{ view: layerView(map, face, level), loadOp: "clear", storeOp: "store" }] });
+        pass.setPipeline(pipeline);
+        pass.setBindGroup(0, device.createBindGroup({
+          layout: pipeline.getBindGroupLayout(0),
+          entries: [{ binding: 0, resource: layerView(map, face, level - 1) }],
+        }));
+        pass.draw(3);
+        pass.end();
+      }
+    }
+  }
+}
+
+function layerView(map: GPUTexture, face: number, level: number): GPUTextureView {
+  return map.createView({ dimension: "2d", baseArrayLayer: face, arrayLayerCount: 1, baseMipLevel: level, mipLevelCount: 1 });
+}

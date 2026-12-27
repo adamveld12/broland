@@ -7,6 +7,7 @@ import { smoothstep } from "../planet/biomes.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { AIR_FLOATS, type Air } from "./air.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
+import ballsSrc from "../bodies/balls.wgsl" with { type: "text" };
 import cloudSkySrc from "./cloudsky.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import lightingSrc from "./lighting.wgsl" with { type: "text" };
@@ -134,6 +135,8 @@ export interface GroundAir {
 }
 
 export class Sky {
+  /** What draws into the composite pass with the sky's functions builds on this: its groups 0 to 2 are bound there. */
+  readonly composing: { readonly module: GPUShaderModule; readonly layouts: readonly GPUBindGroupLayout[] };
   readonly lightingWgsl: string;
   readonly lightingLayout: GPUBindGroupLayout;
   readonly lightingBindGroup: GPUBindGroup;
@@ -291,7 +294,8 @@ export class Sky {
     this.hazeLayout = device.createBindGroupLayout({ entries: [textureEntry(2, "depth"), textureEntry(7, "unfilterable-float"), textureEntry(8)] });
     const noneLayout = device.createBindGroupLayout({ entries: [] });
 
-    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}` });
+    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}\n${ballsSrc}` });
+    this.composing = { module: atmosphere, layouts: [frameLayout, commonLayout, this.compositeLayout] };
     const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, formats: GPUTextureFormat[], constants?: Record<string, number>): GPURenderPipeline =>
       device.createRenderPipeline({
         label: entryPoint,
