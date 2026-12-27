@@ -136,8 +136,11 @@ export type Making = Generator<undefined, Globe, undefined>;
 export const makeGlobe = (shared: Shared, placed: Placed): Making =>
   placed.body.airHeight > 0 ? makeLiving(shared, placed) : makeAirless(shared, placed);
 
+/** Milliseconds of each frame for making a world beside the one shown; a step that takes longer is not cut short. */
+const MAKING_BUDGET = 4;
+
 /**
- * Makes a world while another is shown: its shaders first, then a system a frame.
+ * Makes a world while another is shown: its shaders first, then a few systems a frame.
  * The milliseconds that each stage took are added to `times`.
  */
 export async function makeAside(shared: Shared, placed: Placed, times: string[]): Promise<Globe> {
@@ -145,8 +148,11 @@ export async function makeAside(shared: Shared, placed: Placed, times: string[])
   const spread = async (making: Making): Promise<Globe> => {
     for (;;) {
       await nextFrame();
-      const step = making.next();
-      if (step.done) return step.value;
+      const end = performance.now() + MAKING_BUDGET;
+      do {
+        const step = making.next();
+        if (step.done) return step.value;
+      } while (performance.now() < end);
     }
   };
   const rehearsal = new Rehearsal(shared.device);
