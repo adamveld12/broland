@@ -1,4 +1,4 @@
-// A ground strike as segments, each a quad around its line on screen, added to
+// Ground strikes as segments, each a quad around its line on screen, added to
 // the HDR scene: tested against the scene's depth and dimmed by nearer cloud.
 
 struct Bolt {
@@ -18,7 +18,7 @@ struct Segment {
   radius: f32, // metres
 }
 
-@group(1) @binding(0) var<uniform> bolt: Bolt;
+@group(1) @binding(0) var<uniform> bolts: array<Bolt, BOLTS>;
 @group(1) @binding(1) var<storage, read> segments: array<Segment>;
 @group(1) @binding(2) var cloudColor: texture_2d<f32>;
 @group(1) @binding(3) var cloudDistance: texture_2d<f32>;
@@ -27,15 +27,16 @@ struct Out {
   @builtin(position) position: vec4f,
   @location(0) @interpolate(flat) a: vec2f,
   @location(1) @interpolate(flat) b: vec2f,
-  // Half widths of the core in pixels, and the segment's share of the light.
+  // Half width of the core in pixels, and the segment's radiance.
   @location(2) @interpolate(flat) core: f32,
-  @location(3) @interpolate(flat) share: f32,
+  @location(3) @interpolate(flat) light: f32,
   @location(4) distance: f32,
 }
 
 @vertex
 fn vertex(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out {
   let s = segments[i];
+  let bolt = bolts[i / SEGMENTS];
   let pa = bolt.foot + s.a;
   let pb = bolt.foot + s.b;
   let ca = frame.viewProj * vec4f(pa, 1.0);
@@ -58,7 +59,7 @@ fn vertex(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> Out
   let at = select(out.a - along * out.core, out.b + along * out.core, end) + vec2f(-along.y, along.x) * side * reach;
   let clip = select(ca, cb, end);
   out.position = vec4f((at / frame.viewport * 2.0 - 1.0) * vec2f(1.0, -1.0) * clip.w, clip.z, clip.w);
-  out.share = s.share;
+  out.light = bolt.light * s.share;
   out.distance = distance;
   return out;
 }
@@ -73,7 +74,7 @@ fn fragment(in: Out) -> @location(0) vec4f {
   // Only the sides glow: round the ends the segments' glows would add into beads.
   let inside = dot(p, line) >= 0.0 && dot(p, line) < dot(line, line);
   if (inside) { shape += 0.02 * exp(-d / (1.5 * in.core)); }
-  var light = bolt.light * in.share * shape;
+  var light = in.light * shape;
   let at = min(vec2u(in.position.xy) / 2u, textureDimensions(cloudColor) - 1u);
   let nearest = textureLoad(cloudDistance, at, 0).r;
   if (nearest > 0.0 && nearest < 0.95 * in.distance) { light *= textureLoad(cloudColor, at, 0).a; }

@@ -45,8 +45,12 @@ struct sky_Uniforms {
   night: vec3f, // light on the ground at night
   absorptionReach: f32,
   shafts: f32, // 1 while mountains and clouds shade the air
-  // A lightning flash: metres from the camera, and brightness 0 to 1.
-  flash: vec4f,
+  // Up to four lightning flashes: metres from the camera, and brightness 0 to 1,
+  // the lit ones first.
+  flashX: vec4f,
+  flashY: vec4f,
+  flashZ: vec4f,
+  flashLight: vec4f,
   // Fog on the ground: extinction per metre at its foot, the foot's altitude and
   // the metres in which it thins out, and the share of the sun on it.
   fog: vec4f,

@@ -21,7 +21,7 @@ Lightning flashes light the cloud, ground and water, and ground strikes draw a b
 
 There are no settings. The weather decides where storms are (see [weather.md](weather.md)). To find one, choose **Thunderstorm** in the places menu: it puts the camera 15 km from the tower that flashes most.
 
-**Flash safety.** To protect people with photosensitive epilepsy, there are never more than three light peaks in any second, and only one flash shows at a time. A flash that would break the limit is left out.
+**Warning: flashing light.** In a thunderstorm the picture can flash many times a second, which can cause seizures in people with photosensitive epilepsy. If the system asks for reduced motion, only one flash shows at a time, with at most three light peaks in any second.
 
 ## How it works
 
@@ -48,13 +48,13 @@ So only tall towers with heavy rain flash. The planet is divided into cells, 512
 
 ### Which one is shown
 
-`Lightning.update` takes the flashes that fell due since the last frame. After a jump of the clock, only the last 30 s count. It keeps those within 45 km of the camera, or 10 times the altitude if that is farther, and starts the nearest, if none is running.
+`Lightning.update` takes the flashes that fell due since the last frame. After a jump of the clock, only the last 30 s count. It keeps those within 45 km of the camera, or 10 times the altitude if that is farther, and starts them, the nearest first. Up to four run at once. One that finds no room is left out: in a large storm that is rare.
 
-The first pulse has full strength, later ones 0.4 to 1. Each pulse decays with a time constant of 0.05 s. The flash ends 0.15 s after its last pulse. Timing runs in real time, so a fast weather clock does not make a strobe.
+The first pulse has full strength, later ones 0.4 to 1. Each pulse decays with a time constant of 0.05 s. The flash ends 0.15 s after its last pulse. Timing runs in real time. With a fast weather clock, or if the system asks for reduced motion, one flash runs at a time, and one that would make more than three light peaks in a second is left out.
 
 ### Light
 
-The current flash is written to the sky uniforms as a position and a brightness (0 to 1). Its colour is (0.75, 0.82, 1.0). It casts no shadows.
+The flashes are written to the sky uniforms as positions and brightnesses (0 to 1), and their light adds up. The colour is (0.75, 0.82, 1.0). They cast no shadows.
 
 | Lit | How | File |
 |---|---|---|
@@ -82,8 +82,8 @@ For a ground strike a channel is built from the flash's seed:
 
 | Name | Meaning |
 |---|---|
-| `Lightning.update(view, weatherTime, light)` | Once a frame. Writes position (metres from the camera) and brightness into `light` |
-| `Lightning.draw(encoder, frameBindGroup, color, depth, clouds)` | Draws the bolt |
+| `Lightning.update(view, weatherTime, light)` | Once a frame. Writes the lit flashes into `light`: all x, y and z in metres from the camera, then all brightnesses |
+| `Lightning.draw(encoder, frameBindGroup, color, depth, clouds)` | Draws the bolts |
 | `Lightning.lit` | A flash lights the scene this frame |
 | `Lightning.heard(from, to, at)` | Flashes between two weather times, as heard at `at` |
 
@@ -106,7 +106,8 @@ In the running app this is `window.broland.lightning`; see [simulator-api.md](si
 | Value | Unit | Meaning | File |
 |---|---|---|---|
 | 343 | m/s | Speed of sound | `src/lightning/index.ts` |
-| 3 | per second | Most light peaks | `src/lightning/index.ts` |
+| 4 | flashes | Most at once | `src/lightning/index.ts` |
+| 3 | per second | Most light peaks with a fast clock or reduced motion | `src/lightning/index.ts` |
 | 30 | × real time | Weather speed from which flashes are single and dim | `src/lightning/index.ts` |
 | 0.05 | s | Pulse decay | `src/lightning/index.ts` |
 | 45 000 | m | Farthest flash shown from below the clouds | `src/lightning/index.ts` |
@@ -114,11 +115,10 @@ In the running app this is `window.broland.lightning`; see [simulator-api.md](si
 
 ## Cost
 
-Not measured. A bolt is one draw of 72 instanced quads, only while a ground strike is lit.
+A bolt is one draw of 72 instanced quads, only while a ground strike is lit. The light of four flashes in place of one costs about half a millisecond of GPU time, also when none is lit. That was measured on a busy machine and is rough.
 
 ## Limits
 
-- One flash at a time, so a large storm shows fewer flashes than `heard` lists.
 - The bolt starts at a fixed altitude, whatever the height of the cloud base.
 - Flashes cast no shadows.
 - No thunder audio.

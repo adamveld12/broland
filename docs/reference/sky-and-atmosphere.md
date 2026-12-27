@@ -184,7 +184,7 @@ Haze and fog ease towards new values with a 3 s time constant and jump when the 
 | `shade_lit(light, …, open, film)` | `shade_filmed` in a light already looked up at the point |
 | `shade_water(normal, vertical, wind, variance, foam, depth, offset)` | Water; see [ocean.md](ocean.md) |
 | `sky_lightAt(offset)`, `sky_lightLifted(offset, lift)` | The light at a point: sun, sky and cloud terms, shadows |
-| `sky_flash(offset)` | Light of a [lightning](lightning.md) flash |
+| `sky_flashLight(offset, normal, around, facing)` | Light of the [lightning](lightning.md) flashes: a share from all sides, and more on a face turned to them |
 | `sky_weather(offset)` | Ground wetness 0 to 1 and fresh snow in cm; vertex stages only |
 | `sky_wetAlbedo`, `sky_snowCover`, `sky_foliage` | Wet and snowy materials |
 | `sky_standOpenness(density, depth)` | Share of sky seen inside a stand of trees |
@@ -266,7 +266,7 @@ Bloom is a down and up chain of up to 5 levels. It is mixed into the linear imag
 | `Sky.composite(targets, scene, clouds?, overlay?, glow?)` | After the scene and clouds; returns the finished linear image |
 | `Sky.exposure` | What that image is multiplied by before tone mapping |
 | `Sky.lightingWgsl`, `lightingLayout`, `lightingBindGroup` | What surface shaders need |
-| `Sky.flash` | Four floats: flash position in metres from the camera, brightness 0 to 1 |
+| `Sky.flashes` | Sixteen floats for up to four flashes: x, y and z in metres from the camera, then brightness 0 to 1 |
 | `GroundAir` | `humidity` 0 to 1, `fog` 0 to 1, `height` and `low` in metres above sea level, `cover` 0 to 1 |
 
 World files are covered in [world-files.md](world-files.md).

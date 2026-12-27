@@ -153,7 +153,7 @@ fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foa
     reflected += (1.0 - near) * mix(table, sky_cloudRadiance(light.clearSun, muS, light.skyE), cover);
   }
   // Starlight and airglow, which the sky tables lack.
-  reflected += sky_u.night * 0.06 + sky_FLASH * (0.06 * sky_flash(offset).w);
+  reflected += sky_u.night * 0.06 + sky_flashLight(offset, vertical, 0.06, 0.0);
 
   // Deep water is lit by the sky alone, dimmed by cloud and in shadow; the
   // shallows also by the sun.
@@ -183,13 +183,16 @@ struct sky_Light {
   beam: f32,      // share of sunlight that comes through clouds and terrain, whatever the trees do
 }
 
-// The irradiance of a lightning flash on a face turned to it, and in xyz the
-// direction to it. No shadows: it is over before they would be missed.
-fn sky_flash(offset: vec3f) -> vec4f {
-  if (sky_u.flash.w <= 0.0) { return vec4f(0.0); }
-  let to = sky_u.flash.xyz - offset;
-  let d2 = dot(to, to);
-  return vec4f(to / sqrt(max(d2, 1.0)), 2.5 * sky_u.flash.w / (1.0 + d2 / 1.6e7));
+// The irradiance of the lightning flashes at camera + offset: the share `around`
+// from all sides, and `facing` more on a face whose normal points at the flash. No shadows.
+fn sky_flashLight(offset: vec3f, normal: vec3f, around: f32, facing: f32) -> vec3f {
+  if (sky_u.flashLight.x <= 0.0) { return vec3f(0.0); }
+  let x = sky_u.flashX - offset.x;
+  let y = sky_u.flashY - offset.y;
+  let z = sky_u.flashZ - offset.z;
+  let d2 = x * x + y * y + z * z;
+  let facing4 = max((x * normal.x + y * normal.y + z * normal.z) * inverseSqrt(max(d2, vec4f(1.0))), vec4f(0.0));
+  return sky_FLASH * (2.5 * dot(sky_u.flashLight / (1.0 + d2 / 1.6e7), around + facing * facing4));
 }
 
 const sky_FLASH = vec3f(0.75, 0.82, 1.0);
@@ -228,9 +231,8 @@ fn sky_lightShaded(offset: vec3f, lift: f32, trees: bool) -> sky_Light {
     * sky_u.light * sky_skylit(offset);
   // What clouds scatter on to the ground comes from the whole sky, like skylight.
   let scattered = clearSun * (max(muS, 0.0) * (deck - cloud.x) * relief.y);
-  let flash = sky_flash(offset);
   // Part of a flash comes by way of the cloud and air, from all round.
-  let diffuse = skyE * deck + scattered + sky_GROUND * clearSun * (sky_AROUND * max(muS, 0.0)) + sky_FLASH * (flash.w * (0.3 + 0.3 * max(dot(flash.xyz, up), 0.0)));
+  let diffuse = skyE * deck + scattered + sky_GROUND * clearSun * (sky_AROUND * max(muS, 0.0)) + sky_flashLight(offset, up, 0.3, 0.3);
   return sky_Light(up, muS, clearSun, cloud.x * solid, solid, cloud.y, clearSun * (cloud.x * solid), skyE, diffuse,
     cloud.x * relief.x);
 }
@@ -325,8 +327,7 @@ fn shade_lit(light: sky_Light, albedo: vec3f, roughness: f32, normal: vec3f, off
   let D = a * a / (sky_PI * q * q);
   let V = 0.5 / max(nl * sqrt(nv * nv * (1.0 - a * a) + a * a) + nv * sqrt(nl * nl * (1.0 - a * a) + a * a), 1e-5);
   let F = 0.02 + 0.98 * pow(1.0 - max(dot(v, half), 0.0), 5.0);
-  let flash = sky_flash(offset);
-  var diffuse = albedo / sky_PI * (light.sun * nl + ambient + sky_FLASH * (0.6 * flash.w * max(dot(n, flash.xyz), 0.0)));
+  var diffuse = albedo / sky_PI * (light.sun * nl + ambient + sky_flashLight(offset, n, 0.0, 0.6));
   let glint = min(light.clearSun * (light.shadow * nl * D * V * F), vec3f(2000.0));
   if (film > 0.0) {
     // Roughness blurs away the mirror at grazing angles.

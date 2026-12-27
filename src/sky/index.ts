@@ -5,6 +5,7 @@ import { createForestTables } from "../forest/index.ts";
 import { dot, normalize, rotate, set, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
+import { FLASHES } from "../lightning/index.ts";
 import { AIR_FLOATS, type Air } from "./air.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
 import ballsSrc from "../bodies/balls.wgsl" with { type: "text" };
@@ -23,7 +24,7 @@ import type { Precipitation } from "../precipitation/index.ts";
 const AIR_AT = 32;
 const SHAFTS_AT = AIR_AT + 24;
 const FLASH_AT = AIR_AT + AIR_FLOATS;
-const FOG_AT = FLASH_AT + 4;
+const FOG_AT = FLASH_AT + 4 * FLASHES;
 /** light, airLight, occluder and umbra, each padded to 4. */
 const LIGHT_AT = FOG_AT + 4;
 const UNIFORM_FLOATS = LIGHT_AT + 16;
@@ -170,8 +171,8 @@ export class Sky {
   private readonly device: GPUDevice;
   private readonly uniforms: GPUBuffer;
   private readonly data = new Float32Array(UNIFORM_FLOATS);
-  /** The uniforms' lightning flash, for `lightning` to write before `prepare`. */
-  readonly flash = this.data.subarray(FLASH_AT, FLASH_AT + 4);
+  /** The uniforms' lightning flashes, for `lightning` to write before `prepare`. */
+  readonly flashes = this.data.subarray(FLASH_AT, FLASH_AT + 4 * FLASHES);
   private readonly sampler: GPUSampler;
   private readonly viewTable: GPUTextureView;
   private readonly skyMap: SkyMap;

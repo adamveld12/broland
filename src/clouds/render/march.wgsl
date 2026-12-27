@@ -132,10 +132,12 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
 // A flash is a light in its tower: it falls off with distance, and faster
 // through dense cloud than through thin.
 fn flashGlow(offset: vec3f, extinction: f32) -> vec3f {
-  if (sky_u.flash.w <= 0.0) { return vec3f(0.0); }
-  let r = distance(sky_u.flash.xyz, offset);
-  let near = 1.0 + r * r / 2.0e6;
-  return sky_FLASH * (1.6 * sky_u.flash.w / near * exp(-r * (1.0 / 5000.0 + 0.05 * extinction)));
+  if (sky_u.flashLight.x <= 0.0) { return vec3f(0.0); }
+  let x = sky_u.flashX - offset.x;
+  let y = sky_u.flashY - offset.y;
+  let z = sky_u.flashZ - offset.z;
+  let d2 = x * x + y * y + z * z;
+  return sky_FLASH * (1.6 * dot(sky_u.flashLight / (1.0 + d2 / 2.0e6), exp(-sqrt(d2) * (1.0 / 5000.0 + 0.05 * extinction))));
 }
 
 fn marchSegment(state: ptr<function, State>, dir: vec3f, mu: f32, start: f32, end: f32, jitter: f32, cosSun: f32) {

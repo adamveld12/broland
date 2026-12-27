@@ -497,7 +497,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       const breeze = wind.at(under, airPlace.ground + 10, { gusts: false });
       const fog = localAir.fog(under, airPlace) * (1 - smoothstep(3, 8, Math.hypot(...breeze)));
       const groundAir = { humidity, fog, height: airPlace.ground, low: airPlace.low, cover: precipitation.here?.cover ?? 0.3 };
-      lightning.update(view, cloudField.weather.time, sky.flash);
+      lightning.update(view, cloudField.weather.time, sky.flashes);
       clouds.lit = lightning.lit;
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },

@@ -2,10 +2,10 @@
  * Shows the flashes that `precipitation.flashes` lists: the light inside the
  * cloud and on the ground, and a bolt for those that strike. Which flashes there
  * are follows from weather time; how one flickers and how often one may be seen
- * follow real time, so that a fast clock is not a strobe.
+ * follow real time.
  *
- * Never more than three peaks of light in any second, for people with
- * photosensitive epilepsy, and one flash at a time.
+ * Several flash at once. A fast clock, and a visitor who asks for reduced
+ * motion, get one at a time and at most three peaks of light in any second.
  */
 import type { Body } from "../bodies/body.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";
@@ -21,8 +21,11 @@ export interface Thunder extends Flash {
   readonly delay: number;
 }
 
+/** How many flashes light the scene at once: four miss few even in a large storm. */
+export const FLASHES = 4;
 /** Metres a second. */
 const SOUND = 343;
+/** Peaks of light a second, where they are held down. */
 const PEAKS_A_SECOND = 3;
 /** Weather seconds a real second from which flashes are single and dim. */
 const FAST = 30;
@@ -43,6 +46,8 @@ const BRANCH = 3;
 const BRANCHES = 5;
 const SEGMENTS = 2 ** MAIN + BRANCHES * 2 ** BRANCH;
 const SEGMENT_FLOATS = 8;
+const BOLT_FLOATS = 8;
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 
 interface Lit {
   readonly flash: Flash;
@@ -62,15 +67,16 @@ export class Lightning {
   private readonly uniforms: GPUBuffer;
   private readonly segments: GPUBuffer;
   private readonly pipeline: GPURenderPipeline;
-  private readonly data = new Float32Array(8);
+  private readonly data = new Float32Array(FLASHES * BOLT_FLOATS);
   private readonly segmentData = new Float32Array(SEGMENTS * SEGMENT_FLOATS);
-  private current: Lit | null = null;
+  /** The flashes that light the scene; the place of each is that of its bolt in the buffers. */
+  private readonly current: (Lit | null)[] = Array(FLASHES).fill(null);
   /** Real seconds of the peaks of the last second and of those to come. */
   private peaks: number[] = [];
   private last = NaN;
   private lastReal = 0;
-  /** Whether the current flash's bolt is to be drawn this frame. */
-  private bolt = false;
+  /** The flashes whose bolts are to be drawn this frame. */
+  private bolts: number[] = [];
 
   constructor(
     private readonly device: GPUDevice,
@@ -80,8 +86,8 @@ export class Lightning {
     private readonly heightAt: (dir: Vec3) => number,
   ) {
     this.uniforms = device.createBuffer({ label: "bolt", size: this.data.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
-    this.segments = device.createBuffer({ label: "bolt segments", size: this.segmentData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    const module = device.createShaderModule({ label: "bolt", code: `${frameShader}\n${source}` });
+    this.segments = device.createBuffer({ label: "bolt segments", size: FLASHES * this.segmentData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    const module = device.createShaderModule({ label: "bolt", code: `${frameShader}\nconst BOLTS = ${FLASHES};\nconst SEGMENTS = ${SEGMENTS}u;\n${source}` });
     const visibility = GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
       label: "bolt",
@@ -105,8 +111,8 @@ export class Lightning {
 
   /**
    * Call once a frame with the weather's seconds: starts the flashes that fell
-   * due and writes into `light` the camera-relative place of the lit one and its
-   * brightness, 0 for none.
+   * due and writes the lit ones into `light`: all x, y and z from the camera,
+   * then all brightnesses, 0 after the last.
    */
   update(view: ViewState, weatherTime: number, light: Float32Array): void {
     const now = performance.now() / 1000;
@@ -117,29 +123,33 @@ export class Lightning {
     // Of a jump of the clock only the last moments count.
     if (passed > 0) this.start(view, this.precipitation.flashes(weatherTime - Math.min(passed, 30), weatherTime), now, rate > FAST);
 
-    const current = this.current;
-    this.lit = false;
-    this.bolt = false;
+    this.bolts = [];
     light.fill(0);
-    if (!current) return;
-    const age = now - current.start;
-    if (age > current.peaks[current.peaks.length - 1][0] + TAIL) {
-      this.current = null;
-      return;
-    }
-    let envelope = 0;
-    for (const [at, share] of current.peaks) if (age >= at) envelope += share * Math.exp(-(age - at) / DECAY);
-    const brightness = Math.min(1, envelope) * current.flash.strength * current.dim;
-    this.lit = true;
-    const { position } = current.flash;
-    for (let i = 0; i < 3; i++) light[i] = position[i] - view.surfacePos[i];
-    light[3] = brightness;
-    if (current.foot) this.place(view, current.foot, brightness);
+    let count = 0;
+    this.current.forEach((current, slot) => {
+      if (!current) return;
+      const age = now - current.start;
+      if (age > current.peaks[current.peaks.length - 1][0] + TAIL) {
+        this.current[slot] = null;
+        return;
+      }
+      let envelope = 0;
+      for (const [at, share] of current.peaks) if (age >= at) envelope += share * Math.exp(-(age - at) / DECAY);
+      const brightness = Math.min(1, envelope) * current.flash.strength * current.dim;
+      const { position } = current.flash;
+      // By column, as the shaders compute all at once.
+      for (let i = 0; i < 3; i++) light[i * FLASHES + count] = position[i] - view.surfacePos[i];
+      light[3 * FLASHES + count] = brightness;
+      count++;
+      if (current.foot) this.place(view, slot, current.foot, brightness);
+    });
+    this.lit = count > 0;
+    if (this.bolts.length > 0) this.device.queue.writeBuffer(this.uniforms, 0, this.data);
   }
 
-  /** Adds the bolt to the finished scene, before bloom. */
+  /** Adds the bolts to the finished scene, before bloom. */
   draw(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, color: GPUTextureView, depth: GPUTextureView, clouds: { readonly color: GPUTextureView; readonly distance: GPUTextureView }): void {
-    if (!this.bolt) return;
+    if (this.bolts.length === 0) return;
     const group = this.device.createBindGroup({
       layout: this.pipeline.getBindGroupLayout(1),
       entries: [
@@ -156,7 +166,7 @@ export class Lightning {
     pass.setPipeline(this.pipeline);
     pass.setBindGroup(0, frameBindGroup);
     pass.setBindGroup(1, group);
-    pass.draw(4, SEGMENTS);
+    for (const slot of this.bolts) pass.draw(4, SEGMENTS, 0, slot * SEGMENTS);
     pass.end();
   }
 
@@ -174,25 +184,33 @@ export class Lightning {
   private start(view: ViewState, due: readonly Flash[], now: number, fast: boolean): void {
     // Farther ones would only take the place of those that can be seen.
     const reach = Math.max(SEEN, SEEN_ABOVE * (view.altitudeSea ?? 0));
-    const near = due.filter(({ position }) => between(position, view.surfacePos) < reach);
-    if (this.current || near.length === 0) return;
+    const near = due.map((flash) => ({ flash, away: between(flash.position, view.surfacePos) }))
+      .filter(({ away }) => away < reach).sort((a, b) => a.away - b.away);
     this.peaks = this.peaks.filter((at) => at > now - 1);
-    const flash = near.reduce((a, b) => (between(a.position, view.surfacePos) <= between(b.position, view.surfacePos) ? a : b));
+    const held = fast || REDUCED.matches;
+    for (const { flash } of near) {
+      const slot = this.current.indexOf(null);
+      if (slot < 0 || (held && this.current.some(Boolean))) return;
+      this.light(flash, slot, now, fast, held);
+    }
+  }
+
+  private light(flash: Flash, slot: number, now: number, fast: boolean, held: boolean): void {
     const random = generator(flash.seed);
     const count = fast ? 1 : 2 + Math.floor(random() * 2);
-    if (this.peaks.length + count > PEAKS_A_SECOND) return;
+    if (held && this.peaks.length + count > PEAKS_A_SECOND) return;
     const span = 0.2 + 0.4 * random() - TAIL;
     const peaks = Array.from({ length: count }, (_, i) => {
       const at = i === 0 ? 0 : (span * (i + 0.6 * (random() - 0.5))) / (count - 1);
       return [at, i === 0 ? 1 : 0.4 + 0.6 * random()] as const;
     });
     for (const [at] of peaks) this.peaks.push(now + at);
-    const foot = flash.ground ? this.strike(flash, random) : null;
-    this.current = { flash, start: now, peaks, dim: fast ? FAST_DIM : 1, foot };
+    const foot = flash.ground ? this.strike(flash, slot, random) : null;
+    this.current[slot] = { flash, start: now, peaks, dim: fast ? FAST_DIM : 1, foot };
   }
 
   /** Makes the channel from the cloud base to the ground below the flash, and returns its foot. */
-  private strike(flash: Flash, random: () => number): Vec3 {
+  private strike(flash: Flash, slot: number, random: () => number): Vec3 {
     const up = normalize(flash.position);
     const east = normalize([-up[1], up[0], 0]);
     const north: Vec3 = [-up[2] * east[1], up[2] * east[0], up[0] * east[1] - up[1] * east[0]];
@@ -231,18 +249,17 @@ export class Lightning {
       const to = [from[0] + 0.7 * length * Math.cos(turn), from[1] + 0.7 * length * Math.sin(turn), from[2] - 0.7 * length];
       add(jagged(from, to, BRANCH), 0.25, 2);
     }
-    this.device.queue.writeBuffer(this.segments, 0, this.segmentData);
+    this.device.queue.writeBuffer(this.segments, slot * this.segmentData.byteLength, this.segmentData);
     return foot;
   }
 
-  private place(view: ViewState, foot: Vec3, brightness: number): void {
+  private place(view: ViewState, slot: number, foot: Vec3, brightness: number): void {
     const offset = [foot[0] - view.surfacePos[0], foot[1] - view.surfacePos[1], foot[2] - view.surfacePos[2]];
     const distance = Math.hypot(offset[0], offset[1], offset[2]);
     // Haze all the way, and the rain about the camera over the first few kilometres.
     const through = Math.exp(-distance / 45_000 - (Math.min(distance, 5000) * (this.precipitation.here?.rate ?? 0)) / 50_000);
-    this.data.set([offset[0], offset[1], offset[2], BOLT * brightness * through, view.fovY]);
-    this.device.queue.writeBuffer(this.uniforms, 0, this.data);
-    this.bolt = true;
+    this.data.set([offset[0], offset[1], offset[2], BOLT * brightness * through, view.fovY], slot * BOLT_FLOATS);
+    this.bolts.push(slot);
   }
 }
 
