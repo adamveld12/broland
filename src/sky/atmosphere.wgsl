@@ -296,6 +296,9 @@ fn sky_stars(d: vec3f, pixel: f32) -> vec3f {
   return tint * brightness * exp(-angle * angle / (sigma * sigma));
 }
 
+// Light of a body too far to have a size, which shows as the stars do: see balls.wgsl.
+var<private> sky_planet: vec3f;
+
 // Lays the fog over what the camera sees `dist` metres along `dir`, over `share` of the pixel.
 fn sky_fogged(color: vec3f, share: f32, dir: vec3f, dist: f32) -> vec3f {
   let fog = sky_u.fog;
@@ -479,7 +482,7 @@ fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
       color += T * (sky_SUN_E / 10.0) * (1500.0 * disc * through * (1.0 - ball.a)) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
     }
     let skyLum = dot(L, vec3f(0.2126, 0.7152, 0.0722));
-    color += sky_stars(sky_u.toInertial * dir, pixel) * T * exp(-skyLum * 40.0) * (1.0 - disc) * (1.0 - ball.a);
+    color += (sky_stars(sky_u.toInertial * dir, pixel) + sky_planet) * T * exp(-skyLum * 40.0) * (1.0 - disc) * (1.0 - ball.a);
     color += T * ball.rgb;
   }
   return max(color * cloud.a + cloud.rgb - sky_shaftsAt(in.position.xy, sky_FAR), vec3f(0.0));

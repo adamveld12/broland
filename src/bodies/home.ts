@@ -1,5 +1,6 @@
 /** The system the engine starts in: Terra, which is Earth-like but not Earth, its moon, and Mars. */
 import { GRAVITATION, type Body, type System } from "./body.ts";
+import { MARS } from "./mars.ts";
 
 const AU = 149_597_870_700;
 const YEAR = 365.25 * 86_400;
@@ -30,19 +31,6 @@ export const LUNA: Body = {
   minHeight: -9_000,
   maxHeight: 10_800,
   airHeight: 0,
-  sea: false,
-};
-
-export const MARS: Body = {
-  name: "Mars",
-  seed: 4,
-  radius: 3_389_500,
-  mass: 6.4171e23,
-  day: 88_775,
-  tilt: 0.4396,
-  minHeight: -8_500,
-  maxHeight: 22_000,
-  airHeight: 120_000,
   sea: false,
 };
 

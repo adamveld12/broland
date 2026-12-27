@@ -6,18 +6,17 @@ struct balls_Ball {
   centre: vec4f, // xyz: from the camera, unit; w: radius over distance
   sun: vec4f,    // xyz: from the ball to the sun; w: distance to its centre, m
   turn: vec4f,   // quaternion from our axes to its own
-  look: vec4f,   // x: 1 without air; y: light from the planet on its night side, share of sunlight; z: radius, m; w: air's rim, share of the radius
+  look: vec4f,   // x: 0 with clouds, 1 without air, 2 with bare land under its air; y: light from the planet on its night side, share of sunlight; z: radius, m; w: air's rim, share of the radius
   shadow: vec4f, // xyz: from its centre to the body whose shadow can fall on it, m; w: how wide that is cast, m
   light: vec4f,  // rgb: how an eye adapted to it sees the middle of that shadow; w: the sun's angular radius there
-  faded: f32,    // 0, or how far the world drawn has faded into this, its ball
+  air: vec4f,    // rgb: colour of the air at its rim; w: 0, or how far the world drawn has faded into this, its ball
 }
 
 @group(3) @binding(0) var<uniform> balls_ball: balls_Ball;
-// Without air: r = reflectance, g = height in metres. With: sqrt of the ground's colour, a = cloud.
+// Without air: r = reflectance, g = height in metres. Bare land: rgb = reflectance, a = height. With clouds: sqrt of the ground's colour, a = cloud.
 @group(3) @binding(1) var balls_map: texture_cube<f32>;
 @group(3) @binding(2) var balls_sampler: sampler;
 
-const balls_AIR = vec3f(0.22, 0.42, 1.0);
 // Heights are steepened in the shading, or craters barely show from afar.
 const balls_RELIEF = 1.8;
 
@@ -59,6 +58,11 @@ fn balls_tint(albedo: f32) -> vec3f {
   return mix(vec3f(0.975, 0.998, 1.045), vec3f(1.035, 0.995, 0.945), smoothstep(0.075, 0.12, albedo));
 }
 
+fn balls_height(n: vec3f, level: f32) -> f32 {
+  let here = textureSampleLevel(balls_map, balls_sampler, n, level);
+  return select(here.g, here.a, balls_ball.look.x > 1.5);
+}
+
 // Radiance of the surface where the normal is `n` in its own axes, seen at
 // cosine `mu`, with `footprint` radians of the sphere to a pixel.
 fn balls_surface(n: vec3f, mu: f32, footprint: f32) -> vec3f {
@@ -71,10 +75,15 @@ fn balls_surface(n: vec3f, mu: f32, footprint: f32) -> vec3f {
     let b = cross(n, a);
     let e = max(texel, footprint);
     let slope = vec2f(
-      textureSampleLevel(balls_map, balls_sampler, n + a * e, level).g - textureSampleLevel(balls_map, balls_sampler, n - a * e, level).g,
-      textureSampleLevel(balls_map, balls_sampler, n + b * e, level).g - textureSampleLevel(balls_map, balls_sampler, n - b * e, level).g,
+      balls_height(n + a * e, level) - balls_height(n - a * e, level),
+      balls_height(n + b * e, level) - balls_height(n - b * e, level),
     ) * (balls_RELIEF / (2.0 * e * balls_ball.look.z));
     let normal = normalize(n - a * slope.x - b * slope.y);
+    if (balls_ball.look.x > 1.5) {
+      let light = max(dot(normal, sun), 0.0) * smoothstep(-0.04, 0.05, dot(n, sun));
+      let rim = 1.0 - max(mu, 0.0);
+      return mix(here.rgb, balls_ball.air.rgb, 0.06 + 0.5 * rim * rim * rim) * sky_SUN_E / sky_PI * light;
+    }
     // Lommel-Seeliger: the full disc is as bright at its edge as in its middle.
     let mu0 = max(dot(normal, sun), 0.0);
     let lit = 2.0 * mu0 / (mu0 + max(mu, 0.05)) * smoothstep(-0.04, 0.05, dot(n, sun));
@@ -84,18 +93,20 @@ fn balls_surface(n: vec3f, mu: f32, footprint: f32) -> vec3f {
   let color = mix(ground, vec3f(0.72), here.a);
   let light = max(dot(n, sun) + 0.05, 0.0) / 1.05;
   let rim = 1.0 - max(mu, 0.0);
-  return mix(color, balls_AIR * 0.55, 0.08 + 0.7 * rim * rim * rim) * sky_SUN_E / sky_PI * light;
+  return mix(color, balls_ball.air.rgb * 0.55, 0.08 + 0.7 * rim * rim * rim) * sky_SUN_E / sky_PI * light;
 }
 
 // The whole disc as one point: its mean radiance at this phase.
 fn balls_mean(phase: f32) -> vec3f {
   let a = clamp(phase, 0.001, sky_PI - 0.001);
-  if (balls_ball.look.x > 0.5) {
+  if (balls_ball.look.x == 1.0) {
     let law = 1.0 - sin(a * 0.5) * tan(a * 0.5) * log(1.0 / tan(a * 0.25));
     return 0.125 * sky_SUN_E / sky_PI * (law + balls_ball.look.y);
   }
   let law = (sin(a) + (sky_PI - a) * cos(a)) / sky_PI;
-  return vec3f(0.19, 0.24, 0.33) * sky_SUN_E / sky_PI * (2.0 / 3.0) * law;
+  var colour = vec3f(0.19, 0.24, 0.33);
+  if (balls_ball.look.x > 1.5) { colour = textureSampleLevel(balls_map, balls_sampler, balls_turned(-balls_ball.centre.xyz), 16.0).rgb; }
+  return colour * sky_SUN_E / sky_PI * (2.0 / 3.0) * law;
 }
 
 // rgb: what the ball adds to a pixel, a: share of what lies behind that it hides.
@@ -114,7 +125,7 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
   if (off > size + 4.0 * halo + 2.5) { return vec4f(0.0); }
   // Against its brightness by night, when the exposure is wide open.
   // A moon is shown brighter than a planet under the same sun: it is dark rock, seen mostly against black.
-  let airless = balls_ball.look.x > 0.5;
+  let airless = balls_ball.look.x == 1.0;
   let bright = min(select(1.6, 3.2, airless) / max(sky_u.exposure, 0.01), select(1.0, 1.7, airless));
 
   var result = vec4f(0.0);
@@ -124,7 +135,12 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
     const sigma = 0.7;
     let spread = size * size / (2.0 * sigma * sigma) * exp(-off * off / (2.0 * sigma * sigma));
     let phase = acos(clamp(-dot(balls_ball.sun.xyz, c), -1.0, 1.0));
-    result = vec4f(balls_mean(phase) * balls_sunlight(vec3f(0.0)) * spread, min(spread, 1.0)) * (1.0 - whole);
+    let mean = balls_mean(phase) * balls_sunlight(vec3f(0.0));
+    result = vec4f(mean * spread, min(spread, 1.0)) * (1.0 - whole);
+    // Too far to be seen for its size it is seen as a star is, by a power of its light: 1 for Mars at its nearest to Terra.
+    let light = dot(mean, vec3f(0.2126, 0.7152, 0.0722));
+    let shown = 0.8 * min(pow(light * s * s / 7e-10, 0.4), 1.5) * (1.0 - smoothstep(0.4, 2.0, size));
+    sky_planet = mean / max(light, 1e-9) * shown * pow(max(sky_u.exposure, 0.3), -0.7) * exp(-off * off);
   }
   if (whole > 0.0) {
     // The nearest point of the sphere to this ray; at and beyond the edge, the limb.
@@ -142,7 +158,7 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
       // The air seen edge on, just outside the disc.
       let day = smoothstep(-0.15, 0.35, dot(normalize(side), balls_ball.sun.xyz));
       let glow = exp(-max(off - size, 0.0) / max(halo, 0.7)) * min(halo, 1.0) * day * (1.0 - cover);
-      result += vec4f(balls_AIR * sky_SUN_E / sky_PI * 0.3 * glow * sunlight, 0.0) * whole;
+      result += vec4f(balls_ball.air.rgb * sky_SUN_E / sky_PI * 0.3 * glow * sunlight, 0.0) * whole;
     }
   }
   return vec4f(result.rgb * bright, result.a);
@@ -157,7 +173,7 @@ fn balls_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let ball = balls_look(dir, pixel);
   if (all(ball == vec4f(0.0))) { discard; }
   let in = sky_Vertex(position, uv);
-  let faded = balls_ball.faded;
+  let faded = balls_ball.air.w;
   if (faded > 0.0) {
     return vec4f(sky_compose(in, dir, pixel, vec4f(0.0)) * (1.0 - ball.a * faded) + ball.rgb * faded, 1.0);
   }

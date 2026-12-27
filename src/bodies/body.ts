@@ -1,5 +1,7 @@
 /** What a world is, as data, and where it goes round. Lengths in metres, times in seconds, angles in radians. */
 
+import type { AridLand } from "../planet/arid.ts";
+
 export const GRAVITATION = 6.6743e-11;
 
 export interface Body {
@@ -20,6 +22,8 @@ export interface Body {
   /** Top of the air; 0 without any. */
   readonly airHeight: number;
   readonly sea: boolean;
+  /** Where the great features lie on a world with air but no sea or life. */
+  readonly arid?: AridLand;
 }
 
 /** An ellipse about the parent's centre, in the system's axes: x-y is its plane, z its north. */

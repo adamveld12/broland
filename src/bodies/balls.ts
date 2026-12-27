@@ -17,13 +17,15 @@ import planetShader from "./balls-planet.wgsl" with { type: "text" };
 import { dot, length } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 
-/** Texels a side of a face: 4.7 MB with mips. */
+/** Texels a side of a face: 4.7 MB with mips, twice that for bare land under air. */
 const SIDE = 384;
 const LEVELS = Math.floor(Math.log2(SIDE)) + 1;
 /** Bytes of `balls_Ball`. */
 const BALL_BYTES = 112;
 /** What an eye adapted to it sees in the middle of an air's shadow, as a share of the sunlit ball: far more than is there. */
 const COPPER = [0.5, 0.11, 0.035] as const;
+/** Colour of the air at the rim of a world with clouds. */
+const BLUE = [0.22, 0.42, 1] as const;
 /** Shares of the way to where another world takes over, between which a world fades into its ball. */
 const FADE = [0.35, 0.8] as const;
 /** Light on a moon's night side under a full planet, as a share of sunlight: far more than true, so that it shows. */
@@ -106,12 +108,13 @@ export class Balls {
       data.set([-rotation[0], -rotation[1], -rotation[2], rotation[3]], 8);
       // A full planet stands over a moon's night when the moon is on the sun's side of it.
       const shine = beside && parent === beside.name ? EARTHSHINE * 0.5 * (1 + dot(toStar, centre) / length(centre)) : 0;
-      data.set([body.sea ? 0 : 1, shine, body.radius, (0.06 * body.airHeight) / body.radius], 12);
+      data.set([body.sea ? 0 : body.arid ? 2 : 1, shine, body.radius, (0.06 * body.airHeight) / body.radius], 12);
       data.set([-centre[0], -centre[1], -centre[2], beside ? shadowRadius(beside) : 0], 16);
       data.set(beside && beside.airHeight > 0 ? COPPER : [0, 0, 0], 20);
       // The star is all but equally far from every body of a planet's family.
       data[23] = Math.asin(SUN.radius / AU);
-      data[24] = neighbour === own ? faded : 0;
+      data.set(body.arid?.haze ?? BLUE, 24);
+      data[27] = neighbour === own ? faded : 0;
       this.device.queue.writeBuffer(uniform, 0, data);
       pass.setBindGroup(3, group);
       pass.draw(4);
@@ -124,9 +127,9 @@ export class Balls {
     const vectors = (i: 1 | 2): string => `array<vec3f, 6>(${FACES.map((face) => `vec3f(${face[i].join(".0, ")}.0)`).join(", ")})`;
     const module = device.createShaderModule({
       label: "ball bare map",
-      code: `const balls_S = ${vectors(1)};\nconst balls_T = ${vectors(2)};\nconst balls_SIDE = ${SIDE}.0;\n${bodyWgsl(body)}${bareCode(land)}\n${bareShader}`,
+      code: `const balls_S = ${vectors(1)};\nconst balls_T = ${vectors(2)};\nconst balls_SIDE = ${SIDE}.0;\nconst balls_AIRLESS = ${!body.arid};\n${bodyWgsl(body)}${bareCode(land)}\n${bareShader}`,
     });
-    const format: GPUTextureFormat = "rg16float";
+    const format: GPUTextureFormat = body.arid ? "rgba16float" : "rg16float";
     const pipeline = await device.createRenderPipelineAsync({
       label: "ball bare map",
       layout: "auto",
