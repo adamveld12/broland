@@ -32,4 +32,4 @@ Read the diff and look at the pictures yourself. Ask for another round when a nu
 2. Make one branch from `main` and cherry-pick the parts, the one that changes the most shared code first.
 3. Where one part repeats a rule of another (ice and the river mesh, for example), compare them again.
 4. Build once and test everything together, also where the parts meet.
-5. Release as `broland-release` says, then remove the worktrees and branches, and close the browsers and servers that the agents left open.
+5. Land it as `broland-land` says, then remove the worktrees and branches, and close the browsers and servers that the agents left open.

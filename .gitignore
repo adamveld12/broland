@@ -1,4 +1,5 @@
-node_modules/
+# Without a slash, so that the link in a worktree counts too
+node_modules
 dist/
 dist-examples/
 dist-docs/
