@@ -21,6 +21,8 @@ interface Picture {
   readonly taken?: string;
   /** The transcript of the agent that took it. Of a main agent, only the request under way then counts. */
   readonly session: string;
+  /** Words of the request it was taken for, where the quote then starts. For when the last message before it was about something else, or a brief starts with its setup. */
+  readonly request?: string;
 }
 
 interface Entry {
@@ -80,14 +82,16 @@ function quote(request: string, main: boolean): string {
 
 const amount = (n: number): string => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
 
-async function figure({ file, alt, caption, context, taken, session }: Picture): Promise<{ taken: string; html: string }> {
+async function figure({ file, alt, caption, context, taken, session, request = "" }: Picture): Promise<{ taken: string; html: string }> {
   const at = taken ?? local((await stat(file)).mtime).slice(0, 16);
   // The main agent's transcript is named by its time, a subagent's by its name.
   const main = /^\d{4}-/.test(basename(session));
   const turns = await turnsOf(session), until = Date.parse(at) + 60_000;
-  const counted = main ? [turns.findLast((turn) => turn.at <= until) ?? stop(`${session} has no request before ${at}`)] : turns;
+  const first = main ? turns.findLastIndex((turn) => turn.at <= until && turn.request!.includes(request)) : 0;
+  if (!turns[first]?.request!.includes(request)) stop(`${session} has no such request before ${at}: ${request}`);
+  const counted = turns.slice(first).filter((turn) => !main || (request ? turn.at <= until : turn === turns[first]));
   const sum = (key: "tokens" | "tools"): number => counted.reduce((total, turn) => total + turn[key], 0);
-  const asked = quote(counted[0].request!, main);
+  const asked = quote(counted[0].request!.slice(counted[0].request!.indexOf(request)), main || !!request);
   const line = `${context} · ${main ? "main agent" : basename(session, ".jsonl")} · ${amount(sum("tokens"))} tokens · ${sum("tools")} tool calls`;
 
   const name = `${at.slice(8, 10)}-${at.slice(11, 16).replace(":", "")}-${Bun.hash(await Bun.file(file).arrayBuffer()).toString(36).slice(0, 6)}.webp`;

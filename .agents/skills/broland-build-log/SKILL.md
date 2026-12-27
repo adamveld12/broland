@@ -55,6 +55,6 @@ mise exec -- bun scripts/build-log.ts /tmp/broland/entry.json
 mise exec -- bun run docs /tmp/broland/site
 ```
 
-A second run with the same title adds pictures to that entry, so do not run the same file twice. Read the quotes under the new pictures: they are the words of the user or of a brief, and will be public. Look at the page, and at the timeline on its right.
+A second run with the same title adds pictures to that entry, so do not run the same file twice. Read the quotes under the new pictures: they are the words of the user or of a brief, and will be public. If one is not what the picture was taken for, undo the entry and give that picture `request`: a few words of the right request, where the quote then starts. Look at the page, and at the timeline on its right.
 
 Then land it (`broland-land`). A push of more than about 40 MB fails: commit the pictures in parts, and push after each.
