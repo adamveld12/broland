@@ -24,6 +24,8 @@ mise exec -- bunx serve dist-examples/backcountry
 | `R` | Set the vehicle upright where it is, with the same fuel |
 | `V` | Edit the world |
 
+Full lock is less at speed, enough for the tyres to grip as hard as they can without sliding the vehicle out, and the front wheels follow the rear into a slide.
+
 The cards also choose the gearbox, go **Back to start** with a full tank, return to the choice of vehicle and place, and **Restore the world**, which undoes your edits.
 
 ## Vehicles

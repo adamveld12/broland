@@ -23,6 +23,10 @@ const GIVE = 0.02;
 /** Rolling resistance added to the tire's own where it sinks all the way, and the share of grip then lost. */
 const SINK_DRAG = 0.12;
 const SINK_SLIP = 0.35;
+/** How fast a tire's grip builds with its slip angle: all of it is there at 1 / CORNERING radians. */
+const CORNERING = 9;
+/** How far up from the ground to the centre of mass a tire's sideways pull acts, as through the linkage of a suspension. */
+const ROLL_CENTRE = 0.5;
 
 export interface Input extends Command {
   /** -1 to 1, positive to the right. */
@@ -283,8 +287,13 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
     v.parked = !throttle && (v.parked || length(v.velocity) < PARKED);
     const lock = (spec.maxSteer * Math.PI) / 180;
     const base = Math.max(...spec.wheels.map((w) => w.center[2])) - Math.min(...spec.wheels.map((w) => w.center[2]));
-    // Less lock at speed, so that the keys do not throw it over.
-    const target = clamp(input.steer, -1, 1) * Math.min(lock, Math.atan((9 * base) / Math.max(1, forwardSpeed * forwardSpeed)));
+    // Less lock at speed, so that the keys do not throw it over: the angle of the turn asked for, plus most of the
+    // slip angle that makes a tire work, without which speed leaves a fraction of a degree. It is measured from
+    // where the rear is going, so that the wheels steer into a slide.
+    const turning = Math.atan((9 * base) / Math.max(1, forwardSpeed * forwardSpeed)) + 0.8 / CORNERING;
+    const rear = scale(v.back, Math.max(...spec.wheels.map((w) => w.center[2])) - axle);
+    const slide = forwardSpeed > 1 ? Math.atan(dot(velocityAt(v, rear), v.right) / Math.max(3, forwardSpeed)) : 0;
+    const target = clamp(slide + clamp(input.steer, -1, 1) * turning, -lock, lock);
     v.steer += clamp(target - v.steer, -h * lock * 2.5, h * lock * 2.5);
 
     deepest = 0;
@@ -341,14 +350,15 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
       const resist = (rolling + SINK_DRAG * sample.soft) * normal + (braking ? spec.engine.brakeG * mu * normal : 0);
       let along = (driven[i] ? thrust / driving : 0) - clamp(rollingSpeed * (spec.mass / n) * 80, -resist, resist);
       // Grip builds with the slip angle; at a crawl with the slip itself.
-      let across = -clamp((slip / Math.max(Math.abs(rollingSpeed), 1.5)) * 9, -1, 1) * sideways;
+      let across = -clamp((slip / Math.max(Math.abs(rollingSpeed), 1.5)) * CORNERING, -1, 1) * sideways;
       // One patch of rubber holds both: past its limit they share it.
       const use = Math.hypot(along / (mu * Math.max(spec.engine.gripG, spec.engine.brakeG) * normal || 1), across / (sideways || 1));
       if (use > 1) {
         along /= use;
         across /= use;
       }
-      push(add(add(scale(land.normal, normal), ahead, along), side, across), arm);
+      push(add(scale(land.normal, normal), ahead, along), arm);
+      push(scale(side, across), add(arm, v.up, -ROLL_CENTRE * dot(arm, v.up)));
       v.roll -= (rollingSpeed * h) / spec.radius / n;
     });
 
