@@ -134,8 +134,11 @@ export type Making = Generator<undefined, Globe, undefined>;
 export const makeGlobe = (shared: Shared, placed: Placed): Making =>
   placed.body.airHeight > 0 ? makeLiving(shared, placed) : makeAirless(shared, placed);
 
-/** Makes a world while another is shown: its shaders first, then a system a frame. */
-export async function makeAside(shared: Shared, placed: Placed): Promise<Globe> {
+/**
+ * Makes a world while another is shown: its shaders first, then a system a frame.
+ * The milliseconds that each stage took are added to `times`.
+ */
+export async function makeAside(shared: Shared, placed: Placed, times: string[]): Promise<Globe> {
   const nextFrame = (): Promise<unknown> => new Promise(requestAnimationFrame);
   const spread = async (making: Making): Promise<Globe> => {
     for (;;) {
@@ -145,14 +148,24 @@ export async function makeAside(shared: Shared, placed: Placed): Promise<Globe> 
     }
   };
   const rehearsal = new Rehearsal(shared.device);
-  const rehearsed = await spread(makeGlobe({ ...shared, device: rehearsal.device }, placed));
-  await nextFrame();
-  rehearsed.rehearse?.();
-  rehearsed.destroy();
-  const device = await rehearsal.compile(nextFrame);
-  const globe = await spread(makeGlobe({ ...shared, device }, placed));
-  await globe.made;
+  const rehearse = async (): Promise<void> => {
+    const rehearsed = await spread(makeGlobe({ ...shared, device: rehearsal.device }, placed));
+    await nextFrame();
+    rehearsed.rehearse?.();
+    rehearsed.destroy();
+  };
+  await timed(times, "rehearsal", rehearse());
+  const device = await timed(times, "compile", rehearsal.compile(nextFrame));
+  const globe = await timed(times, "build", spread(makeGlobe({ ...shared, device }, placed)));
+  await timed(times, "made", globe.made);
   return globe;
+}
+
+export async function timed<T>(times: string[], stage: string, work: Promise<T>): Promise<T> {
+  const start = performance.now();
+  const result = await work;
+  times.push(`${stage}=${(performance.now() - start).toFixed(0)}`);
+  return result;
 }
 
 /** Above this many metres the camera is in space. */

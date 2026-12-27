@@ -6,7 +6,7 @@
 import type { Placed } from "./bodies/body.ts";
 import { bodyAt, bodyRotation, bodyState, takeoverRadius } from "./bodies/system.ts";
 import type { ViewState } from "./contracts.ts";
-import { makeAside, type Globe, type Shared, type Tick } from "./globe.ts";
+import { makeAside, timed, type Globe, type Shared, type Tick } from "./globe.ts";
 import { addScaled, dot, length, normalize, quatConjugate, quatMul, rotate, scale, sub, type MQuat, type MVec3 } from "./nav/math.ts";
 
 /** Real seconds ahead that the way is looked along for the next body. */
@@ -29,6 +29,12 @@ interface Aside {
   waited: number;
   /** Milliseconds that the way has led elsewhere. */
   idle: number;
+  /** When the making began and ended, and when it was ready to show. */
+  readonly began: number;
+  madeAt: number;
+  readyAt: number;
+  /** What each stage of the making took, for the log. */
+  readonly times: string[];
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -115,7 +121,10 @@ export class Crossing {
     globe.prepare(encoder, this.view, tick);
     aside.quiet = globe.ready ? aside.quiet + 1 : 0;
     aside.waited += tick.elapsed;
-    aside.ready ||= aside.quiet >= QUIET_FRAMES || aside.waited > LIMIT;
+    if (!aside.ready && (aside.quiet >= QUIET_FRAMES || aside.waited > LIMIT)) {
+      aside.ready = true;
+      aside.readyAt = performance.now();
+    }
   }
 
   /** After the submit, as the shown globe's own. */
@@ -124,12 +133,13 @@ export class Crossing {
   }
 
   private make(placed: Placed): void {
-    const aside: Aside = { placed, globe: null, ready: false, quiet: 0, waited: 0, idle: 0 };
+    const aside: Aside = { placed, globe: null, ready: false, quiet: 0, waited: 0, idle: 0, began: performance.now(), madeAt: 0, readyAt: 0, times: [] };
     this.aside = aside;
     const making = async (): Promise<void> => {
-      const globe = await makeAside(this.shared, placed);
+      const globe = await makeAside(this.shared, placed, aside.times);
       const unsaved = this.unsaved.get(placed.body.name);
-      await (unsaved ? globe.world?.resume(unsaved) : globe.world?.restore(false));
+      await timed(aside.times, "restore", Promise.resolve(unsaved ? globe.world?.resume(unsaved) : globe.world?.restore(false)));
+      aside.madeAt = performance.now();
       aside.globe = globe;
     };
     // One that cannot be made is not tried again: the camera is held outside of it.
@@ -138,6 +148,11 @@ export class Crossing {
 
   private enter(next: Globe): void {
     const last = this.globe;
+    const { began, madeAt, readyAt, times } = this.aside!;
+    console.info(
+      `[crossing] ${last.placed.body.name}->${next.placed.body.name} ${times.join(" ")} ` +
+      `ready=${(readyAt - madeAt).toFixed(0)} readyAt=${(readyAt - began).toFixed(0)} total=${(performance.now() - began).toFixed(0)}`,
+    );
     this.aside = null;
     this.leaving = last;
     this.globe = next;
