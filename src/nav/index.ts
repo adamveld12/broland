@@ -763,7 +763,10 @@ export class Navigator {
     this.grounded = false;
     this.followed = null;
     // A small moon would take minutes to draw one down.
-    if (this.body.axes) addScaled(this.vel, upAt(this.body, this.pos, this.up), -WALK_SPEED, this.vel);
+    if (this.body.axes) {
+      const up = upAt(this.body, this.pos, this.up);
+      addScaled(this.vel, up, Math.min(0, -WALK_SPEED - dot(this.vel, up)), this.vel);
+    }
   }
 
   private walk(dt: number): void {

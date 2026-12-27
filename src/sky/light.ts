@@ -16,7 +16,7 @@ import { smoothstep } from "../planet/biomes.ts";
  * night's exposure would show as nothing; an eye opens far further.
  */
 const FULL_MOON = 1 / 80;
-/** Most that a light in the night is taken to be, in roots of a full Moon: a planet that fills the sky lights a tenth of what the sun does. */
+/** Most that a light in the night is taken to be, in roots of a full Moon: a planet that fills the sky lights a tenth of what the sun does there. */
 const BRIGHTEST = 8;
 /** (radius / distance)² of the Moon from Terra, which `FULL_MOON` is for. */
 const MOON_SIZE = (1_737_400 / 384_400_000) ** 2;
@@ -88,7 +88,7 @@ export class MainLight {
     this.isSun = highest > SWITCH || !moon;
     this.dark = 1 - smoothstep(SWITCH, SUN_WHOLE, highest);
     // The eye's share: the real curve of brightness, halved in stops, so that a half moon is still seen.
-    const bright = Math.min(Math.sqrt(strength), BRIGHTEST);
+    const bright = Math.min(Math.sqrt(strength), BRIGHTEST * neighbours.own.sunlight);
     const share = 1 - smoothstep(MOON_WHOLE, SWITCH, highest);
     let high = 0;
     if (moon) {
