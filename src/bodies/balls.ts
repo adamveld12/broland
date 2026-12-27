@@ -5,13 +5,14 @@
  * Each has a small cube map of its own colours, made once on the GPU.
  */
 import { AU, HDR_FORMAT, SUN, type Vec3 } from "../contracts.ts";
-import { airlessCode, AIRLESS_TILE_BYTES, Airless } from "../planet/airless.ts";
+import { bareCode, tileBytes } from "../planet/bare.ts";
+import { landOf } from "../planet/lands.ts";
 import { frameTile, terrainCode } from "../planet/producer.ts";
 import { bodyWgsl, type Body } from "./body.ts";
 import { shadowRadius } from "./eclipse.ts";
 import type { Neighbour, Neighbours } from "./neighbours.ts";
 import mipShader from "./balls-mip.wgsl" with { type: "text" };
-import moonShader from "./balls-moon.wgsl" with { type: "text" };
+import bareShader from "./balls-bare.wgsl" with { type: "text" };
 import planetShader from "./balls-planet.wgsl" with { type: "text" };
 import { dot, length } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
@@ -80,7 +81,7 @@ export class Balls {
       const ball: Ball = { uniform, data: new Float32Array(BALL_BYTES / 4), group: null };
       this.balls.set(neighbour, ball);
       const { body } = neighbour.placed;
-      const map = await (body.sea ? this.planetMap(body) : this.moonMap(body));
+      const map = await (body.sea ? this.planetMap(body) : this.bareMap(body));
       ball.group = device.createBindGroup({
         layout,
         entries: [{ binding: 0, resource: { buffer: uniform } }, { binding: 1, resource: map.createView({ dimension: "cube" }) }, { binding: 2, resource: sampler }],
@@ -117,26 +118,26 @@ export class Balls {
     }
   }
 
-  private async moonMap(body: Body): Promise<GPUTexture> {
+  private async bareMap(body: Body): Promise<GPUTexture> {
     const device = this.device;
+    const land = landOf(body), bytes = tileBytes(land);
     const vectors = (i: 1 | 2): string => `array<vec3f, 6>(${FACES.map((face) => `vec3f(${face[i].join(".0, ")}.0)`).join(", ")})`;
     const module = device.createShaderModule({
-      label: "ball moon map",
-      code: `const balls_S = ${vectors(1)};\nconst balls_T = ${vectors(2)};\nconst balls_SIDE = ${SIDE}.0;\n${bodyWgsl(body)}${airlessCode(body)}\n${moonShader}`,
+      label: "ball bare map",
+      code: `const balls_S = ${vectors(1)};\nconst balls_T = ${vectors(2)};\nconst balls_SIDE = ${SIDE}.0;\n${bodyWgsl(body)}${bareCode(land)}\n${bareShader}`,
     });
     const format: GPUTextureFormat = "rg16float";
     const pipeline = await device.createRenderPipelineAsync({
-      label: "ball moon map",
+      label: "ball bare map",
       layout: "auto",
       vertex: { module, entryPoint: "balls_faceVertex" },
-      fragment: { module, entryPoint: "balls_moon", targets: [{ format }] },
+      fragment: { module, entryPoint: "balls_bare", targets: [{ format }] },
     });
     const map = this.cube(body, format, GPUTextureUsage.RENDER_ATTACHMENT);
-    const land = new Airless(body);
-    const tile = new ArrayBuffer(AIRLESS_TILE_BYTES);
+    const tile = new ArrayBuffer(bytes);
     const encoder = device.createCommandEncoder();
     const buffers = FACES.map(([middle], face) => {
-      const buffer = device.createBuffer({ label: "ball moon face", size: AIRLESS_TILE_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+      const buffer = device.createBuffer({ label: "ball bare face", size: bytes, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       land.writeTile(middle, tile);
       device.queue.writeBuffer(buffer, 0, tile);
       const pass = encoder.beginRenderPass({ colorAttachments: [{ view: layerView(map, face, 0), loadOp: "clear", storeOp: "store" }] });

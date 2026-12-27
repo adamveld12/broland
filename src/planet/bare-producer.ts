@@ -2,10 +2,10 @@ import {
   FACE_AXIS, FACE_U, FACE_V, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
   type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
-import { bodyWgsl, type Body } from "../bodies/body.ts";
+import { bodyWgsl } from "../bodies/body.ts";
 import type { PaintStore } from "../paint/store.ts";
-import { Airless, AIRLESS_TILE_BYTES, airlessCode } from "./airless.ts";
-import shader from "./airless-producer.wgsl" with { type: "text" };
+import { bareCode, tileBytes, type Land } from "./bare.ts";
+import shader from "./bare-producer.wgsl" with { type: "text" };
 import { fillPaintGrid, PAINT_GRID_BYTES } from "./paint-grid.ts";
 
 /** Tiles that may be recorded before the queue is submitted. */
@@ -14,8 +14,10 @@ const SLOTS = 16;
 const GRID = TILE_TEXELS + 4;
 /** Samples per side of the detail grid: its texels and a ring for the normals. */
 const FINE_GRID = TILE_FINE_TEXELS + 2;
-/** Bytes of `Vertex` in airless-producer.wgsl. */
-const VERTEX_BYTES = 48;
+/** Bytes of `Vertex` in bare-producer.wgsl. */
+const VERTEX_BYTES = 64;
+/** Bytes of `Sample` there. */
+const SAMPLE_BYTES = 32;
 
 /** Runs a pipeline of 8 x 8 workgroups over `side` x `side` invocations. */
 function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, side: number): void {
@@ -23,12 +25,11 @@ function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, sid
   pass.dispatchWorkgroups(Math.ceil(side / 8), Math.ceil(side / 8));
 }
 
-/** PlanetProducer's counterpart for a world without air. */
-export class AirlessProducer implements TileProducer {
+/** PlanetProducer's counterpart for a world without a sea or life. */
+export class BareProducer implements TileProducer {
   /** For src/relief. */
-  readonly frameBytes = AIRLESS_TILE_BYTES;
+  readonly frameBytes: number;
   readonly reliefCode: string;
-  private readonly land: Airless;
   private readonly layout: GPUBindGroupLayout;
   private readonly vertices: GPUComputePipeline;
   private readonly mesh: GPUComputePipeline;
@@ -39,9 +40,9 @@ export class AirlessProducer implements TileProducer {
   private readonly fine: GPUBuffer;
   private readonly stride: number;
   private bindGroups = new WeakMap<TileTextures, GPUBindGroup>();
-  private readonly data = new ArrayBuffer(AIRLESS_TILE_BYTES);
-  private readonly f32 = new Float32Array(this.data);
-  private readonly u32 = new Uint32Array(this.data);
+  private readonly data: ArrayBuffer;
+  private readonly f32: Float32Array;
+  private readonly u32: Uint32Array;
   private readonly offsets = [0, 0];
   private next = 0;
   /** Made when something is first painted; until then a stub is bound. */
@@ -51,18 +52,21 @@ export class AirlessProducer implements TileProducer {
   private readonly paintStride: number;
   private nextPaint = 0;
 
-  constructor(private readonly device: GPUDevice, readonly body: Body, private readonly paint: PaintStore) {
-    this.land = new Airless(body);
-    this.stride = Math.ceil(AIRLESS_TILE_BYTES / device.limits.minUniformBufferOffsetAlignment) * device.limits.minUniformBufferOffsetAlignment;
+  constructor(private readonly device: GPUDevice, private readonly land: Land, private readonly paint: PaintStore) {
+    const bytes = this.frameBytes = tileBytes(land);
+    this.data = new ArrayBuffer(bytes);
+    this.f32 = new Float32Array(this.data);
+    this.u32 = new Uint32Array(this.data);
+    this.stride = Math.ceil(bytes / device.limits.minUniformBufferOffsetAlignment) * device.limits.minUniformBufferOffsetAlignment;
     this.paintStride = Math.ceil(PAINT_GRID_BYTES / device.limits.minStorageBufferOffsetAlignment) * device.limits.minStorageBufferOffsetAlignment;
     this.uniforms = device.createBuffer({
-      label: "airless tile uniforms",
+      label: "bare tile uniforms",
       size: this.stride * SLOTS,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     });
-    this.grid = device.createBuffer({ label: "airless tile grid", size: GRID * GRID * VERTEX_BYTES, usage: GPUBufferUsage.STORAGE });
-    this.fine = device.createBuffer({ label: "airless tile detail", size: FINE_GRID * FINE_GRID * 16, usage: GPUBufferUsage.STORAGE });
-    this.paintBuffer = device.createBuffer({ label: "airless tile paint", size: 16, usage: GPUBufferUsage.STORAGE });
+    this.grid = device.createBuffer({ label: "bare tile grid", size: GRID * GRID * VERTEX_BYTES, usage: GPUBufferUsage.STORAGE });
+    this.fine = device.createBuffer({ label: "bare tile detail", size: FINE_GRID * FINE_GRID * SAMPLE_BYTES, usage: GPUBufferUsage.STORAGE });
+    this.paintBuffer = device.createBuffer({ label: "bare tile paint", size: 16, usage: GPUBufferUsage.STORAGE });
 
     const storage = (binding: number, format: GPUTextureFormat): GPUBindGroupLayoutEntry => ({
       binding,
@@ -82,10 +86,10 @@ export class AirlessProducer implements TileProducer {
       ],
     });
     this.reliefCode = [
-      bodyWgsl(body), airlessCode(body),
+      bodyWgsl(land.body), bareCode(land),
       shader.replace("${SPLIT}", String(TILE_SPLIT)).replace("${TEXELS}", String(TILE_FINE_TEXELS)),
     ].join("\n");
-    const module = device.createShaderModule({ label: "airless terrain", code: this.reliefCode });
+    const module = device.createShaderModule({ label: "bare terrain", code: this.reliefCode });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     const pipeline = (entryPoint: string) => device.createComputePipeline({ label: entryPoint, layout, compute: { module, entryPoint } });
     this.vertices = pipeline("vertex_grid");
@@ -108,12 +112,12 @@ export class AirlessProducer implements TileProducer {
     const z = axis[2] + uc * u[2] + vc * v[2];
     const length = Math.hypot(x, y, z);
     const centre: Vec3 = [x / length, y / length, z / length];
-    const spacing = (2 * this.body.radius) / 2 ** tile.level / TILE_QUADS;
+    const spacing = (2 * this.land.body.radius) / 2 ** tile.level / TILE_QUADS;
     this.writeSquare(centre, u, v, size / TILE_QUADS, length, spacing);
     this.f32[13] = tile.level === 0 ? spacing : 2 * spacing;
     this.u32[14] = slot;
     // The grid reaches four quads beyond the tile; 1.5 covers the diagonal.
-    this.writePaint(tile, centre, (spacing * (TILE_QUADS / 2 + 4) * 1.5) / this.body.radius);
+    this.writePaint(tile, centre, (spacing * (TILE_QUADS / 2 + 4) * 1.5) / this.land.body.radius);
     this.offsets[0] = this.next * this.stride;
     this.next = (this.next + 1) % SLOTS;
     this.device.queue.writeBuffer(this.uniforms, this.offsets[0], this.data);
@@ -128,12 +132,12 @@ export class AirlessProducer implements TileProducer {
   }
 
   /**
-   * `airless_Tile` for a square of the plane touching the sphere at the unit
+   * `bare_Tile` for a square of the plane touching the sphere at the unit
    * direction `centre`, with unit axes `u` and `v` and samples `spacing` metres
    * apart, unpainted. Valid until the next call.
    */
   frameData(centre: Vec3, u: Vec3, v: Vec3, spacing: number): ArrayBuffer {
-    this.writeSquare(centre, u, v, spacing / this.body.radius, 1, spacing);
+    this.writeSquare(centre, u, v, spacing / this.land.body.radius, 1, spacing);
     return this.data;
   }
 
@@ -151,7 +155,7 @@ export class AirlessProducer implements TileProducer {
       group = this.device.createBindGroup({
         layout: this.layout,
         entries: [
-          { binding: 0, resource: { buffer: this.uniforms, size: AIRLESS_TILE_BYTES } },
+          { binding: 0, resource: { buffer: this.uniforms, size: this.frameBytes } },
           { binding: 1, resource: { buffer: this.grid } },
           { binding: 2, resource: out.height.createView({ dimension: "2d-array" }) },
           { binding: 3, resource: out.albedo.createView({ dimension: "2d-array" }) },
@@ -175,13 +179,13 @@ export class AirlessProducer implements TileProducer {
       this.paintFloats = new Float32Array(data);
       this.paintShorts = new Int16Array(data);
       this.paintBuffer = this.device.createBuffer({
-        label: "airless tile paint",
+        label: "bare tile paint",
         size: this.paintStride * SLOTS,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       });
       this.bindGroups = new WeakMap();
     }
-    fillPaintGrid(this.body.radius, this.paint, tile, this.paintFloats, this.paintShorts!);
+    fillPaintGrid(this.land.body.radius, this.paint, tile, this.paintFloats, this.paintShorts!);
     this.offsets[1] = this.nextPaint * this.paintStride;
     this.nextPaint = (this.nextPaint + 1) % SLOTS;
     this.device.queue.writeBuffer(this.paintBuffer, this.offsets[1], this.paintFloats);
