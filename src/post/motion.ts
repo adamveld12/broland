@@ -92,6 +92,13 @@ export class MotionBlur implements PostStage {
     pass.end();
   }
 
+  /** At a change of world: the last frame's camera in the new axes, which the frame uniform must hold. */
+  turn({ surfacePos }: ViewState): void {
+    if (!this.last) return;
+    this.data.set(this.frame.viewProj);
+    this.last = { position: [...surfacePos], jumps: this.last.jumps };
+  }
+
   private maskRiding(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, width: number, height: number, view: ViewState): void {
     if (this.riding?.width !== width || this.riding.height !== height) {
       this.riding?.destroy();

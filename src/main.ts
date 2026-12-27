@@ -1,14 +1,17 @@
 import { HOME } from "./bodies/home.ts";
 import { placedOf } from "./bodies/system.ts";
 import type { EngineStats } from "./contracts.ts";
+import { Crossing } from "./crossing.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
-import { makeGlobe, SPACE, type Making, type Shared } from "./globe.ts";
+import { makeGlobe, SPACE, type Globe, type Making, type Shared } from "./globe.ts";
 import { Navigator } from "./nav/index.ts";
 import { Bloom, Fxaa, MotionBlur, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
+import { Scene } from "./scene.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, showFatal, TimeControl } from "./shell/index.ts";
 import { OrbitLines } from "./shell/orbit-lines.ts";
 import { TravelControls } from "./shell/travel.ts";
 import { Video } from "./shell/video.ts";
+import { Simulators } from "./sim/index.ts";
 import { Studio } from "./studio/index.ts";
 import { SettingsTab } from "./studio/settings.ts";
 
@@ -29,32 +32,22 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const uniforms = new FrameUniforms(device);
   const targets = new SceneTargets(device);
   const navigator = new Navigator(HOME, placed, canvas);
-  const shared: Shared = { device, format, canvas, ui, system: HOME, uniforms, targets, navigator };
+  // What a game makes is its own to free.
+  const scene = new Scene(device, uniforms);
+  const sim = new Simulators(HOME, navigator);
+  const shared: Shared = { device, format, canvas, ui, system: HOME, uniforms, targets, navigator, sim, scene };
   // Behind the loading screen there is no picture to hold up.
   const finish = (making: Making) => {
     let step = making.next();
     while (!step.done) step = making.next();
     return step.value;
   };
-  /** The world the camera is at. */
-  const globe = finish(makeGlobe(shared, placed));
-  navigator.begin(globe.field, globe.suitable);
+  const first = finish(makeGlobe(shared, placed));
+  navigator.begin(first.field, first.suitable);
   // The clock starts at a full moon in the middle of an eclipse, which leaves the Moon dark.
   if (placed.parent) navigator.setTime(6 * 3600);
-  const broland = {
-    get sim() {
-      return globe.sim;
-    },
-    get lightning() {
-      return globe.lightning;
-    },
-    get scene() {
-      return globe.scene;
-    },
-  };
-  Object.assign(window, { broland });
   const hud = new Hud(ui);
-  const orbits = new OrbitLines(device, HOME, placed.body.name, uniforms, canvas, ui, hud.debugBody);
+  const orbits = new OrbitLines(device, HOME, placed, uniforms, canvas, ui, hud.debugBody);
   const timeControl = new TimeControl(hud.controls);
   const studio = new Studio({ canvas, ui, corner: hud.corner, navigator });
   const pacer = new FramePacer(device.queue);
@@ -63,27 +56,55 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const bloom = new Bloom(passes);
   const fxaa = new Fxaa(passes, format);
   const ssao = new Ssao(device, uniforms.layout);
-  const motionBlur = new MotionBlur(device, uniforms, (pass, view) => globe.scene.drawRiding(pass, view));
+  const motionBlur = new MotionBlur(device, uniforms, (pass, view) => scene.drawRiding(pass, view));
   const post = new PostPipeline(passes, format, [ssao, motionBlur, bloom, fxaa]);
-  globe.open(hud.controls, studio);
+  /** Gives the page to a globe, at whose body the camera is. */
+  const open = (globe: Globe): void => {
+    globe.open(hud.controls, studio);
+    studio.add(new SettingsTab(video, pacer, canvas, targets));
+  };
+  const crossing = new Crossing(shared, first, (next, last) => {
+    // First, as putting a tool away can end an edit.
+    studio.clear();
+    const closing = last.close();
+    const { placed, field, suitable, light } = next;
+    navigator.enter(placed, field, suitable);
+    next.exposure = last.exposure;
+    orbits.here = placed;
+    uniforms.write(navigator.view, placed.body.radius, light, targets.width, targets.height);
+    motionBlur.turn(navigator.view);
+    open(next);
+    next.world?.start();
+    return closing;
+  });
+  const broland = {
+    sim,
+    scene,
+    get lightning() {
+      return crossing.globe.lightning;
+    },
+  };
+  // Before the world's own places, which come and go with it.
   const travel = new TravelControls(ui, hud.controls, HOME, navigator.travel);
-  studio.add(new SettingsTab(video, pacer, canvas, targets));
-  await globe.world?.start();
+  open(first);
+  Object.assign(window, { broland });
+  await first.world?.restore(true);
+  first.world?.start();
   // Now that the saved world has loaded, pages may look at it and replace it.
   const world = {
     get name() {
-      return globe.world!.name;
+      return crossing.globe.world!.name;
     },
-    load: (file: Blob) => studio.replace(() => globe.world!.import(file)),
+    load: (file: Blob) => studio.replace(() => crossing.globe.world!.import(file)),
   };
   Object.defineProperties(broland, {
-    world: { get: () => (globe.world ? world : undefined) },
+    world: { get: () => (crossing.globe.world ? world : undefined) },
     editing: { get: () => studio.editing },
   });
   const resolution = new AdaptiveResolution();
   const timer = new GpuTimer(device);
   const cursor = new CursorDistance(device, canvas);
-  progress = () => globe.progress;
+  progress = () => crossing.globe.progress;
 
   let last = performance.now();
   let cpuMs = 0;
@@ -116,16 +137,19 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     // Waves keep real time: at the planet's time scales they would only flicker.
     const waveStep = timeControl.timeScale === 0 ? 0 : Math.max(0, Math.min(elapsed / 1000, 0.1));
     const tick = { waveStep, elapsed };
+    crossing.update(elapsed, timeControl.timeScale);
+    const { globe } = crossing;
     globe.simulate(tick);
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
-    const { radius } = globe.placed.body;
+    const { body } = globe.placed;
     globe.follow(view);
-    uniforms.write(view, radius, globe.light, targets.width, targets.height);
+    uniforms.write(view, body.radius, globe.light, targets.width, targets.height);
     studio.update(view);
 
     const encoder = device.createCommandEncoder();
     timer.begin(encoder);
     globe.prepare(encoder, view, tick);
+    crossing.prepare(encoder, tick);
     globe.draw(encoder, view);
     cursor.record(encoder, view, targets);
 
@@ -148,15 +172,16 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
-    globe.collect();
+    sim.collect();
     timer.collect();
     cursor.collect();
 
     cpuMs += (performance.now() - began - cpuMs) * 0.1;
-    const stats: EngineStats = { ...globe.stats, cpuMs, gpuMs: timer.ms, renderScale };
+    const { stats: shown } = globe;
+    const stats: EngineStats = { ...shown, gpuBytes: shown.gpuBytes + crossing.bytes, cpuMs, gpuMs: timer.ms, renderScale };
     const hour = view.altitudeSea === null || view.altitudeSea > SPACE ? null : navigator.localTime;
     const { wind, waves, air, falling } = globe.readings;
-    hud.update(view, radius, stats, timeControl.timeScale, cursor.distance, hour, wind, waves, air, falling);
+    hud.update(view, body, stats, timeControl.timeScale, cursor.distance, hour, wind, waves, air, falling);
     travel.update(view);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);

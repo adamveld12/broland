@@ -72,6 +72,17 @@ const stop = sim.onStep((step) => {
 });
 ```
 
+## What the engine does on the way
+
+The body you are at follows the camera, so a craft whose camera stays behind never changes worlds. `step.bodyChanged` is set once, in the step where another body takes over.
+
+- The world ahead is made beside the one you are at, from up to 30 seconds before its reach at the present speed. If it is not ready in time, you stay in the old world a little longer. The keys then cannot take the camera nearer than 5 radii, but `sim.look` can.
+- `broland.sim` and `broland.scene` stay the same objects. Listeners, probes, hulls and what you added to the scene stay too. A hull is nowhere until its next `move`, and all points are in the new axes.
+- `scene.lighting` is another object at each world. A pipeline made from the last one can still draw, but with that world's radius and light: make it again when the object changes.
+- `broland.world` is undefined where nothing can be edited, as on Luna. Terra's edits are saved when you leave and are there when you return.
+
+## Notes
+
 - To ride along, call `sim.look({ position: craft.position, forward })` in the step.
 - `luna.radius` is the mean: the ground there is higher or lower. Once `sim.body` is Luna, `sim.probe` gives it.
 - Clock sliders move the planets under a craft in flight. Start again when `step.jumped`.

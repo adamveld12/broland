@@ -1,3 +1,4 @@
+import type { Body } from "../bodies/body.ts";
 import { AU, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
 import { button, card, clock, element, fold, onKey, press } from "./dom";
 import { Markers } from "./markers";
@@ -182,7 +183,7 @@ export class Hud {
 
   /**
    * Call once per rendered frame; the frame rate is measured from these calls.
-   * `radius` is that of the body the camera is at.
+   * `body` is the one the camera is at.
    * `cursor` is the distance to what is under the cursor, null for nothing.
    * `hour` is the local time, null in space. `wind` gives east, north and up at
    * the camera, null without air, and `waves` the sea's, null away from it. `air`
@@ -191,7 +192,7 @@ export class Hud {
    */
   update(
     view: ViewState,
-    radius: number,
+    body: Body,
     stats: EngineStats,
     timeScale: number,
     cursor: number | null,
@@ -207,7 +208,7 @@ export class Hud {
     if (this.lastFrame > 0 && interval < 1000) this.frameMs[this.frameCount++ % FRAME_SAMPLES] = interval;
     this.lastFrame = now;
     const textDue = now - this.lastText >= TEXT_INTERVAL_MS;
-    this.markers.update(view, radius, textDue);
+    this.markers.update(view, body, textDue);
     if (!textDue) return;
     this.lastText = now;
 

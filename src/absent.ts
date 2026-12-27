@@ -5,14 +5,15 @@ import { Wake } from "./ocean/wake.ts";
 import type { SkyWeather } from "./sky/index.ts";
 import type { AirState } from "./weather/local.ts";
 
-const uniform = (device: GPUDevice, size: number): GPUBuffer => device.createBuffer({ label: "absent", size, usage: GPUBufferUsage.UNIFORM });
+/** As large as any of the real ones, so that a pipeline which a game made at another world can still draw. */
+const uniform = (device: GPUDevice): GPUBuffer => device.createBuffer({ label: "absent", size: 1024, usage: GPUBufferUsage.UNIFORM });
 
 export function noTrees(device: GPUDevice): TreeShadowMap {
   return {
     wgsl: `struct shadow_Params { unused: vec4f }
 fn shadow_trees(map: texture_depth_2d_array, samp: sampler_comparison, params: shadow_Params, offset: vec3f) -> f32 { return 1.0; }`,
     map: device.createTexture({ label: "absent", size: [1, 1, 1], format: DEPTH_FORMAT, usage: GPUTextureUsage.TEXTURE_BINDING }).createView({ dimension: "2d-array" }),
-    params: uniform(device, 16),
+    params: uniform(device),
   };
 }
 
@@ -23,7 +24,7 @@ export function noRain(device: GPUDevice): SkyWeather {
 fn precip_ground(d: vec3f, height: f32) -> vec2f { return vec2f(0.0); }
 // Without water nothing freezes.
 fn precip_temperature(d: vec3f, height: f32) -> f32 { return 0.0; }`,
-    buffer: uniform(device, 16),
+    buffer: uniform(device),
     weatherView: view,
     climateView: view,
     historyView: view,

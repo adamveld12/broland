@@ -3,7 +3,7 @@
  * one document, automatically in the browser and on request as a file.
  */
 import type { Body } from "../bodies/body.ts";
-import type { Navigator } from "../nav/index.ts";
+import type { CameraState, Navigator } from "../nav/index.ts";
 import type { Section, SectionData } from "../studio/types.ts";
 import { decode, encode, type WorldDocument } from "./file.ts";
 import { readSaved, writeSaved } from "./store.ts";
@@ -44,6 +44,8 @@ export class World {
   private timer = 0;
   private watch = 0;
   private pose = "";
+  /** Where the camera was when it left for another world. */
+  private left: CameraState | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
@@ -74,22 +76,33 @@ export class World {
     this.listeners.add(listener);
   }
 
-  /** Loads the autosaved world and begins saving. Call once, when every section is ready. */
-  async start(): Promise<void> {
+  /** Loads the autosaved world, with its camera or beside another world. Call once, when every section is ready. */
+  async restore(withCamera: boolean): Promise<void> {
     await this.run(async () => {
       try {
         const { world, camera } = await readSaved();
         if (!world) return;
         this.revision = world.revision;
         const document = await decode(world.file);
-        await this.replace(camera?.revision === world.revision ? { ...document, camera: camera.camera } : document);
+        await this.replace(camera?.revision === world.revision ? { ...document, camera: camera.camera } : document, withCamera);
         this.saved = world.at;
       } catch (error) {
         this.blocked = true;
         this.error = `The autosaved world could not be loaded and is kept as it is. ${message(error)} Start a new world or import one to replace it.`;
       }
     });
+  }
+
+  /** Loads what `export` gave when it could not be saved, beside another world. It is still to be saved. */
+  async resume(file: Blob): Promise<void> {
+    await this.run(async () => this.replace(await decode(file), false));
+    this.changes++;
+  }
+
+  /** Begins saving, once the camera is in this world. */
+  start(): void {
     this.pose = this.cameraPose();
+    if (this.changes !== this.savedChanges) this.schedule();
     this.watch = window.setInterval(() => {
       const pose = this.cameraPose();
       if (pose === this.pose) return;
@@ -101,12 +114,17 @@ export class World {
     this.notify();
   }
 
-  /** Ends the saving, with what is not yet saved. */
+  /** Ends the saving, with what is not yet saved. The camera may leave as soon as this is called. */
   async stop(): Promise<void> {
     clearInterval(this.watch);
     removeEventListener("visibilitychange", this.hidden);
     this.moved ||= this.cameraPose() !== this.pose;
+    this.left = this.options.navigator.saveState();
     await this.flush();
+  }
+
+  private get camera(): CameraState {
+    return this.left ?? this.options.navigator.saveState();
   }
 
   private readonly hidden = (): void => {
@@ -153,10 +171,10 @@ export class World {
   private async document(): Promise<WorldDocument> {
     const sections = new Map<string, SectionData>();
     for (const section of this.options.sections) sections.set(section.key, await section.save());
-    return { name: this.title, planets: [{ seed: this.body.seed, sections }], camera: this.options.navigator.saveState() };
+    return { name: this.title, planets: [{ seed: this.body.seed, sections }], camera: this.camera };
   }
 
-  private async replace({ name, planets: [planet], camera }: WorldDocument): Promise<void> {
+  private async replace({ name, planets: [planet], camera }: WorldDocument, withCamera = true): Promise<void> {
     if (planet.seed !== this.body.seed) throw new Error(`This world is of another planet (seed ${planet.seed}).`);
     const known = new Set(this.options.sections.map((s) => s.key));
     const unknown = [...planet.sections.keys()].find((key) => !known.has(key));
@@ -165,11 +183,11 @@ export class World {
     const before = navigator.saveState();
     const kept = (await this.document()).planets[0].sections;
     try {
-      navigator.loadState(camera);
+      if (withCamera) navigator.loadState(camera);
       await this.load(planet.sections);
     } catch (error) {
       console.error(error);
-      navigator.loadState(before);
+      if (withCamera) navigator.loadState(before);
       await this.load(kept);
       throw new Error("This world file is damaged or incomplete.");
     }
@@ -213,7 +231,7 @@ export class World {
         const at = Date.now();
         // A move alone claims no revision, so an idle page cannot take over from one being edited.
         const world = changes !== this.savedChanges || this.revision === 0 ? { at, file: await encode(await this.document()) } : undefined;
-        if (await writeSaved(this.revision, this.options.navigator.saveState(), world)) {
+        if (await writeSaved(this.revision, this.camera, world)) {
           if (world) this.revision++;
           this.saved = at;
           this.savedChanges = changes;

@@ -1,5 +1,5 @@
 /** Debug view: each body's equator, poles, sphere of influence, orbit and name, as lines that the land hides. */
-import type { System } from "../bodies/body.ts";
+import type { Placed, System } from "../bodies/body.ts";
 import { bodyRotation, bodyState, orbitalPeriod, placedOf, sphereOfInfluence } from "../bodies/system.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
@@ -38,8 +38,8 @@ export class OrbitLines {
   constructor(
     private readonly device: GPUDevice,
     private readonly system: System,
-    /** Name of the body whose surface axes the view is in. */
-    private readonly here: string,
+    /** The body whose surface axes the view is in. */
+    public here: Placed,
     private readonly uniforms: { readonly layout: GPUBindGroupLayout; readonly bindGroup: GPUBindGroup; readonly viewProj: Float32Array },
     private readonly canvas: HTMLCanvasElement,
     root: HTMLElement,
@@ -76,10 +76,9 @@ export class OrbitLines {
   }
 
   private build({ time, surfacePos }: ViewState): void {
-    const { system } = this;
+    const { system, here } = this;
     const origin: MVec3 = [0, 0, 0], velocity: MVec3 = [0, 0, 0];
     const back: MQuat = [0, 0, 0, 1], turn: MQuat = [0, 0, 0, 1];
-    const here = placedOf(system, this.here);
     bodyState(system, here, time, origin, velocity);
     quatConjugate(bodyRotation(system, here, time, back), back);
     /** A point in system axes, from the camera, in the view's axes. */

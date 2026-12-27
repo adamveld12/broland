@@ -61,7 +61,7 @@ A frame has `origin`, `east`, `north` and `up`. `frame.point(east, north, up)` i
 
 A point may name a body, `{ lat, lon, height, body: "Luna" }`. Only `sim.gravity` answers for a body you are not at. Ground, water, weather, `frame`, `trees`, `press`, hulls, splashes and `look` throw.
 
-**At a change of body** the axes of all points and vectors become the new body's. Take each craft across, then carry on: `sim.convert(position, velocity, step.bodyChanged, step.body)`. `jumped` is not set for the change itself. The engine does not change worlds yet: `bodyChanged` stays undefined while it stays at Terra.
+**At a change of body** the axes of all points and vectors become the new body's. Take each craft across, then carry on: `sim.convert(position, velocity, step.bodyChanged, step.body)`. `jumped` is not set for the change itself. The engine changes worlds with the camera: see [fly between worlds](../how-to/fly-between-worlds.md#what-the-engine-does-on-the-way).
 
 **Gravity and the turning axes.** The bodies move on fixed ellipses. `gravity` is the pull of the star and every body, less what the centre of the current body falls by along its ellipse, so it is what moves a craft relative to that body. The surface axes also turn, at `w = 2π / sim.body.day` about z, so a craft that you move in them also feels Coriolis and centrifugal acceleration, which `gravity` leaves out:
 
@@ -208,7 +208,7 @@ remove(); // stops it
 |---|---|
 | `scene.device` | The `GPUDevice`. |
 | `scene.frame` | `layout` of bind group 0 and the `wgsl` that declares it (`struct Frame`, `frame.viewProj`, `frame.viewport`, `frame.sunDir`). Group 0 is already bound when `draw` is called. |
-| `scene.lighting` | `wgsl`, `layout` and `bindGroup` of the sun and sky, group 2. Prepend `frame.wgsl`, then this, then your shader. It declares `body_RADIUS` (metres) and `body_GRAVITY` (m/s²). |
+| `scene.lighting` | `wgsl`, `layout` and `bindGroup` of the sun and sky, group 2. Prepend `frame.wgsl`, then this, then your shader. It declares `body_RADIUS` (metres) and `body_GRAVITY` (m/s²). Another object at each world. |
 | `scene.colorFormat`, `scene.depthFormat` | Targets of the pass: linear HDR radiance and reversed depth (`depthCompare: "greater"`). |
 | `scene.sampleCount` | Samples a pixel of the main pass, which is the engine's [4-sample one](frame.md#order-of-a-frame). Every pipeline that `draw` uses needs `multisample: { count: scene.sampleCount }`; one without it fails validation and nothing of the frame is drawn. WebKit runs its fragment shader once a sample. |
 | `scene.add(draw, also?)` | Calls `draw(pass, view)` every frame in the main pass, before the rivers and lakes. Returns a function that removes it and what is in `also`. A callback that throws removes them all and the error is logged. |

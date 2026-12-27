@@ -7,8 +7,9 @@ struct balls_Ball {
   sun: vec4f,    // xyz: from the ball to the sun; w: distance to its centre, m
   turn: vec4f,   // quaternion from our axes to its own
   look: vec4f,   // x: 1 without air; y: light from the planet on its night side, share of sunlight; z: radius, m; w: air's rim, share of the radius
-  shadow: vec4f, // xyz: from its centre to the body the camera is at, m; w: how wide that one's shadow is cast, m
+  shadow: vec4f, // xyz: from its centre to the body whose shadow can fall on it, m; w: how wide that is cast, m
   light: vec4f,  // rgb: how an eye adapted to it sees the middle of that shadow; w: the sun's angular radius there
+  faded: f32,    // 0, or how far the world drawn has faded into this, its ball
 }
 
 @group(3) @binding(0) var<uniform> balls_ball: balls_Ball;
@@ -34,8 +35,8 @@ fn balls_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   return vec4f(p.xy, 0.0, p.w);
 }
 
-// What reaches `point`, from the ball's centre in our axes, past the body the
-// camera is at. In the shadow the eye has adapted: far brighter than the land
+// What reaches `point`, from the ball's centre in our axes, past the body
+// that can shade it. In the shadow the eye has adapted: far brighter than the land
 // is lit, and darker towards the shadow's middle.
 fn balls_sunlight(point: vec3f) -> vec3f {
   let to = balls_ball.shadow.xyz - point;
@@ -156,6 +157,10 @@ fn balls_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let ball = balls_look(dir, pixel);
   if (all(ball == vec4f(0.0))) { discard; }
   let in = sky_Vertex(position, uv);
+  let faded = balls_ball.faded;
+  if (faded > 0.0) {
+    return vec4f(sky_compose(in, dir, pixel, vec4f(0.0)) * (1.0 - ball.a * faded) + ball.rgb * faded, 1.0);
+  }
   let dsize = vec2f(textureDimensions(sky_depth));
   let depth = textureLoad(sky_depth, vec2u(min(uv * dsize, dsize - 1.0)), 0);
   if (depth > 0.0) {

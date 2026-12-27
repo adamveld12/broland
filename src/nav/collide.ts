@@ -1,5 +1,5 @@
-/** Swept collision against the terrain (or water) and the sun. */
-import type { Body, Star } from "../bodies/body.ts";
+/** Swept collision against the terrain (or water), the sun and other bodies. */
+import type { Body } from "../bodies/body.ts";
 import { DECK_STEP, type HeightField, type Vec3 } from "../contracts";
 import { addScaled, copy, dot, length, normalize, scale, sub, type MVec3 } from "./math";
 
@@ -97,9 +97,8 @@ export function sweepPlanet({ radius, maxHeight }: Body, field: HeightField, fro
   return true;
 }
 
-/** Same for the sun, in the system frame. */
-export function sweepSun(star: Star, from: Vec3, to: Vec3, out: MVec3): boolean {
-  const limit = star.radius + 1000;
+/** Same for a ball of radius `limit`, from its centre. */
+export function sweepBall(limit: number, from: Vec3, to: Vec3, out: MVec3): boolean {
   sub(to, from, delta);
   const a = dot(delta, delta);
   const b = dot(from, delta);

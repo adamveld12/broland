@@ -72,7 +72,15 @@ The diagram is a summary. The order of work in one frame is in [The frame](../re
 
 ## One world at a time
 
-A `Globe` (`src/globe.ts`) is everything that belongs to one body. The device, targets, post-processing, readouts, editor panel and camera outlive it.
+A `Globe` (`src/globe.ts`) is everything that belongs to one body. The device, targets, post-processing, readouts, editor panel, camera, and the `sim` and `scene` that games hold outlive it. When a globe opens, it gives those two the parts of its world that they read, as one object.
+
+`src/crossing.ts` changes the world in flight:
+
+1. When the camera's way leads to another body, it makes that body's globe aside and lets it load the view from there.
+2. Once the camera is within the body's reach and the globe is ready, the navigator converts the camera to the new axes, and the new globe is shown.
+3. The old globe saves its edits and is freed. A globe that is no longer wanted is freed too. At most two exist at once.
+
+Far from its body a globe fades into the ball that other worlds show of it (`src/bodies/balls.ts`), so both sides of a change draw the same.
 
 - `makeGlobe` yields between systems. `makeAside` uses that to make a world while another is shown: it first runs the making against a device that only notes the pipelines (`src/rehearsal.ts`), compiles those in the background, then makes one system a frame.
 - `src/owned.ts` counts the GPU memory made through a globe's device and frees all of it in `destroy()`. A system needs a `destroy` of its own only for workers.

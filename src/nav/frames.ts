@@ -3,25 +3,15 @@
  *
  * System and planet axes are parallel. The body's spin axis (north) is surface +z.
  */
-import type { Body, Placed, System } from "../bodies/body.ts";
+import type { Placed, System } from "../bodies/body.ts";
 import { bodyRotation, bodySpin, bodyState, orbitalPeriod, placedOf } from "../bodies/system.ts";
 import type { FrameId, Quat, Vec3 } from "../contracts";
-import { add, copy, cross, quatConjugate, quatCopy, quatFromAxisAngle, quatMul, rotate, sub, type MQuat, type MVec3 } from "./math";
+import { add, copy, cross, quatConjugate, quatCopy, quatMul, rotate, sub, type MQuat, type MVec3 } from "./math";
 
-const POLE: Vec3 = [0, 0, 1];
-const X_AXIS: Vec3 = [1, 0, 0];
-const spin: MQuat = [0, 0, 0, 1];
-const tilt: MQuat = [0, 0, 0, 1];
 const rot: MQuat = [0, 0, 0, 1];
 const tmp: MVec3 = [0, 0, 0];
 const planetP: MVec3 = [0, 0, 0];
 const unused: MVec3 = [0, 0, 0];
-
-/** Rotation from a body's surface axes to planet (and system) axes; its orbit plays no part. */
-export function surfaceRotation({ day, tilt: angle }: Body, time: number, out: MQuat = [0, 0, 0, 1]): MQuat {
-  quatFromAxisAngle(POLE, (time % day) * ((2 * Math.PI) / day), spin);
-  return quatMul(quatFromAxisAngle(X_AXIS, angle, tilt), spin, out);
-}
 
 export class Frames {
   /** Seconds once round the star; a moon's is its planet's. */

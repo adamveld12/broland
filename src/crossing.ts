@@ -1,0 +1,212 @@
+/**
+ * The change of world in flight: makes the globe of the body ahead beside the one
+ * that is shown, changes over once it is ready, and frees what is left behind. At
+ * most two exist at once.
+ */
+import type { Placed } from "./bodies/body.ts";
+import { bodyAt, bodyRotation, bodyState, takeoverRadius } from "./bodies/system.ts";
+import type { ViewState } from "./contracts.ts";
+import { makeAside, type Globe, type Shared, type Tick } from "./globe.ts";
+import { addScaled, dot, length, normalize, quatConjugate, quatMul, rotate, scale, sub, type MQuat, type MVec3 } from "./nav/math.ts";
+
+/** Real seconds ahead that the way is looked along for the next body. */
+const HORIZON = 30;
+/** Frames in a row that the way must lead there, as a jump of the camera looks like great speed. */
+const SURE_FRAMES = 5;
+/** Milliseconds that the way may lead elsewhere before the globe made for it is given up. */
+const PATIENCE = 10_000;
+/** Frames in a row it must be complete, as one step's result can start another. */
+const QUIET_FRAMES = 10;
+/** Milliseconds after which it shows anyway, should something never settle. */
+const LIMIT = 20_000;
+
+interface Aside {
+  readonly placed: Placed;
+  /** Null while it is being made. */
+  globe: Globe | null;
+  ready: boolean;
+  quiet: number;
+  waited: number;
+  /** Milliseconds that the way has led elsewhere. */
+  idle: number;
+}
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+
+/** Seconds until a point at `offset` from the middle of a ball crosses its surface inwards, or outwards from inside; Infinity for never. */
+function crossingTime(offset: MVec3, velocity: MVec3, radius: number): number {
+  const a = dot(velocity, velocity);
+  if (a === 0) return Infinity;
+  const b = dot(offset, velocity), c = dot(offset, offset) - radius * radius;
+  const root = Math.sqrt(b * b - a * c);
+  const time = (c < 0 ? root - b : -b - root) / a;
+  // NaN when it misses.
+  return time >= 0 ? time : Infinity;
+}
+
+export class Crossing {
+  private aside: Aside | null = null;
+  /** The world that was left, until it is saved and freed. */
+  private leaving: Globe | null = null;
+  /** Worlds that could not be saved, by body. */
+  private readonly unsaved = new Map<string, Blob>();
+  private seen: Placed | undefined;
+  private sure = 0;
+  /** From the body the camera is at to the camera, in the system's axes, at the last frame. */
+  private readonly last: MVec3 = [NaN, NaN, NaN];
+  private readonly view: Mutable<ViewState>;
+
+  private readonly here: MVec3 = [0, 0, 0];
+  private readonly hereVelocity: MVec3 = [0, 0, 0];
+  private readonly there: MVec3 = [0, 0, 0];
+  private readonly thereVelocity: MVec3 = [0, 0, 0];
+  private readonly offset: MVec3 = [0, 0, 0];
+  private readonly velocity: MVec3 = [0, 0, 0];
+  private readonly relative: MVec3 = [0, 0, 0];
+  private readonly back: MQuat = [0, 0, 0, 1];
+  private readonly turn: MQuat = [0, 0, 0, 1];
+  private readonly surfacePos: MVec3 = [0, 0, 0];
+  private readonly planetPos: MVec3 = [0, 0, 0];
+  private readonly orientation: MQuat = [0, 0, 0, 1];
+  private readonly sunOffset: MVec3 = [0, 0, 0];
+
+  /** `change` shows the next globe in place of the last, whose closing it returns. */
+  constructor(private readonly shared: Shared, public globe: Globe, private readonly change: (next: Globe, last: Globe) => Promise<void>) {
+    const { surfacePos, planetPos, orientation, sunOffset } = this;
+    this.view = { ...shared.navigator.view, frame: "planet", walking: false, swimming: false, surfacePos, planetPos, orientation, sunOffset };
+  }
+
+  /** GPU memory of the worlds that are not shown. */
+  get bytes(): number {
+    return (this.aside?.globe?.stats.gpuBytes ?? 0) + (this.leaving?.stats.gpuBytes ?? 0);
+  }
+
+  /** Call between frames; `elapsed` is the milliseconds since the last. It may change `globe`. */
+  update(elapsed: number, timeScale: number): void {
+    const { system, navigator: { view } } = this.shared;
+    const at = this.globe.placed;
+    const body = bodyAt(system, view.systemPos, view.time, at) ?? at;
+    const next = body === at ? this.ahead(view, elapsed / 1000, timeScale) : body;
+    this.sure = next === this.seen ? this.sure + 1 : 0;
+    this.seen = next;
+
+    const { aside } = this;
+    if (aside?.globe) {
+      if (body === aside.placed && aside.ready) {
+        this.enter(aside.globe);
+        return;
+      }
+      aside.idle = next === aside.placed || this.near(view, aside.placed) ? 0 : aside.idle + elapsed;
+      if (aside.idle > PATIENCE || (next && next !== aside.placed)) {
+        aside.globe.destroy();
+        this.aside = null;
+      }
+    }
+    if (next && !this.aside && !this.leaving && this.sure >= SURE_FRAMES) this.make(next);
+  }
+
+  /** Loads what the next world shows from here. Call after the shown globe's own `prepare`. */
+  prepare(encoder: GPUCommandEncoder, tick: Tick): void {
+    const { aside } = this;
+    if (!aside?.globe) return;
+    const { globe } = aside;
+    this.look(globe);
+    globe.follow(this.view);
+    globe.prepare(encoder, this.view, tick);
+    aside.quiet = globe.ready ? aside.quiet + 1 : 0;
+    aside.waited += tick.elapsed;
+    aside.ready ||= aside.quiet >= QUIET_FRAMES || aside.waited > LIMIT;
+  }
+
+  private make(placed: Placed): void {
+    const aside: Aside = { placed, globe: null, ready: false, quiet: 0, waited: 0, idle: 0 };
+    this.aside = aside;
+    const making = async (): Promise<void> => {
+      const globe = await makeAside(this.shared, placed);
+      const unsaved = this.unsaved.get(placed.body.name);
+      await (unsaved ? globe.world?.resume(unsaved) : globe.world?.restore(false));
+      aside.globe = globe;
+    };
+    // One that cannot be made is not tried again: the camera is held outside of it.
+    making().catch(console.error);
+  }
+
+  private enter(next: Globe): void {
+    const last = this.globe;
+    this.aside = null;
+    this.leaving = last;
+    this.globe = next;
+    this.last.fill(NaN);
+    const free = async (closing: Promise<void>): Promise<void> => {
+      await closing;
+      const { world, placed: { body: { name } } } = last;
+      if (world?.status.dirty) this.unsaved.set(name, await world.export());
+      else this.unsaved.delete(name);
+      last.destroy();
+      this.leaving = null;
+    };
+    free(this.change(next, last)).catch(console.error);
+  }
+
+  /** The body that the camera's way leads to within the horizon. */
+  private ahead({ systemPos, time }: ViewState, seconds: number, timeScale: number): Placed | undefined {
+    const { shared: { system }, globe: { placed: at }, here, hereVelocity, there, thereVelocity, offset, velocity, relative, last } = this;
+    bodyState(system, at, time, here, hereVelocity);
+    sub(systemPos, here, offset);
+    scale(sub(offset, last, velocity), 1 / seconds, velocity);
+    for (let i = 0; i < 3; i++) last[i] = offset[i];
+    // On its way down to this body it goes to no other.
+    if (!Number.isFinite(velocity[0]) || crossingTime(offset, velocity, at.body.radius) < Infinity) return undefined;
+
+    const out = dot(offset, velocity) > 0 ? crossingTime(offset, velocity, takeoverRadius(system, at)) : Infinity;
+    let found: Placed | undefined, first = HORIZON, smallest = Infinity;
+    for (const placed of system.bodies) {
+      if (placed === at) continue;
+      const reach = takeoverRadius(system, placed);
+      bodyState(system, placed, time, there, thereVelocity);
+      sub(systemPos, there, offset);
+      // Within another's reach already, it takes over where this one's ends.
+      const inside = length(offset) < reach;
+      addScaled(velocity, sub(thereVelocity, hereVelocity, relative), -timeScale, relative);
+      const arrival = inside ? out : crossingTime(offset, relative, reach);
+      if (arrival < first || (arrival === first && reach < smallest)) {
+        found = placed;
+        first = arrival;
+        smallest = reach;
+      }
+    }
+    return found;
+  }
+
+  /** Whether the camera is about where one of the two takes over from the other, so that it may turn back any moment. */
+  private near({ systemPos, time }: ViewState, other: Placed): boolean {
+    const { system } = this.shared;
+    const at = this.globe.placed;
+    const inner = takeoverRadius(system, at) < takeoverRadius(system, other) ? at : other;
+    bodyState(system, inner, time, this.there, this.thereVelocity);
+    const share = length(sub(systemPos, this.there, this.offset)) / takeoverRadius(system, inner);
+    return share > 0.5 && share < 2;
+  }
+
+  /** Writes the camera as seen from the globe's body into `view`. */
+  private look({ placed, field }: Globe): void {
+    const { shared: { system, navigator }, globe, view, there, back, turn } = this;
+    const from = navigator.view;
+    const { body } = placed;
+    view.time = from.time;
+    view.weatherTime = from.weatherTime;
+    view.systemPos = from.systemPos;
+    view.speed = from.speed;
+    view.boost = from.boost;
+    bodyState(system, placed, from.time, there, this.thereVelocity);
+    quatConjugate(bodyRotation(system, placed, from.time, back), back);
+    rotate(back, sub(from.systemPos, there, this.planetPos), this.surfacePos);
+    quatMul(back, bodyRotation(system, globe.placed, from.time, turn), turn);
+    quatMul(turn, from.orientation, this.orientation);
+    rotate(turn, from.sunOffset, this.sunOffset);
+    const altitude = length(this.surfacePos) - body.radius;
+    const inside = altitude + body.radius < takeoverRadius(system, placed);
+    view.altitudeSea = inside ? altitude : null;
+    view.altitudeGround = inside ? altitude - Math.max(field.heightAt(normalize(this.surfacePos, there)), body.sea ? 0 : -Infinity) : null;
+  }
+}

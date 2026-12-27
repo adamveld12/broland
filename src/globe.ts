@@ -3,6 +3,7 @@ import { noAir, noRain, noSea, noTrees, noWind } from "./absent.ts";
 import { Balls } from "./bodies/balls.ts";
 import type { Placed, System } from "./bodies/body.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
+import { bodyRotation } from "./bodies/system.ts";
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
 import { SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
@@ -27,10 +28,10 @@ import { Rehearsal } from "./rehearsal.ts";
 import { Relief } from "./relief/index.ts";
 import { Rivers } from "./rivers/index.ts";
 import { Roads } from "./roads/index.ts";
-import { Scene } from "./scene.ts";
+import type { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
-import { Simulators } from "./sim/index.ts";
+import type { Simulators } from "./sim/index.ts";
 import { Air, PRESETS } from "./sky/air.ts";
 import { Sky } from "./sky/index.ts";
 import { MainLight } from "./sky/light.ts";
@@ -39,6 +40,7 @@ import type { Studio } from "./studio/index.ts";
 import { SkyTab } from "./studio/sky.ts";
 import { WorldTab } from "./studio/world.ts";
 import { Terrain } from "./terrain/index.ts";
+import { TrackStore } from "./tracks/tiles.ts";
 import { TrackWindow } from "./tracks/window.ts";
 import { Vectors } from "./vector/index.ts";
 import { featureSection } from "./vector/section.ts";
@@ -56,6 +58,9 @@ export interface Shared {
   readonly uniforms: FrameUniforms;
   readonly targets: SceneTargets;
   readonly navigator: Navigator;
+  /** What games hold; they take the parts of a world when it opens. */
+  readonly sim: Simulators;
+  readonly scene: Scene;
 }
 
 export interface Tick {
@@ -78,23 +83,26 @@ export interface Readings {
 /** Call the methods of a frame in the order they are listed. */
 export interface Globe {
   readonly placed: Placed;
-  readonly sim: Simulators;
-  readonly scene: Scene;
   readonly lightning: Lightning | null;
   readonly field: GroundField;
   /** Where the player may start. */
   readonly suitable: SpawnFilter;
-  /** What is saved and edited; null before `open` and on a body that cannot be edited. */
+  /** What is saved and edited; null on a body that cannot be edited. */
   readonly world: World | null;
   readonly stats: Omit<EngineStats, "cpuMs" | "gpuMs" | "renderScale">;
+  /** Everything that shows from afar has loaded. */
+  readonly ready: boolean;
   /** Share loaded, 1 only when the view is complete. */
   readonly progress: number;
-  readonly exposure: number;
+  /** Resolves once the making has nothing more to do by itself. */
+  readonly made: Promise<unknown>;
+  /** Eases; set it to go on from another world's. */
+  exposure: number;
   /** The sun, or at night a moon. */
   readonly light: MainLight;
   readonly readings: Readings;
 
-  /** Takes the page: the places to go to and the editor's tabs. The camera must be at this body. */
+  /** Takes the page: the places to go to, the editor's tabs and what games hold. The camera must be at this body. */
   open(controls: HTMLElement, studio: Studio): void;
   /** Gives the page back and saves what is not yet saved. */
   close(): Promise<void>;
@@ -105,13 +113,12 @@ export interface Globe {
   simulate(tick: Tick): void;
   /** Finds the other bodies and the light, and loads what lies around the camera. */
   follow(view: ViewState): void;
+  /** With `follow`, also what a world needs beside the one that is shown, whose turn is first. */
   prepare(encoder: GPUCommandEncoder, view: ViewState, tick: Tick): void;
   /** Draws what is solid, and the water, into the scene's colour and depth. */
   draw(encoder: GPUCommandEncoder, view: ViewState): void;
   /** Adds the air and what is in it to the scene, which `frame.hdr` holds; returns the finished image. */
   finish(frame: FrameTargets, view: ViewState): GPUTextureView;
-  /** After the frame's commands are submitted. */
-  collect(): void;
 }
 
 /** Yields between systems, so that the making can be spread over frames. */
@@ -138,6 +145,7 @@ export async function makeAside(shared: Shared, placed: Placed): Promise<Globe> 
   const globe = await spread(makeGlobe(shared, placed));
   // Kept until here: the world's own are found by them.
   pipelines.length = 0;
+  await globe.made;
   return globe;
 }
 
@@ -166,7 +174,7 @@ function drawScene({ uniforms, targets }: Shared, encoder: GPUCommandEncoder, gr
 
 /** A body with air, sea and life. */
 function* makeLiving(shared: Shared, placed: Placed): Making {
-  const { uniforms, targets, navigator, canvas, ui, format, system } = shared;
+  const { uniforms, targets, navigator, canvas, ui, format, system, sim, scene } = shared;
   const { body } = placed;
   const owned = new Owned(shared.device);
   const { device } = owned;
@@ -192,7 +200,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const localAir = new LocalAir(body, climate, (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
   const airPlace = newPlace();
   yield;
-  const sky = new Sky(device, body, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
+  const sky = new Sky(device, body, (time, out) => bodyRotation(system, placed, time, out), uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
   const neighbours = new Neighbours(system, placed);
   const light = new MainLight(body);
   const balls = new Balls(device, sky.composing, neighbours, body);
@@ -205,13 +213,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   yield;
   const ocean = new Ocean(device, body, heightField, wind, cloudField.weather);
   yield;
-  const sim = new Simulators(device, body, system, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius), (at, radius) => roads.rails(at, radius));
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
   const lightning = new Lightning(device, body, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
-  // What a game makes is its own to free.
-  const scene = new Scene(shared.device, body, uniforms, lighting);
-  const tracks = new TrackWindow(device, sim.tracks, (dir) => heightField.heightAt(dir));
+  const ruts = new TrackStore(body.radius);
+  const tracks = new TrackWindow(device, ruts, (dir) => heightField.heightAt(dir));
   yield;
   const terrain = new Terrain(device, body, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
@@ -235,6 +241,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   paint.onChange(({ regions }) => roads.invalidate(regions));
   yield;
   const plants = new Plants(device, body, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
+  const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), cloudField.weather.section, air.section], navigator });
 
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
@@ -307,27 +314,29 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const windHere: [number, number, number] = [0, 0, 0];
   let airHere = localAir.at([1, 0, 0], Infinity, airPlace);
   let places: PlacesMenu | null = null;
-  let world: World | null = null;
 
   return {
-    placed, sim, scene, lightning, light,
+    placed, lightning, light, world, made: balls.made,
     field: heightField,
     suitable: (dir, height) => {
       const { temperature, moisture } = climate(dir, height);
       return temperature > 10 && temperature < 24 && moisture > 0.55;
     },
-    get world() {
-      return world;
-    },
     get stats() {
       return { ...terrain.stats, gpuBytes: owned.bytes };
     },
+    get ready() {
+      return terrain.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled;
+    },
     get progress() {
-      if (terrain.settled && plants.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled) return 1;
+      if (this.ready && plants.settled) return 1;
       return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
     },
     get exposure() {
       return sky.exposure;
+    },
+    set exposure(exposure) {
+      sky.exposure = exposure;
     },
     get readings() {
       return {
@@ -348,7 +357,12 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
 
     open(controls, studio) {
       navigator.iceAt = (dir) => rivers.iceAt(dir);
-      clearView();
+      sim.enter({
+        device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts,
+        iceAt: (dir) => rivers.iceAt(dir), treesAt: (at, radius) => plants.trees(at, radius), railsAt: (at, radius) => roads.rails(at, radius),
+      });
+      scene.enter(body, lighting);
+      if (navigator.view.walking) clearView();
       places = new PlacesMenu(controls, TERRA_PLACES, (place) => {
         if (place === "storm") goToStorm();
         else if (place === "rain") void goToRain();
@@ -361,19 +375,17 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       const tools = { device, body, format, canvas, ui, heightField, bare, paint, history, frameLayout: uniforms.layout };
       const editor = new Editor({ ...tools, features: vectors });
       const brush = new BrushTool(tools);
-      const opened = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), cloudField.weather.section, air.section], navigator });
-      world = opened;
       studio.add(editor.tab, editor.toolFor(false));
       studio.add(editor.roadsTab, editor.toolFor(true));
       studio.add(new TerrainTab(brush), brush);
       studio.add(new BiomesTab(brush), brush);
       studio.add(new SkyTab(navigator, cloudField.weather, history));
       studio.add(new AirTab(air, history));
-      studio.add(new WorldTab(opened, (load) => studio.replace(load)));
+      studio.add(new WorldTab(world, (load) => studio.replace(load)));
     },
     async close() {
       places?.remove();
-      await world?.stop();
+      await world.stop();
     },
     destroy() {
       vectors.destroy();
@@ -450,13 +462,12 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       scene.drawTransparent(encoder, image, targets.depth, view);
       return image;
     },
-    collect: () => sim.collect(),
   };
 }
 
 /** A body of bare ground under a black sky. */
 function* makeAirless(shared: Shared, placed: Placed): Making {
-  const { uniforms, targets, navigator, system } = shared;
+  const { uniforms, targets, navigator, system, sim, scene } = shared;
   const { body } = placed;
   const owned = new Owned(shared.device);
   const { device } = owned;
@@ -468,7 +479,7 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
   yield;
   const air = new Air();
   // Made in the Earth's air, which the exposure is measured against.
-  const sky = new Sky(device, body, uniforms.layout, air, noTrees(device), relief, noRain(device));
+  const sky = new Sky(device, body, (time, out) => bodyRotation(system, placed, time, out), uniforms.layout, air, noTrees(device), relief, noRain(device));
   const neighbours = new Neighbours(system, placed);
   const light = new MainLight(body);
   const balls = new Balls(device, sky.composing, neighbours, body);
@@ -477,9 +488,8 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
   yield;
   const sea = noSea(device, body);
   const clock = { time: 0 };
-  const sim = new Simulators(device, body, system, sea, noWind, clock, air, field, noAir, { here: null }, () => -Infinity, navigator, () => [], () => []);
-  const scene = new Scene(shared.device, body, uniforms, lighting);
-  const tracks = new TrackWindow(device, sim.tracks, (dir) => field.heightAt(dir));
+  const ruts = new TrackStore(body.radius);
+  const tracks = new TrackWindow(device, ruts, (dir) => field.heightAt(dir));
   const terrain = new Terrain(device, body, producer, uniforms.layout, sky.lightingWgsl, {
     ocean: sea,
     tracks,
@@ -491,21 +501,33 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
   let places: PlacesMenu | null = null;
 
   return {
-    placed, sim, scene, field, readings, light,
+    placed, field, readings, light,
+    made: balls.made,
     lightning: null,
     suitable: () => true,
     world: null,
     get stats() {
       return { ...terrain.stats, gpuBytes: owned.bytes };
     },
+    get ready() {
+      return terrain.settled && relief.settled;
+    },
     get progress() {
-      return terrain.settled && relief.settled ? 1 : Math.min(0.05 + 0.95 * terrain.progress, 0.99);
+      return this.ready ? 1 : Math.min(0.05 + 0.95 * terrain.progress, 0.99);
     },
     get exposure() {
       return sky.exposure;
     },
+    set exposure(exposure) {
+      sky.exposure = exposure;
+    },
     open(controls) {
       navigator.iceAt = () => -Infinity;
+      sim.enter({
+        device, body, ocean: sea, wind: noWind, weather: clock, air, field, localAir: noAir, precipitation: { here: null }, tracks: ruts,
+        iceAt: () => -Infinity, treesAt: () => [], railsAt: () => [],
+      });
+      scene.enter(body, lighting);
       places = new PlacesMenu(controls, START, () => navigator.goTo(null));
     },
     async close() {
@@ -535,6 +557,5 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
       scene.drawTransparent(frame.encoder, image, targets.depth, view);
       return image;
     },
-    collect() {},
   };
 }

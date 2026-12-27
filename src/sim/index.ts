@@ -21,7 +21,7 @@ import type { GroundField } from "../planet/terrain.ts";
 import type { Tree } from "../plants/index.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import type { Rail } from "../roads/rails.ts";
-import { MAX_SINK, TrackStore } from "../tracks/tiles.ts";
+import { MAX_SINK, type TrackStore } from "../tracks/tiles.ts";
 import { iceCover } from "../rivers/ice.ts";
 import type { Air } from "../sky/air.ts";
 import type { Weather } from "../weather/index.ts";
@@ -237,6 +237,25 @@ class PointProbe implements Probe {
   }
 }
 
+/** What the simulators read of the world the camera is at. */
+export interface Surroundings {
+  /** What is made on it goes when the world does. */
+  readonly device: GPUDevice;
+  readonly body: Body;
+  readonly ocean: Pick<Ocean, "wgsl" | "layout" | "bindGroup" | "state" | "wake">;
+  readonly wind: Pick<Wind, "at">;
+  readonly weather: Pick<Weather, "time">;
+  readonly air: Pick<Air, "settings">;
+  readonly field: GroundField;
+  readonly localAir: Pick<LocalAir, "at">;
+  readonly precipitation: Pick<Precipitation, "here">;
+  /** The ruts in the snow, which src/tracks/window.ts shows. */
+  readonly tracks: TrackStore;
+  iceAt(dir: Vec3): number;
+  treesAt(at: Vec3, radius: number): Tree[];
+  railsAt(at: Vec3, radius: number): Rail[];
+}
+
 interface Gpu {
   readonly pipeline: GPUComputePipeline;
   readonly group: GPUBindGroup;
@@ -252,6 +271,8 @@ interface Gpu {
 
 interface Flight {
   readonly buffer: GPUBuffer;
+  /** Where the buffer goes once read. */
+  readonly free: GPUBuffer[];
   readonly time: number;
   readonly step: number;
   /** In dispatch order, with each slot's span. */
@@ -261,9 +282,9 @@ interface Flight {
 }
 
 export class Simulators {
-  /** The ruts in the snow, which src/tracks/window.ts shows. */
-  readonly tracks: TrackStore;
-  private readonly hulls = new WeakMap<Hull, WakeHull>();
+  /** Set before the first step. */
+  private at!: Surroundings;
+  private readonly hulls = new Map<Hull, { readonly shape: HullShape; made: WakeHull }>();
   private readonly listeners = new Set<(step: Step) => void>();
   private readonly probes: PointProbe[] = [];
   private gpu: Gpu | null = null;
@@ -278,38 +299,19 @@ export class Simulators {
   private lastWeather = NaN;
   private lastJumps = 0;
   private readonly lastCamera = new Float64Array(3);
-  private camera: Vec3;
+  private camera: Vec3 = [1, 0, 0];
   private readonly worlds: Worlds;
   /** The body the engine is at, and the one the last step told of. */
-  private current: BodyWorld;
-  private told: BodyWorld;
+  private current!: BodyWorld;
+  private told: BodyWorld | undefined;
   private clock = 0;
   /** Height of still water, below everything where there is no sea. */
-  private readonly still: number;
-  private readonly landAt: typeof landAt;
+  private still = 0;
+  private landAt = landAt;
 
-  constructor(
-    private readonly device: GPUDevice,
-    world: Body,
-    system: System,
-    private readonly ocean: Pick<Ocean, "wgsl" | "layout" | "bindGroup" | "state" | "wake">,
-    private readonly wind: Pick<Wind, "at">,
-    private readonly weather: Pick<Weather, "time">,
-    private readonly air: Pick<Air, "settings">,
-    private readonly field: GroundField,
-    private readonly localAir: Pick<LocalAir, "at">,
-    private readonly precipitation: Pick<Precipitation, "here">,
-    private readonly iceAt: (dir: Vec3) => number,
-    private readonly navigator: Pick<Navigator, "hold">,
-    private readonly treesAt: (at: Vec3, radius: number) => Tree[],
-    private readonly railsAt: (at: Vec3, radius: number) => Rail[],
-  ) {
-    this.still = world.sea ? 0 : -Infinity;
-    this.landAt = world.airHeight > 0 ? landAt : dustAt;
-    this.camera = [world.radius, 0, 0];
-    this.tracks = new TrackStore(world.radius);
+  /** It has no world until `enter`. */
+  constructor(system: System, private readonly navigator: Pick<Navigator, "hold">) {
     this.worlds = new Worlds(system);
-    this.current = this.told = this.worlds.body(world.name);
   }
 
   /** The body you are at. Everything here answers for it. */
@@ -327,10 +329,23 @@ export class Simulators {
     return this.clock;
   }
 
-  /** For the engine, when it changes worlds: from now on the camera and all vectors are in that body's axes. */
-  enter(name: string): void {
-    this.current = this.worlds.body(name);
-    this.invalidate();
+  /**
+   * For the engine, when it changes worlds: from now on the camera and all vectors are in that
+   * body's axes. Listeners, probes and hulls stay; a hull is nowhere until its next move.
+   */
+  enter(at: Surroundings): void {
+    this.at = at;
+    this.current = this.worlds.body(at.body.name);
+    this.told ??= this.current;
+    this.still = at.body.sea ? 0 : -Infinity;
+    this.landAt = at.body.airHeight > 0 ? landAt : dustAt;
+    this.gpu = null;
+    this.owners.fill(null);
+    for (const probe of this.probes) {
+      probe.slots.length = 0;
+      probe.pending = false;
+    }
+    for (const hull of this.hulls.values()) hull.made = at.ocean.wake.hull(hull.shape);
   }
 
   /**
@@ -368,24 +383,27 @@ export class Simulators {
 
   /** Puts a hull in the water; it is nowhere until its first move. */
   hull(shape: HullShape): Hull {
-    const made = this.ocean.wake.hull(shape);
+    const own = { shape, made: this.at.ocean.wake.hull(shape) };
     const hull: Hull = {
-      move: (at, forward, up) => made.move(this.position(at), forward, up),
-      lift: () => made.lift(),
-      close: () => this.ocean.wake.remove(made),
+      move: (at, forward, up) => own.made.move(this.position(at), forward, up),
+      lift: () => own.made.lift(),
+      close: () => {
+        this.hulls.delete(hull);
+        this.at.ocean.wake.remove(own.made);
+      },
     };
-    this.hulls.set(hull, made);
+    this.hulls.set(hull, own);
     return hull;
   }
 
   /** Throws up the water at a place on the sea: rings of waves run out from it and die. */
   splash(at: Point, shape: SplashShape): void {
-    this.ocean.wake.splash(this.position(at), shape);
+    this.at.ocean.wake.splash(this.position(at), shape);
   }
 
   /** The sea around the camera, on which all the waves rest; null before the first frame and far above it. */
   get sea(): SeaState | null {
-    return this.ocean.state;
+    return this.at.ocean.state;
   }
 
   /** Calls `listener` once a frame, with the waves of that frame ready to be sampled. Returns how to stop. */
@@ -424,7 +442,7 @@ export class Simulators {
    * ground; none where the plants have not been built.
    */
   trees(at: Point, radius: number): Tree[] {
-    return this.treesAt(this.position(at), radius);
+    return this.at.treesAt(this.position(at), radius);
   }
 
   /**
@@ -432,7 +450,7 @@ export class Simulators {
    * of `at` along the ground; none where no rail is built, which is far from the camera.
    */
   rails(at: Point, radius: number): Rail[] {
-    return this.railsAt(this.position(at), radius);
+    return this.at.railsAt(this.position(at), radius);
   }
 
   /**
@@ -445,24 +463,25 @@ export class Simulators {
     const middle: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
     const radius = Math.hypot(...middle);
     const dir: Vec3 = [middle[0] / radius, middle[1] / radius, middle[2] / radius];
-    const ground = this.field.heightAt(dir);
-    const pond = this.field.pond, loose = Math.max(this.field.sand, this.field.wash);
+    const { field } = this.at;
+    const ground = field.heightAt(dir);
+    const pond = field.pond, loose = Math.max(field.sand, field.wash);
     // Ruts are in the terrain, not on the decks above it. `radius` is from the planet's centre.
-    const deck = this.field.deckAt(dir);
+    const deck = field.deckAt(dir);
     if (deck > -Infinity && radius - this.current.radius >= deck - DECK_STEP) return;
-    const inland = this.field.waterAt(dir);
-    const { road, water } = this.field.edges(dir);
-    const land = this.landAt(this.current.radius, dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
+    const inland = field.waterAt(dir);
+    const { road, water } = field.edges(dir);
+    const land = this.landAt(this.current.radius, dir, ground, this.rise(dir, ground), loose, field.paint?.at(dir) ?? null,
       { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 });
-    const here = this.precipitation.here;
+    const here = this.at.precipitation.here;
     const surface = surfaceAt(land, {
       // Thaw ponds in a snow field are frozen under the snow.
       road, water, flooded: ground < this.still || inland > ground || (pond > 0.5 && !land.snowfield),
-      ice: inland > Math.max(ground, 0) ? this.iceAt(dir) : -Infinity,
+      ice: inland > Math.max(ground, 0) ? this.at.iceAt(dir) : -Infinity,
       snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
     }, { kind: "grass", under: "grass", snow: 0, wetness: 0 });
     const rut = rutIn(land, surface);
-    this.tracks.stamp(a, b, width, Math.min(1, Math.max(0, load)) * rut.sink, rut.material);
+    this.at.tracks.stamp(a, b, width, Math.min(1, Math.max(0, load)) * rut.sink, rut.material);
   }
 
   /** East, north and up at a place; without one, at sea level under the camera. */
@@ -509,22 +528,23 @@ export class Simulators {
       () => {
         this.receive(flight, new Float32Array(flight.buffer.getMappedRange(0, flight.slots.length * RESULT_FLOATS * 4)));
         flight.buffer.unmap();
-        this.gpu!.free.push(flight.buffer);
+        flight.free.push(flight.buffer);
       },
-      // Mapping fails only when the device is lost, which is reported elsewhere.
+      // Mapping fails when its world is freed, or the device is lost, which is reported elsewhere.
       () => {},
     );
   }
 
   private step(dt: number, jumps: number): void {
-    const weatherTime = this.weather.time;
-    const weatherDt = Number.isNaN(this.lastWeather) ? 0 : weatherTime - this.lastWeather;
+    const bodyChanged = this.told === this.current ? undefined : this.told;
+    this.told = this.current;
+    const weatherTime = this.at.weather.time;
+    // Each world's weather has a clock of its own.
+    const weatherDt = Number.isNaN(this.lastWeather) || bodyChanged ? 0 : weatherTime - this.lastWeather;
     const camera = this.camera;
     const moved = Number.isNaN(this.lastWeather)
       ? 0
       : Math.hypot(camera[0] - this.lastCamera[0], camera[1] - this.lastCamera[1], camera[2] - this.lastCamera[2]);
-    const bodyChanged = this.told === this.current ? undefined : this.told;
-    this.told = this.current;
     const step: Step = {
       body: this.current, bodyChanged, time: this.clock,
       dt, waveTime: this.waveTime, weatherTime, weatherDt,
@@ -554,7 +574,8 @@ export class Simulators {
     slots.length = samples.length = points.length;
     // Only water is read from the GPU.
     probe.pending = points.length > 0 && this.still === 0;
-    const here = this.precipitation.here;
+    const { field, wind, air, localAir, tracks, precipitation } = this.at;
+    const here = precipitation.here;
     for (let i = 0; i < points.length; i++) {
       const slot = (slots[i] ??= newSlot());
       const sample = (samples[i] ??= {
@@ -568,16 +589,16 @@ export class Simulators {
 
       if (!(distance(dir, slot.groundAt) * this.current.radius < GROUND_STEP)) {
         slot.groundAt.set(dir);
-        slot.ground = this.field.heightAt(dir);
-        slot.pond = this.field.pond;
-        slot.loose = Math.max(this.field.sand, this.field.wash);
-        slot.inland = this.field.waterAt(dir);
-        slot.deck = this.field.deckAt(dir);
-        ({ road: slot.road, water: slot.shore } = this.field.edges(dir));
+        slot.ground = field.heightAt(dir);
+        slot.pond = field.pond;
+        slot.loose = Math.max(field.sand, field.wash);
+        slot.inland = field.waterAt(dir);
+        slot.deck = field.deckAt(dir);
+        ({ road: slot.road, water: slot.shore } = field.edges(dir));
       }
       if (!(distance(dir, slot.landAt) * this.current.radius < LAND_STEP)) {
         slot.landAt.set(dir);
-        this.landAt(this.current.radius, dir, slot.ground, this.rise(dir, slot.ground), slot.loose, this.field.paint?.at(dir) ?? null, slot.land);
+        this.landAt(this.current.radius, dir, slot.ground, this.rise(dir, slot.ground), slot.loose, field.paint?.at(dir) ?? null, slot.land);
       }
 
       // Read where the point will be by the time the answer arrives.
@@ -589,14 +610,14 @@ export class Simulators {
 
       // At or above a bridge deck, or a step below, a point stands on it: dry road.
       const onDeck = slot.deck > -Infinity && altitude >= slot.deck - DECK_STEP;
-      sample.track = onDeck ? 0 : this.tracks.sinkAt(dir);
+      sample.track = onDeck ? 0 : tracks.sinkAt(dir);
       sample.ground = onDeck ? slot.deck : slot.ground - sample.track;
       if (onDeck) {
         sample.water = null;
         sample.ready = true;
         sample.depth = 0;
       } else this.fillWater(slot, sample, p, dir, probe.options.wakes === true);
-      const ice = !onDeck && slot.inland > Math.max(slot.ground, 0) ? this.iceAt(dir) : -Infinity;
+      const ice = !onDeck && slot.inland > Math.max(slot.ground, 0) ? this.at.iceAt(dir) : -Infinity;
       sample.ice = iceCover(ice);
       surfaceAt(slot.land, {
         road: onDeck ? -1 : slot.road, water: onDeck ? Infinity : slot.shore,
@@ -604,9 +625,9 @@ export class Simulators {
         snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
       }, sample.surface);
       sample.soft = rutIn(slot.land, sample.surface).sink / MAX_SINK;
-      this.wind.at(dir, altitude, undefined, sample.wind);
-      const { density, falloff } = this.air.settings;
-      const { temperature, dewPoint, humidity } = this.localAir.at(dir, altitude, slot.place);
+      wind.at(dir, altitude, undefined, sample.wind);
+      const { density, falloff } = air.settings;
+      const { temperature, dewPoint, humidity } = localAir.at(dir, altitude, slot.place);
       sample.temperature = 273.15 + temperature;
       sample.humidity = humidity;
       sample.pressure = 101_325 * density * Math.exp(-Math.max(0, altitude) / (falloff * 1000));
@@ -630,7 +651,7 @@ export class Simulators {
     const { east, north } = this.frame(scaled(dir, this.current.radius));
     const k = LAND_STEP / this.current.radius;
     const beside = (v: Vec3): number =>
-      this.field.heightAt(scaled([dir[0] + k * v[0], dir[1] + k * v[1], dir[2] + k * v[2]], 1)) - height;
+      this.at.field.heightAt(scaled([dir[0] + k * v[0], dir[1] + k * v[1], dir[2] + k * v[2]], 1)) - height;
     return Math.hypot(beside(east), beside(north)) / LAND_STEP;
   }
 
@@ -683,6 +704,7 @@ export class Simulators {
     const slots: Slot[] = [];
     const spans: number[] = [];
     const camera = this.camera;
+    const { device, ocean } = this.at;
     let felt = false;
     for (const probe of this.probes) {
       if (!probe.pending) continue;
@@ -690,7 +712,7 @@ export class Simulators {
       const { wakes, except } = probe.options;
       // 0: no wakes; 1: all of them; 2 and up: all but those of the hull so many places on.
       const own = except && this.hulls.get(except);
-      const feels = wakes ? 2 + (own ? this.ocean.wake.indexOf(own) : -1) : 0;
+      const feels = wakes ? 2 + (own ? ocean.wake.indexOf(own.made) : -1) : 0;
       felt ||= feels > 0;
       for (const slot of probe.slots) {
         const i = slots.length;
@@ -715,20 +737,20 @@ export class Simulators {
         spans.push(kept ? span : -1);
       }
     }
-    this.device.queue.writeBuffer(gpu.points, 0, data, 0, slots.length * POINT_FLOATS);
-    if (felt) this.ocean.wake.feel(camera, gpu.wakes);
+    device.queue.writeBuffer(gpu.points, 0, data, 0, slots.length * POINT_FLOATS);
+    if (felt) ocean.wake.feel(camera, gpu.wakes);
     const pass = encoder.beginComputePass();
     pass.setPipeline(gpu.pipeline);
     pass.setBindGroup(0, gpu.group);
     pass.setBindGroup(1, gpu.wakeGroup);
     pass.setBindGroup(2, gpu.empty);
-    pass.setBindGroup(3, this.ocean.bindGroup);
+    pass.setBindGroup(3, ocean.bindGroup);
     pass.dispatchWorkgroups(slots.length);
     pass.end();
     encoder.copyBufferToBuffer(gpu.results, 0, readback, 0, slots.length * RESULT_FLOATS * 4);
     const places = new Float64Array(slots.length * 3);
     slots.forEach((slot, i) => places.set(slot.next, 3 * i));
-    this.copied = { buffer: readback, time: this.waveTime, step: this.steps, slots, spans, places };
+    this.copied = { buffer: readback, free: gpu.free, time: this.waveTime, step: this.steps, slots, spans, places };
   }
 
   private receive({ time, step, slots, spans, places }: Flight, results: Float32Array): void {
@@ -756,7 +778,7 @@ export class Simulators {
   }
 
   private build(): Gpu {
-    const device = this.device;
+    const { device, ocean } = this.at;
     const buffer = (floats: number, usage: number) => device.createBuffer({ size: MAX_POINTS * floats * 4, usage });
     const points = buffer(POINT_FLOATS, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     const states = buffer(8, GPUBufferUsage.STORAGE);
@@ -773,8 +795,8 @@ export class Simulators {
     const wakes = device.createBuffer({ size: FELT_BYTES, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     return {
       pipeline: device.createComputePipeline({
-        layout: device.createPipelineLayout({ bindGroupLayouts: [layout, felt, empty, this.ocean.layout] }),
-        compute: { module: device.createShaderModule({ label: "sim", code: bodyWgsl(this.current) + this.ocean.wgsl + WAVES_MADE + probeSource }) },
+        layout: device.createPipelineLayout({ bindGroupLayouts: [layout, felt, empty, ocean.layout] }),
+        compute: { module: device.createShaderModule({ label: "sim", code: bodyWgsl(this.current) + ocean.wgsl + WAVES_MADE + probeSource }) },
       }),
       wakes,
       wakeGroup: device.createBindGroup({ layout: felt, entries: [{ binding: 0, resource: { buffer: wakes } }] }),

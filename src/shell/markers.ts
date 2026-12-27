@@ -1,4 +1,5 @@
-import { AU, SUN, type Quat, type ViewState } from "../contracts";
+import type { Body } from "../bodies/body.ts";
+import { AU, SUN, type Quat, type Vec3, type ViewState } from "../contracts";
 import { element } from "./dom";
 
 /** The interface's --scale in style.css; all lengths here are before it. */
@@ -207,7 +208,7 @@ export class Markers {
   private readonly sun: Marker;
   private readonly planet: Marker;
   private readonly start: Marker;
-  private startPos: [number, number, number] | null = null;
+  private started: { readonly body: Body; readonly at: Vec3 } | null = null;
 
   constructor(root: HTMLElement) {
     this.layer = new MarkLayer(root);
@@ -221,10 +222,11 @@ export class Markers {
     this.layer.element.hidden = !this.layer.element.hidden;
   }
 
-  /** `radius` is that of the body the camera is at. */
-  update(view: ViewState, radius: number, textDue: boolean): void {
+  /** `body` is the one the camera is at. */
+  update(view: ViewState, body: Body, textDue: boolean): void {
     const s = view.surfacePos;
-    this.startPos ??= [s[0], s[1], s[2]];
+    const { radius } = body;
+    this.started ??= { body, at: [s[0], s[1], s[2]] };
     if (!this.layer.shown) return;
 
     const o = view.sunOffset;
@@ -236,12 +238,12 @@ export class Markers {
       (view.altitudeSea === null || view.altitudeSea > 2_000_000) &&
       this.discWidth(radius, this.planet.distance, view.fovY) <= 300;
 
-    const a = this.startPos;
+    const a = this.started.at;
     const dx = a[0] - s[0];
     const dy = a[1] - s[1];
     const dz = a[2] - s[2];
     this.place(this.start, view, dx, dy, dz);
-    this.start.visible = view.altitudeSea !== null && this.start.distance >= 30;
+    this.start.visible = this.started.body === body && view.altitudeSea !== null && this.start.distance >= 30;
     // Hidden when the sight line passes under the surface.
     const length2 = this.start.distance ** 2;
     const t = length2 > 0 ? Math.max(0, Math.min(1, -(s[0] * dx + s[1] * dy + s[2] * dz) / length2)) : 0;

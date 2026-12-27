@@ -1,7 +1,6 @@
 import { bodyWgsl, type Body } from "../bodies/body.ts";
 import { AU, HDR_FORMAT, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { createForestTables } from "../forest/index.ts";
-import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
@@ -213,7 +212,8 @@ export class Sky {
   private logExposure = 0;
   private lastPrepare = -1;
 
-  constructor(device: GPUDevice, private readonly body: Body, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: SkyWeather, shadow?: CloudField["shadow"]) {
+  /** `turn` gives the rotation from the body's surface axes to the system's, in which the stars stand still. */
+  constructor(device: GPUDevice, private readonly body: Body, private readonly turn: (time: number, out: MQuat) => MQuat, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: SkyWeather, shadow?: CloudField["shadow"]) {
     this.device = device;
     this.lightingWgsl = `${common}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${groundWgsl(body)}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -245,7 +245,8 @@ export class Sky {
     const shared = [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: this.sampler }, { binding: 2, resource: transmittance }];
     const surfaceEntry: GPUBindGroupLayoutEntry = { binding: 4, visibility: stages, texture: { viewDimension: "3d" } };
     const cloudMap = shadow?.map ?? device.createTexture({ label: "sky no cloud shadow", size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
-    const cloudParams = shadow?.params ?? device.createBuffer({ label: "sky no cloud shadow", size: 16, usage: GPUBufferUsage.UNIFORM });
+    // As large as the real one: see absent.ts.
+    const cloudParams = shadow?.params ?? device.createBuffer({ label: "sky no cloud shadow", size: 1024, usage: GPUBufferUsage.UNIFORM });
     const skyMapModule = device.createShaderModule({ label: "sky map", code: `${bodyWgsl(body)}${common}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${cloudSkySrc}\n${skyMapSrc}` });
     const cloudEntries = [{ binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }];
     this.skyMap = this.createSkyMap(skyMapModule, [...shared, { binding: 3, resource: multi }], [{ binding: 4, resource: irradiance }, ...cloudEntries]);
@@ -338,6 +339,11 @@ export class Sky {
   /** What the finished image is to be multiplied by before tone mapping. */
   get exposure(): number {
     return this.data[20];
+  }
+
+  /** Eases on from another world's. */
+  set exposure(exposure: number) {
+    this.logExposure = Math.log(exposure);
   }
 
   /** `ground` tells of the air on the ground around the camera. */
@@ -719,7 +725,7 @@ export class Sky {
     data[6] = o[2] / sunDistance;
     data[7] = sunDistance;
     // Surface axes to the star field's, as a mat3x3f with padded columns.
-    surfaceRotation(this.body, view.time, rotation);
+    this.turn(view.time, rotation);
     for (let i = 0; i < 3; i++) data.set(rotate(rotation, AXES[i], column), 8 + i * 4);
     data[20] = this.adapt(view, data[0], data[1], data[2], alpha, light.eclipse);
     // From here on the main light's direction: the sun's, or a moon's from the camera.

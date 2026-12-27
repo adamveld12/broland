@@ -27,17 +27,20 @@ export class Scene {
   readonly depthFormat = DEPTH_FORMAT;
   /** `add`'s pass is multisampled: a pipeline needs `multisample: { count: sampleCount }`, and alpha 1 where it covers. */
   readonly sampleCount = SCENE_SAMPLES;
-  /** Sky's light; its bind group is group 2 and its WGSL follows the frame's. */
-  readonly lighting: Lighting;
+  /** Sky's light; its bind group is group 2 and its WGSL follows the frame's. Another object at each world. */
+  lighting!: Lighting;
   private readonly entries = new Set<Entry>();
 
+  /** It has no light until `enter`. */
   constructor(
     readonly device: GPUDevice,
-    body: Body,
     private readonly uniforms: { readonly layout: GPUBindGroupLayout; readonly bindGroup: GPUBindGroup },
-    lighting: Lighting,
   ) {
     this.frame = { layout: uniforms.layout, wgsl: frameShader };
+  }
+
+  /** For the engine, when it changes worlds. What was added stays. */
+  enter(body: Body, lighting: Lighting): void {
     // A simulator builds its own modules, so the constants its light needs come with it.
     this.lighting = { ...lighting, wgsl: bodyWgsl(body) + lighting.wgsl };
   }

@@ -1,9 +1,9 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
 import { gravityOf, type Body, type Placed, type Star, type System } from "../bodies/body.ts";
-import { sphereOfInfluence } from "../bodies/system.ts";
+import { bodyState, takeoverRadius } from "../bodies/system.ts";
 import { DECK_STEP, LIGHT_SPEED, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
 import { iceCarries } from "../rivers/ice";
-import { CLEARANCE, groundRadius, sweepPlanet, sweepSun } from "./collide";
+import { CLEARANCE, groundRadius, sweepBall, sweepPlanet } from "./collide";
 import { route, type Target } from "./follow";
 import { Frames } from "./frames";
 import { Input } from "./input";
@@ -58,6 +58,9 @@ const LEVEL_NONE = 50_000;
 /** Frame boundaries, entry and exit apart so that hovering cannot flicker. */
 const SURFACE_ENTER = 90_000;
 const SURFACE_EXIT = 110_000;
+/** Metres kept from the star, and radii from the centre of a body whose ground is not there: near enough to see it as a ball only. */
+const STAR_CLEARANCE = 1000;
+const HELD_OFF = 5;
 const FOLLOW_TURN_TIME = 0.8;
 /** Slowest a followed route is flown, so that it can lift off from the ground. */
 const FOLLOW_MIN_SPEED = 20;
@@ -88,13 +91,16 @@ export interface CameraPose {
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 
 export class Navigator {
-  private readonly body: Body;
-  private readonly frames: Frames;
+  // Of the body the camera is at.
+  private placed!: Placed;
+  private body!: Body;
+  private frames!: Frames;
   /** Whole days of the year; the part of a day over counts as the last. */
-  readonly yearDays: number;
-  private readonly gravity: number;
-  /** Radius of the body's sphere of influence. */
-  private readonly influence: number;
+  yearDays!: number;
+  private gravity!: number;
+  /** Radius within which it takes over. */
+  private influence!: number;
+  private water!: Water;
   private readonly input: Input;
   private readonly star: Star;
   /** Flies and orbits by itself; the shell tells it where to. */
@@ -103,6 +109,7 @@ export class Navigator {
   private readonly groundAt = (dir: Vec3): number => groundRadius(this.body.radius, this.field, dir, this.water.still);
   /** What is walked on and flown over: the ground of the globe that is shown. */
   field!: HeightField;
+  private suitable!: SpawnFilter;
   /** Shift and the wheel as the speed feels them, eased. */
   private boost = 0;
   private wheel = 1;
@@ -124,7 +131,6 @@ export class Navigator {
   private swim = false;
   /** Water depth under a walking player, 0 on land. */
   private depth = 0;
-  private readonly water: Water;
   /** `Rivers.iceAt`; nothing freezes until it is set. */
   iceAt: (dir: Vec3) => number = () => -Infinity;
   private followed: Target | null = null;
@@ -134,8 +140,8 @@ export class Navigator {
   private carried = false;
   private followAge = 0;
   private followMouse = 0;
-  /** The spawn point on the ground, surface frame. */
-  private readonly start: MVec3 = [0, 0, 0];
+  /** The spawn point on the ground of each body that has been asked for, surface frame. */
+  private readonly starts = new Map<Body, Vec3>();
   private readonly goal: MVec3 = [0, 0, 0];
   private readonly heading: MVec3 = [0, 0, 0];
 
@@ -148,6 +154,7 @@ export class Navigator {
   private readonly a: MVec3 = [0, 0, 0];
   private readonly b: MVec3 = [0, 0, 0];
   private readonly c: MVec3 = [0, 0, 0];
+  private readonly centre: MVec3 = [0, 0, 0];
   private readonly q: MQuat = [0, 0, 0, 1];
 
   private readonly surfacePos: MVec3 = [0, 0, 0];
@@ -158,15 +165,9 @@ export class Navigator {
   private readonly state: Mutable<ViewState>;
 
   /** It has no place until `begin`. */
-  constructor(system: System, placed: Placed, canvas: HTMLCanvasElement) {
-    const { body } = placed;
-    this.body = body;
+  constructor(private readonly system: System, placed: Placed, canvas: HTMLCanvasElement) {
     this.star = system.star;
-    this.water = new Water(body.sea);
-    this.frames = new Frames(system, placed);
-    this.yearDays = Math.floor(this.frames.year / body.day);
-    this.gravity = gravityOf(body);
-    this.influence = sphereOfInfluence(system, placed);
+    this.adopt(placed);
     this.input = new Input(canvas);
     this.travel = new Travel(system);
     this.state = {
@@ -191,10 +192,62 @@ export class Navigator {
   /** Stands the player on `field` at a suitable place to start. */
   begin(field: HeightField, suitable: SpawnFilter): void {
     this.field = field;
-    const dir = findSpawn(this.body.radius, field, this.sunDirection(), this.water.still, suitable);
-    scale(dir, groundRadius(this.body.radius, field, dir, this.water.still), this.start);
-    this.stand(dir);
+    this.suitable = suitable;
+    this.stand(normalize(this.start));
     this.publish();
+  }
+
+  /**
+   * Makes `placed` the body the camera is at, with `field` as its ground. The camera stays where it
+   * is in the system, with its motion and its direction of view.
+   */
+  enter(placed: Placed, field: HeightField, suitable: SpawnFilter): void {
+    const { frames: from, frame, pos, vel, orient, held, time } = this;
+    from.convertVelocity(vel, pos, frame, "system", time, vel);
+    from.convertPosition(pos, frame, "system", time, pos);
+    from.convertOrientation(orient, frame, "system", time, orient);
+    if (held) {
+      from.convertPosition(held.position, "surface", "system", time, held.position);
+      from.convertOrientation(held.orientation, "surface", "system", time, held.orientation);
+    }
+    this.adopt(placed);
+    this.field = field;
+    this.suitable = suitable;
+    const { frames: to } = this;
+    this.frame = held ? "surface" : "planet";
+    to.convertVelocity(vel, pos, "system", this.frame, time, vel);
+    to.convertPosition(pos, "system", this.frame, time, pos);
+    to.convertOrientation(orient, "system", this.frame, time, orient);
+    if (held) {
+      to.convertPosition(held.position, "system", "surface", time, held.position);
+      to.convertOrientation(held.orientation, "system", "surface", time, held.orientation);
+    }
+    this.floor = NaN;
+    // The planet and start that were faced are not this body's.
+    if (this.followed !== "sun") this.followed = null;
+    this.publish();
+  }
+
+  private adopt(placed: Placed): void {
+    const { body } = placed;
+    this.placed = placed;
+    this.body = body;
+    this.water = new Water(body.sea);
+    this.frames = new Frames(this.system, placed);
+    this.yearDays = Math.floor(this.frames.year / body.day);
+    this.gravity = gravityOf(body);
+    this.influence = takeoverRadius(this.system, placed);
+  }
+
+  private get start(): Vec3 {
+    let start = this.starts.get(this.body);
+    if (!start) {
+      const { body: { radius }, field, water: { still } } = this;
+      const dir = findSpawn(radius, field, this.sunDirection(), still, this.suitable);
+      start = scale(dir, groundRadius(radius, field, dir, still), dir);
+      this.starts.set(this.body, start);
+    }
+    return start;
   }
 
   /** The same object, and the same arrays in it, are rewritten by every `update`. */
@@ -619,14 +672,33 @@ export class Navigator {
       this.stopAgainst(c);
     }
 
+    this.keepOff(undefined, this.star.radius + STAR_CLEARANCE, t0, t1);
+    for (const other of this.system.bodies) {
+      if (other === this.placed) continue;
+      bodyState(this.system, other, t1, a, c);
+      // A moon can be nearer to its planet than that.
+      const apart = length(sub(a, this.frames.planetPosition(t1, b), b));
+      this.keepOff(other, Math.min(HELD_OFF * other.body.radius, apart / 2), t0, t1);
+    }
+  }
+
+  /** Stops the camera `limit` metres from the centre of another body, or without one of the star. */
+  private keepOff(other: Placed | undefined, limit: number, t0: number, t1: number): void {
+    const { frame, pos, prevPos, a, b, c, centre } = this;
     this.frames.convertPosition(prevPos, frame, "system", t0, a);
     this.frames.convertPosition(pos, frame, "system", t1, b);
-    if (sweepSun(this.star, a, b, c)) {
-      this.frames.convertPosition(c, "system", frame, t1, pos);
-      const normal = normalize(c, c);
-      if (frame === "surface") rotate(quatConjugate(this.frames.surfaceRotation(t1, this.q), this.q), normal, normal);
-      this.stopAgainst(normal);
+    set(0, 0, 0, centre);
+    if (other) {
+      bodyState(this.system, other, t0, centre, c);
+      sub(a, centre, a);
+      bodyState(this.system, other, t1, centre, c);
+      sub(b, centre, b);
     }
+    if (!sweepBall(limit, a, b, c)) return;
+    this.frames.convertPosition(add(c, centre, a), "system", frame, t1, pos);
+    const normal = normalize(c, c);
+    if (frame === "surface") rotate(quatConjugate(this.frames.surfaceRotation(t1, this.q), this.q), normal, normal);
+    this.stopAgainst(normal);
   }
 
   /** Removes the velocity into a surface with outward `normal`, in the active frame's axes. */
@@ -725,7 +797,8 @@ export class Navigator {
         if (altitude > SURFACE_EXIT) next = "planet";
       } else if (this.frame === "planet") {
         if (altitude < SURFACE_ENTER) next = "surface";
-        else if (radius > this.influence * 1.02) next = "system";
+        // Around a moon's reach lies its planet's, whose world takes over.
+        else if (radius > this.influence * 1.02 && this.placed.parent === undefined) next = "system";
       } else if (radius < this.influence * 0.98) next = "planet";
       if (next === this.frame) return;
 

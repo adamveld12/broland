@@ -31,11 +31,11 @@ export const umbra = ({ airHeight }: Body): Vec3 => (airHeight > 0 ? [0.06, 0.01
 export const shadowRadius = ({ radius, airHeight }: Body): number => (airHeight > 0 ? radius * 1.015 : radius);
 
 /**
- * The share of sunlight, by colour, that reaches another body past the one the
- * camera is at: 1 outside its shadow, copper in the middle of Terra's. For the
+ * The share of sunlight, by colour, that reaches another body past the one `at`
+ * from which its `centre` is measured: 1 outside its shadow, copper in the middle of Terra's. For the
  * ball as a whole; a shader can do the same for each of its points.
  */
-export function eclipsedLight({ centre, toStar }: Neighbour, at: Body, out: [number, number, number] = [1, 1, 1]): [number, number, number] {
+export function eclipsedLight({ centre, toStar }: Pick<Neighbour, "centre" | "toStar">, at: Body, out: [number, number, number] = [1, 1, 1]): [number, number, number] {
   // The star is all but equally far from every body of a planet's family.
   const share = hiddenShare(toStar, Math.asin(SUN.radius / AU), [-centre[0], -centre[1], -centre[2]], shadowRadius(at));
   const left = umbra(at);

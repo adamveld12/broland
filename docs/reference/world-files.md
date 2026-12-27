@@ -202,7 +202,7 @@ See [Sky and atmosphere](sky-and-atmosphere.md).
 | Name | File | Notes |
 |---|---|---|
 | `Section` (`key`, `save`, `load`, `onChange`) | `src/studio/types.ts` | A part of a planet that saves itself. `load(null)` resets it. |
-| `World` (`name`, `status`, `start`, `newWorld`, `export`, `import`) | `src/world/index.ts` | Operations run one at a time. |
+| `World` (`name`, `status`, `restore`, `resume`, `start`, `stop`, `newWorld`, `export`, `import`) | `src/world/index.ts` | Operations run one at a time. |
 | `encode`, `decode`, `WorldDocument` | `src/world/file.ts` | The file format. |
 | `readSaved`, `writeSaved` | `src/world/store.ts` | IndexedDB. |
 
