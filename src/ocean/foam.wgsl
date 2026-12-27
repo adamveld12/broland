@@ -12,7 +12,7 @@ struct Params {
   // z: grid side
   grid: array<vec4f, 4>,
   rest: array<vec4f, ${TRAINS} + 3>,
-  // x: breaking threshold, y: wind speed, z: spread of grid 2's folding, w: of grid 1's
+  // x: breaking threshold, z: spread of grid 2's folding, w: of grid 1's
   foam: vec4f,
   // xy: drift in sides of grid 1, z: share of the foam kept, w: lift of the mean height
   drift: vec4f,

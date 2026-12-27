@@ -16,7 +16,8 @@ struct ocean_Params {
   // zw: direction of the wind sea in the pattern
   wind: vec4f,
   swell: array<vec4f, ocean_TRAINS>,
-  // x: breaking threshold, y: wind speed, z: spread of grid 2's folding, w: of grid 1's
+  // x: breaking threshold, y: wind that a fully grown sea would break as much under, z: spread of
+  // grid 2's folding, w: of grid 1's
   foam: vec4f,
   // xy: foam's drift in sides of grid 1, z: share of the foam kept, w: lift of the mean height
   drift: vec4f,

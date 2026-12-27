@@ -20,7 +20,7 @@ Water lies wherever the terrain is below 0 m. There is one sea level.
 | Wind sea | Waves that grow with the wind speed, how long it has blown, and the open water upwind | The weather at the camera; the weather's time and seed |
 | Swell | Up to three longer wave trains from distant storms, or left by a wind that turned | Storms of the last four days; land in the way |
 | Shallow water | Long waves shrink in shallows and are flat at the shoreline | Water depth |
-| Whitecaps | Breaking crests from about 4 m/s of wind, with lace-like foam that fades; lines of old foam along the wind above 11 m/s | Wind speed |
+| Whitecaps | Breaking crests from about 4 m/s of wind, with lace-like foam that fades; lines of old foam along the wind above 11 m/s | Wind speed and wave period |
 | Shore wash | A foam front running up and back in water under 1.2 m deep | Depth; repeats out of step along the shore |
 | Colour | Dark blue deep water, green shallows, visible sea bed down to 80 m depth | Depth, sun, sky, cloud |
 | Reflections | Sky, clouds and sun glitter; wider and duller where waves are smaller than a pixel | Wind speed, view distance |
@@ -43,7 +43,7 @@ The sea is computed once, for the camera's place. Waves far away use the same wa
 `seaAt` is a function of place, weather time, seed and the weather settings.
 
 - **Fetch:** three rays upwind (0 and ±0.35 rad) are walked until they meet land, at most 1000 km, and averaged. Land within 5 km of a camera ashore is stepped over. The fetch ends where the storm's wind ends: each stretch of open water counts by how much its own wind blows towards the place, compared with the wind there.
-- **Wind sea:** the local wind at 10 m is looked up for each 3 h of the last 48 h. The sea grows by the JONSWAP duration and fetch relations, outlasts a dropping wind, and, where the wind turns away (cosine below 0.7), the old sea is kept as a swell. The result is a wind speed and an inverse wave age between 0.84 (fully grown) and 5. Above 10 m/s the sea stops short of fully grown, as strong winds seldom last long enough.
+- **Wind sea:** the local wind at 10 m is looked up for each 3 h of the last 48 h. The sea grows by the JONSWAP duration and fetch relations, outlasts a dropping wind, and, where the wind turns away (cosine below 0.7), the old sea is kept as a swell. The result is a wind speed and an inverse wave age between 0.84 (fully grown) and 5. Above 10 m/s the sea stops short of fully grown, as strong winds seldom last long enough. From 10 to 20 m/s of wind its waves are made up to 1.45 times shorter at the same height, so that storms are steep, but never by so much that their height passes 0.05 of their length.
 - **Storm swell:** for each low, every 6 h over the last 96 h, the strongest wind towards the camera on a ring at 0.6 of its radius gives a height and period (at least 8 m/s). The height falls with distance from a source of the storm's size and arrives at the group speed of its period. Land on the great circle to the storm removes the swell, or cuts it to 0.4 if only one sample of 24 is land.
 - At most three swells of at least 0.15 m are kept, highest first.
 
@@ -86,7 +86,7 @@ Waves in shallow water are reduced per grid: by tanh(2πd/λ) for depth d and a 
 
 `ocean_surface` (`surface.wgsl`) returns a normal, the wind axis, the unresolved slope variance along and across the wind, and foam. Within 5 km it uses the camera's sea; beyond 60 km only the wind of each place; between, a blend.
 
-Whitecap coverage follows Monahan and O'Muircheartaigh 1980: 3.84·10⁻⁶ U^3.41, faded in between 3.5 and 5.5 m/s. It levels off at about a tenth above 20 m/s. Near the camera the foam is drawn where crests break; where it is smaller than a pixel the mean coverage is used. Foam drifts at 2 % of the wind speed and fades to 1/e in 3.5 s.
+Whitecap coverage follows Monahan and O'Muircheartaigh 1980: 3.84·10⁻⁶ U^3.41, faded in between 3.5 and 5.5 m/s. It levels off at about a tenth above 20 m/s. Near the camera U is lessened for young seas, by (0.84 / wave age)^0.32, as short waves break less (after Zhao and Toba 2001): close to a coast that the wind blows off there is little foam. Near the camera the foam is drawn where crests break; where it is smaller than a pixel the mean coverage is used. Foam drifts at 2 % of the wind speed and fades to 1/e in 3.5 s.
 
 `shade_water` (`src/sky/lighting.wgsl`) mixes the water's own light and the reflected sky by a mean Fresnel term, adds sun glitter with Smith shadowing for Gaussian slopes, and lays foam on top. Reflections come from a sky map near the ground and from a sky table and cloud cover otherwise.
 

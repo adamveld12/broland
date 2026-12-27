@@ -27,8 +27,9 @@ const omega = (gravity: number, k: number) => Math.sqrt(gravity * k * (1 + sqr(k
 /**
  * Height spectrum over wavenumber `k` (rad/m), m² per rad/m, for a wind of
  * `wind` m/s at 10 m and an inverse wave age `age` (0.84 fully grown, to 5).
+ * `gain` multiplies the long waves, about the peak.
  */
-function spectrum(gravity: number, k: number, wind: number, age: number): number {
+function spectrum(gravity: number, k: number, wind: number, age: number, gain = 1): number {
   const c = omega(gravity, k) / k;
   const kp = gravity * sqr(age / wind);
   const cp = omega(gravity, kp) / kp;
@@ -41,7 +42,7 @@ function spectrum(gravity: number, k: number, wind: number, age: number): number
   const sigma = 0.08 * (1 + 4 / Math.pow(age, 3));
   const Gamma = Math.exp((-1 / (2 * sqr(sigma))) * sqr(Math.sqrt(k / kp) - 1));
   const Fp = Lpm * Math.pow(gamma, Gamma) * Math.exp((-age / Math.sqrt(10)) * (Math.sqrt(k / kp) - 1));
-  const Bl = ((0.5 * 0.006 * Math.sqrt(age) * cp) / c) * Fp;
+  const Bl = ((gain * 0.5 * 0.006 * Math.sqrt(age) * cp) / c) * Fp;
 
   const alpham = 0.01 * (uStar < CM ? 1 + Math.log(uStar / CM) : 1 + 3 * Math.log(uStar / CM));
   const Fm = Math.exp(-0.25 * sqr(k / KM - 1));
@@ -59,14 +60,14 @@ export interface Bands {
   readonly slopes: number[];
 }
 
-export function bands(body: Body, wind: number, age: number): Bands {
+export function bands(body: Body, wind: number, age: number, gain = 1): Bands {
   const gravity = gravityOf(body);
   let height = 0;
   let lift = 0;
   const slopes = [0, 0, 0, 0];
   for (let k = K_MIN[0], g = 0; k < 1e3; k *= 1.02) {
     while (g < 3 && k >= K_MIN[g + 1]) g++;
-    const share = spectrum(gravity, k * 1.01, wind, age) * k * 0.02;
+    const share = spectrum(gravity, k * 1.01, wind, age, gain) * k * 0.02;
     height += share;
     lift += k * 1.01 * share;
     slopes[g] += sqr(k * 1.01) * share;

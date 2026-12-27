@@ -8,6 +8,7 @@ import type { HeightField, Vec3 } from "../contracts.ts";
 import type { Weather } from "../weather/index.ts";
 import { LOWS, STATE, SYSTEMS } from "../weather/systems.ts";
 import type { Wind } from "../wind/index.ts";
+import { smoothstep } from "../planet/biomes.ts";
 import { bands, type Bands } from "./spectrum.ts";
 
 export interface WaveTrain {
@@ -50,6 +51,10 @@ export interface Sea {
   readonly state: SeaState;
   /** The wind sea's variances. */
   readonly bands: Bands;
+  /** Of the long waves in its spectrum, which keeps the height of a sea made shorter. */
+  readonly gain: number;
+  /** m/s of the wind under which a fully grown sea would break as much as this one does. */
+  readonly breaking: number;
 }
 
 export const TRAINS = 3;
@@ -58,6 +63,11 @@ const HOUR = 3600;
 const FULL = 17_890;
 /** Above this wind at 10 m, m/s, a sea stops short of fully grown: strong winds seldom last long enough. */
 const FULL_WIND = 10;
+/** By how much a storm's waves are shorter than the spectrum has them, and the winds over which that comes in. */
+const SHORTER = 1.45;
+const SHORTER_WINDS = [10, 20] as const;
+/** Height over length past which no sea is shortened: about the steepest that storms were measured to have. */
+const STEEPEST = 0.05;
 const FETCH_LIMIT = 1_000_000;
 /** Far ends of the stretches of the upwind ray, metres: short near the place, where the wind changes the sea most. */
 const STRETCHES = [20_000, 50_000, 100_000, 175_000, 275_000, 425_000, 650_000, FETCH_LIMIT];
@@ -171,9 +181,20 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
     period = Math.max(periodOf(G, x, u), period * Math.exp(-STEP / 18));
     speed = Math.max(u, speed * Math.exp(-STEP / 9));
   }
-  const waveAge = Math.min(5, Math.max(0.84, (2 * Math.PI * speed) / (G * period)));
-  const local = bands(body, speed, waveAge);
-  const windSea: WaveTrain = { height: 4 * Math.sqrt(local.height), period: (2 * Math.PI * speed) / (G * waveAge), direction: to };
+  const grownAge = Math.min(5, Math.max(0.84, (2 * Math.PI * speed) / (G * period)));
+  const usual = bands(body, speed, grownAge);
+  const height = 4 * Math.sqrt(usual.height);
+  // The same height on shorter waves: they are as tall, and steeper.
+  const steep = (height * G * grownAge ** 2) / (2 * Math.PI * speed ** 2);
+  const shorter = Math.max(1, Math.min(1 + (SHORTER - 1) * smoothstep(...SHORTER_WINDS, speed), STEEPEST / steep));
+  const waveAge = grownAge * Math.sqrt(shorter);
+  const gain = usual.height / bands(body, speed, waveAge).height;
+  const local = bands(body, speed, waveAge, gain);
+  const windSea: WaveTrain = { height, period: (2 * Math.PI * speed) / (G * waveAge), direction: to };
+  // Whitecaps go with the wind's friction squared times the waves' period (Zhao and Toba 2001),
+  // so the small waves near a coast that the wind blows off break less. The coverage in
+  // surface.wgsl goes with the power 3.41 of this.
+  const breaking = speed * (0.84 / grownAge) ** (1.09 / 3.41);
   yield;
 
   const { seed, temperature, wind: strength } = weather.settings;
@@ -259,6 +280,8 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
   const highest = swells[0] && swells[0].height > windSea.height ? swells[0] : windSea;
   return {
     bands: local,
+    gain,
+    breaking,
     state: {
       windSpeed: speed,
       waveAge,

@@ -79,9 +79,9 @@ export class Ocean implements OceanSurface {
   /** Set when `sea` has not yet reached the GPU. */
   private fresh = false;
   /** As the surface has them now: standard deviation of height, longest peak, slope variance per grid. */
-  private readonly eased = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0], lift: 0, speed: 0 };
+  private readonly eased = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0], lift: 0, speed: 0, breaking: 0 };
   private readonly referenceSlopes: number;
-  private readonly wanted = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0], lift: 0, speed: 0 };
+  private readonly wanted = { deviation: 0, longest: SHORTEST_PEAK, slopes: [0], lift: 0, speed: 0, breaking: 0 };
   /** How far the foam has drifted, in sides of the first grid. */
   private readonly drift = [0, 0];
   private readonly foam: { pipeline: GPUComputePipeline; group: GPUBindGroup };
@@ -330,7 +330,7 @@ export class Ocean implements OceanSurface {
   }
 
   /** Writes the wind sea and swell into the parameters, in the pattern's axes, and what they come to. */
-  private want({ state, bands }: Sea): void {
+  private want({ state, bands, gain, breaking }: Sea): void {
     const p = this.params;
     const inPattern = ({ direction }: WaveTrain) => {
       const x = direction[0] * p[0] + direction[1] * p[1] + direction[2] * p[2];
@@ -338,12 +338,14 @@ export class Ocean implements OceanSurface {
       const l = Math.hypot(x, y) || 1;
       return [x / l, y / l];
     };
+    p[26] = gain;
     p.set([state.windSpeed, state.waveAge, ...inPattern(state.windSea)], 32);
     const wanted = this.wanted;
     wanted.slopes = [...bands.slopes];
     wanted.longest = SHORTEST_PEAK;
     wanted.lift = bands.lift;
     wanted.speed = state.windSpeed;
+    wanted.breaking = breaking;
     let variance = bands.height;
     const gravity = gravityOf(this.body);
     const length = (period: number) => (gravity * period * period) / (2 * Math.PI);
@@ -394,6 +396,7 @@ export class Ocean implements OceanSurface {
     wanted.slopes.forEach((slope, g) => (eased.slopes[g] += (slope - eased.slopes[g]) * ease));
     eased.lift += (wanted.lift - eased.lift) * ease;
     eased.speed += (wanted.speed - eased.speed) * ease;
+    eased.breaking += (wanted.breaking - eased.breaking) * ease;
     const slopes = eased.slopes.reduce((a, b) => a + b);
     eased.slopes.forEach((slope, g) => (p[11 + 4 * g] = slope / Math.max(slopes, 1e-9)));
     // A field this size holds crests of about five deviations.
@@ -404,8 +407,8 @@ export class Ocean implements OceanSurface {
     this.anchors.forEach((anchor, g) => p.set(anchor, 8 + 4 * g));
     // Breaking where the second grid folds this many spreads or more: fitted by measurement so that
     // the foam covers what ocean_coverage in surface.wgsl says. Light wind breaks nothing.
-    const threshold = eased.speed > 4 ? 2.87 - 0.062 * Math.min(eased.speed, 20) : 100;
-    p.set([threshold, eased.speed, CHOP * Math.sqrt(eased.slopes[1]), CHOP * Math.sqrt(eased.slopes[0])], 48);
+    const threshold = eased.breaking > 4 ? 2.87 - 0.062 * Math.min(eased.breaking, 20) : 100;
+    p.set([threshold, eased.breaking, CHOP * Math.sqrt(eased.slopes[1]), CHOP * Math.sqrt(eased.slopes[0])], 48);
     if (run) {
       p[25] = this.elapsed;
       const step = (DRIFT * eased.speed * this.elapsed) / GRIDS[0];

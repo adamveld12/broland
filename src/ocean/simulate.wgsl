@@ -11,7 +11,7 @@ struct Params {
   e2: vec4f,
   // xy: pattern coordinate, z: grid side, w: share of slope variance
   grid: array<vec4f, 4>,
-  // x: height bound, y: seconds since the last simulation
+  // x: height bound, y: seconds since the last simulation, z: gain of the wind sea's long waves
   more: vec4f,
   // x: share of the way to the new amplitudes
   sea: vec4f,
@@ -51,7 +51,7 @@ fn density(k: vec2f) -> f32 {
   let sigma = 0.08 * (1.0 + 4.0 / (age * age * age));
   let off = sqrt(len / kp) - 1.0;
   let fp = lpm * pow(gamma, exp(-off * off / (2.0 * sigma * sigma))) * exp(-age / sqrt(10.0) * off);
-  let bl = 0.5 * 0.006 * sqrt(age) * cp / c * fp;
+  let bl = params.more.z * 0.5 * 0.006 * sqrt(age) * cp / c * fp;
   let alpham = 0.01 * (1.0 + select(3.0, 1.0, ustar < 0.23) * log(ustar / 0.23));
   let bh = 0.5 * max(alpham, 0.0) * 0.23 / c * exp(-0.25 * (len / 370.0 - 1.0) * (len / 370.0 - 1.0)) * lpm;
   let x = min(10.0, log(2.0) / 4.0 + 4.0 * pow(c / cp, 2.5) + 0.13 * ustar / 0.23 * pow(0.23 / c, 2.5));

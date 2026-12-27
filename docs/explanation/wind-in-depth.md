@@ -191,7 +191,7 @@ period = 0.286 * x^(1/3) * u / g
 height = 0.0016 * sqrt(x) * u² / g                                           significant height
 ```
 
-Above 10 m/s the sea stops short of fully grown, as strong winds seldom last long enough.
+Above 10 m/s the sea stops short of fully grown, as strong winds seldom last long enough. Storm waves are then made shorter at the same height, so that they are steep.
 
 The speed and wave age then select the wave spectrum that the GPU simulates (`src/ocean/spectrum.ts`). The calculation is split into pieces and given about 1 ms per frame, and the surface eases toward a new result over a few seconds. These lookups use no gusts and no terrain.
 
