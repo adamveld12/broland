@@ -7,6 +7,7 @@
 import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
+import type { Season } from "./heat.ts";
 
 /**
  * The belts of east wind that the weather map and the wind share: the trades',
@@ -23,16 +24,20 @@ export function withBelts(code: string): string {
     .replace("${POLAR}", list(BELT_EDGES.slice(2)));
 }
 
-/** Lows of the mid-latitudes, half in each hemisphere, then tropical clusters. */
-export const LOWS = 20;
-export const SYSTEMS = 32;
+/** Lows of the mid-latitudes, half in each hemisphere, then highs, tropical clusters, and centres that stay over land and sea. */
+export const LOWS = 24;
+export const HIGHS = 12;
+export const TROPICS = 12;
+export const SEATS = 12;
+export const SYSTEMS = LOWS + HIGHS + TROPICS + SEATS;
 /**
  * Numbers of one system in `Systems.state`: centre x y z, radius in planet
- * radii, strength, twist, phase, kind (the hemisphere's sign, twice that for a
- * tropical cluster), and its travel east and north in metres a second of weather
- * time at normal wind.
+ * radii, strength of its cloud, twist, phase, kind (the hemisphere's sign, times
+ * 2 for a tropical cluster, 3 for a high and 4 for one that stays), its travel
+ * east and north in metres a second of weather time at normal wind, and its
+ * depth in hPa, negative for a low.
  */
-export const STATE = 10;
+export const STATE = 11;
 /** Generations of a slot whose birthplaces are remembered, for looks back in time. */
 const REMEMBERED = 8;
 /** Words of one system: eight snorm16. */
@@ -77,9 +82,9 @@ export class Systems {
   }
 
   /** Writes map.wgsl's systems as they are once the winds have blown for `time` seconds. */
-  write(out: Uint32Array, seed: number, time: number, warmth: number): void {
+  write(out: Uint32Array, seed: number, time: number, warmth: number, season: Season): void {
     const s = this.packing;
-    this.state(s, seed, time, warmth);
+    this.state(s, seed, time, warmth, season);
     for (let i = 0; i < SYSTEMS; i++) {
       const at = i * SYSTEM_WORDS, from = i * STATE;
       out[at] = pack(s[from], s[from + 1]);
@@ -90,10 +95,17 @@ export class Systems {
   }
 
   /** Every system once the winds have blown for `time` seconds, STATE numbers each. */
-  state(out: Float64Array, seed: number, time: number, warmth: number): void {
+  state(out: Float64Array, seed: number, time: number, warmth: number, season: Season): void {
     const { day, radius: planet } = this.body;
     for (let i = 0; i < SYSTEMS; i++) {
-      const tropical = i >= LOWS;
+      const tropical = i >= LOWS + HIGHS && i < LOWS + HIGHS + TROPICS;
+      // Without strength or depth nothing reads a centre.
+      if (i >= LOWS && !tropical) {
+        out.fill(0, i * STATE, (i + 1) * STATE);
+        out[i * STATE + 2] = 1;
+        out[i * STATE + 3] = 0.1;
+        continue;
+      }
       const life = day * (3 + 5 * hash(seed, i, 0, 0));
       const turns = time / life + hash(seed, i, 0, 1);
       const generation = Math.floor(turns);

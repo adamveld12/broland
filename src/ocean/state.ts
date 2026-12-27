@@ -44,7 +44,7 @@ export interface SeaState {
   readonly swells: readonly Swell[];
 }
 
-export type SeaWeather = Pick<Weather, "settings" | "time" | "driftAt" | "systems">;
+export type SeaWeather = Pick<Weather, "settings" | "season" | "time" | "driftAt" | "systems">;
 
 export interface Sea {
   readonly state: SeaState;
@@ -162,7 +162,7 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
   const radii: number[] = [];
   for (let step = 1; step <= SWELL_STEPS && strength > 0; step++) {
     const age = step * SWELL_STEP * HOUR;
-    weather.systems.state(states, seed, weather.driftAt(time - age), temperature);
+    weather.systems.state(states, seed, weather.driftAt(time - age), temperature, weather.season);
     // Copied first, as looking up the wind may move the systems to another time.
     const lows = states.slice(0, LOWS * STATE);
     for (let i = 0; i < LOWS; i++) {

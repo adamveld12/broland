@@ -354,7 +354,7 @@ async function main(): Promise<void> {
     (x, y) => coast(x, y) ? [220, 220, 220] : over([20, 24, 32], ramp(typeStops, type[y * W + x]), Math.min(1, cover[y * W + x] / 0.6)));
 
   const states = new Float64Array(SYSTEMS * STATE);
-  weather.systems.state(states, weather.settings.seed, weather.driftAt(MAP_TIME), 0);
+  weather.systems.state(states, weather.settings.seed, weather.driftAt(MAP_TIME), 0, weather.season);
   const low: Rgb = [255, 210, 60], tropical: Rgb = [255, 90, 90];
   await save("storm-systems", {
     title: `The ${SYSTEMS} moving systems over cloud cover: circle = one system radius (its effect reaches 2.6), line width = strength`,

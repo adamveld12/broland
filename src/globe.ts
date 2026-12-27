@@ -47,6 +47,7 @@ import { TrackStore } from "./tracks/tiles.ts";
 import { TrackWindow } from "./tracks/window.ts";
 import { Vectors } from "./vector/index.ts";
 import { featureSection } from "./vector/section.ts";
+import { seasonOf } from "./weather/heat.ts";
 import type { Weather } from "./weather/index.ts";
 import { LocalAir, newPlace } from "./weather/local.ts";
 import { Wind } from "./wind/index.ts";
@@ -456,6 +457,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       vectors.update(view.surfacePos);
     },
     prepare(encoder, view, { waveStep, elapsed }) {
+      cloudField.weather.season = seasonOf(system, placed, view.time);
       localAir.update(view.sunOffset);
       airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
       ocean.update(view, waveStep, encoder);

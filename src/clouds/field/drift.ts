@@ -85,6 +85,9 @@ export class CloudDrift {
         get time() {
           return slot.centre;
         },
+        get season() {
+          return weather.season;
+        },
         driftAt: (time) => time,
         fairAt: (drift) => weather.fairAt(drift),
         systems: weather.systems,

@@ -25,6 +25,7 @@ import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Air } from "../sky/air.ts";
+import { EQUINOX } from "../weather/heat.ts";
 import { START, type Weather } from "../weather/index.ts";
 import { BELT_EDGES, BELT_SPEEDS, LOWS, STATE, SYSTEMS, withBelts } from "../weather/systems.ts";
 import source from "./wind.wgsl" with { type: "text" };
@@ -110,6 +111,7 @@ export class Wind {
   private seed = NaN;
   private warmth = NaN;
   private version = NaN;
+  private season = EQUINOX;
 
   private readonly mean = new Float64Array(3);
   private readonly carry = new Float64Array(3);
@@ -122,7 +124,7 @@ export class Wind {
   constructor(
     private readonly device: GPUDevice,
     private readonly body: Body,
-    private readonly weather: Pick<Weather, "settings" | "time" | "driftAt" | "fairAt" | "systems">,
+    private readonly weather: Pick<Weather, "settings" | "season" | "time" | "driftAt" | "fairAt" | "systems">,
     private readonly air: Pick<Air, "settings">,
     private readonly heightAt: (dir: Vec3) => number,
   ) {
@@ -274,14 +276,15 @@ export class Wind {
 
   private prepare(drift: number): void {
     const { seed, temperature } = this.weather.settings;
-    const systems = this.weather.systems;
-    if (drift === this.drift && seed === this.seed && temperature === this.warmth && systems.version === this.version) return;
+    const { systems, season } = this.weather;
+    if (drift === this.drift && seed === this.seed && temperature === this.warmth && systems.version === this.version && season === this.season) return;
     this.drift = drift;
     this.seed = seed;
     this.warmth = temperature;
     this.version = systems.version;
+    this.season = season;
     const s = this.states, table = this.table;
-    systems.state(s, seed, drift, temperature);
+    systems.state(s, seed, drift, temperature, season);
     for (let i = 0; i < SYSTEMS; i++) {
       const from = i * STATE, at = i * 8;
       const x = s[from], y = s[from + 1], z = s[from + 2], kind = s[from + 7];
