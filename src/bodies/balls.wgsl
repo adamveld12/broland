@@ -6,15 +6,16 @@ struct balls_Ball {
   centre: vec4f, // xyz: from the camera, unit; w: radius over distance
   sun: vec4f,    // xyz: from the ball to the sun; w: distance to its centre, m
   turn: vec4f,   // quaternion from our axes to its own
-  look: vec4f,   // x: 0 with clouds, 1 without air, 2 with bare land under its air; y: light from the planet on its night side, share of sunlight; z: radius, m; w: air's rim, share of the radius
+  look: vec4f,   // x: 0 with clouds, 1 without air, 2 with bare land under its air, 3 a small moon that is no ball; y: light from the planet on its night side, share of sunlight; z: radius, m; w: air's rim, or how far a small moon rises above its radius, share of that
   shadow: vec4f, // xyz: from its centre to the body whose shadow can fall on it, m; w: how wide that is cast, m
   light: vec4f,  // rgb: how an eye adapted to it sees the middle of that shadow; w: the sun's angular radius there
   air: vec4f,    // rgb: colour of the air at its rim; w: 0, or how far the world drawn has faded into this, its ball
+  axes: vec3f,   // half the lengths of a small moon, radii
   sunlight: f32, // how bright the sun is there, against 1 AU from it
 }
 
 @group(3) @binding(0) var<uniform> balls_ball: balls_Ball;
-// Without air: r = reflectance, g = height in metres. Bare land: rgb = reflectance, a = height. With clouds: sqrt of the ground's colour, a = cloud.
+// Without air: r = reflectance, g = height above the smooth shape in metres. Bare land and small moons: rgb = reflectance, a = height. With clouds: sqrt of the ground's colour, a = cloud.
 @group(3) @binding(1) var balls_map: texture_cube<f32>;
 @group(3) @binding(2) var balls_sampler: sampler;
 
@@ -97,12 +98,77 @@ fn balls_surface(n: vec3f, mu: f32, footprint: f32) -> vec3f {
   return mix(color, balls_ball.air.rgb * 0.55, 0.08 + 0.7 * rim * rim * rim) * sky_SUN_E / sky_PI * light;
 }
 
+// Radii from a small moon's centre to its ground in the direction `n`, its own axes.
+fn balls_ground(n: vec3f, level: f32) -> vec3f {
+  return n * (1.0 / length(n / balls_ball.axes) + textureSampleLevel(balls_map, balls_sampler, n, level).a / balls_ball.look.z);
+}
+
+// How far a point in its own axes lies above that ground, radii.
+fn balls_above(p: vec3f, level: f32) -> f32 {
+  return length(p) - length(balls_ground(normalize(p), level));
+}
+
+// A small moon, followed along the ray to its true outline. rgb: radiance; a: share of the pixel.
+fn balls_rock(dir: vec3f, pixel: f32) -> vec4f {
+  let far = 1.0 / balls_ball.centre.w;
+  // From its centre to the nearest point of the ray, radii.
+  let middle = (dir * dot(dir, balls_ball.centre.xyz) - balls_ball.centre.xyz) * far;
+  let span = 1.0 + balls_ball.look.w;
+  let reach = span * span - dot(middle, middle);
+  if (reach <= 0.0) { return vec4f(0.0); }
+  let wide = pixel * far;
+  let texel = 1.5708 / f32(textureDimensions(balls_map).x);
+  let level = max(log2(wide / texel), 0.0);
+  let origin = balls_turned(middle);
+  let way = balls_turned(dir);
+  var t = -sqrt(reach);
+  var nearest = 1e9;
+  var at = t;
+  for (var i = 0; i < 48 && t * t <= reach * 1.0001; i++) {
+    let above = balls_above(origin + way * t, level);
+    if (above < nearest) {
+      nearest = above;
+      at = t;
+    }
+    if (above < 0.3 * wide) { break; }
+    t += max(0.6 * above, 0.3 * wide);
+  }
+  let cover = saturate(1.3 - nearest / wide);
+  if (cover <= 0.0) { return vec4f(0.0); }
+
+  let point = origin + way * at;
+  let n = normalize(point);
+  let a = normalize(cross(n, select(vec3f(0.0, 0.0, 1.0), vec3f(1.0, 0.0, 0.0), abs(n.z) > 0.9)));
+  let b = cross(n, a);
+  let e = max(texel, wide);
+  let normal = normalize(cross(
+    balls_ground(normalize(n + a * e), level) - balls_ground(normalize(n - a * e), level),
+    balls_ground(normalize(n + b * e), level) - balls_ground(normalize(n - b * e), level),
+  ));
+  let sun = balls_turned(balls_ball.sun.xyz);
+  // The shadows it casts on itself.
+  var open = 1.0;
+  var d = 0.02;
+  for (var i = 0; i < 16; i++) {
+    open = min(open, saturate(0.5 + balls_above(point + normal * e + sun * d, level) / (0.04 * d)));
+    d *= 1.4;
+  }
+  let mu0 = max(dot(normal, sun), 0.0);
+  let lit = 2.0 * mu0 / (mu0 + max(-dot(normal, way), 0.05)) * open;
+  let colour = textureSampleLevel(balls_map, balls_sampler, n, level).rgb;
+  let sunlight = balls_sunlight((middle + dir * at) * balls_ball.look.z);
+  return vec4f(colour * sky_SUN_E / sky_PI * (lit + balls_ball.look.y) * sunlight * cover, cover);
+}
+
 // The whole disc as one point: its mean radiance at this phase.
 fn balls_mean(phase: f32) -> vec3f {
   let a = clamp(phase, 0.001, sky_PI - 0.001);
-  if (balls_ball.look.x == 1.0) {
+  let small = balls_ball.look.x > 2.5;
+  if (small || balls_ball.look.x == 1.0) {
     let law = 1.0 - sin(a * 0.5) * tan(a * 0.5) * log(1.0 / tan(a * 0.25));
-    return 0.125 * sky_SUN_E / sky_PI * (law + balls_ball.look.y);
+    var albedo = vec3f(0.125);
+    if (small) { albedo = textureSampleLevel(balls_map, balls_sampler, balls_turned(-balls_ball.centre.xyz), 16.0).rgb; }
+    return albedo * sky_SUN_E / sky_PI * (law + balls_ball.look.y);
   }
   let law = (sin(a) + (sky_PI - a) * cos(a)) / sky_PI;
   var colour = vec3f(0.19, 0.24, 0.33);
@@ -122,12 +188,13 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
   let radius = asin(min(s, 1.0));
   let size = radius / pixel;
   let off = angle / pixel;
-  let halo = balls_ball.look.w * radius / pixel;
-  if (off > size + 4.0 * halo + 2.5) { return vec4f(0.0); }
+  let small = balls_ball.look.x > 2.5;
+  let halo = select(balls_ball.look.w * size, 0.0, small);
+  if (off > size * select(1.0, 1.0 + balls_ball.look.w, small) + 4.0 * halo + 2.5) { return vec4f(0.0); }
   // Against its brightness by night, when the exposure is wide open.
-  // A moon is shown brighter than a planet under the same sun: it is dark rock, seen mostly against black.
-  let airless = balls_ball.look.x == 1.0;
-  let bright = balls_ball.sunlight * min(select(1.6, 3.2, airless) / max(sky_u.exposure, 0.01), select(1.0, 1.7, airless));
+  // A moon is shown brighter than a planet under the same sun: it is dark rock, seen mostly against black. A small one is met from near by, where it must match its ground.
+  let airless = small || balls_ball.look.x == 1.0;
+  let bright = balls_ball.sunlight * min(select(1.6, 3.2, airless) / max(sky_u.exposure, 0.01), select(select(1.0, 1.7, airless), 1.2, small));
 
   var result = vec4f(0.0);
   let whole = smoothstep(1.0, 2.5, size);
@@ -145,7 +212,9 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
     let hue = pow(mean, vec3f(1.7));
     sky_planet = hue / max(dot(hue, vec3f(0.2126, 0.7152, 0.0722)), 1e-12) * shown * pow(max(sky_u.exposure, 0.3), -0.7) * exp(-0.5 * off * off);
   }
-  if (whole > 0.0) {
+  if (whole > 0.0 && small) {
+    result += balls_rock(dir, pixel) * whole;
+  } else if (whole > 0.0) {
     // The nearest point of the sphere to this ray; at and beyond the edge, the limb.
     let sine = min(across, s);
     let side = perp * (sine / max(across, 1e-12));
@@ -174,7 +243,8 @@ fn balls_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   // Taken before any branch: derivatives need uniform control flow.
   let pixel = length(fwidth(dir)) * 0.7071;
   let ball = balls_look(dir, pixel);
-  if (all(ball == vec4f(0.0))) { discard; }
+  // WebKit writes a pixel that is discarded if the shader goes on after it.
+  if (all(ball == vec4f(0.0))) { discard; return vec4f(0.0); }
   let in = sky_Vertex(position, uv);
   let faded = balls_ball.air.w;
   if (faded > 0.0) {
@@ -187,7 +257,7 @@ fn balls_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
     if (balls_ball.sun.w < length(sky_unproject(uv, depth))) {
       return vec4f(sky_compose(in, dir, pixel, vec4f(0.0)) * (1.0 - ball.a) + ball.rgb, 1.0);
     }
-    if (textureSampleLevel(sky_scene, sky_sampler, uv, 0.0).a >= 1.0) { discard; }
+    if (textureSampleLevel(sky_scene, sky_sampler, uv, 0.0).a >= 1.0) { discard; return vec4f(0.0); }
   }
   return vec4f(sky_compose(in, dir, pixel, ball), 1.0);
 }

@@ -1,5 +1,6 @@
-/** The system the engine starts in: Terra, which is Earth-like but not Earth, its moon, and Mars. */
-import { GRAVITATION, type Body, type System } from "./body.ts";
+/** The system the engine starts in: Terra, which is Earth-like but not Earth, its moon, and Mars with its two. */
+import { GRAVITATION, type Body, type Orbit, type System } from "./body.ts";
+import { DEIMOS, PHOBOS } from "./mars-moons.ts";
 import { MARS } from "./mars.ts";
 
 const AU = 149_597_870_700;
@@ -34,6 +35,11 @@ export const LUNA: Body = {
   sea: false,
 };
 
+// At the start in the spring of its north, and in Terra's evening sky.
+const MARS_ORBIT: Orbit = { axis: 1.5237 * AU, eccentricity: 0.0934, inclination: 0.0323, node: 0.866, periapsis: 5, anomaly: 1.54 };
+/** Of its equator from the system's plane: the axis tilts further about the line that the orbit does. */
+const MARS_EQUATOR = MARS_ORBIT.inclination + MARS.tilt;
+
 export const HOME: System = {
   name: "Home",
   // Heavy enough for a year of 365.25 days.
@@ -41,7 +47,9 @@ export const HOME: System = {
   bodies: [
     { body: TERRA, orbit: { axis: AU, eccentricity: 0, inclination: 0, node: 0, periapsis: 0, anomaly: 0 } },
     { body: LUNA, parent: "Terra", orbit: { axis: 384_400_000, eccentricity: 0.0549, inclination: 0.0898, node: 0, periapsis: 0, anomaly: 0 } },
-    // At the start in the spring of its north, and in Terra's evening sky.
-    { body: MARS, orbit: { axis: 1.5237 * AU, eccentricity: 0.0934, inclination: 0.0323, node: 0.866, periapsis: 5, anomaly: 1.54 } },
+    { body: MARS, orbit: MARS_ORBIT },
+    // At the start the sun is in the afternoon over their near sides, clear of Mars.
+    { body: PHOBOS, parent: "Mars", orbit: { axis: 9_375_000, eccentricity: 0.0151, inclination: MARS_EQUATOR + 0.0189, node: MARS_ORBIT.node, periapsis: 3.78, anomaly: 4.55 } },
+    { body: DEIMOS, parent: "Mars", orbit: { axis: 23_457_000, eccentricity: 0.0002, inclination: MARS_EQUATOR + 0.0312, node: MARS_ORBIT.node, periapsis: 0, anomaly: 1.8 } },
   ],
 };
