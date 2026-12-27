@@ -15,6 +15,8 @@ docker run --rm -e PUBLIC_IP=127.0.0.1 \
 
 `PUBLIC_IP` is the address browsers send UDP to. Inside a container the relay sees only the container's address, so set it: `127.0.0.1` for a browser on the same machine, otherwise the machine's address.
 
+Colima 0.10.3 as installed by default forwards the TCP ports to the Mac but not the UDP one, so no browser can connect to the container. Use `go run` there, below.
+
 To run it without a container, with the Go version named in `relay/mise.toml`:
 
 ```sh
