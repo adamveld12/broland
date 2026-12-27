@@ -1,7 +1,7 @@
 // The ground of any world without a sea or life. Mirrors bare.ts, formula for
 // formula. A world puts its own shader after it, which gives land_Own,
 // land_CROWD, land_DEPTH, land_MOUND, land_HOLD, land_start(), land_kept(), land_colour() and land_face(): see bareCode.
-// Needs `body_RADIUS`, the body's height bounds and hash() and corner() of
+// Needs `body_RADIUS`, the body's height bounds, the numbers of noises and levels and hash() and corner() of
 // terrain.wgsl before it. As there, no large coordinate is held in f32: positions are
 // metres from the tile centre, and each lattice carries that centre's cell and
 // fraction, computed in 64-bit.
@@ -25,8 +25,8 @@ struct bare_Tile {
   slot: u32,
   painted: u32,
   own: land_Own,
-  noises: array<bare_Octave, 24>,  // wavelengths halving from 1600 km
-  levels: array<bare_Octave, 20>,  // crater lattices, cells halving from 560 km
+  noises: array<bare_Octave, bare_NOISES>,  // wavelengths halving from 1600 km, or less on a small body
+  levels: array<bare_Octave, bare_LEVELS>,  // crater lattices, cells halving from bare_LARGEST_CELL
 }
 
 @group(0) @binding(0) var<uniform> bare: bare_Tile;
@@ -38,8 +38,6 @@ struct bare_Ground {
 
 // Noise index of the relief that goes with crater level 0.
 const bare_LEVEL_NOISE = 4;
-const bare_LEVELS = 20;
-const bare_LARGEST_CELL = 560000.0;
 
 // What the steps of the ground add up, coarse to fine; a tile keeps it at its
 // vertices after the large levels, and goes on from there between them.

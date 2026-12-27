@@ -1,6 +1,6 @@
 /**
  * What the ground of any world without a sea or life is made of: noise from
- * 1600 km down and craters from 250 km down to 25 cm. A world's own large
+ * 1600 km down and craters from 250 km down to 25 cm, on a small world from about its own size down. A world's own large
  * features come from the `Land` that extends this. `ground` mirrors bare_ground in
  * bare.wgsl, formula for formula, so that what is walked on is what is drawn.
  */
@@ -30,13 +30,14 @@ const OWN_AT = 16;
 const OCTAVE = 8;
 
 /** The shader of a world's ground, with the hash and gradient helpers it shares with terrain.wgsl. Put `bodyWgsl` before it. */
-export const bareCode = ({ body, own, crowd, depth, mound, hold }: Land): string =>
+export const bareCode = ({ body, own, crowd, depth, mound, hold, skipped }: Land): string =>
   `const bare_MIN_HEIGHT = ${body.minHeight.toFixed(1)};\nconst bare_MAX_HEIGHT = ${body.maxHeight.toFixed(1)};\n` +
+  `const bare_NOISES = ${NOISES - skipped};\nconst bare_LEVELS = ${LEVELS - skipped};\nconst bare_LARGEST_CELL = ${(LARGEST_CELL / 2 ** skipped).toFixed(1)};\n` +
   terrainShader.slice(terrainShader.indexOf("fn hash("), terrainShader.indexOf("fn noise(")) +
   `const land_CROWD = ${crowd}u;\nconst land_DEPTH = ${depth.toFixed(4)};\nconst land_MOUND = ${mound.toFixed(4)};\nconst land_HOLD = ${hold.toFixed(1)};\n` + shader + own.shader;
 
 /** Bytes of `bare_Tile`. */
-export const tileBytes = ({ own }: Land): number => (OWN_AT + own.words + (NOISES + LEVELS) * OCTAVE) * 4;
+export const tileBytes = ({ own, skipped }: Land): number => (OWN_AT + own.words + (NOISES + LEVELS - 2 * skipped) * OCTAVE) * 4;
 
 export interface BareSample {
   height: number;
@@ -67,6 +68,8 @@ export interface State {
 
 export abstract class Land {
   abstract readonly own: Own;
+  /** The largest noises and craters that are left out, as the body is too small for them: the first noise is two to four radii long. */
+  readonly skipped: number;
   private readonly noises: Octave[];
   private readonly levels: Octave[];
   protected readonly early = new Float64Array(EARLY);
@@ -78,8 +81,11 @@ export abstract class Land {
   sandy = 0;
 
   constructor(readonly body: Body) {
-    this.noises = Array.from({ length: NOISES }, (_, i) => makeOctave(LARGEST_NOISE / 2 ** i, hash(i, body.seed, 1, 0x4e015e)));
-    this.levels = Array.from({ length: LEVELS }, (_, i) => makeOctave(LARGEST_CELL / 2 ** i, hash(i, body.seed, 2, 0x4e015e)));
+    const skipped = (this.skipped = Math.max(0, Math.floor(Math.log2(LARGEST_NOISE / body.radius)) - 1));
+    const octaves = (count: number, largest: number, kind: number): Octave[] =>
+      Array.from({ length: count - skipped }, (_, i) => makeOctave(largest / 2 ** (i + skipped), hash(i, body.seed, kind, 0x4e015e)));
+    this.noises = octaves(NOISES, LARGEST_NOISE, 1);
+    this.levels = octaves(LEVELS, LARGEST_CELL, 2);
   }
 
   /** Writes the state before the craters: the relief of the noise and the world's large features. `fillEarly` has been called. */
@@ -196,7 +202,7 @@ export abstract class Land {
     const { early, state: s, body: { radius: radiusOfBody } } = this;
     const mare = s.smooth;
     let h = s.height, { tone, erased, bright } = s;
-    for (let k = 0; k < LEVELS; k++) {
+    for (let k = 0; k < this.levels.length; k++) {
       const o = this.levels[k];
       const size = o.wavelength;
       if (0.44 * size <= 2 * spacing) break;

@@ -172,7 +172,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let dv = deltaV * (body_RADIUS + 0.5 * (n + s)) + dir * (n - s);
 
   let normal = normalize(cross(du, dv));
-  textureStore(albedoOut, id.xy, bare.slot, vec4f(land_face(fine[at].colour, dot(normal, normalize(dir)), fine[at].height, bare.spacing / SPLIT), 0.95));
+  textureStore(albedoOut, id.xy, bare.slot, vec4f(land_face(fine[at].colour, dot(normal, body_up(normalize(dir))), fine[at].height, bare.spacing / SPLIT), 0.95));
   textureStore(normalOut, id.xy, bare.slot, vec4f(normal, 0.0));
   // No crowns; sand on dunes, else all gravel, which is the one close detail of
   // src/terrain without grass or rock in it; neither cracked nor littered.
