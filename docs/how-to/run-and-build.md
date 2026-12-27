@@ -68,6 +68,8 @@ Each git tag such as `v0.1.0` becomes a version at `engine/<tag>/`, which pages 
 
 `.gitea/workflows/docs.yml` publishes `main` at <https://broland-docs.surge.sh>, and each pull request at `broland-docs-pr-<number>.surge.sh`. It needs the secret `SURGE_TOKEN`, which `bunx surge token` prints.
 
+On GitHub, `.github/workflows/pages.yml` publishes `main` to GitHub Pages, at <https://adamveld12.github.io/broland/>.
+
 ## If it does not start
 
 | Message | Do |

@@ -1,0 +1,45 @@
+name: pages
+
+# The documentation site on GitHub Pages. Gitea does not run this: it has .gitea/workflows.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      # Not actions/checkout: it cannot fetch from a repository with SHA-256 object names.
+      - name: Check out, with all tags, as each is a version of the engine
+        run: |
+          git clone --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git checkout --detach "$GITHUB_SHA"
+
+      - name: Install Bun, as mise.toml names it
+        run: npm install --global "bun@$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
+
+      - name: Build
+        env:
+          DOCS_SOURCE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}
+        run: bun run docs
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-docs
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
