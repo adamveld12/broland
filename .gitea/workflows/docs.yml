@@ -35,7 +35,10 @@ jobs:
       - name: Publish to surge.sh
         env:
           SURGE_TOKEN: ${{ secrets.SURGE_TOKEN }}
-        run: npx --yes surge ./dist-docs "$DOMAIN"
+        # Pull requests from forks, and those opened with a push to refs/for/, get no secrets: they are only built.
+        run: |
+          if [ -z "$SURGE_TOKEN" ]; then echo "No SURGE_TOKEN here: not published"; exit 0; fi
+          npx --yes surge ./dist-docs "$DOMAIN"
 
       - name: Link the preview on the pull request
         if: github.event_name == 'pull_request' && github.event.action == 'opened'
