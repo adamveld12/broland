@@ -66,11 +66,12 @@ interface Mesh {
 }
 
 export class Rivers {
-  /** Depth first, then colour where it matches: one surface per pixel where meshes overlap. */
-  private readonly pipelines: readonly GPURenderPipeline[];
-  /** The same with the wakes of hulls, built when a hull first shows. */
-  private wakePipelines: readonly GPURenderPipeline[] | null = null;
-  private readonly compile: (wakes: boolean) => readonly GPURenderPipeline[];
+  /**
+   * Depth first, then colour where it matches: one surface per pixel where meshes
+   * overlap. With or without the wakes of hulls, for either pass, built when first drawn.
+   */
+  private readonly pipelines = new Map<string, readonly GPURenderPipeline[]>();
+  private readonly compile: (wakes: boolean, samples: number) => readonly GPURenderPipeline[];
   private readonly bindGroup: GPUBindGroup;
   private readonly waves: WaveTextures;
   private readonly params: Mirror;
@@ -184,23 +185,24 @@ export class Rivers {
       // Sharp bends and lake outlines wind either way.
       primitive: { topology: "triangle-list", cullMode: "none" },
     };
-    this.compile = (wakes) => {
+    this.compile = (wakes, samples) => {
       const constants = { ocean_WAKE: wakes ? 1 : 0 };
+      const either = { ...descriptor, multisample: { count: samples } };
       return [
         device.createRenderPipeline({
-          ...descriptor,
+          ...either,
           label: "rivers depth",
           fragment: { module, entryPoint: "depth_fs", constants, targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
           depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
         }),
         device.createRenderPipeline({
-          ...descriptor,
+          ...either,
           fragment: { module, entryPoint: "fs", constants, targets: [{ format: HDR_FORMAT, blend: { color: blend, alpha: blend } }] },
           depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "equal" },
         }),
       ];
     };
-    this.pipelines = this.compile(false);
+    this.pipelines.set("false 1", this.compile(false, 1));
   }
 
   get gpuBytes(): number {
@@ -285,14 +287,21 @@ export class Rivers {
     this.waves.update(encoder, this.waveTime);
   }
 
-  /** Call in the scene pass after the terrain. Leaves group 0 as it was. */
-  draw(pass: GPURenderPassEncoder): void {
+  /**
+   * Call after everything opaque in a pass of `samples` samples, so that what is
+   * under the water shows through it. Leaves group 0 as it was.
+   */
+  draw(pass: GPURenderPassEncoder, samples = 1): void {
     if (this.drawn.length === 0) return;
+    const wakes = this.ocean.hulls;
+    const key = `${wakes} ${samples}`;
+    let pipelines = this.pipelines.get(key);
+    if (!pipelines) this.pipelines.set(key, (pipelines = this.compile(wakes, samples)));
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.setBindGroup(3, this.ocean.bindGroup);
     pass.setVertexBuffer(0, this.instances);
-    for (const pipeline of this.ocean.hulls ? (this.wakePipelines ??= this.compile(true)) : this.pipelines) {
+    for (const pipeline of pipelines) {
       pass.setPipeline(pipeline);
       for (let i = 0; i < this.drawn.length; i++) {
         const mesh = this.drawn[i];

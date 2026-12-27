@@ -1,6 +1,6 @@
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
-import { PLANET, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3 } from "./contracts.ts";
+import { PLANET, SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3 } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
 import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
@@ -311,7 +311,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     base.setBindGroup(0, uniforms.bindGroup);
     terrain.draw(base);
     roads.draw(base, false);
-    rivers.draw(base);
+    // Water over a game's things has to be drawn after them, at four samples.
+    if (!scene.occupied) rivers.draw(base);
     base.end();
     if (thin) {
       const pass = targets.beginSamples(encoder);
@@ -319,6 +320,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       plants.draw(pass);
       roads.draw(pass, true);
       scene.draw(pass, view);
+      if (scene.occupied) {
+        pass.setBindGroup(0, uniforms.bindGroup);
+        rivers.draw(pass, SCENE_SAMPLES);
+      }
       pass.end();
       targets.resolveDepth(encoder);
     }

@@ -87,8 +87,8 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 13 | `relief.update` | terrain shadow windows, a band at a time (compute) |
 | 14 | `lightning.update` | none |
 | 15 | `sky.prepare` | atmosphere tables when the air changes; sky map when stale and below 10 km; view table |
-| 16 | **Scene, one sample** | terrain with the sea, roads on the ground, rivers, into colour and depth |
-|  | **Scene, 4 samples**, only when something thin is in view | a full-screen triangle that puts the colour and depth so far into all samples, plants, rails and bridges, games' draws; colour resolves in the pass, its alpha the share of the pixel covered, then a pass resolves depth (`resolve.wgsl`) |
+| 16 | **Scene, one sample** | terrain with the sea, roads on the ground, rivers and lakes unless a game draws, into colour and depth |
+|  | **Scene, 4 samples**, only when something thin is in view | a full-screen triangle that puts the colour and depth so far into all samples, plants, rails and bridges, games' draws with rivers and lakes over them; colour resolves in the pass, its alpha the share of the pixel covered, then a pass resolves depth (`resolve.wgsl`) |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | SSAO, then `clouds.render` | half-resolution march, then temporal resolve |
 | 19 | `sky.composite`, then `scene.drawTransparent` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt; games' see-through draws |
@@ -100,7 +100,7 @@ After submit: the read-backs are collected, the HUD is updated, and the pacer as
 
 The order matters: ocean before simulators and terrain, plants before shadows, cloud field and relief before Sky, depth before clouds.
 
-**Why two scene passes.** WebKit (Safari) runs a fragment shader once for every sample of a 4-sample pass, so the ground's shading would cost four times as much. What shades heavily over much of the screen and has few edges is drawn with one sample; what is thin, whose edges would be grainy, with four. A frame with nothing thin, as from orbit, draws the first pass straight into the scene's colour and depth and skips the second. Rivers are in the first pass, so they lie under plants and bridge piers that stand in them: what is below the water there is hidden, not seen through it.
+**Why two scene passes.** WebKit (Safari) runs a fragment shader once for every sample of a 4-sample pass, so the ground's shading would cost four times as much. What shades heavily over much of the screen and has few edges is drawn with one sample; what is thin, whose edges would be grainy, with four. A frame with nothing thin, as from orbit, draws the first pass straight into the scene's colour and depth and skips the second. Rivers and lakes are in the first pass, so they lie under plants and bridge piers that stand in them: what is below the water there is hidden, not seen through it. While a game has something added to the scene, they are drawn at the end of the second pass instead, at four samples, so that its things, and plants and piers with them, are seen through the water. The sea is part of the terrain and hides what is below it.
 
 ## Post-processing
 

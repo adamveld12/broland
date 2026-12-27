@@ -83,7 +83,8 @@ function writeViewProjection(d: Float32Array, q: Quat, fovY: number, aspect: num
 /**
  * HDR color and depth, recreated only when the size changes. The ground is drawn
  * with one sample into `base` and `depth`; `beginSamples` carries them into four
- * samples for what is thin, which resolve into `color` and `depth`. Everything
+ * samples for what is thin and a game's things, with the lakes and rivers over
+ * those, which resolve into `color` and `depth`. Everything
  * after reads those two. A frame with nothing thin draws into `color` itself.
  */
 export class SceneTargets {
