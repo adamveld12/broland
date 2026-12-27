@@ -4,6 +4,7 @@
  * patches of a few metres, and its crests and scree.
  */
 import type { Vec3 } from "../contracts.ts";
+import { TERRA } from "../bodies/home.ts";
 import { BIOMES, biomeAt, climateAt, lastBreakup, smoothstep } from "../planet/biomes.ts";
 import { iceCarries } from "../rivers/ice.ts";
 import { DIRT, GRASS, material, MAX_SINK, SAND, SNOW } from "../tracks/tiles.ts";
@@ -61,9 +62,9 @@ const shares = new Float32Array(BIOMES.length);
  */
 export function landAt(dir: Vec3, height: number, rise: number, loose: number, paint: Float32Array | null, out: Land): Land {
   const flat = 1 / Math.hypot(1, rise), steep = 1 - flat;
-  const { temperature, moisture } = climateAt(dir, height, paint);
+  const { temperature, moisture } = climateAt(TERRA.radius, dir, height, paint);
   const breakup = lastBreakup();
-  biomeAt(dir, height, rise, shares, paint);
+  biomeAt(TERRA.radius, dir, height, rise, shares, paint);
   const alpine = shares[ALPINE], wet = shares[WETLAND] > 0.5;
   let biome = 0;
   for (let i = 1; i < shares.length; i++) if (shares[i] > shares[biome]) biome = i;

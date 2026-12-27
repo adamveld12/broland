@@ -1,3 +1,4 @@
+import { gravityOf, type Body } from "../bodies/body.ts";
 import source from "./waves.wgsl" with { type: "text" };
 
 const SIZE = 128;
@@ -27,7 +28,7 @@ export class WaveTextures {
   private readonly data = new Float32Array(4);
   private first = true;
 
-  constructor(private readonly device: GPUDevice) {
+  constructor(private readonly device: GPUDevice, body: Body) {
     const texture = device.createTexture({
       label: "river waves",
       size: [SIZE, SIZE, WAVE_LAYERS.length],
@@ -38,7 +39,7 @@ export class WaveTextures {
     this.view = texture.createView({ dimension: "2d-array" });
 
     const waves = device.createBuffer({ size: WAVE_LAYERS.length * WAVES * STRIDE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(waves, 0, makeWaves());
+    device.queue.writeBuffer(waves, 0, makeWaves(gravityOf(body)));
     this.time = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
 
     const stage = GPUShaderStage.COMPUTE;
@@ -87,7 +88,7 @@ export class WaveTextures {
 }
 
 /** Wave numbers from 2 to 32 cycles per tile with equal slope variance per octave. */
-function makeWaves(): Float32Array<ArrayBuffer> {
+function makeWaves(gravity: number): Float32Array<ArrayBuffer> {
   const out = new Float32Array(WAVE_LAYERS.length * WAVES * STRIDE);
   let seed = 7;
   const random = (): number => (seed = (seed * 48271) % 2147483647) / 2147483647;
@@ -104,7 +105,7 @@ function makeWaves(): Float32Array<ArrayBuffer> {
       if (x === 0 && y === 0) x = 2;
       const weight = 0.5 + random();
       total += (weight * weight) / 2;
-      const omega = wind ? Math.sqrt((9.81 * 2 * Math.PI * Math.hypot(x, y)) / tile) : 0;
+      const omega = wind ? Math.sqrt((gravity * 2 * Math.PI * Math.hypot(x, y)) / tile) : 0;
       list.push([x, y, weight, random(), Math.round((omega * PERIOD) / (2 * Math.PI)) * ((2 * Math.PI) / PERIOD)]);
     }
     const scale = Math.sqrt(variance / total);

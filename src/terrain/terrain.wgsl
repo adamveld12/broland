@@ -47,7 +47,7 @@ const SUB = ${SUB}u;
 
 const FADE_FRAMES = 15.0;
 
-const R = ${RADIUS};
+const R = body_RADIUS;
 const QUADS = ${QUADS};
 // Albedo, normal and cover: texels per side and per mesh quad, and the border.
 const TEXELS = ${TEXELS}.0;

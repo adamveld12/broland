@@ -21,7 +21,7 @@ struct Source {
 @group(0) @binding(3) var<storage, read_write> sprites: array<Sprite>;
 @group(0) @binding(4) var<storage, read_write> cells: array<atomic<u32>>;
 
-const R = ${RADIUS};
+const R = body_RADIUS;
 const FADE = ${FADE};
 
 @compute @workgroup_size(64)

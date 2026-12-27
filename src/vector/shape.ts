@@ -4,7 +4,7 @@
  * section 5.2). `shapeHeight` must stay formula-for-formula in step with
  * src/planet/features.wgsl.
  */
-import { PLANET, TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { TILE_QUADS, type Vec3 } from "../contracts.ts";
 import { cubeDirection, faceOf, project } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import { tintOf } from "../roads/profile.ts";
@@ -41,7 +41,7 @@ export const SHAPE_WORDS = SEGMENTS_AT + MAX_SEGMENTS * STRIDE;
 
 const DIAGONAL = Math.SQRT2;
 /** Vertex spacing of the finest tiles, which collision must match. */
-export const FINEST = (2 * PLANET.radius) / 2 ** 18 / TILE_QUADS;
+export const finestSpacing = (radius: number): number => (2 * radius) / 2 ** 18 / TILE_QUADS;
 /** The same spacing in cube-face units. */
 const FINEST_FACE = 2 / 2 ** 18 / TILE_QUADS;
 const LAKE_DEPTH = 6;
@@ -376,9 +376,9 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
  * 5.2). `data` is packed around `centre`, metres; `raw` is the bare terrain and
  * `height` its value at `dir`.
  */
-export function filteredHeight(data: Float64Array, centre: Vec3, dir: Vec3, height: number, raw: (dir: Vec3) => number): number {
-  const R = PLANET.radius;
-  const at = (d: Vec3, h: number): number => shapeHeight(data, d[0] * R - centre[0], d[1] * R - centre[1], d[2] * R - centre[2], h, FINEST);
+export function filteredHeight(radius: number, data: Float64Array, centre: Vec3, dir: Vec3, height: number, raw: (dir: Vec3) => number): number {
+  const R = radius, finest = finestSpacing(radius);
+  const at = (d: Vec3, h: number): number => shapeHeight(data, d[0] * R - centre[0], d[1] * R - centre[1], d[2] * R - centre[2], h, finest);
   const middle = at(dir, height);
   if (blended === 0) return middle;
   const face = faceOf(dir[0], dir[1], dir[2]);
@@ -482,6 +482,6 @@ function alignment(data: Float64Array, a: number, b: number): number {
 }
 
 /** Sea-level point of a direction, metres. */
-export function seaPoint(dir: Vec3): Vec3 {
-  return [dir[0] * PLANET.radius, dir[1] * PLANET.radius, dir[2] * PLANET.radius];
+export function seaPoint(radius: number, dir: Vec3): Vec3 {
+  return [dir[0] * radius, dir[1] * radius, dir[2] * radius];
 }

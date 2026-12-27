@@ -3,7 +3,7 @@
  * drawn by roads.wgsl with the road's vertex layout. Why the road is up there
  * is not its business: src/vector/bridge.ts decides that.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import { type Vec3 } from "../contracts.ts";
 import { addScaled, cross, normalize, type MVec3 } from "../nav/math.ts";
 import { DECK_DEPTH } from "../vector/bridge.ts";
 import type { CurveRecord } from "../vector/network.ts";
@@ -16,7 +16,6 @@ export const BRIDGE_FADE = 4000;
 const KIND_RAIL = 3;
 const DECK_PART = 4;
 
-const R = PLANET.radius;
 /** Longest step along a deck between cross-sections, metres, on top of the path's bends. */
 const STEP = 6;
 /** Metres the deck reaches past the pavement to each side, and the width and height of its edge beam. */
@@ -122,7 +121,7 @@ export function* deckMesh(
 ): Build {
   const vertices: number[] = [], shading: number[] = [], rest: number[] = [];
   const middle = normalize(frameAt(path, (low + high) / 2).p);
-  const base = R + top((low + high) / 2);
+  const base = path.radius + top((low + high) / 2);
   const origin: MVec3 = [middle[0] * base, middle[1] * base, middle[2] * base];
   let radius = 0;
 
@@ -130,7 +129,7 @@ export function* deckMesh(
   const point = (s: number, x: number, height: number, along = 0): MVec3 => {
     const frame = frameAt(path, s);
     const dir = normalize(addScaled(addScaled(frame.p, rightOf(frame), x), frame.d, along));
-    const r = R + height;
+    const r = path.radius + height;
     return [dir[0] * r - origin[0], dir[1] * r - origin[1], dir[2] * r - origin[2]];
   };
   const vertex = (p: MVec3, u: number, v: number, n: Vec3): number => {

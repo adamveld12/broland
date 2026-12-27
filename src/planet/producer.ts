@@ -1,7 +1,8 @@
 import {
-  FACE_AXIS, FACE_U, FACE_V, PLANET, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
+  FACE_AXIS, FACE_U, FACE_V, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
   type TileId, type TileProducer, type TileTextures, type Vec3,
 } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
 import { SHAPE_WORDS, shapeConstants } from "../vector/shape.ts";
 import { CLIMATE_COUNT, climateTable } from "./biomes.ts";
 import biomeShader from "./biomes.wgsl" with { type: "text" };
@@ -44,9 +45,9 @@ function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, wid
 }
 
 /** The producer's height function for passes of their own: `Tile`, terrain() and what it calls. */
-export const terrainCode = (): string =>
-  [climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, DISCS_WGSL, featureShader, landformShader, paintShader,
-    shader.replace("${SPLIT}", String(TILE_SPLIT)).replace("${TEXELS}", String(TILE_FINE_TEXELS))].join("\n");
+export const terrainCode = (body: Body): string =>
+  [bodyWgsl(body), climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, DISCS_WGSL, featureShader, landformShader, paintShader,
+    shader.replace("${MIN_HEIGHT}", body.minHeight.toFixed(1)).replace("${MAX_HEIGHT}", body.maxHeight.toFixed(1)).replace("${SPLIT}", String(TILE_SPLIT)).replace("${TEXELS}", String(TILE_FINE_TEXELS))].join("\n");
 
 /** Vector features that shape tiles. */
 export interface TileFeatures {
@@ -91,9 +92,9 @@ export class PlanetProducer implements TileProducer {
   private readonly centre: [number, number, number] = [0, 0, 0];
   private readonly spacings: [number, number] = [0, 0];
 
-  constructor(device: GPUDevice, private readonly seed: number, private readonly features: TileFeatures, private readonly paint: PaintStore) {
+  constructor(device: GPUDevice, readonly body: Body, private readonly features: TileFeatures, private readonly paint: PaintStore) {
     this.device = device;
-    this.terrain = terrainFor(seed);
+    this.terrain = terrainFor(body);
     const alignment = device.limits.minUniformBufferOffsetAlignment;
     this.stride = Math.ceil(TILE_BYTES / alignment) * alignment;
     this.uniforms = device.createBuffer({
@@ -136,7 +137,7 @@ export class PlanetProducer implements TileProducer {
         { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
       ],
     });
-    const module = device.createShaderModule({ label: "planet terrain", code: terrainCode() });
+    const module = device.createShaderModule({ label: "planet terrain", code: terrainCode(body) });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.layout] });
     this.heights = device.createComputePipeline({ layout, compute: { module, entryPoint: "heights" } });
     this.smoothing = device.createComputePipeline({ layout, compute: { module, entryPoint: "smoothing" } });
@@ -208,8 +209,8 @@ export class PlanetProducer implements TileProducer {
     this.offsets[2] = 0;
     this.u32[18] = 0;
     // The grid reaches four quads beyond the tile; 1.5 covers the diagonal.
-    const angle = (this.spacings[0] * (TILE_QUADS / 2 + 4) * 1.5) / PLANET.radius;
-    const k = 1 / PLANET.radius;
+    const angle = (this.spacings[0] * (TILE_QUADS / 2 + 4) * 1.5) / this.body.radius;
+    const k = 1 / this.body.radius;
     if (!this.paint.touches([this.centre[0] * k, this.centre[1] * k, this.centre[2] * k], angle)) return;
     if (!this.paintFloats) {
       const data = new ArrayBuffer(PAINT_GRID_BYTES);
@@ -222,7 +223,7 @@ export class PlanetProducer implements TileProducer {
       });
       this.bindGroups = new WeakMap();
     }
-    fillPaintGrid(this.paint, tile, this.paintFloats, this.paintShorts!);
+    fillPaintGrid(this.body.radius, this.paint, tile, this.paintFloats, this.paintShorts!);
     this.offsets[2] = this.nextPaint * this.paintStride;
     this.nextPaint = (this.nextPaint + 1) % PAINT_SLOTS;
     this.device.queue.writeBuffer(this.paintBuffer, this.offsets[2], this.paintFloats);
@@ -235,7 +236,7 @@ export class PlanetProducer implements TileProducer {
    * unpainted. Valid until the next call.
    */
   frameData(centre: Vec3, u: Vec3, v: Vec3, spacing: number): ArrayBuffer {
-    this.writeFrame(centre[0], centre[1], centre[2], u, v, spacing / PLANET.radius, spacing);
+    this.writeFrame(centre[0], centre[1], centre[2], u, v, spacing / this.body.radius, spacing);
     this.f32[16] = spacing;
     this.u32[17] = 0;
     this.u32[18] = 0;
@@ -249,14 +250,14 @@ export class PlanetProducer implements TileProducer {
     const cx = axis[0] + uc * u[0] + vc * v[0];
     const cy = axis[1] + uc * u[1] + vc * v[1];
     const cz = axis[2] + uc * u[2] + vc * v[2];
-    const spacing = (2 * PLANET.radius) / 2 ** tile.level / TILE_QUADS;
+    const spacing = (2 * this.body.radius) / 2 ** tile.level / TILE_QUADS;
     this.writeFrame(cx, cy, cz, u, v, size / TILE_QUADS, spacing);
-    const k = PLANET.radius / this.f32[3];
+    const k = this.body.radius / this.f32[3];
     this.f32[16] = tile.level === 0 ? spacing : 2 * spacing;
     this.centre[0] = cx * k; this.centre[1] = cy * k; this.centre[2] = cz * k;
     this.spacings[0] = spacing; this.spacings[1] = this.f32[16];
     this.u32[17] = slot;
-    writeDiscTile(this.seed, tile, this.data, DISC_OFFSET);
+    writeDiscTile(this.body.seed, tile, this.data, DISC_OFFSET);
   }
 
   /** The part of `struct Tile` that depends on where it lies: (cx, cy, cz) is the centre, `quad` in the same units. */
@@ -264,7 +265,7 @@ export class PlanetProducer implements TileProducer {
     const { f32, i32, u32, warp } = this;
     const { octaves, sea } = this.terrain;
     const length = Math.hypot(cx, cy, cz);
-    const k = PLANET.radius / length;
+    const k = this.body.radius / length;
     const px = cx * k, py = cy * k, pz = cz * k;
     warpAt(octaves, px, py, pz, warp);
     // The shader subtracts this as f32, so the lattice centres must use the same value.

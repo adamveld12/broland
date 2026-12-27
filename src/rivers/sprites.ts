@@ -3,7 +3,7 @@
  * that makes this frame's sprites and the screen-space indirection grid of them
  * (Yu et al. 2009, section 5.2).
  */
-import { PLANET } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
 import { Mirror } from "../upload.ts";
 import binSource from "./bin.wgsl" with { type: "text" };
 import { FADE, MAX_SPRITES, PER_CELL, SOURCE } from "./particles.ts";
@@ -22,14 +22,14 @@ export class SpriteGrid {
   private readonly pipeline: GPUComputePipeline;
   private readonly bindGroup: GPUBindGroup;
 
-  constructor(device: GPUDevice, params: GPUBuffer) {
+  constructor(device: GPUDevice, body: Body, params: GPUBuffer) {
     const buffer = (label: string, size: number): GPUBuffer =>
       device.createBuffer({ label, size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.sources = new Mirror(device, buffer("river particles", MAX_SPRITES * SOURCE * 4));
     this.order = new Mirror(device, buffer("river sprite order", MAX_SPRITES * 2));
     this.sprites = buffer("river sprites", MAX_SPRITES * SPRITE * 4);
     this.cells = buffer("river cells", MAX_CELLS * PER_CELL * 4);
-    const code = `${common}\n${binSource.replace("${RADIUS}", `${PLANET.radius}.0`).replace("${FADE}", String(FADE))}`;
+    const code = `${bodyWgsl(body)}${common}\n${binSource.replace("${FADE}", String(FADE))}`;
     const module = device.createShaderModule({ label: "river sprites", code });
     this.pipeline = device.createComputePipeline({ label: "river sprites", layout: "auto", compute: { module, entryPoint: "main" } });
     this.bindGroup = device.createBindGroup({

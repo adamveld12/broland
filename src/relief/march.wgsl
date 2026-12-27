@@ -13,9 +13,8 @@ struct March {
 @group(0) @binding(1) var<storage, read_write> texels: array<vec2f>;
 @group(0) @binding(2) var lightOut: texture_storage_2d_array<rgba16float, write>;
 
-const RADIUS = 6360000.0;
 const SIDE = ${SIDE}u;
-const HIGHEST = 9100.0;
+const HIGHEST = ${HIGHEST};
 // Width of the penumbra in radians: the sun's, widened to hide the texels.
 const PENUMBRA = 0.04;
 // The sun's own width. The air's shadows are averaged along the view, so they
@@ -30,7 +29,7 @@ fn height_at(q: vec3f) -> f32 {
     if (k == march.level) { w = march.target_; }
     let z = dot(q, w.centre);
     if (w.spacing <= 0.0 || z <= 0.5) { continue; }
-    let g = vec2f(dot(q, w.axisU), dot(q, w.axisV)) * (RADIUS / (z * w.spacing)) + 0.5 * f32(SIDE) - 0.5;
+    let g = vec2f(dot(q, w.axisU), dot(q, w.axisV)) * (body_RADIUS / (z * w.spacing)) + 0.5 * f32(SIDE) - 0.5;
     if (any(g < vec2f(0.0)) || any(g >= vec2f(f32(SIDE - 1u)))) { continue; }
     let i = vec2u(g);
     let f = g - vec2f(i);
@@ -42,7 +41,7 @@ fn height_at(q: vec3f) -> f32 {
 
 fn direction(texel: vec2u) -> vec3f {
   let w = march.target_;
-  let a = (vec2f(texel) + 0.5 - 0.5 * f32(SIDE)) * (w.spacing / RADIUS);
+  let a = (vec2f(texel) + 0.5 - 0.5 * f32(SIDE)) * (w.spacing / body_RADIUS);
   return normalize(w.centre + a.x * w.axisU + a.y * w.axisV);
 }
 
@@ -64,7 +63,7 @@ fn openness(@builtin(global_invocation_id) id: vec3u) {
     var rise = 0.0;
     var d = 1.2 * w.spacing;
     for (var n = 0; n < 13; n++) {
-      rise = max(rise, (height_at(normalize(q + along * (d / RADIUS))) - own - d * d / (2.0 * RADIUS)) / d);
+      rise = max(rise, (height_at(normalize(q + along * (d / body_RADIUS))) - own - d * d / (2.0 * body_RADIUS)) / d);
       d *= 1.45;
     }
     // Bumps of a degree or so leave the plains as bright as they were.
@@ -95,9 +94,9 @@ fn sun(@builtin(global_invocation_id) id: vec3u) {
   var soft = 1.0;
   var d = w.spacing;
   for (var n = 0; n < 96; n++) {
-    let ray = own + d * slope + d * d / (2.0 * RADIUS);
+    let ray = own + d * slope + d * d / (2.0 * body_RADIUS);
     if (ray - 0.5 * PENUMBRA * d > HIGHEST) { break; }
-    let over = ray - height_at(normalize(q + along * (d / RADIUS)));
+    let over = ray - height_at(normalize(q + along * (d / body_RADIUS)));
     visible = min(visible, saturate(0.5 + over / (d * PENUMBRA)));
     if (own - over > edge) {
       edge = own - over;

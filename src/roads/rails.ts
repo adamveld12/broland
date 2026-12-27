@@ -2,7 +2,7 @@
  * Guardrails: where they stand, and their mesh. A galvanised W-beam on posts
  * just outside the shoulder, drawn by roads.wgsl with the road's vertex layout.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import { type Vec3 } from "../contracts.ts";
 import { addScaled, cross, dot, normalize, sub, type MVec3 } from "../nav/math.ts";
 import { sectionAt, VERTEX, type Build, type Heights } from "./mesh.ts";
 import { frameAt, rightOf, type NodePlan, type Path } from "./plan.ts";
@@ -21,8 +21,6 @@ export interface Rail {
   /** Metres from the foot to the top of the beam. */
   readonly height: number;
 }
-
-const R = PLANET.radius;
 const KIND_RAIL = 3;
 /** Parts, as in roads.wgsl. */
 const BEAM = 0, POST = 1, CONTACT = 2, SHADOW = 3;
@@ -77,8 +75,8 @@ const W_NORMALS = W.map((_, i): [number, number] => {
 });
 
 /** The point `height` metres above sea level over `at`. */
-const raise = (at: MVec3, height: number): MVec3 => {
-  const [x, y, z] = normalize(at), r = R + height;
+const raise = (radius: number, at: MVec3, height: number): MVec3 => {
+  const [x, y, z] = normalize(at), r = radius + height;
   return [x * r, y * r, z * r];
 };
 
@@ -164,7 +162,7 @@ export function* railMesh(
 
   const middle = frameAt(path, low + step * ((first + last) / 2)).p;
   const unit = normalize(middle);
-  const base = R + heights.level(unit);
+  const base = path.radius + heights.level(unit);
   for (let c = 0; c < 3; c++) origin[c] = unit[c] * base;
 
   const reach = step * ((end - begin) / 2 + 2) + 60;
@@ -271,7 +269,7 @@ export function* railMesh(
       const s = stationAt(i, side);
       // A bank that rises beyond the edge lifts the rail a little with it.
       const foot = Math.max(s.edge, Math.min(s.ground, s.edge + 0.5));
-      return { s, foot, p: raise(s.at, foot) };
+      return { s, foot, p: raise(path.radius, s.at, foot) };
     };
     const rib = (i: number) => {
       const a = line(Math.floor(i)), f = i - Math.floor(i);
@@ -327,7 +325,7 @@ export function* railMesh(
       const r = rib(i);
       const strength = Math.max(0, Math.min(1, (r.centre - BURIED) / (CENTRE - BURIED)));
       const start = vertices.length / VERTEX;
-      const flat = (u: number, y: number): MVec3 => raise(addScaled(r.s.at, r.inward, u), y + 0.025);
+      const flat = (u: number, y: number): MVec3 => raise(path.radius, addScaled(r.s.at, r.inward, u), y + 0.025);
       vertex(flat(0.25, r.s.edge), -1, strength, r.s.up, CONTACT, 0);
       vertex(flat(-0.05, r.ground), 0, strength, r.s.up, CONTACT, 0);
       vertex(flat(-0.4, r.ground), 1, strength, r.s.up, CONTACT, 0);

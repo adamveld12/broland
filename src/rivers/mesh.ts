@@ -1,5 +1,5 @@
 /** Water surfaces built from resolved banks and lake outlines. */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { ResolvedArea, ResolvedCurve } from "../vector/types.ts";
 import { lakeDepth, Segments, tangentBasis, toMetres, type Flow } from "./flow.ts";
@@ -37,7 +37,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
   // Ribs: the resolved points, without those a straight piece stands in for,
   // and with long pieces split.
   const ribs: { p: number[]; z: number; segment: number }[] = [];
-  const points = curve.points.map(toMetres);
+  const points = curve.points.map((p) => toMetres(others.body.radius, p));
   const longest = Math.max(20, Math.min(80, r * 4), 40 * error);
   const kept = simplify(points, curve.z, error, curve.buried);
   for (let i = 0; i + 1 < kept.length; i++) {
@@ -53,7 +53,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
     }
   }
 
-  const origin = surfacePoint(ribs[ribs.length >> 1].p, 0);
+  const origin = surfacePoint(others.body.radius, ribs[ribs.length >> 1].p, 0);
   const across = error > 0.5 * r ? ACROSS_FAR : ACROSS;
   const columns = across.length;
   // The terrain's channel ends round, and so do the joins between curves.
@@ -83,7 +83,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
     const lakeDeep = lake?.depth ?? 0;
     const moving = 1 - smoothstep(0, 1, lakeDeep);
     const covered = smoothstep(2.5, 4, lakeDeep);
-    const centre = surfacePoint(p, height);
+    const centre = surfacePoint(others.body.radius, p, height);
     for (let k = 0; k < 3; k++) {
       vertices[o + k] = centre[k] - origin[k];
       vertices[o + 3 + k] = left[k];
@@ -120,7 +120,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
     const foam = smoothstep(0.012, 0.08, slope) * smoothstep(0.6, 2.5, speed)
       * smoothstep(r, 4 * r, Math.min(at, curve.u[curve.u.length - 1] - at));
 
-    const centre = surfacePoint(p, z);
+    const centre = surfacePoint(others.body.radius, p, z);
     const shared = others.touches(p[0], p[1], p[2], r + reach);
     for (let c = 0; c < columns; c++) {
       const limit = inner[c < columns / 2 - 0.5 ? 0 : 1];
@@ -189,7 +189,7 @@ function simplify(points: number[][], z: ArrayLike<number>, error: number, burie
 }
 
 export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshData {
-  const closed = area.points.map(toMetres);
+  const closed = area.points.map((p) => toMetres(others.body.radius, p));
   closed.push(closed[0]);
   const kept = simplify(closed, new Float64Array(closed.length), error);
   kept.pop();
@@ -290,12 +290,12 @@ export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshD
     if (others.touches(p[0], p[1], p[2], 20)) own[i] = Math.max(own[i], lakeDepth(shore.distance(p[0], p[1], p[2], 40)));
   });
 
-  const origin = surfacePoint(centre, 0);
+  const origin = surfacePoint(others.body.radius, centre, 0);
   const vertices = new Float32Array(coords.length * VERTEX);
   let radius = 0;
   coords.forEach(([x, y], i) => {
     const p = world(x, y);
-    const at = surfacePoint(p, area.z);
+    const at = surfacePoint(others.body.radius, p, area.z);
     const o = i * VERTEX;
     for (let k = 0; k < 3; k++) vertices[o + k] = at[k] - origin[k];
     // No across direction: a lake is never widened.
@@ -341,8 +341,8 @@ function earClip(p: number[][]): [number, number, number][] {
   return out;
 }
 
-function surfacePoint(p: ArrayLike<number>, z: number): [number, number, number] {
-  const k = (PLANET.radius + z) / Math.hypot(p[0], p[1], p[2]);
+function surfacePoint(radius: number, p: ArrayLike<number>, z: number): [number, number, number] {
+  const k = (radius + z) / Math.hypot(p[0], p[1], p[2]);
   return [p[0] * k, p[1] * k, p[2] * k];
 }
 

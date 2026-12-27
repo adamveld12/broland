@@ -7,7 +7,7 @@ fn ice_frost(temperature: f32, speed: f32, foam: f32) -> f32 {
 
 // `d` is a unit direction in surface axes.
 fn ice_excess(frost: f32, depth: f32, d: vec3f) -> f32 {
-  let q = d * precip_RADIUS;
+  let q = d * body_RADIUS;
   let patchy = saturate(2.0 * (0.65 * precip_noise(q / ice_PATCHES.x) + 0.35 * precip_noise(q / ice_PATCHES.y)) - 0.5);
   let place = 0.55 * min(1.0, depth / ice_SHALLOW) + 0.45 * patchy;
   return frost - ice_START - ice_SPREAD * place;
@@ -36,7 +36,7 @@ fn ice_noise(at: vec2f, cells: f32, face: u32) -> f32 {
 // fresh snow lying, cm, `still` and `face` the place on the still-water pattern,
 // `footprint` the size of the pixel in metres.
 fn ice_surface(excess: f32, depth: f32, snow: f32, up: vec3f, still: vec2f, face: u32, footprint: f32, offset: vec3f) -> vec4f {
-  let q = up * precip_RADIUS;
+  let q = up * body_RADIUS;
   // Each detail gives way to its mean before it is small enough to shimmer.
   let fine = mix(ice_noise(still, 220.0, face), 0.5, smoothstep(0.6, 1.2, footprint));
   let mid = mix(ice_noise(still, 50.0, face), 0.5, smoothstep(3.0, 6.0, footprint));

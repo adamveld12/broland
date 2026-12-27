@@ -2,7 +2,6 @@
  * The painted data in the world file: the tiles' addresses, then their own
  * arrays end to end. Sums are rebuilt on load.
  */
-import { PLANET } from "../contracts.ts";
 import type { Section, SectionData } from "../studio/types.ts";
 import { CHANNELS } from "./channels.ts";
 import type { ChangedRegion } from "../vector/types.ts";
@@ -11,9 +10,9 @@ import { makePlane, QUADS, type PaintStore, type Plane } from "./store.ts";
 /** face, level, x, y, then a bit per channel present. */
 type Entry = readonly [number, number, number, number, number];
 
-const EVERYWHERE: ChangedRegion = { centre: [1, 0, 0], radius: 2 * Math.PI * PLANET.radius, reshapes: true };
 
-export function paintSection(store: PaintStore): Section {
+export function paintSection(radius: number, store: PaintStore): Section {
+  const everywhere: ChangedRegion = { centre: [1, 0, 0], radius: 2 * Math.PI * radius, reshapes: true };
   return {
     key: "paint",
     async save(): Promise<SectionData> {
@@ -64,7 +63,7 @@ export function paintSection(store: PaintStore): Section {
         const i = x * QUADS, j = y * QUADS;
         store.note(face, level, i, j, i + QUADS, j + QUADS);
       }
-      store.settle([EVERYWHERE], true);
+      store.settle([everywhere], true);
       store.flush();
     },
     onChange(listener: () => void): void {

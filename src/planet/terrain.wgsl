@@ -25,7 +25,6 @@ struct Tile {
   discs: forest_Tile,   // see src/forest/discs.wgsl
 }
 
-const RADIUS = 6360000.0;
 const WARP = 0;
 const CONTINENT = 6;
 const MASK = 13;
@@ -197,7 +196,7 @@ fn octaveWeights(wavelength: f32) -> vec2f {
 
 fn terrain(delta: vec3f, paint: Paint) -> Point {
   let dir = tile.center / tile.centerLength + delta;
-  let local = delta * RADIUS;
+  let local = delta * body_RADIUS;
   if (!holding()) {
     var warp = vec3f(0.0);
     for (var layer = 0; layer < 2; layer++) {
@@ -270,7 +269,7 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   let share = painted_share(paint);
   // Deep under the sea there are no biomes, and none of their cost.
   var air = Air(vec2f(0.0), vec2f(0.0), vec2f(0.0), 0.0);
-  if (max(raised.x, raised.y) > -200.0) { air = climate_air(delta * RADIUS); }
+  if (max(raised.x, raised.y) > -200.0) { air = climate_air(delta * body_RADIUS); }
   if (!holding()) {
     held.misc = vec4f(land_noise(15, 1u, p) + 0.3 * land_noise(13, 1u, p), land_noise(13, 2u, p), 0.0, 0.0);
   }
@@ -385,7 +384,7 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   land_gully = 0.0;
   if (dig.x + dig.y > 0.0) { h = max(h + land_carve(p, dir, dig), min(h, vec2f(3.0))); }
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
-  h = clamp(h, vec2f(-8000.0), vec2f(9000.0));
+  h = clamp(h, vec2f(${MIN_HEIGHT}), vec2f(${MAX_HEIGHT}));
   return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0, 0.0,
     land_gully, 0.0, form.mark * (1.0 - paint.calm.x),
     vec4f(air.wet.x, air.warmth.x, air.patches.x, air.breakup), vec2f(0.0), vec2f(0.0));
@@ -401,8 +400,8 @@ fn heights(@builtin(global_invocation_id) id: vec3u) {
   kept[id.y * GRID + id.x] = held;
   if (shape[0] + shape[1] > 0.0) {
     // The parent height gets the same treatment at the parent's spacing, or levels would crack.
-    let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing, tile.spacing);
-    let parent = shape_height(delta * RADIUS, point.parentHeight, 1u, tile.parentSpacing, tile.parentSpacing);
+    let own = shape_height(delta * body_RADIUS, point.height, 0u, tile.spacing, tile.spacing);
+    let parent = shape_height(delta * body_RADIUS, point.parentHeight, 1u, tile.parentSpacing, tile.parentSpacing);
     point.parentHeight = parent.height;
     point.height = own.height;
     point.blend = vec2f(own.blend, parent.blend);
@@ -504,7 +503,7 @@ fn detail(@builtin(global_invocation_id) id: vec3u) {
   }
   var point = terrain(delta, paint_between(vertex));
   if (shape[0] + shape[1] > 0.0) {
-    let own = shape_height(delta * RADIUS, point.height, 0u, tile.spacing, spacings.x);
+    let own = shape_height(delta * body_RADIUS, point.height, 0u, tile.spacing, spacings.x);
     point.height = own.height;
     point.material = own.material;
     point.growth = own.growth;
@@ -790,8 +789,8 @@ fn detail_normal(g: vec2u, reach: u32, dir: vec3f) -> vec3f {
   let w = grid[g.y * FINE_GRID + low.x].height;
   let n = grid[high.y * FINE_GRID + g.x].height;
   let s = grid[low.y * FINE_GRID + g.x].height;
-  let du = deltaU * (RADIUS + 0.5 * (e + w)) + dir * (e - w);
-  let dv = deltaV * (RADIUS + 0.5 * (n + s)) + dir * (n - s);
+  let du = deltaU * (body_RADIUS + 0.5 * (e + w)) + dir * (e - w);
+  let dv = deltaV * (body_RADIUS + 0.5 * (n + s)) + dir * (n - s);
   return normalize(cross(du, dv));
 }
 

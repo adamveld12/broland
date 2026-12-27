@@ -1,5 +1,5 @@
 // Climate and the ten land biomes. Mirrors biomes.wgsl.
-import { PLANET, type Vec3 } from "../contracts.ts";
+import { type Vec3 } from "../contracts.ts";
 import { BIOME, HEIGHT, MOISTURE, TEMPERATURE } from "../paint/channels.ts";
 import { makeOctave, sample, type Octave } from "./noise.ts";
 
@@ -49,16 +49,16 @@ export function smoothstep(a: number, b: number, x: number): number {
 }
 
 /** 0 around the start, 1 away from it. */
-export function awayFromHome(dir: Vec3): number {
+export function awayFromHome(radius: number, dir: Vec3): number {
   const x = dir[0] - HOME[0], y = dir[1] - HOME[1], z = dir[2] - HOME[2];
-  return smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(x * x + y * y + z * z) * PLANET.radius);
+  return smoothstep(HOME_NEAR, HOME_FAR, Math.sqrt(x * x + y * y + z * z) * radius);
 }
 
 const noises = new Float64Array(CLIMATE_COUNT);
 
 /** Samples the climate noise at `dir` and returns its moisture part. */
-function climateNoise(dir: Vec3): number {
-  const x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
+function climateNoise(radius: number, dir: Vec3): number {
+  const x = dir[0] * radius, y = dir[1] * radius, z = dir[2] * radius;
   let wet = 0;
   for (let i = 0; i < CLIMATE_COUNT; i++) {
     noises[i] = sample(climateOctaves[i], x, y, z);
@@ -75,8 +75,8 @@ export const lastBreakup = (): number =>
  * Temperature in degrees Celsius and moisture in [0, 1]. +z is the spin axis.
  * `paint` is the painted sample at `dir`, if any.
  */
-export function climateAt(dir: Vec3, height: number, paint?: Float32Array | null): { temperature: number; moisture: number } {
-  const wet = climateNoise(dir);
+export function climateAt(radius: number, dir: Vec3, height: number, paint?: Float32Array | null): { temperature: number; moisture: number } {
+  const wet = climateNoise(radius, dir);
   const sinLat = Math.abs(dir[2]);
   const lat = Math.asin(Math.min(sinLat, 1));
   let temperature = 29 - 46 * sinLat * sinLat - 0.0065 * Math.max(height, 0) + 5 * noises[1] + 3 * (noises[3] + noises[5]);
@@ -106,10 +106,10 @@ export function climateAt(dir: Vec3, height: number, paint?: Float32Array | null
  * on land only.
  */
 export function biomeAt(
-  dir: Vec3, height: number, slope = 0, out = new Float32Array(BIOMES.length), paint?: Float32Array | null,
+  radius: number, dir: Vec3, height: number, slope = 0, out = new Float32Array(BIOMES.length), paint?: Float32Array | null,
 ): Float32Array {
-  const { temperature: t, moisture: m } = climateAt(dir, height, paint);
-  const away = awayFromHome(dir);
+  const { temperature: t, moisture: m } = climateAt(radius, dir, height, paint);
+  const away = awayFromHome(radius, dir);
 
   // High and cold, or very high, or high and steep.
   let alpine = Math.max(smoothstep(1100, 1700, height) * (1 - smoothstep(7, 13, t)), smoothstep(2000, 2700, height));

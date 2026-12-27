@@ -1,9 +1,10 @@
 /** Draws the roads near the camera over the terrain, built a few meshes a frame. */
-import { DEPTH_FORMAT, HDR_FORMAT, PLANET, SCENE_SAMPLES, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
 import { rotate, sub } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { CurveRecord } from "../vector/network.ts";
-import { FINEST } from "../vector/shape.ts";
+import { finestSpacing } from "../vector/shape.ts";
 import type { FeatureId, ResolvedCurve, VectorFeatures, VectorRegion } from "../vector/types.ts";
 import { BRIDGE_FADE, deckMesh, decksOf, type Decks } from "./bridge.ts";
 import { buildPath, frameAt, planNode, type NodePlan, type Path } from "./plan.ts";
@@ -81,8 +82,8 @@ const same = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length
  * the exact ones and far quicker, for a mesh that will be built again. Only
  * points within `radius` of `centre` may be asked about.
  */
-function pavementHeights(roads: readonly CurveRecord[], centre: Vec3, radius: number, exact: Heights): Heights {
-  const R = PLANET.radius, pad = Math.SQRT2 * FINEST;
+function pavementHeights(planet: number, roads: readonly CurveRecord[], centre: Vec3, radius: number, exact: Heights): Heights {
+  const R = planet, pad = Math.SQRT2 * finestSpacing(planet);
   const near: { a: Vec3; b: Vec3; za: number; zb: number; inner: number; outer: number }[] = [];
   for (const { curve, points, z, banks, deck } of roads) {
     for (let i = 0; i + 1 < points.length; i++) {
@@ -117,9 +118,9 @@ function pavementHeights(roads: readonly CurveRecord[], centre: Vec3, radius: nu
 }
 
 /** Whether any region reaches within `radius` of a mesh's origin, both taken at sea level. */
-function touches(regions: readonly VectorRegion[], origin: Vec3, radius: number): boolean {
+function touches(planet: number, regions: readonly VectorRegion[], origin: Vec3, radius: number): boolean {
   const [x, y, z] = origin;
-  const R = PLANET.radius, k = R / Math.hypot(x, y, z);
+  const R = planet, k = R / Math.hypot(x, y, z);
   return regions.some((r) => Math.hypot(x * k - r.centre[0] * R, y * k - r.centre[1] * R, z * k - r.centre[2] * R) < r.radius + radius);
 }
 
@@ -160,6 +161,7 @@ export class Roads implements ShadowCaster {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     private readonly vectors: {
       shape(dir: Vec3, height: number, raw: () => number): number;
       waterAt(dir: Vec3): number;
@@ -180,7 +182,7 @@ export class Roads implements ShadowCaster {
       entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } }],
     });
     this.bindGroup = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.profiles } }] });
-    const module = device.createShaderModule({ label: "roads", code: `${frameShader}\n${lighting.wgsl}\n${source}` });
+    const module = device.createShaderModule({ label: "roads", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const describe: GPURenderPipelineDescriptor = {
       label: "roads",
@@ -255,7 +257,7 @@ export class Roads implements ShadowCaster {
     // The one under way may have read the ground as it was; its bounds are known when it is done.
     if (this.job) for (const region of regions) this.job.changed.push(region);
     for (const mesh of this.meshes.values()) {
-      if (!touches(regions, mesh.origin, mesh.radius)) continue;
+      if (!touches(this.body.radius, regions, mesh.origin, mesh.radius)) continue;
       mesh.stale = true;
       this.pending = true;
     }
@@ -270,8 +272,8 @@ export class Roads implements ShadowCaster {
     this.drawn.length = 0;
     this.casters.length = 0;
     const camera = view.surfacePos;
-    const altitude = Math.hypot(camera[0], camera[1], camera[2]) - PLANET.radius;
-    if (altitude > CEILING + 9000 || (view.altitudeGround ?? altitude) > CEILING) {
+    const altitude = Math.hypot(camera[0], camera[1], camera[2]) - this.body.radius;
+    if (altitude > CEILING + this.body.maxHeight || (view.altitudeGround ?? altitude) > CEILING) {
       if (this.pieces.length > 0 || this.meshes.size > 0) this.release();
       return;
     }
@@ -383,7 +385,7 @@ export class Roads implements ShadowCaster {
     const used = new Set<FeatureId>();
     const paths = curves.map((record) => this.pathOf(record));
     // Road points lie on the sea-level sphere: measured over it, and then by the height above the ground.
-    const R = PLANET.radius;
+    const R = this.body.radius;
     const away = (p: Vec3): number => Math.hypot(Math.hypot(p[0] - centre[0] * R, p[1] - centre[1] * R, p[2] - centre[2] * R), height);
     for (const record of curves) {
       const path = this.pathOf(record);
@@ -446,7 +448,7 @@ export class Roads implements ShadowCaster {
           profile: path.profile,
           rank: Math.max(from.plan.ends[arms[0]].rank, to.plan.ends[arms[1]].rank),
           build: (row) => ribbon(row, this.heights),
-          rough: (row) => ribbon(row, pavementHeights(curves, middle, span + 30, this.heights)),
+          rough: (row) => ribbon(row, pavementHeights(this.body.radius, curves, middle, span + 30, this.heights)),
         });
         const rails = path.profile.rails ?? "none";
         const railed = onDeck(stretch[0] - RAIL_SPAN, stretch[stretch.length - 1] + RAIL_SPAN);
@@ -522,7 +524,7 @@ export class Roads implements ShadowCaster {
           let radius = 0;
           for (const { p } of plan.outline) radius = Math.max(radius, Math.hypot(...sub(p, plan.centre)));
           for (const [, p] of plan.gore) radius = Math.max(radius, Math.hypot(...sub(p, plan.centre)));
-          return nodeMesh(plan, row, plan.profile.laneWidth, pavementHeights(curves, plan.centre, radius + 10, this.heights));
+          return nodeMesh(plan, row, plan.profile.laneWidth, pavementHeights(this.body.radius, curves, plan.centre, radius + 10, this.heights));
         },
       });
     }
@@ -550,7 +552,7 @@ export class Roads implements ShadowCaster {
 
   private pathOf(record: ResolvedCurve): Path {
     let path = this.paths.get(record);
-    if (!path) this.paths.set(record, (path = buildPath(this.vectors, record)));
+    if (!path) this.paths.set(record, (path = buildPath(this.body.radius, this.vectors, record)));
     return path;
   }
 
@@ -572,9 +574,9 @@ export class Roads implements ShadowCaster {
     let node = this.nodes.get(id);
     if (!node || !same(node.deps, deps)) {
       const p = this.vectors.node(id)!.position;
-      const centre: Vec3 = [p[0] * PLANET.radius, p[1] * PLANET.radius, p[2] * PLANET.radius];
+      const centre: Vec3 = [p[0] * this.body.radius, p[1] * this.body.radius, p[2] * this.body.radius];
       const arms = deps.map((record, i) => ({ path: this.pathOf(record), atStart: starts[i] }));
-      this.nodes.set(id, (node = { deps, plan: planNode([...centre], arms) }));
+      this.nodes.set(id, (node = { deps, plan: planNode(this.body.radius, [...centre], arms) }));
     }
     return node;
   }
@@ -641,7 +643,7 @@ export class Roads implements ShadowCaster {
       const step = steps.next();
       if (step.done) {
         const radius = Math.max(step.value.radius, piece.reach ?? 0);
-        this.upload(piece, step.value, radius, rough, touches(changed, step.value.origin, radius));
+        this.upload(piece, step.value, radius, rough, touches(this.body.radius, changed, step.value.origin, radius));
         this.job = null;
       }
     } while (performance.now() < until);

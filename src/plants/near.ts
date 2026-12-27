@@ -3,6 +3,8 @@
  * instances of the nearby cells into one list, and one indirect draw, per
  * species and level of detail.
  */
+import { bodyWgsl } from "../bodies/body.ts";
+import { TERRA } from "../bodies/home.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type Lighting, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import { Mirror } from "../upload.ts";
@@ -105,7 +107,8 @@ export class Near {
     this.fillPipelines = sorter(1);
     this.layoutPipeline = computePipeline("layout_lists", {});
 
-    const code = `${frameShader}\n${scene.lighting.wgsl}\n${COMMON_WGSL}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${meshShader}`;
+    const code = `${bodyWgsl(TERRA)}${frameShader}
+${scene.lighting.wgsl}\n${COMMON_WGSL}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${meshShader}`;
     const module = device.createShaderModule({ label: "plant meshes", code });
     const vertexBuffers: GPUVertexBufferLayout[] = [{
       arrayStride: VERTEX_STRIDE,

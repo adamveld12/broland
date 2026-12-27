@@ -100,7 +100,7 @@ function read(vectors: Vectors, data: SectionData): Edits {
   });
   const areas = saved.areas.map(({ z: level, shore, loweredBy, outline, ...area }): AreaRecord => {
     finite(area.id, area.bankWidth, level, shore);
-    return { ...buildArea({ ...area, outline: points(outline) }, level), shore, loweredBy };
+    return { ...buildArea(vectors.body.radius, { ...area, outline: points(outline) }, level), shore, loweredBy };
   });
   finite(saved.next, ...saved.removed);
   return { next: saved.next, removed: saved.removed, nodes, curves, areas };

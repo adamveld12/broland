@@ -73,7 +73,7 @@ fn painted_weather(k: Weather, height: vec2f, paint: Paint) -> Weather {
 
 // 0 around the start, 1 away from it.
 fn away_from_home(dir: vec3f) -> f32 {
-  return smoothstep(25000.0, 45000.0, length(dir - biome_HOME) * 6360000.0);
+  return smoothstep(25000.0, 45000.0, length(dir - biome_HOME) * body_RADIUS);
 }
 
 // `k` is the painted weather.

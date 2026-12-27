@@ -6,7 +6,7 @@
  * direction alone, so terrain tiles, collision and plants agree, across tile
  * and cube edges too.
  */
-import { FACE_AXIS, PLANET, type Vec3 } from "../contracts.ts";
+import { FACE_AXIS, type Vec3 } from "../contracts.ts";
 import { cubeDirection, faceOf, project } from "../cube.ts";
 import type { ChangedRegion } from "../vector/types.ts";
 import { BIOME, CALM, CHANNELS, DENSITY, FIRST_BYTE, HEIGHT, MOISTURE, NATURAL, TEMPERATURE } from "./channels.ts";
@@ -30,7 +30,7 @@ const MAX_MOISTURE = 1;
 const SLICE_MS = 8;
 
 /** Metres between samples of a level at a face centre, where they are widest. */
-export const texelSize = (level: number): number => (2 * PLANET.radius) / 2 ** level / QUADS;
+export const texelSize = (radius: number, level: number): number => (2 * radius) / 2 ** level / QUADS;
 
 /** The finest paint level whose samples are no closer than a terrain tile's vertices. */
 export const sampledLevel = (terrainLevel: number): number => Math.min(FINEST, Math.max(COARSEST, (terrainLevel + 1) & ~1));

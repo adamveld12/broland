@@ -1,6 +1,7 @@
+import { bodyWgsl } from "../bodies/body.ts";
+import { TERRA } from "../bodies/home.ts";
 import { AU, HDR_FORMAT, PLANET, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
 import { createForestTables } from "../forest/index.ts";
-import { TERRA } from "../bodies/home.ts";
 import { surfaceRotation } from "../nav/frames.ts";
 import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
@@ -291,7 +292,9 @@ export class Sky {
     this.hazeLayout = device.createBindGroupLayout({ entries: [textureEntry(2, "depth"), textureEntry(7, "unfilterable-float"), textureEntry(8)] });
     const noneLayout = device.createBindGroupLayout({ entries: [] });
 
-    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${frameShader}\n${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}` });
+    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(TERRA)}${frameShader}
+${commonSrc}
+${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}` });
     const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, formats: GPUTextureFormat[], constants?: Record<string, number>): GPURenderPipeline =>
       device.createRenderPipeline({
         label: entryPoint,

@@ -6,7 +6,8 @@
  * World positions of new particles come from view rays against the water
  * surface, instead of the paper's read back of a rendered position buffer.
  */
-import { PLANET, type ViewState } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { ViewState } from "../contracts.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
 import { splitPosition, type Mirror } from "../upload.ts";
 import type { Flow } from "./flow.ts";
@@ -95,7 +96,7 @@ export class Particles {
   private gridColumns = 0;
   private gridRows = 0;
 
-  constructor(private readonly sources: Mirror) {}
+  constructor(private readonly body: Body, private readonly sources: Mirror) {}
 
   clear(): void {
     for (const q of this.list) this.release(q);
@@ -146,7 +147,7 @@ export class Particles {
           const water = flow.sample(p[0], p[1], p[2]);
           if (water.depth > 0) {
             // Straight steps drift off the sphere.
-            const k = PLANET.radius / Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            const k = this.body.radius / Math.sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
             p[0] *= k;
             p[1] *= k;
             p[2] *= k;
@@ -176,7 +177,7 @@ export class Particles {
 
   /** Screen position of a particle's world position; false behind the camera. */
   private project(q: Particle): boolean {
-    const k = 1 + q.z / PLANET.radius;
+    const k = 1 + q.z / this.body.radius;
     const x = q.p[0] * k - this.eye[0], y = q.p[1] * k - this.eye[1], z = q.p[2] * k - this.eye[2];
     const { right, up, forward } = this;
     const depth = x * forward[0] + y * forward[1] + z * forward[2];
@@ -360,18 +361,18 @@ export class Particles {
 
     // Rivers slope, so the surface is found by the secant method on the height
     // of the ray above the water nearest to it.
-    let t0 = 0, f0 = radius - PLANET.radius - flow.sample(eye[0], eye[1], eye[2]).z;
+    let t0 = 0, f0 = radius - this.body.radius - flow.sample(eye[0], eye[1], eye[2]).z;
     if (f0 <= 0) return null;
     let t = Math.min(4 * f0, 100);
     for (let i = 0; i < 6; i++) {
       const px = eye[0] + dx * t, py = eye[1] + dy * t, pz = eye[2] + dz * t;
       // Height of the ray, without subtracting two large numbers from each other.
-      const height = radius - PLANET.radius + (t * (2 * half + t)) / (Math.hypot(px, py, pz) + radius);
+      const height = radius - this.body.radius + (t * (2 * half + t)) / (Math.hypot(px, py, pz) + radius);
       const water = flow.sample(px, py, pz);
       const f = height - water.z;
       if (Math.abs(f) < 0.02 + 0.002 * t) {
         if (water.depth <= 0) return null;
-        const k = PLANET.radius / Math.hypot(px, py, pz);
+        const k = this.body.radius / Math.hypot(px, py, pz);
         const q: Particle = {
           x, y, inside: true, active: true, dead: false, source: -1, changed: true, born: this.now, stopped: 0, turn: this.spawned++,
           p: Float64Array.of(px * k, py * k, pz * k), z: water.z, v: new Float64Array(3), u: Math.random(), w: Math.random(),

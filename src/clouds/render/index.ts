@@ -1,3 +1,5 @@
+import { bodyWgsl } from "../../bodies/body.ts";
+import { TERRA } from "../../bodies/home.ts";
 import { CLOUDS, PLANET, type CloudField, type CloudLayer, type FrameTargets, type Lighting, type Vec3, type ViewState } from "../../contracts.ts";
 import frameShader from "../../frame.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
@@ -94,7 +96,9 @@ export class CloudRenderer implements CloudLayer {
     };
     this.marchPipeline = pipeline(
       "cloud march",
-      `${frameShader}\n${commonSrc}\n${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
+      `${bodyWgsl(TERRA)}${frameShader}
+${commonSrc}
+${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
       "march",
       [frameLayout, this.marchLayout, lighting.layout, field.layout],
       ["rgba16float", "rg32float"],

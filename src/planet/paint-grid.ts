@@ -1,5 +1,5 @@
 /** Fills a tile's painted samples for paint.wgsl. */
-import { FACE_U, FACE_V, PLANET, TILE_QUADS, TILE_TEXELS, type TileId, type Vec3 } from "../contracts.ts";
+import { FACE_U, FACE_V, TILE_QUADS, TILE_TEXELS, type TileId, type Vec3 } from "../contracts.ts";
 import { BIOME, CALM, CHANNELS, DENSITY, HEIGHT, MOISTURE, TEMPERATURE } from "../paint/channels.ts";
 
 import { cubeDirection, faceOf, project } from "../cube.ts";
@@ -31,7 +31,7 @@ const sides = new Float32Array(2 * AREA);
 const SIDES: readonly (readonly [number, number])[] = [[REACH, 0], [0, REACH]];
 
 /** Metres per cube-face unit along u at (u, v); swap them for along v. */
-const metres = (u: number, v: number): number => (PLANET.radius * Math.sqrt(1 + v * v)) / (1 + u * u + v * v);
+const metres = (radius: number, u: number, v: number): number => (radius * Math.sqrt(1 + v * v)) / (1 + u * u + v * v);
 
 /** Samples every vertex of the grid into `out`; returns the mask of the planes that hold anything. */
 function sampleVertices(
@@ -75,14 +75,14 @@ function addAlong(at: Vec3, side: Vec3, along: number, slope: Float64Array): voi
  * Adds the rise per metre of the painted height, `height` at `at`, to `slope`,
  * as the tiles' vertices get it: the gullies of painted mountains run down it.
  */
-export function addPaintedSlope(paint: PaintStore, at: Vec3, height: number, weight: number, slope: Float64Array): void {
+export function addPaintedSlope(radius: number, paint: PaintStore, at: Vec3, height: number, weight: number, slope: Float64Array): void {
   const face = faceOf(at[0], at[1], at[2]);
   const { u, v } = project(face, at);
-  addAlong(at, FACE_U[face], (paintedHeight(paint, face, u + REACH, v) - height) * weight / (REACH * metres(u, v)), slope);
-  addAlong(at, FACE_V[face], (paintedHeight(paint, face, u, v + REACH) - height) * weight / (REACH * metres(v, u)), slope);
+  addAlong(at, FACE_U[face], (paintedHeight(paint, face, u + REACH, v) - height) * weight / (REACH * metres(radius, u, v)), slope);
+  addAlong(at, FACE_V[face], (paintedHeight(paint, face, u, v + REACH) - height) * weight / (REACH * metres(radius, v, u)), slope);
 }
 
-export function fillPaintGrid(paint: PaintStore, tile: TileId, floats: Float32Array, shorts: Int16Array): void {
+export function fillPaintGrid(radius: number, paint: PaintStore, tile: TileId, floats: Float32Array, shorts: Int16Array): void {
   const size = 2 / 2 ** tile.level;
   const quad = size / TILE_QUADS;
   // Vertex (-4, -4) of the tile's 64 quads, as in terrain.wgsl.
@@ -90,7 +90,7 @@ export function fillPaintGrid(paint: PaintStore, tile: TileId, floats: Float32Ar
   const parent = Math.max(0, tile.level - 1);
   const shared = sampledLevel(parent) === sampledLevel(tile.level);
   // Coarser tiles are too coarse for any gully.
-  const carved = quad * PLANET.radius < 1024;
+  const carved = quad * radius < 1024;
   let mask = 0;
   floats.fill(0);
   for (let lod = 0; lod < 2; lod++) {
@@ -111,8 +111,8 @@ export function fillPaintGrid(paint: PaintStore, tile: TileId, floats: Float32Ar
         for (let i = 0; i < GRID; i++) {
           const at = j * GRID + i, a = u + i * quad, b = v + j * quad;
           const height = planes[HEIGHT * AREA + at];
-          floats[(at * 2 + lod) * WORDS + 9] = (sides[at] - height) / (REACH * metres(a, b));
-          floats[(at * 2 + lod) * WORDS + 10] = (sides[AREA + at] - height) / (REACH * metres(b, a));
+          floats[(at * 2 + lod) * WORDS + 9] = (sides[at] - height) / (REACH * metres(radius, a, b));
+          floats[(at * 2 + lod) * WORDS + 10] = (sides[AREA + at] - height) / (REACH * metres(radius, b, a));
         }
       }
     }

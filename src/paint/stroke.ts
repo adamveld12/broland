@@ -1,5 +1,6 @@
 /** Brushes. A stroke is any number of stamps and one undo step. */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { cubeDirection } from "../cube.ts";
 import type { PlantForm } from "../flora/index.ts";
 import { BIOMES, smoothstep, type Biome } from "../planet/biomes.ts";
@@ -38,8 +39,8 @@ export const MAX_RADIUS = 200_000;
 const BLUR = 33;
 
 /** The level with at least `samples` samples along the radius. */
-const levelFor = (radius: number, samples: number): number =>
-  Math.min(FINEST, Math.max(COARSEST, 2 * Math.ceil(Math.log2((texelSize(0) * samples) / radius) / 2)));
+const levelFor = (planet: number, radius: number, samples: number): number =>
+  Math.min(FINEST, Math.max(COARSEST, 2 * Math.ceil(Math.log2((texelSize(planet, 0) * samples) / radius) / 2)));
 
 /** The height that the soft ceiling of the terrain turns into `height`. */
 const uncompressed = (height: number): number =>
@@ -64,7 +65,7 @@ export class Stroke {
   private climate = false;
 
   /** `ground` is the painted terrain's height without rivers and roads, for smoothing. */
-  constructor(private readonly store: PaintStore, private readonly ground: (dir: Vec3) => number) {}
+  constructor(private readonly body: Body, private readonly store: PaintStore, private readonly ground: (dir: Vec3) => number) {}
 
   /**
    * `softness` is the share of the radius over which the brush fades out.
@@ -80,13 +81,13 @@ export class Stroke {
     let refused = false;
     const r = Math.min(MAX_RADIUS, Math.max(MIN_RADIUS, radius));
     // Ridges need closer samples than a soft brush does.
-    const level = levelFor(r, brush.kind === "mountain" ? 32 : 12);
-    const angle = r / PLANET.radius;
+    const level = levelFor(this.body.radius, r, brush.kind === "mountain" ? 32 : 12);
+    const angle = r / this.body.radius;
     const fade = Math.max(0.01, Math.min(1, softness));
     const full = Math.min(1, Math.max(0, strength));
     const target = brush.kind === "smooth" ? this.blurred(centre, r) : null;
     const flat = brush.kind === "flatten" ? uncompressed(brush.height) : 0;
-    const shape = brush.kind === "mountain" ? mountainShape(brush.seed, r, 2 * texelSize(level)) : null;
+    const shape = brush.kind === "mountain" ? mountainShape(this.body.radius, brush.seed, r, 2 * texelSize(this.body.radius, level)) : null;
     const ground = brush.kind === "smooth" || brush.kind === "flatten";
     // Layers that hide what lies below must also reach what finer brushes left there.
     const covers = ground || brush.kind === "biome" || brush.kind === "density";
@@ -115,7 +116,7 @@ export class Stroke {
       for (let j = 0; j < SIDE; j++) {
         for (let i = 0; i < SIDE; i++) {
           cubeDirection(face, ((x * QUADS + i) * 2) / (n * QUADS) - 1, ((y * QUADS + j) * 2) / (n * QUADS) - 1, point);
-          const distance = Math.hypot(point[0] - centre[0], point[1] - centre[1], point[2] - centre[2]) * PLANET.radius;
+          const distance = Math.hypot(point[0] - centre[0], point[1] - centre[1], point[2] - centre[2]) * this.body.radius;
           if (distance >= r) continue;
           const at = j * SIDE + i;
           for (let k = 0; k < channels.length; k++) values[k] = decode(channels[k], planes[channels[k]]?.[at] ?? 0);
@@ -232,7 +233,7 @@ export class Stroke {
     const region: ChangedRegion = {
       centre: [centre[0], centre[1], centre[2]],
       // Coarse averages spread a change over a sample.
-      radius: r + texelSize(level),
+      radius: r + texelSize(this.body.radius, level),
       reshapes: channels.includes(HEIGHT) || brush.kind === "biome",
     };
     this.regions.push(region);
@@ -294,7 +295,7 @@ export class Stroke {
     const raw = new Float64Array(BLUR * BLUR);
     for (let j = 0; j < BLUR; j++) {
       for (let i = 0; i < BLUR; i++) {
-        const a = (i * step - reach) / PLANET.radius, b = (j * step - reach) / PLANET.radius;
+        const a = (i * step - reach) / this.body.radius, b = (j * step - reach) / this.body.radius;
         const x = cx + a * ux + b * vx, y = cy + a * uy + b * vy, z = cz + a * uz + b * vz;
         const k = 1 / Math.hypot(x, y, z);
         raw[j * BLUR + i] = this.ground([x * k, y * k, z * k]);
@@ -314,7 +315,7 @@ export class Stroke {
     };
     const smooth = blur(blur(raw, 1, BLUR), BLUR, 1);
     return (dir) => {
-      const dx = (dir[0] - cx) * PLANET.radius, dy = (dir[1] - cy) * PLANET.radius, dz = (dir[2] - cz) * PLANET.radius;
+      const dx = (dir[0] - cx) * this.body.radius, dy = (dir[1] - cy) * this.body.radius, dz = (dir[2] - cz) * this.body.radius;
       const x = Math.min(BLUR - 1.001, Math.max(0, (dx * ux + dy * uy + dz * uz + reach) / step));
       const y = Math.min(BLUR - 1.001, Math.max(0, (dx * vx + dy * vy + dz * vz + reach) / step));
       const i = x | 0, j = y | 0, fx = x - i, fy = y - j, at = j * BLUR + i;

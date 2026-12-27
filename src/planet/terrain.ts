@@ -1,4 +1,5 @@
-import { PLANET, type HeightField, type Vec3 } from "../contracts.ts";
+import { type HeightField, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
 import { CALM, HEIGHT, MOISTURE, TEMPERATURE } from "../paint/channels.ts";
 import type { PaintStore } from "../paint/store.ts";
 import type { GroundEdges } from "../vector/snapshot.ts";
@@ -59,25 +60,25 @@ export interface Terrain {
   readonly sea: number;
 }
 
-const terrains = new Map<number, Terrain>();
+const terrains = new WeakMap<Body, Terrain>();
 
-export function terrainFor(seed: number): Terrain {
-  let terrain = terrains.get(seed);
+export function terrainFor(body: Body): Terrain {
+  let terrain = terrains.get(body);
   if (terrain) return terrain;
-  const octaves = makeOctaves(seed);
+  const octaves = makeOctaves(body.seed);
   const samples = new Float64Array(4096);
   const warp = new Float64Array(3);
   for (let i = 0; i < samples.length; i++) {
     // Fibonacci sphere: near-uniform coverage.
     const z = 1 - (2 * (i + 0.5)) / samples.length;
-    const r = Math.sqrt(1 - z * z) * PLANET.radius;
+    const r = Math.sqrt(1 - z * z) * body.radius;
     const x = r * Math.cos(i * 2.399963229728653), y = r * Math.sin(i * 2.399963229728653);
-    warpAt(octaves, x, y, z * PLANET.radius, warp);
-    samples[i] = continent(octaves, x + warp[0], y + warp[1], z * PLANET.radius + warp[2]);
+    warpAt(octaves, x, y, z * body.radius, warp);
+    samples[i] = continent(octaves, x + warp[0], y + warp[1], z * body.radius + warp[2]);
   }
   samples.sort();
   terrain = { octaves, sea: samples[Math.floor(samples.length * 0.6)] };
-  terrains.set(seed, terrain);
+  terrains.set(body, terrain);
   return terrain;
 }
 
@@ -101,9 +102,9 @@ export class CpuHeightField implements HeightField {
   private readonly gradient = new Float64Array(3);
 
   /** `paint` shapes the ground as it does in the tile producer. */
-  constructor(seed: number, private readonly features?: GroundFeatures, public paint?: PaintStore) {
-    this.terrain = terrainFor(seed);
-    this.landforms = new Landforms(this.terrain.octaves);
+  constructor(readonly body: Body, private readonly features?: GroundFeatures, public paint?: PaintStore) {
+    this.terrain = terrainFor(body);
+    this.landforms = new Landforms(body, this.terrain.octaves);
   }
 
   waterAt(dir: Vec3): number {
@@ -139,7 +140,7 @@ export class CpuHeightField implements HeightField {
    */
   pondAt(dir: Vec3): number {
     // Cold biomes end where mountains turn alpine, so warm lowlands have none.
-    if (climateAt(dir, 0, this.paint?.at(dir)).temperature >= 18.1) return 0;
+    if (climateAt(this.body.radius, dir, 0, this.paint?.at(dir)).temperature >= 18.1) return 0;
     this.bareHeight(dir);
     return Math.min(this.landforms.pond, 1);
   }
@@ -154,7 +155,7 @@ export class CpuHeightField implements HeightField {
 
   private sampleHeight(dir: Vec3, landforms: boolean): number {
     const { octaves, sea } = this.terrain;
-    let x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
+    let x = dir[0] * this.body.radius, y = dir[1] * this.body.radius, z = dir[2] * this.body.radius;
     warpAt(octaves, x, y, z, this.warp);
     x += this.warp[0];
     y += this.warp[1];
@@ -200,7 +201,7 @@ export class CpuHeightField implements HeightField {
     const mount = paint ? Math.max(mountain * (1 - calm), smoothstep(150, 1200, off)) : mountain;
     const share = paint ? paintedShare(paint) : 0;
     // Deep under the sea there are no biomes, and none of their cost.
-    const weights = landforms && h0 > -200 ? biomeAt(dir, h0, 0, this.weights, paint) : this.weights.fill(0);
+    const weights = landforms && h0 > -200 ? biomeAt(this.body.radius, dir, h0, 0, this.weights, paint) : this.weights.fill(0);
     const rough = 0.006 + 0.05 * hills + 0.09 * mount;
     // Biomes smooth or keep the ground only up to a couple of kilometres: the
     // larger shape of the land, which rivers follow, is the same under all.
@@ -212,7 +213,7 @@ export class CpuHeightField implements HeightField {
       && (share > 0 || paint[TEMPERATURE] !== 0 || paint[MOISTURE] !== 0);
     let plain = 1, rock = 0;
     if (dressed) {
-      const natural = biomeAt(dir, h0, 0, this.natural);
+      const natural = biomeAt(this.body.radius, dir, h0, 0, this.natural);
       plain = 1 + (this.landforms.begin(x, y, z, dir, natural, mount, 0) - 1) * fade;
       rock = natural[BIOMES.length - 1];
     }
@@ -255,13 +256,13 @@ export class CpuHeightField implements HeightField {
     }
     // Mountains are carved, the natural ones away from the start and every painted one.
     const painted = paint ? smoothstep(150, 1200, off) * (1 - calm) : 0;
-    const dig = Math.max(mountain * awayFromHome(dir) * (1 - calm), painted, weights[BIOMES.length - 1] * (1 - calm));
+    const dig = Math.max(mountain * awayFromHome(this.body.radius, dir) * (1 - calm), painted, weights[BIOMES.length - 1] * (1 - calm));
     if (dig > 0) {
       // Only where the ground is raised or lowered: tiles know of no paint beyond them.
-      if (off !== 0) addPaintedSlope(this.paint!, dir, off, smoothstep(0, 50, Math.abs(off)), slope);
+      if (off !== 0) addPaintedSlope(this.body.radius, this.paint!, dir, off, smoothstep(0, 50, Math.abs(off)), slope);
       h = Math.max(h + this.landforms.carve(x, y, z, dir, slope, dig), Math.min(h, 3));
     }
     if (h > 6000) h = 6000 + 3000 * Math.tanh((h - 6000) / 3000);
-    return Math.min(Math.max(h, PLANET.minHeight), PLANET.maxHeight);
+    return Math.min(Math.max(h, this.body.minHeight), this.body.maxHeight);
   }
 }

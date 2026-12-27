@@ -2,13 +2,11 @@
  * The layout of roads on the sea-level sphere, without heights: each curve as a
  * smooth path, and at each node how its arms meet (junction, fork or taper).
  */
-import { PLANET } from "../contracts.ts";
 import { bezier, pieceCount } from "../editor/spline.ts";
 import { addScaled, cross, dot, normalize, sub, type MVec3 } from "../nav/math.ts";
 import type { ResolvedCurve, VectorFeatures } from "../vector/types.ts";
 import { crossOf, halfOf, SURFACE, type Cross, type RoadProfile } from "./profile.ts";
 
-const R = PLANET.radius;
 /** Longest step of a path, metres, and largest turn per step, radians. */
 const STEP = 3;
 const TURN = 0.04;
@@ -29,6 +27,8 @@ export interface Frame {
 export const rightOf = (f: Frame): MVec3 => normalize(cross(f.d, f.p));
 
 export interface Path {
+  /** Of the body it lies on. */
+  readonly radius: number;
   readonly curve: ResolvedCurve;
   readonly profile: RoadProfile;
   readonly cross: Cross;
@@ -36,13 +36,13 @@ export interface Path {
   readonly length: number;
 }
 
-export function buildPath(features: VectorFeatures, curve: ResolvedCurve): Path {
+export function buildPath(radius: number, features: VectorFeatures, curve: ResolvedCurve): Path {
   const { from, to, controls } = curve.curve;
   const points = [features.node(from)!.position, ...controls, features.node(to)!.position];
   const found: MVec3[] = [];
   const at = (piece: number, t: number): MVec3 => {
     const d = bezier(points, piece, t);
-    return [d[0] * R, d[1] * R, d[2] * R];
+    return [d[0] * radius, d[1] * radius, d[2] * radius];
   };
   const refine = (piece: number, t0: number, a: MVec3, t1: number, b: MVec3, depth: number): void => {
     const t = (t0 + t1) / 2;
@@ -66,7 +66,7 @@ export function buildPath(features: VectorFeatures, curve: ResolvedCurve): Path 
     return { p, d: normalize(sub(found[Math.min(i + 1, found.length - 1)], found[Math.max(i - 1, 0)])), s };
   });
   const profile = curve.curve.profile!;
-  return { curve, profile, cross: crossOf(profile), frames, length: s };
+  return { radius, curve, profile, cross: crossOf(profile), frames, length: s };
 }
 
 /** The path at distance `s`, extended straight past its ends. */
@@ -117,6 +117,8 @@ export interface Arm {
 }
 
 export interface NodePlan {
+  /** Of the body it lies on. */
+  readonly radius: number;
   /** By arm, in the order given. */
   readonly ends: readonly End[];
   readonly centre: MVec3;
@@ -138,13 +140,13 @@ export const columnCount = (half: number): number => Math.max(3, Math.ceil(half 
 
 const lanes = (p: RoadProfile): number => p.forward + p.backward;
 
-export function planNode(centre: MVec3, arms: readonly Arm[]): NodePlan {
+export function planNode(radius: number, centre: MVec3, arms: readonly Arm[]): NodePlan {
   const n = arms.length;
   const up = normalize(centre);
   const ends: End[] = arms.map(() => ({ trim: 0, extend: 0, stop: false, rank: 0 }));
   const halves = arms.map((a) => halfOf(a.path.cross));
   const widest = arms.reduce((best, a, i) => (halves[i] > halves[best] ? i : best), 0);
-  const plan: NodePlan = { ends, centre, outline: [], profile: arms[widest].path.profile, gore: [] };
+  const plan: NodePlan = { radius, ends, centre, outline: [], profile: arms[widest].path.profile, gore: [] };
   if (n < 2) return plan;
   const reach = arms.map((a) => Math.min(a.path.length, 60));
   /** The frame `s` metres out along an arm, facing away from the node. */

@@ -2,7 +2,8 @@
  * The brush of the Terrain and Biomes tabs. A press and drag paints along the
  * ground as one undo step; a ring on the ground shows where.
  */
-import { PLANET, type HeightField, type Vec3, type ViewState } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { HeightField, Vec3, ViewState } from "../contracts.ts";
 import { Overlay, Shape } from "../editor/overlay.ts";
 import { pickGround } from "../editor/pick.ts";
 import type { PlantForm } from "../flora/index.ts";
@@ -65,6 +66,7 @@ interface Gesture {
 
 export interface BrushOptions {
   device: GPUDevice;
+  body: Body;
   format: GPUTextureFormat;
   frameLayout: GPUBindGroupLayout;
   canvas: HTMLCanvasElement;
@@ -137,7 +139,7 @@ export class BrushTool implements CanvasTool {
     this.cancel();
     this.move(p);
     this.gesture = {
-      stroke: new Stroke(this.options.paint, this.ground),
+      stroke: new Stroke(this.options.body, this.options.paint, this.ground),
       last: null, path: [], stampedAt: 0, released: false, height: null, raised: [],
     };
     // At once, so that a click needs no frame and lands where the ring shows.
@@ -253,7 +255,7 @@ export class BrushTool implements CanvasTool {
   /** Puts stamps along the way from the path's end to `to`. */
   private extend(gesture: Gesture, to: Vec3): void {
     const from = gesture.last!;
-    const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) * PLANET.radius;
+    const length = Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) * this.options.body.radius;
     const spacing = Math.max(SPACING * this.radius, length / MAX_SEGMENT);
     for (let at = spacing; at <= length; at += spacing) {
       const t = at / length;
@@ -312,7 +314,7 @@ export class BrushTool implements CanvasTool {
   private raisedAt(dir: Vec3): number {
     let sum = 0;
     for (const { centre, radius, softness, amount } of this.gesture?.raised ?? []) {
-      const d = Math.hypot(dir[0] - centre[0], dir[1] - centre[1], dir[2] - centre[2]) * PLANET.radius;
+      const d = Math.hypot(dir[0] - centre[0], dir[1] - centre[1], dir[2] - centre[2]) * this.options.body.radius;
       if (d < radius) sum += amount * (1 - smoothstep(1 - Math.max(0.01, softness), 1, d / radius));
     }
     return sum;
@@ -337,7 +339,7 @@ export class BrushTool implements CanvasTool {
     const { clientWidth: width, clientHeight: height } = this.options.canvas;
     const focal = height / 2 / Math.tan(view.fovY / 2);
     const ray: MVec3 = normalize([(pointer.x - width / 2) / focal, (height / 2 - pointer.y) / focal, -1]);
-    const hit = pickGround(this.picked, p, rotate(q, ray, ray));
+    const hit = pickGround(this.options.body, this.picked, p, rotate(q, ray, ray));
     // A new direction is a new ring.
     if (hit) this.ringStale ||= !this.hit || hit[0] !== this.hit[0] || hit[1] !== this.hit[1] || hit[2] !== this.hit[2];
     this.hit = hit;
@@ -356,7 +358,7 @@ export class BrushTool implements CanvasTool {
       const lift = Math.max(0.3, radius * 0.003);
       let at = 0;
       for (const [n, points] of RING_POINTS.entries()) {
-        const angle = (radius * (n === 0 ? 1 : 1 - softness)) / PLANET.radius;
+        const angle = (radius * (n === 0 ? 1 : 1 - softness)) / this.options.body.radius;
         const c = Math.cos(angle), s = Math.sin(angle);
         for (let i = 0; i < points; i++) {
           const t = (i / points) * 2 * Math.PI;
@@ -364,7 +366,7 @@ export class BrushTool implements CanvasTool {
           dir[0] = cx * c + u[0] * a + v[0]! * b;
           dir[1] = cy * c + u[1] * a + v[1]! * b;
           dir[2] = cz * c + u[2] * a + v[2]! * b;
-          const r = PLANET.radius + Math.max(field.heightAt(dir), field.waterAt?.(dir) ?? 0, 0) + lift;
+          const r = this.options.body.radius + Math.max(field.heightAt(dir), field.waterAt?.(dir) ?? 0, 0) + lift;
           ring[at++] = dir[0] * r;
           ring[at++] = dir[1] * r;
           ring[at++] = dir[2] * r;

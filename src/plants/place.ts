@@ -7,6 +7,7 @@ import { PLANET, type Vec3 } from "../contracts.ts";
 import { cubeDirection } from "../cube.ts";
 import { BLOOMS, clearings, groveAt, GROWTH, pickSpecies, spacingOf, standAt, treeCover, treeLimits, lowland } from "../forest/density.ts";
 import { SPECIES, type PlantForm } from "../flora/index.ts";
+import { TERRA } from "../bodies/home.ts";
 import { DENSITY } from "../paint/channels.ts";
 import { biomeAt, BIOMES, climateAt, smoothstep } from "../planet/biomes.ts";
 import type { FeatureCells } from "../vector/snapshot.ts";
@@ -235,8 +236,8 @@ export class CellBuilder {
       const height = this.heights[b * (g + 1) + a];
       const slope = this.slope(a / g, b / g);
       const paint = this.heightField.paint?.at(dir);
-      this.temperature[k] = climateAt(dir, height, paint).temperature;
-      biomeAt(dir, height, slope, this.biomes[k], paint);
+      this.temperature[k] = climateAt(TERRA.radius, dir, height, paint).temperature;
+      biomeAt(TERRA.radius, dir, height, slope, this.biomes[k], paint);
       this.hollow[k] = this.biomes[k][ALPINE] > 0 ? this.ringHeight(a / g, b / g) - height : 0;
     }
   }

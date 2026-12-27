@@ -5,20 +5,19 @@
  * sections 4 and 6).
  */
 import { startWorker } from "../shell/worker.ts";
-import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
+import { FACE_AXIS, FACE_U, FACE_V, type Vec3 } from "../contracts.ts";
 import { faceOf, project } from "../cube.ts";
+import type { Body } from "../bodies/body.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
 import { buildArea, CHUNK, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
 import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
 import { Releveller } from "./relevel.ts";
-import { FINEST, pack, seaPoint, THINNEST } from "./shape.ts";
+import { finestSpacing, pack, seaPoint, THINNEST } from "./shape.ts";
 import { FeatureCells, type FeatureData, type GroundEdges } from "./snapshot.ts";
 import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type ResolvedArea, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
 import type { BasinRequest } from "./worker.ts";
 
-const R = PLANET.radius;
-const BASIN_SIZE = (2 * R) / BASINS;
 /** Basins load within three altitudes of the camera, between these distances. */
 const MIN_LOAD = 60_000;
 const MAX_LOAD = 150_000;
@@ -79,7 +78,7 @@ export class Vectors implements VectorFeatures {
   /** The band wanted at the camera's altitude, and the one to thin down to. */
   private band = 0;
   private coarse = 0;
-  private readonly cells = new FeatureCells((centre, radius, out) => this.clip(centre, radius, [FINEST], out));
+  private readonly cells: FeatureCells;
   private nextId = FIRST_USER_ID;
   /** Features removed by hand, which reloading must not bring back. */
   private readonly removed = new Set<FeatureId>();
@@ -91,9 +90,12 @@ export class Vectors implements VectorFeatures {
   /** Curves changed within `batch`, by id, still to be rebuilt. */
   private batched: Map<FeatureId, VectorCurve> | null = null;
 
-  constructor(private readonly seed: number, private readonly paint: PaintStore) {
-    this.raw = new CpuHeightField(seed, undefined, paint);
-    this.unpainted = new CpuHeightField(seed);
+  constructor(readonly body: Body, private readonly paint: PaintStore) {
+    const finest = finestSpacing(body.radius);
+    this.cells = new FeatureCells(body.radius, (centre, reach, out) => this.clip(centre, reach, [finest], out));
+    this.worker.postMessage(body);
+    this.raw = new CpuHeightField(body, undefined, paint);
+    this.unpainted = new CpuHeightField(body);
     this.network = this.scratch();
     this.releveller = new Releveller(
       {
@@ -127,6 +129,7 @@ export class Vectors implements VectorFeatures {
 
   /** Call once per frame with the camera position in surface axes. */
   update(surfacePos: Vec3): void {
+    const R = this.body.radius;
     const r = Math.hypot(...surfacePos);
     const altitude = r - R;
     for (let c = 0; c < 3; c++) this.camera[c] = (surfacePos[c] / r) * R;
@@ -143,6 +146,7 @@ export class Vectors implements VectorFeatures {
 
   /** Asks the worker for the nearest missing basin, and forgets distant ones. */
   private request(): void {
+    const R = this.body.radius;
     const [x, y, z] = this.camera;
     if (this.loadRadius === 0) return;
     let best = this.loadRadius, wanted: BasinRequest | undefined;
@@ -152,13 +156,13 @@ export class Vectors implements VectorFeatures {
       if (w < 0.4) continue;
       const u = (x * fu[0] + y * fu[1] + z * fu[2]) / R / w, v = (x * fv[0] + y * fv[1] + z * fv[2]) / R / w;
       const cu = Math.floor(((u + 1) / 2) * BASINS), cv = Math.floor(((v + 1) / 2) * BASINS);
-      const span = Math.ceil((2 * this.loadRadius) / BASIN_SIZE);
+      const span = Math.ceil((2 * this.loadRadius) / ((2 * R) / BASINS));
       for (let j = Math.max(0, cv - span); j <= Math.min(BASINS - 1, cv + span); j++) {
         for (let i = Math.max(0, cu - span); i <= Math.min(BASINS - 1, cu + span); i++) {
           const have = this.loaded.get(basinKey(face, i, j));
           if (have !== undefined && have <= this.band) continue;
           const d = this.basinDistance(face, i, j);
-          if (d < best) { best = d; wanted = { seed: this.seed, face, x: i, y: j }; }
+          if (d < best) { best = d; wanted = { face, x: i, y: j }; }
         }
       }
     }
@@ -175,6 +179,7 @@ export class Vectors implements VectorFeatures {
   }
 
   private basinDistance(face: number, i: number, j: number): number {
+    const R = this.body.radius;
     const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
     const u = -1 + (2 * i + 1) / BASINS, v = -1 + (2 * j + 1) / BASINS;
     const k = R / Math.hypot(1, u, v);
@@ -273,7 +278,7 @@ export class Vectors implements VectorFeatures {
 
   /** A network over the painted terrain without features, to rebuild saved features in. */
   scratch(): Network {
-    return new Network((dir) => this.raw.heightAt(dir), (dir, painted) => (this.paint.at(dir) ? this.unpainted.heightAt(dir) : painted));
+    return new Network(this.body, (dir) => this.raw.heightAt(dir), (dir, painted) => (this.paint.at(dir) ? this.unpainted.heightAt(dir) : painted));
   }
 
   /** What was changed by hand. */
@@ -388,13 +393,13 @@ export class Vectors implements VectorFeatures {
 
   curvesNear(area: VectorRegion): readonly CurveRecord[] {
     const curves: CurveRecord[] = [];
-    this.near(seaPoint(area.centre), area.radius, curves, []);
+    this.near(seaPoint(this.body.radius, area.centre), area.radius, curves, []);
     return curves;
   }
 
   areasNear(area: VectorRegion): readonly ResolvedArea[] {
     const areas: AreaRecord[] = [];
-    this.near(seaPoint(area.centre), area.radius, [], areas);
+    this.near(seaPoint(this.body.radius, area.centre), area.radius, [], areas);
     return areas;
   }
 
@@ -443,11 +448,12 @@ export class Vectors implements VectorFeatures {
   /** A copy of the features around a region, for a worker: see snapshot.ts. */
   snapshot(area: VectorRegion): FeatureData {
     const curves: CurveRecord[] = [], areas: AreaRecord[] = [];
-    this.near(seaPoint(area.centre), area.radius, curves, areas);
+    this.near(seaPoint(this.body.radius, area.centre), area.radius, curves, areas);
     curves.sort((a, b) => b.curve.width - a.curve.width || a.curve.id - b.curve.id);
     areas.sort((a, b) => a.area.id - b.area.id);
     // Without what packing does not read, which is most of a record.
     return {
+      radius: this.body.radius,
       curves: curves.map(({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks, deck }) =>
         ({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks, deck })),
       areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried }) =>
@@ -564,7 +570,7 @@ export class Vectors implements VectorFeatures {
     this.flush();
     this.network.areas.delete(area.id);
     const level = this.network.areaLevel(area);
-    const record = buildArea(area.island ? { ...area, bankWidth: this.network.islandBank(area, level) } : area, level);
+    const record = buildArea(this.body.radius, area.island ? { ...area, bankWidth: this.network.islandBank(area, level) } : area, level);
     this.network.areas.set(area.id, record);
     this.file(area.id, this.home.get(area.id) ?? this.keyAt(record.bounds));
     this.keep(area.id);

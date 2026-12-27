@@ -2,7 +2,7 @@
  * Where rivers and lakes are frozen. ice.wgsl has the same formulas for the
  * picture; these are for walking and for simulators.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import { type Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 
 /** Degrees below zero, by the day's mean, at which still water starts to freeze in its shallows. */
@@ -39,8 +39,8 @@ export const iceFrost = (temperature: number, speed: number, foam: number): numb
  * Degrees by which the frost is past what freezes this spot: shallows first, deep
  * water and some patches later. `dir` is a unit direction in surface axes.
  */
-export function iceExcess(frost: number, depth: number, [x, y, z]: Vec3): number {
-  const R = PLANET.radius;
+export function iceExcess(radius: number, frost: number, depth: number, [x, y, z]: Vec3): number {
+  const R = radius;
   const wide = noise((x * R) / PATCHES[0], (y * R) / PATCHES[0], (z * R) / PATCHES[0]);
   const near = noise((x * R) / PATCHES[1], (y * R) / PATCHES[1], (z * R) / PATCHES[1]);
   const patch = Math.min(1, Math.max(0, 2 * (0.65 * wide + 0.35 * near) - 0.5));

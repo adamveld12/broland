@@ -5,6 +5,7 @@
 import { PLANET, type Vec3 } from "../contracts.ts";
 import { faceOf, project } from "../cube.ts";
 import { PaintStore, type PaintDelta } from "../paint/index.ts";
+import { TERRA } from "../bodies/home.ts";
 import { CpuHeightField } from "../planet/index.ts";
 import { FeatureSnapshot, type FeatureData } from "../vector/snapshot.ts";
 import type { VectorRegion } from "../vector/types.ts";
@@ -367,7 +368,7 @@ onmessage = ({ data }: MessageEvent<ToWorker>): void => {
     reported = -1;
     reportedTrees = -1;
   }
-  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(data.seed, features, paint), features);
+  if (data.type === "init") builder = new CellBuilder(data.seed, new CpuHeightField(TERRA, features, paint), features);
   else if (data.type === "features") {
     features.load(data.data);
     outdate(data.changed);

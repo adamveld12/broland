@@ -4,7 +4,8 @@
  * it. A window is rebuilt in a spare slot, band by band, when the camera leaves
  * its middle or its ground changes; the sun is marched again when it has moved.
  */
-import { PLANET, TILE_QUADS, type ReliefMap, type Vec3, type ViewState } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
+import { TILE_QUADS, type ReliefMap, type Vec3, type ViewState } from "../contracts.ts";
 import { BIOME, CALM, CHANNELS, HEIGHT } from "../paint/channels.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { smoothstep } from "../planet/biomes.ts";
@@ -70,20 +71,20 @@ function unit(x: number, y: number, z: number): Direction {
 const cross = (a: Vec3, b: Vec3): Direction => unit(a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]);
 
 /** How far `at` lies from the middle of the window, in metres along its wider axis. */
-function offCentre(w: Window, at: Vec3): number {
+function offCentre(radius: number, w: Window, at: Vec3): number {
   const z = dot(at, w.centre);
   if (w.spacing === 0 || z < 0.5) return Infinity;
-  return (Math.max(Math.abs(dot(at, w.axisU)), Math.abs(dot(at, w.axisV))) / z) * PLANET.radius;
+  return (Math.max(Math.abs(dot(at, w.axisU)), Math.abs(dot(at, w.axisV))) / z) * radius;
 }
 
 /** A window of `level` around `at`: whole texels from the old one, if it is near. */
-function around(old: Window, at: Vec3, level: number, slot: number): Window {
+function around(radius: number, old: Window, at: Vec3, level: number, slot: number): Window {
   const spacing = SPACINGS[level];
   let centre: Direction, axisU: Direction;
-  if (offCentre(old, at) < SIDE * spacing) {
-    const k = PLANET.radius / dot(at, old.centre) / spacing;
-    const x = (Math.round(dot(at, old.axisU) * k) * spacing) / PLANET.radius;
-    const y = (Math.round(dot(at, old.axisV) * k) * spacing) / PLANET.radius;
+  if (offCentre(radius, old, at) < SIDE * spacing) {
+    const k = radius / dot(at, old.centre) / spacing;
+    const x = (Math.round(dot(at, old.axisU) * k) * spacing) / radius;
+    const y = (Math.round(dot(at, old.axisV) * k) * spacing) / radius;
     const { centre: c, axisU: u, axisV: v } = old;
     centre = unit(c[0] + x * u[0] + y * v[0], c[1] + x * u[1] + y * v[1], c[2] + x * u[2] + y * v[2]);
     const lean = dot(u, centre);
@@ -139,7 +140,7 @@ export class Relief implements ReliefMap {
   /** The level last built. */
   private last = 0;
 
-  constructor(private readonly device: GPUDevice, private readonly producer: PlanetProducer, private readonly paint: PaintStore) {
+  constructor(private readonly device: GPUDevice, private readonly body: Body, private readonly producer: PlanetProducer, private readonly paint: PaintStore) {
     const buffer = (label: string, size: number, usage: number): GPUBuffer =>
       device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
     const texels = device.createBuffer({ label: "relief texels", size: SLOTS * TEXELS * 8, usage: GPUBufferUsage.STORAGE });
@@ -160,8 +161,9 @@ export class Relief implements ReliefMap {
     });
     const group = (of: GPUComputePipeline, entries: [number, GPUBindingResource][]): GPUBindGroup =>
       device.createBindGroup({ layout: of.getBindGroupLayout(0), entries: entries.map(([binding, resource]) => ({ binding, resource })) });
-    this.heights = pipeline(`${terrainCode()}\n${heightShader}`, "relief_heights");
-    const march = `${lookupShader}\n${marchShader}`.replaceAll("${SIDE}", String(SIDE));
+    this.heights = pipeline(`${terrainCode(body)}\n${heightShader}`, "relief_heights");
+    const march = `${bodyWgsl(body)}${lookupShader}\n${marchShader}`.replaceAll("${SIDE}", String(SIDE))
+      .replace("${HIGHEST}", (body.maxHeight + 100).toFixed(1));
     this.openness = pipeline(march, "openness");
     this.sunMarch = pipeline(march, "sun");
     this.heightGroup = group(this.heights, [[0, { buffer: this.tile }], [8, { buffer: this.fill }], [9, { buffer: texels }], [10, { buffer: this.painted }]]);
@@ -181,7 +183,7 @@ export class Relief implements ReliefMap {
       if (w.spacing === 0 || w.dirty) continue;
       // Anything narrower than a texel is lost in it anyway.
       w.dirty = regions.some((r) => r.reshapes && 2 * r.radius > w.spacing &&
-        Math.hypot(w.centre[0] - r.centre[0], w.centre[1] - r.centre[1], w.centre[2] - r.centre[2]) * PLANET.radius < r.radius + SIDE * w.spacing * 0.71);
+        Math.hypot(w.centre[0] - r.centre[0], w.centre[1] - r.centre[1], w.centre[2] - r.centre[2]) * this.body.radius < r.radius + SIDE * w.spacing * 0.71);
     }
   }
 
@@ -212,11 +214,11 @@ export class Relief implements ReliefMap {
     for (let n = 1; n <= LEVELS; n++) {
       const level = (this.last - n + LEVELS) % LEVELS;
       const old = this.windows[level];
-      const off = offCentre(old, at);
+      const off = offCentre(this.body.radius, old, at);
       const side = SIDE * SPACINGS[level];
       if (off <= side / 8 && !old.dirty) continue;
-      const target = around(old, at, level, this.spare);
-      const angle = (side * 0.75) / PLANET.radius;
+      const target = around(this.body.radius, old, at, level, this.spare);
+      const angle = (side * 0.75) / this.body.radius;
       this.last = level;
       return { level, target, stage: Stage.Heights, row: 0, build: true, whole: off > side / 2, painted: this.paint.touches(target.centre, angle) };
     }
@@ -284,8 +286,8 @@ export class Relief implements ReliefMap {
   private writePaint(w: Window, first: number, rows: number): void {
     const { sample, paintData, paintBytes } = this;
     // The terrain level whose vertices lie about as far apart as the texels.
-    const level = Math.round(Math.log2((2 * PLANET.radius) / (TILE_QUADS * w.spacing)));
-    const step = w.spacing / PLANET.radius;
+    const level = Math.round(Math.log2((2 * this.body.radius) / (TILE_QUADS * w.spacing)));
+    const step = w.spacing / this.body.radius;
     const dir: Direction = [0, 0, 0];
     const { centre: c, axisU: u, axisV: v } = w;
     for (let j = first; j < first + rows; j++) {

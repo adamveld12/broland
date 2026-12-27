@@ -5,8 +5,9 @@
  * edits and draws the control points. It is the canvas tool of the Features and
  * Roads tabs, each with its own kinds of feature.
  */
-import { PLANET, type HeightField, type Vec3, type ViewState } from "../contracts.ts";
+import { type HeightField, type Vec3, type ViewState } from "../contracts.ts";
 import { normalize, quatConjugate, rotate, scale, type MQuat, type MVec3 } from "../nav/math.ts";
+import type { Body } from "../bodies/body.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { joinRoads } from "../roads/join.ts";
 import { PRESETS, totalWidth, type RoadProfile } from "../roads/profile.ts";
@@ -127,6 +128,7 @@ interface Geometry {
 
 export interface EditorOptions {
   device: GPUDevice;
+  body: Body;
   format: GPUTextureFormat;
   frameLayout: GPUBindGroupLayout;
   canvas: HTMLCanvasElement;
@@ -141,6 +143,7 @@ export interface EditorOptions {
 }
 
 export class Editor implements CanvasTool, FeatureControls, RoadControls {
+  private readonly body: Body;
   readonly tab = new FeaturesTab(this);
   readonly roadsTab = new RoadsTab(this);
   /** Picks and draws roads, and nothing else. */
@@ -197,6 +200,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   private readonly v: MVec3 = [0, 0, 0];
 
   constructor(options: EditorOptions) {
+    this.body = options.body;
     this.features = options.features;
     this.field = options.heightField;
     this.bare = options.bare;
@@ -367,7 +371,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   private ground(field: HeightField, x: number, y: number): MVec3 | null {
     const view = this.view!;
     const ray = normalize([(x - this.width / 2) / this.focal, (this.height / 2 - y) / this.focal, -1]);
-    return pickGround(field, view.surfacePos, rotate(view.orientation, ray, ray));
+    return pickGround(this.body, field, view.surfacePos, rotate(view.orientation, ray, ray));
   }
 
   /** The point or feature under the pointer; points win over lines, and the selection wins ties. */
@@ -469,7 +473,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     drag.moved = true;
     const target = shifted(drag.origin, drag.grab, ground);
     // A centimetre on the ground.
-    if (drag.applied && drag.applied.alt === this.alt && span(target, drag.applied.target) < 0.01 / PLANET.radius) return;
+    if (drag.applied && drag.applied.alt === this.alt && span(target, drag.applied.target) < 0.01 / this.body.radius) return;
     drag.applied = { target, alt: this.alt };
     // The node and every member move as one change, so the network is solved once.
     this.features.batch(() => this.reshapeDrag(drag, target));
@@ -531,7 +535,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   /** Joins these roads to whatever they now meet; the steps belong to the edit that moved them. */
   private join(ids: readonly FeatureId[]): Op[] {
     this.gather();
-    const ops: Op[] = joinRoads(this.features, this.curves.filter((c) => ids.includes(c.curve.id)).map((c) => c.curve));
+    const ops: Op[] = joinRoads(this.body.radius, this.features, this.curves.filter((c) => ids.includes(c.curve.id)).map((c) => c.curve));
     if (ops.length > 0) this.validate();
     return ops;
   }
@@ -559,7 +563,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     }
     const dir = this.ground(this.field, x, y);
     // Twice on one spot would make a piece of no length, which has no direction.
-    if (dir && !(last && span(dir, last.dir) * PLANET.radius < 1)) this.draft.push({ dir });
+    if (dir && !(last && span(dir, last.dir) * this.body.radius < 1)) this.draft.push({ dir });
   }
 
   private nodeAt(x: number, y: number, kind: CurveKind): FeatureId | undefined {
@@ -606,7 +610,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
         ...(profile && { profile }),
       };
       const id = this.features.addCurve(data);
-      const joins = joinRoads(this.features, [{ id, ...data }]);
+      const joins = joinRoads(this.body.radius, this.features, [{ id, ...data }]);
       this.record({ type: "addCurve", curve: { id, ...data }, start: first.dir, end: last.dir }, ...joins);
       // A road that was split at a junction is left unselected.
       selected = joins.some((s) => s.type === "removeCurve" && s.curve.id === id) ? null : { kind: "curve", id, point: null };
@@ -824,7 +828,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const points = item.points;
     const line = new Float64Array(points.length * 3);
     points.forEach((p, i) => {
-      const r = PLANET.radius + ("area" in item ? item.z : item.z[i]!) + LIFT;
+      const r = this.body.radius + ("area" in item ? item.z : item.z[i]!) + LIFT;
       line[3 * i] = p[0] * r;
       line[3 * i + 1] = p[1] * r;
       line[3 * i + 2] = p[2] * r;
@@ -862,7 +866,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   }
 
   private screenOf(dir: Vec3): [number, number] | null {
-    const p = scale(dir, PLANET.radius + this.heightOf(dir));
+    const p = scale(dir, this.body.radius + this.heightOf(dir));
     return this.project(p[0], p[1], p[2]);
   }
 
@@ -885,9 +889,9 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     if (!s) {
       s = new Float64Array(4);
       const points = item.points;
-      for (const p of points) for (let c = 0; c < 3; c++) s[c]! += (p[c]! * PLANET.radius) / points.length;
+      for (const p of points) for (let c = 0; c < 3; c++) s[c]! += (p[c]! * this.body.radius) / points.length;
       for (const p of points) {
-        s[3] = Math.max(s[3]!, Math.hypot(p[0] * PLANET.radius - s[0]!, p[1] * PLANET.radius - s[1]!, p[2] * PLANET.radius - s[2]!));
+        s[3] = Math.max(s[3]!, Math.hypot(p[0] * this.body.radius - s[0]!, p[1] * this.body.radius - s[1]!, p[2] * this.body.radius - s[2]!));
       }
       this.spheres.set(item, s);
     }
@@ -899,7 +903,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     this.project(s[0]!, s[1]!, s[2]!);
     // Heights are left out of the sphere, so allow for them here.
     const [x, y, z] = this.v;
-    const radius = s[3]! + PLANET.maxHeight;
+    const radius = s[3]! + this.body.maxHeight;
     const ahead = -z;
     if (ahead < -radius) return 0;
     if (ahead > radius) {
@@ -975,7 +979,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       if (!node && (!detail || (!chosen && under[j / 3]))) continue;
       const joint = points[j]!;
       const z = joints[j / 3]! + LIFT;
-      const r = PLANET.radius + z;
+      const r = this.body.radius + z;
       const jx = joint[0] * r, jy = joint[1] * r, jz = joint[2] * r;
       const centre = this.project(jx, jy, jz);
       const [ox, oy, oz] = this.v;
@@ -984,7 +988,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
         if (!detail || i < 0 || i >= count || !centre) continue;
         const handle = points[i]!;
         // Finding the ground is costly, so only the feature in hand follows it; the rest take the joint's height.
-        const hr = PLANET.radius + (active ? Math.max(z, this.heightOf(handle)) : z);
+        const hr = this.body.radius + (active ? Math.max(z, this.heightOf(handle)) : z);
         let at = this.project(handle[0] * hr, handle[1] * hr, handle[2] * hr);
         let [hx, hy, hz] = this.v;
         let radius = 4.5, shape = Shape.Disc;
@@ -1053,7 +1057,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       for (let k = 0; k <= pieces * PREVIEW_STEPS; k++) {
         const piece = Math.min(pieces - 1, Math.floor(k / PREVIEW_STEPS));
         const dir = bezier(points, piece, k / PREVIEW_STEPS - piece, probe);
-        const r = PLANET.radius + Math.max(0, this.field.heightAt(dir)) + LIFT;
+        const r = this.body.radius + Math.max(0, this.field.heightAt(dir)) + LIFT;
         const at = this.project(dir[0] * r, dir[1] * r, dir[2] * r);
         const [bx, by, bz] = this.v;
         if (k > 0 && (seen || at)) {

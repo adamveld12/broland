@@ -4,13 +4,13 @@
  * 5.2) are computed and cached on whole curves, never on clipped pieces. Flow
  * is conserved at junctions and split by cross-section (Yu et al. 2009, 4.1).
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import { SURFACE } from "../roads/profile.ts";
 import { deckLine, deckSegments, floorAt, overDips, overFords, overWater, settle, trim, type Spans, type Waters } from "./bridge.ts";
 import { ISLAND_FALL } from "./shape.ts";
 import type { FeatureId, ResolvedArea, ResolvedCurve, VectorArea, VectorCurve, VectorNode } from "./types.ts";
 
-const R = PLANET.radius;
 /** Longest segment of an outline, metres; an island's grows to keep it at about so many. */
 const AREA_STEP = 24;
 const ISLAND_SEGMENTS = 320;
@@ -120,24 +120,24 @@ function offChord2(p: Vec3, a: Vec3, b: Vec3): number {
 }
 
 /** De Casteljau refinement of one cubic; appends every point but the first. */
-function refine(p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, step: number, depth: number, out: Vec3[], flatness = FLATNESS): void {
-  const flat = (flatness / R) ** 2;
-  if (depth >= 16 || (Math.hypot(p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]) * R <= step &&
+function refine(radius: number, p0: Vec3, p1: Vec3, p2: Vec3, p3: Vec3, step: number, depth: number, out: Vec3[], flatness = FLATNESS): void {
+  const flat = (flatness / radius) ** 2;
+  if (depth >= 16 || (Math.hypot(p3[0] - p0[0], p3[1] - p0[1], p3[2] - p0[2]) * radius <= step &&
     offChord2(p1, p0, p3) <= flat && offChord2(p2, p0, p3) <= flat)) {
     out.push(unit(p3[0], p3[1], p3[2]));
     return;
   }
   const a = mid(p0, p1), b = mid(p1, p2), c = mid(p2, p3);
   const d = mid(a, b), e = mid(b, c), f = mid(d, e);
-  refine(p0, a, d, f, step, depth + 1, out, flatness);
-  refine(f, e, c, p3, step, depth + 1, out, flatness);
+  refine(radius, p0, a, d, f, step, depth + 1, out, flatness);
+  refine(radius, f, e, c, p3, step, depth + 1, out, flatness);
 }
 
 /** The point `offset` metres to the side of points[i], square to the line there; the sign picks the side. */
-function beside(points: readonly Vec3[], i: number, offset: number): Vec3 {
+function beside(radius: number, points: readonly Vec3[], i: number, offset: number): Vec3 {
   const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)], p = points[i];
   const t = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-  const side = offset / R;
+  const side = offset / radius;
   return unit(
     p[0] + side * (p[1] * t[2] - p[2] * t[1]),
     p[1] + side * (p[2] * t[0] - p[0] * t[2]),
@@ -145,9 +145,9 @@ function beside(points: readonly Vec3[], i: number, offset: number): Vec3 {
   );
 }
 
-function metres(points: readonly Vec3[]): Float64Array {
+function metres(radius: number, points: readonly Vec3[]): Float64Array {
   const m = new Float64Array(points.length * 3);
-  for (let i = 0; i < points.length; i++) for (let c = 0; c < 3; c++) m[3 * i + c] = points[i][c] * R;
+  for (let i = 0; i < points.length; i++) for (let c = 0; c < 3; c++) m[3 * i + c] = points[i][c] * radius;
   return m;
 }
 
@@ -207,18 +207,18 @@ function segmentGap(a: Float64Array, i: number, b: Float64Array, j: number): num
   return Math.hypot(wx + s * ux - t * vx, wy + s * uy - t * vy, wz + s * uz - t * vz);
 }
 
-export function buildArea(area: VectorArea, z: number): AreaRecord {
+export function buildArea(radius: number, area: VectorArea, z: number): AreaRecord {
   const points: Vec3[] = [];
   const o = area.outline;
   // A large island's shore is refined more coarsely, so that a tile can hold it.
   let coarse = 1;
   if (area.island) {
     let around = 0;
-    for (let i = 0; i < o.length; i += 3) around += Math.hypot(...o[i].map((x, c) => x - o[(i + 3) % o.length][c])) * R;
+    for (let i = 0; i < o.length; i += 3) around += Math.hypot(...o[i].map((x, c) => x - o[(i + 3) % o.length][c])) * radius;
     coarse = Math.max(1, around / (ISLAND_SEGMENTS * AREA_STEP));
   }
-  for (let i = 0; i + 2 < o.length; i += 3) refine(o[i], o[i + 1], o[i + 2], o[(i + 3) % o.length], coarse * AREA_STEP, 0, points, coarse * FLATNESS);
-  const m = metres(points);
+  for (let i = 0; i + 2 < o.length; i += 3) refine(radius, o[i], o[i + 1], o[i + 2], o[(i + 3) % o.length], coarse * AREA_STEP, 0, points, coarse * FLATNESS);
+  const m = metres(radius, points);
   const bounds = new Float64Array(4);
   sphere(m, 0, points.length - 1, area.bankWidth, bounds, 0);
   const c = unit(bounds[0], bounds[1], bounds[2]);
@@ -312,6 +312,7 @@ export class Network {
 
   /** `ground` is the terrain without features; `unpainted` gives the same without paint from the painted height. */
   constructor(
+    readonly body: Body,
     private readonly ground: (dir: Vec3) => number,
     private readonly unpainted: (dir: Vec3, height: number) => number = (_, height) => height,
   ) {}
@@ -361,8 +362,8 @@ export class Network {
     const control = [from, ...curve.controls, to];
     const step = Math.max(10, Math.min(32, curve.width));
     const points: Vec3[] = [from];
-    for (let i = 0; i + 3 < control.length; i += 3) refine(control[i], control[i + 1], control[i + 2], control[i + 3], step, 0, points);
-    const m = metres(points);
+    for (let i = 0; i + 3 < control.length; i += 3) refine(this.body.radius, control[i], control[i + 1], control[i + 2], control[i + 3], step, 0, points);
+    const m = metres(this.body.radius, points);
     const n = points.length;
     const u = new Float64Array(n);
     for (let i = 1; i < n; i++) u[i] = u[i - 1] + Math.hypot(m[3 * i] - m[3 * i - 3], m[3 * i + 1] - m[3 * i - 2], m[3 * i + 2] - m[3 * i - 1]);
@@ -379,7 +380,7 @@ export class Network {
       const side = curve.width / 2 + 10;
       // Every few points, which is enough against land forms and spares most samples.
       for (let i = 0; i < n; i += 3) {
-        const low = Math.min(this.ground(beside(points, i, side)), this.ground(beside(points, i, -side))) + BANK_DROP - sink;
+        const low = Math.min(this.ground(beside(this.body.radius, points, i, side)), this.ground(beside(this.body.radius, points, i, -side))) + BANK_DROP - sink;
         for (let k = i - 1; k <= i + 1; k++) if (k >= 0 && k < n) raw[k] = Math.min(raw[k], low);
         if (i % 96 === 93) yield;
       }
@@ -418,7 +419,7 @@ export class Network {
     const cut: number[] = [];
     for (let i = 1; i + 1 < c.points.length; i += 6) {
       if (c.buried?.[i]) continue;
-      const left = this.ground(beside(c.points, i, side)), right = this.ground(beside(c.points, i, -side));
+      const left = this.ground(beside(this.body.radius, c.points, i, side)), right = this.ground(beside(this.body.radius, c.points, i, -side));
       cut.push(Math.max(left, right, this.ground(c.points[i])) - c.z[i]);
     }
     if (cut.length === 0) return;
@@ -502,7 +503,7 @@ export class Network {
     for (let i = 0; i < n; i++) {
       const { rivers, lakes } = around[Math.floor(i / CHUNK)];
       const p = c.points[i];
-      for (const a of lakes) if (insideArea(a, p[0] * R, p[1] * R, p[2] * R)) raise(i, a.z, Infinity);
+      for (const a of lakes) if (insideArea(a, p[0] * this.body.radius, p[1] * this.body.radius, p[2] * this.body.radius)) raise(i, a.z, Infinity);
       if (i + 1 === n) break;
       for (const { river: r, segments } of rivers) {
         const reach = r.curve.width / 2 + 1;
@@ -520,7 +521,7 @@ export class Network {
   /** The terrain at a point as the rivers around have carved it, which is what a road there meets. */
   private land(p: Vec3, { rivers }: Around): number {
     let h = this.ground(p);
-    const at = Float64Array.of(p[0] * R, p[1] * R, p[2] * R, p[0] * R, p[1] * R, p[2] * R);
+    const at = Float64Array.of(p[0] * this.body.radius, p[1] * this.body.radius, p[2] * this.body.radius, p[0] * this.body.radius, p[1] * this.body.radius, p[2] * this.body.radius);
     for (const { river: r, segments } of rivers) {
       let near = Infinity, z = 0;
       for (const j of segments) {
@@ -660,7 +661,7 @@ export class Network {
         found[i] = half + MIN_ROAD_SIDE;
         continue;
       }
-      const off = (side: number): number => Math.abs(this.land(beside(c.points, i, side), around[Math.floor(i / CHUNK)]) - c.z[i]);
+      const off = (side: number): number => Math.abs(this.land(beside(this.body.radius, c.points, i, side), around[Math.floor(i / CHUNK)]) - c.z[i]);
       let run = Math.max(MIN_ROAD_SIDE, ROAD_RUN * Math.max(off(0), off(half + MIN_ROAD_SIDE), off(-half - MIN_ROAD_SIDE)));
       // On a side slope the ground where the bank would end may lie further off still.
       const end = half + Math.min(MAX_ROAD_SIDE, run);
@@ -749,7 +750,7 @@ export class Network {
 
   private lakeLevel(p: Vec3): number | null {
     for (const a of this.areas.values()) {
-      if (!a.area.island && insideArea(a, p[0] * R, p[1] * R, p[2] * R)) return a.z;
+      if (!a.area.island && insideArea(a, p[0] * this.body.radius, p[1] * this.body.radius, p[2] * this.body.radius)) return a.z;
     }
     return null;
   }
@@ -1080,7 +1081,7 @@ export class Network {
 
   /** How far out an island's side must reach to meet the bottom, when it stands at `level`. */
   islandBank(area: VectorArea, level: number): number {
-    const { points, bounds } = buildArea(area, level);
+    const { points, bounds } = buildArea(this.body.radius, area, level);
     const c = unit(bounds[0], bounds[1], bounds[2]);
     const every = Math.ceil(points.length / 48);
     let bank = MIN_ISLAND_BANK;
@@ -1089,7 +1090,7 @@ export class Network {
       for (let i = 0; i < points.length; i += every) {
         const p = points[i];
         const out = unit(p[0] - c[0], p[1] - c[1], p[2] - c[2]);
-        low = Math.min(low, this.ground(unit(p[0] + (out[0] * bank) / R, p[1] + (out[1] * bank) / R, p[2] + (out[2] * bank) / R)));
+        low = Math.min(low, this.ground(unit(p[0] + (out[0] * bank) / this.body.radius, p[1] + (out[1] * bank) / this.body.radius, p[2] + (out[2] * bank) / this.body.radius)));
       }
       const need = Math.min(MAX_ISLAND_BANK, (1.1 * (level - low)) / ISLAND_FALL);
       if (need <= bank) break;
@@ -1104,7 +1105,7 @@ export class Network {
    * comes down to shore that paint lowered, so as not to hang in the air.
    */
   areaLevel(area: VectorArea, natural?: number): number {
-    const probe = buildArea(area, 0);
+    const probe = buildArea(this.body.radius, area, 0);
     const [x, y, z] = probe.bounds;
     if (area.island) {
       let best = Infinity, level: number | null = null;

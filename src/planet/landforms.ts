@@ -1,6 +1,7 @@
 // The landforms of each biome. Mirrors landforms.wgsl, which describes them; the
 // GPU's octave fades are 1 at the CPU's full detail and so are left out here.
 import type { Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
 import { awayFromHome, smoothstep } from "./biomes.ts";
 import { hash, sample, sampleSlope, type Octave } from "./noise.ts";
 
@@ -55,7 +56,7 @@ export class Landforms {
   private readonly slopeA = new Float64Array(3);
   private readonly slopeB = new Float64Array(3);
 
-  constructor(private readonly octaves: Octave[]) {}
+  constructor(private readonly body: Body, private readonly octaves: Octave[]) {}
 
   /** Noise with a wavelength of 2^e metres. */
   private n(e: number, salt: number): number {
@@ -132,7 +133,7 @@ export class Landforms {
    */
   shape(height: number, w: Float32Array, slope: Float64Array): number {
     const dir = this.dir;
-    const away = Math.max(this.painted, awayFromHome(dir));
+    const away = Math.max(this.painted, awayFromHome(this.body.radius, dir));
     const land = smoothstep(3, 40, height);
     // Hills stay low where the base is nearly flat, and water has no way round.
     const raised = smoothstep(20, 200, height);

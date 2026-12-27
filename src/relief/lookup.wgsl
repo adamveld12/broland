@@ -23,7 +23,7 @@ fn relief_sample(map: texture_2d_array<f32>, samp: sampler, params: relief_Param
     let w = params.windows[k];
     let z = dot(p, w.centre);
     if (w.spacing <= 0.0 || z <= 0.0) { continue; }
-    let uv = vec2f(dot(p, w.axisU), dot(p, w.axisV)) * (6360000.0 / (z * w.spacing * ${SIDE}.0));
+    let uv = vec2f(dot(p, w.axisU), dot(p, w.axisV)) * (body_RADIUS / (z * w.spacing * ${SIDE}.0));
     // Fades into the coarser window over the outer eighth.
     let share = rest * saturate((0.49 - max(abs(uv.x), abs(uv.y))) * 16.0);
     if (share <= 0.0) { continue; }

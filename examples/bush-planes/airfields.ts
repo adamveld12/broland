@@ -33,8 +33,8 @@ const GRADE = 0.015;
 const APPROACH = 350;
 
 const paint = new PaintStore();
-const vectors = new Vectors(TERRA.seed, paint);
-const natural = new CpuHeightField(TERRA.seed);
+const vectors = new Vectors(TERRA, paint);
+const natural = new CpuHeightField(TERRA);
 const network = vectors.scratch();
 const nodes: NodeRecord[] = [];
 const curves: CurveRecord[] = [];
@@ -65,7 +65,7 @@ for (const field of airfields as Airfield[]) {
     const heights = places.map((a) => natural.heightAt(along(TERRA.radius, field, a)));
     const middle = heights.reduce((sum, h) => sum + h, 0) / heights.length;
     const grade = places.reduce((sum, a, i) => sum + a * (heights[i] - middle), 0) / places.reduce((sum, a) => sum + a * a, 0);
-    const stroke = new Stroke(paint, (dir) => natural.heightAt(dir));
+    const stroke = new Stroke(TERRA, paint, (dir) => natural.heightAt(dir));
     for (const a of places) stroke.stamp({ kind: "flatten", height: middle + Math.max(-GRADE, Math.min(GRADE, grade)) * a }, along(TERRA.radius, field, a), 1.5 * field.width, 1, 0.5);
     stroke.end();
     continue;
@@ -99,7 +99,7 @@ for (const field of airfields as Airfield[]) {
   network.bank(record.curve.id);
   curves.push(network.curves.get(record.curve.id)!);
 
-  const stroke = new Stroke(paint, (dir) => natural.heightAt(dir));
+  const stroke = new Stroke(TERRA, paint, (dir) => natural.heightAt(dir));
   for (let a = -field.length / 2 - APPROACH; a <= field.length / 2 + APPROACH; a += 30) {
     // Ferns and tall herbs count as grass: thinned, so that the edges show.
     for (const [form, value] of [["tree", 0], ["shrub", 0], ["grass", 0.15]] as const) {
@@ -111,7 +111,7 @@ for (const field of airfields as Airfield[]) {
 vectors.restore({ next: id, removed: [], nodes, curves, areas: [] });
 
 // The finished grade, on the ground as the world now shapes it.
-const shaped = new CpuHeightField(TERRA.seed, vectors, paint);
+const shaped = new CpuHeightField(TERRA, vectors, paint);
 for (const field of airfields as Airfield[]) {
   if (field.surface === "water") continue;
   const heights: number[] = [];
@@ -156,7 +156,7 @@ const file = await encode({
     seed: TERRA.seed,
     sections: new Map([
       ["features", await featureSection(vectors).save()],
-      ["paint", await paintSection(paint).save()],
+      ["paint", await paintSection(TERRA.radius, paint).save()],
       // Light wind and fair weather.
       ["weather", { json: { seed: 0, humidity: -0.2, temperature: 0, stability: 0.3, wind: 0.35, speed: 1, paused: false, offset: 0, windShift: 0 } }],
     ]),

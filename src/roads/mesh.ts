@@ -1,5 +1,5 @@
 /** Road meshes on the finest terrain: ribbons along paths, junction surfaces and gores. */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import { type Vec3 } from "../contracts.ts";
 import { halfOf, type Cross } from "./profile.ts";
 import type { Rail } from "./rails.ts";
 import { addScaled, cross, dot, normalize, sub, type MVec3 } from "../nav/math.ts";
@@ -48,17 +48,17 @@ class Writer {
   private radius = 0;
   private readonly origin: MVec3;
 
-  constructor(vertices: number, near: Vec3, height: (dir: Vec3) => number) {
+  constructor(private readonly planet: number, vertices: number, near: Vec3, height: (dir: Vec3) => number) {
     this.vertices = new Float32Array(vertices * VERTEX);
     const u = normalize(near);
-    const r = PLANET.radius + height(u);
+    const r = this.planet + height(u);
     this.origin = [u[0] * r, u[1] * r, u[2] * r];
   }
 
   /** `p` lies on the sea-level sphere. */
   vertex(p: Vec3, height: (dir: Vec3) => number, ...rest: number[]): void {
     const dir = normalize(p);
-    const r = PLANET.radius + height(dir) + LIFT;
+    const r = this.planet + height(dir) + LIFT;
     const o = this.count++ * VERTEX;
     const x = dir[0] * r - this.origin[0], y = dir[1] * r - this.origin[1], z = dir[2] * r - this.origin[2];
     this.vertices.set([x, y, z, ...rest], o);
@@ -144,7 +144,7 @@ export function* ribbonMesh(
     last = next;
     yield;
   }
-  const writer = new Writer(lines.length * count, frameAt(path, lines[lines.length >> 1]).p, heights.level);
+  const writer = new Writer(path.radius, lines.length * count, frameAt(path, lines[lines.length >> 1]).p, heights.level);
   const offsets: number[] = [];
   const section: Cross = { ...base };
   const stop = [
@@ -183,7 +183,7 @@ export function* nodeMesh(plan: NodePlan, profile: number, lane: number, heights
   let reach = 0;
   for (const o of outline) reach = Math.max(reach, Math.hypot(...sub(o.p, centre)));
   const rings = Math.max(1, Math.ceil(reach / SPACING));
-  const writer = new Writer((n + 1) * (rings + 1) + gore.length * 2, centre, heights.level);
+  const writer = new Writer(plan.radius, (n + 1) * (rings + 1) + gore.length * 2, centre, heights.level);
   // Arms that climb differently leave no plane where they meet, so the ground is
   // looked up all along the way from each outline point to the node.
   const middle = n > 0 ? heights.level(normalize(centre)) : 0;

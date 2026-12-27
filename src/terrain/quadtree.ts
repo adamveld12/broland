@@ -1,4 +1,5 @@
-import { FACE_AXIS, FACE_U, FACE_V, MAX_LEVEL, PLANET, type ViewState } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import { FACE_AXIS, FACE_U, FACE_V, MAX_LEVEL, type ViewState } from "../contracts.ts";
 
 /**
  * A tile splits when closer than `split` times its size. Levels of neighbours
@@ -8,12 +9,9 @@ import { FACE_AXIS, FACE_U, FACE_V, MAX_LEVEL, PLANET, type ViewState } from "..
 export const MIN_SPLIT = 1.6;
 export const MAX_SPLIT = 2;
 
-const R = PLANET.radius;
-const OCCLUDER = R + PLANET.minHeight;
-
 /** Edge length of a level's tiles at a face centre, where they are largest. */
-export function tileSize(level: number): number {
-  return (2 * R) / 2 ** level;
+export function tileSize(radius: number, level: number): number {
+  return (2 * radius) / 2 ** level;
 }
 
 export function tileKey(face: number, level: number, x: number, y: number): number {
@@ -63,7 +61,10 @@ export class Camera {
   /** How far water may be displaced from sea level. */
   waveHeight = 0;
 
+  constructor(private readonly body: Body) {}
+
   set(view: ViewState, aspect: number): void {
+    const R = this.body.radius;
     [this.x, this.y, this.z] = view.surfacePos;
     this.radius = Math.hypot(this.x, this.y, this.z);
     this.ground = view.altitudeGround === null ? 0 : Math.max(0, this.radius - R - view.altitudeGround);
@@ -91,7 +92,7 @@ export class Camera {
    * enough from the camera to need the face-centre size.
    */
   private localSize(level: number): number {
-    return Math.min(1, this.scale + 8 / 2 ** level) * tileSize(level);
+    return Math.min(1, this.scale + 8 / 2 ** level) * tileSize(this.body.radius, level);
   }
 
   splitDistance(level: number): number {
@@ -142,18 +143,19 @@ export class Camera {
 
   /** Distance to a point at ground height whose direction is `chord2` from the nadir. */
   distance(chord2: number): number {
-    const groundRadius = R + this.ground;
+    const groundRadius = this.body.radius + this.ground;
     return Math.sqrt(this.altitude * this.altitude + groundRadius * this.radius * chord2);
   }
 
   /** Horizon and frustum test of a tile whose ground lies between heights lo and hi. */
   visible(dirs: Float64Array, chord2: number, lo: number, hi: number): boolean {
     // Water is drawn at sea level, moved by waves in any direction.
+    const R = this.body.radius, occluder = R + this.body.minHeight;
     const waves = lo < 0 ? this.waveHeight : 0;
     lo = lo < 0 ? -waves : lo;
     hi = Math.max(hi, waves);
     const angle = 2 * Math.asin(Math.min(1, Math.sqrt(chord2) / 2));
-    if (angle > Math.acos(Math.min(1, OCCLUDER / this.radius)) + Math.acos(OCCLUDER / (R + hi))) return false;
+    if (angle > Math.acos(Math.min(1, occluder / this.radius)) + Math.acos(occluder / (R + hi))) return false;
 
     let mx = dirs[0] + dirs[3] + dirs[6] + dirs[9];
     let my = dirs[1] + dirs[4] + dirs[7] + dirs[10];

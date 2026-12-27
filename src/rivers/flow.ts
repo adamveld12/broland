@@ -4,7 +4,8 @@
  *
  * Positions are metres in surface axes on the sea-level sphere, 64-bit.
  */
-import { PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Vec3 } from "../contracts.ts";
 import type { FeatureId, ResolvedArea, ResolvedCurve } from "../vector/types.ts";
 
 /** p of equation 2: above 1 the flow stops at the banks, as in a river. */
@@ -12,8 +13,8 @@ const POWER = 1.2;
 /** Segments per bounding sphere. */
 const CHUNK = 8;
 
-export const toMetres = (dir: Vec3): [number, number, number] =>
-  [dir[0] * PLANET.radius, dir[1] * PLANET.radius, dir[2] * PLANET.radius];
+export const toMetres = (radius: number, dir: Vec3): [number, number, number] =>
+  [dir[0] * radius, dir[1] * radius, dir[2] * radius];
 
 /** East and north at a point; east x north = up. */
 export function tangentBasis(p: ArrayLike<number>): { east: [number, number, number]; north: [number, number, number] } {
@@ -125,10 +126,10 @@ interface Lake {
 const shapes = new WeakMap<ResolvedCurve, { points: [number, number, number][]; centre: Segments }>();
 const lakeShapes = new WeakMap<ResolvedArea, Lake>();
 
-function shapeOf(source: ResolvedCurve): { points: [number, number, number][]; centre: Segments } {
+function shapeOf(radius: number, source: ResolvedCurve): { points: [number, number, number][]; centre: Segments } {
   let shape = shapes.get(source);
   if (!shape) {
-    const points = source.points.map(toMetres);
+    const points = source.points.map((p) => toMetres(radius, p));
     const centre = new Segments();
     for (let i = 1; i < points.length; i++) centre.add(points[i - 1], points[i]);
     shapes.set(source, (shape = { points, centre }));
@@ -136,10 +137,10 @@ function shapeOf(source: ResolvedCurve): { points: [number, number, number][]; c
   return shape;
 }
 
-function lakeOf(area: ResolvedArea): Lake {
+function lakeOf(radius: number, area: ResolvedArea): Lake {
   let lake = lakeShapes.get(area);
   if (lake) return lake;
-  const points = area.points.map(toMetres);
+  const points = area.points.map((p) => toMetres(radius, p));
   const origin = points[0];
   const { east, north } = tangentBasis(origin);
   const outline = new Float64Array(points.length * 2);
@@ -189,6 +190,7 @@ export class Flow {
   private component = 0;
 
   constructor(
+    readonly body: Body,
     curves: readonly ResolvedCurve[],
     areas: readonly ResolvedArea[],
     curvesAt: (node: FeatureId) => readonly ResolvedCurve[] = () => [],
@@ -202,11 +204,11 @@ export class Flow {
     }
     for (const source of all) {
       if (source.points.length < 2) continue;
-      this.rivers.push({ ...shapeOf(source), source, r: source.curve.width / 2, component: -1, psiRight: 0, psiLeft: 0 });
+      this.rivers.push({ ...shapeOf(body.radius, source), source, r: source.curve.width / 2, component: -1, psiRight: 0, psiLeft: 0 });
     }
     for (const area of areas) {
       if (area.points.length < 3) continue;
-      const lake = lakeOf(area);
+      const lake = lakeOf(body.radius, area);
       if (area.area.island) this.islands.push(lake);
       else this.lakes.push(lake);
     }
@@ -219,7 +221,7 @@ export class Flow {
   /** Depth and surface height at a point. The result is reused by the next call. */
   sample(x: number, y: number, z: number): WaterSample {
     // The network lies on the sea-level sphere; drop the point onto it.
-    const k = PLANET.radius / Math.sqrt(x * x + y * y + z * z);
+    const k = this.body.radius / Math.sqrt(x * x + y * y + z * z);
     x *= k;
     y *= k;
     z *= k;

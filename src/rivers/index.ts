@@ -2,7 +2,8 @@
  * Rivers and lakes drawn over the terrain, with advected waves after Yu,
  * Neyret, Bruneton and Holzschuch 2009, "Scalable real-time animation of rivers".
  */
-import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, PLANET, type Lighting, type OceanSurface, type Vec3, type ViewState } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
+import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, type Lighting, type OceanSurface, type Vec3, type ViewState } from "../contracts.ts";
 import { faceOf } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Precipitation } from "../precipitation/index.ts";
@@ -101,7 +102,7 @@ export class Rivers {
   private readonly pools = new WeakMap<Feature, Flow>();
   private queried: { version: number; position: Vec3; radius: number; time: number } | null = null;
   private pending = true;
-  private flow = new Flow([], []);
+  private flow: Flow;
   /** The next flow, while its boundary values are being computed. */
   private next: { flow: Flow; focus: Vec3 } | null = null;
   private flowCurves: readonly ResolvedCurve[] = [];
@@ -115,20 +116,22 @@ export class Rivers {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     private readonly vectors: VectorFeatures,
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
     private readonly precipitation: Pick<Precipitation, "temperatureAt">,
     private readonly ocean: OceanSurface,
   ) {
-    this.waves = new WaveTextures(device);
+    this.flow = new Flow(body, [], []);
+    this.waves = new WaveTextures(device, body);
     this.params = new Mirror(device, device.createBuffer({
       label: "river params",
       size: this.paramData.byteLength,
       usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
     }));
-    this.grid = new SpriteGrid(device, this.params.buffer);
-    this.particles = new Particles(this.grid.sources);
+    this.grid = new SpriteGrid(device, body, this.params.buffer);
+    this.particles = new Particles(body, this.grid.sources);
     this.instances = device.createBuffer({ size: MAX_MESHES * INSTANCE * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
 
     const F = GPUShaderStage.FRAGMENT;
@@ -153,7 +156,7 @@ export class Rivers {
     });
 
     const ice = `${iceConstants()}\nconst ice_PERIOD: f32 = ${PERIOD};\n${iceSource}`;
-    const module = device.createShaderModule({ label: "rivers", code: `${frameShader}\n${lighting.wgsl}\n${ocean.wgsl}\n${spriteSource}\n${ice}\n${source}` });
+    const module = device.createShaderModule({ label: "rivers", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${ocean.wgsl}\n${spriteSource}\n${ice}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const descriptor: GPURenderPipelineDescriptor = {
       label: "rivers",
@@ -222,7 +225,7 @@ export class Rivers {
     this.drawn.length = 0;
     const camera = view.surfacePos;
     const radius = Math.hypot(camera[0], camera[1], camera[2]);
-    const altitude = radius - PLANET.radius;
+    const altitude = radius - this.body.radius;
     if (altitude > CEILING) {
       if (this.found.length > 0) this.release();
       return;
@@ -318,7 +321,7 @@ export class Rivers {
    * and white water are those of the meshes: see mesh.ts.
    */
   iceAt(dir: Vec3): number {
-    const x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
+    const x = dir[0] * this.body.radius, y = dir[1] * this.body.radius, z = dir[2] * this.body.radius;
     let lakeDepth = 0, lakeLevel = 0;
     for (const feature of this.shaping) {
       if ("curve" in feature || !this.near(feature, x, y, z)) continue;
@@ -326,7 +329,7 @@ export class Rivers {
       if (!pool) {
         // An island is looked up as the lake it would be.
         const area = { ...feature.area, island: false };
-        this.pools.set(feature, (pool = new Flow([], [{ ...feature, area }])));
+        this.pools.set(feature, (pool = new Flow(this.body, [], [{ ...feature, area }])));
       }
       const depth = pool.lakeAt(x, y, z).depth;
       if (depth <= 0) continue;
@@ -346,7 +349,7 @@ export class Rivers {
       let line = this.lines.get(feature);
       if (!line) {
         line = new Segments();
-        const points = feature.points.map(toMetres);
+        const points = feature.points.map((p) => toMetres(this.body.radius, p));
         for (let i = 1; i < points.length; i++) line.add(points[i - 1], points[i]);
         this.lines.set(feature, line);
       }
@@ -366,7 +369,7 @@ export class Rivers {
         * smoothstep(r, 4 * r, Math.min(u[i], u[u.length - 1] - u[i])) * moving;
     }
     if (best <= 0) return -Infinity;
-    return iceExcess(iceFrost(this.precipitation.temperatureAt(dir, level), speed, foam), best, dir);
+    return iceExcess(this.body.radius, iceFrost(this.precipitation.temperatureAt(dir, level), speed, foam), best, dir);
   }
 
   private near(feature: Feature, x: number, y: number, z: number): boolean {
@@ -379,7 +382,7 @@ export class Rivers {
     for (const [id, mesh] of this.meshes) this.destroy(id, mesh);
     this.found = this.wanted = this.shaping = [];
     this.queried = this.chosenAt = this.flowAt = this.next = null;
-    this.flow = new Flow([], []);
+    this.flow = new Flow(this.body, [], []);
     this.flowCurves = [];
     this.flowAreas = [];
     this.particles.clear();
@@ -394,7 +397,7 @@ export class Rivers {
     const last = this.queried;
     const now = performance.now();
     const changed = last !== null && last.version !== this.vectors.version && now - last.time > QUERY_INTERVAL;
-    let stale = !last || changed || Math.abs(radius - last.radius) > 0.25 * last.radius || apart(ground, last.position) > 0.1 * radius;
+    let stale = !last || changed || Math.abs(radius - last.radius) > 0.25 * last.radius || apart(this.body.radius, ground, last.position) > 0.1 * radius;
     if (stale) {
       this.queried = { version: this.vectors.version, position: ground, radius, time: now };
       const region = { centre: ground, radius };
@@ -450,11 +453,11 @@ export class Rivers {
       const points = feature.points;
       const middle = points[points.length >> 1];
       // A sample of the points is enough for a sphere.
-      let reach = apart(points[0], middle);
-      for (let i = 4; i < points.length; i += 8) reach = Math.max(reach, apart(points[i], middle));
-      reach = Math.max(reach, apart(points[points.length - 1], middle));
+      let reach = apart(this.body.radius, points[0], middle);
+      for (let i = 4; i < points.length; i += 8) reach = Math.max(reach, apart(this.body.radius, points[i], middle));
+      reach = Math.max(reach, apart(this.body.radius, points[points.length - 1], middle));
       reach += "curve" in feature ? feature.curve.footprintWidth / 2 : feature.area.bankWidth;
-      this.bounds.set(feature, (bounds = { centre: toMetres(middle), reach }));
+      this.bounds.set(feature, (bounds = { centre: toMetres(this.body.radius, middle), reach }));
     }
     return bounds;
   }
@@ -489,7 +492,7 @@ export class Rivers {
       if (built > 0 && performance.now() - began > BUILD_BUDGET) return;
       // The water around it, for depths where surfaces overlap.
       const near = this.touching(centre, reach);
-      const flow = new Flow(near.curves.filter((c) => c !== feature), near.areas.filter((a) => a !== feature));
+      const flow = new Flow(this.body, near.curves.filter((c) => c !== feature), near.areas.filter((a) => a !== feature));
       const data = "curve" in feature ? riverMesh(feature, flow, detail) : lakeMesh(feature, flow, detail);
       if (mesh) this.destroy(id, mesh);
       this.meshes.set(id, this.upload(feature, data, detail));
@@ -509,14 +512,14 @@ export class Rivers {
     const { centre, reach } = this.boundsOf(feature);
     const id = idOf(feature);
     // Point by point: the sphere about a long river would take in everything near it.
-    const points = feature.points.map(toMetres);
+    const points = feature.points.map((p) => toMetres(this.body.radius, p));
     for (const [other, mesh] of this.meshes) {
       if (other === id) continue;
       const bounds = this.boundsOf(mesh.feature);
       if (Math.hypot(bounds.centre[0] - centre[0], bounds.centre[1] - centre[1], bounds.centre[2] - centre[2]) > bounds.reach + reach) continue;
       const theirs = mesh.feature.points;
       const margin = widthOf(feature) + widthOf(mesh.feature);
-      if (points.some((p) => theirs.some((q) => Math.hypot(q[0] * PLANET.radius - p[0], q[1] * PLANET.radius - p[1], q[2] * PLANET.radius - p[2]) < margin))) {
+      if (points.some((p) => theirs.some((q) => Math.hypot(q[0] * this.body.radius - p[0], q[1] * this.body.radius - p[1], q[2] * this.body.radius - p[2]) < margin))) {
         mesh.stale = true;
       }
     }
@@ -573,7 +576,7 @@ export class Rivers {
     if (same(curves, this.flowCurves) && same(areas, this.flowAreas)) return;
     this.flowCurves = curves;
     this.flowAreas = areas;
-    this.next = { flow: new Flow(curves, areas, (node) => this.vectors.curvesAt(node)), focus: position };
+    this.next = { flow: new Flow(this.body, curves, areas, (node) => this.vectors.curvesAt(node)), focus: position };
   }
 }
 
@@ -594,8 +597,8 @@ function idOf(feature: Feature): number {
 }
 
 /** Metres between two unit directions. */
-function apart(a: Vec3, b: Vec3): number {
-  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * PLANET.radius;
+function apart(radius: number, a: Vec3, b: Vec3): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * radius;
 }
 
 function same<T>(a: readonly T[], b: readonly T[]): boolean {

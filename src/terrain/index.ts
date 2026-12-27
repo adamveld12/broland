@@ -1,7 +1,8 @@
 import {
-  DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, MAX_LEVEL, PLANET, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
+  DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, MAX_LEVEL, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
   type OceanSurface, type TileId, type TileProducer, type TileTextures, type Vec3, type ViewState,
 } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
 import { FOREST_WGSL } from "../forest/index.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { Mirror, splitPosition } from "../upload.ts";
@@ -54,8 +55,8 @@ export interface TerrainOptions {
 }
 
 /** How far a tile's detail may leave its parent's height range. */
-function heightPad(level: number): number {
-  return Math.min(tileSize(level) / 8, 2_000);
+function heightPad(radius: number, level: number): number {
+  return Math.min(tileSize(radius, level) / 8, 2_000);
 }
 
 export class Terrain {
@@ -107,7 +108,7 @@ export class Terrain {
   /** Min and max height per slot; inherited from the parent until read back. */
   private readonly heights = new Float32Array(SLOTS * 2);
   private readonly bounds: BoundsReader;
-  private readonly camera = new Camera();
+  private readonly camera: Camera;
   private readonly corners = new Corners();
   private frame = 0;
   private drawn = 0;
@@ -126,11 +127,13 @@ export class Terrain {
 
   constructor(
     private readonly device: GPUDevice,
+    private readonly body: Body,
     private readonly producer: TileProducer,
     frameLayout: GPUBindGroupLayout,
     lightingWgsl: string,
     options: TerrainOptions,
   ) {
+    this.camera = new Camera(body);
     const texture = (format: GPUTextureFormat, side: number) => device.createTexture({
       size: [side, side, SLOTS],
       format,
@@ -144,7 +147,6 @@ export class Terrain {
     const view = (t: GPUTexture) => t.createView({ dimension: "2d-array" });
 
     const code = terrainSource
-      .replace("${RADIUS}", `${PLANET.radius}.0`)
       .replace("${QUADS}", `${TILE_QUADS}u`)
       .replace("${TEXELS}", String(TILE_FINE_TEXELS))
       .replace("${SPLIT}", String(TILE_SPLIT))
@@ -154,7 +156,7 @@ export class Terrain {
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
     const module = device.createShaderModule({
-      code: `${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${tracksSource}\n${code}`,
+      code: `${bodyWgsl(body)}${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${tracksSource}\n${code}`,
     });
     this.tracks = options.tracks;
 
@@ -299,18 +301,18 @@ export class Terrain {
       const cx = (axis[0] + u * fu[0] + v * fv[0]) * k;
       const cy = (axis[1] + u * fu[1] + v * fv[1]) * k;
       const cz = (axis[2] + u * fu[2] + v * fv[2]) * k;
-      const spacing = tileSize(level) / TILE_QUADS;
+      const spacing = tileSize(this.body.radius, level) / TILE_QUADS;
       // The same border the producer clips features with.
       const reach = spacing * (TILE_QUADS / 2 + 4) * 1.5;
       for (const r of regions) {
         // Thinner than the tile can show, even as a tint.
         if (r.width !== undefined && r.width < spacing / THINNEST) continue;
-        if (Math.hypot(cx - r.centre[0], cy - r.centre[1], cz - r.centre[2]) * PLANET.radius < reach + r.radius) {
+        if (Math.hypot(cx - r.centre[0], cy - r.centre[1], cz - r.centre[2]) * this.body.radius < reach + r.radius) {
           if (this.staleSince[slot] < 0) this.staleSince[slot] = this.frame;
           // Culling must not trust the old height range, or a raised tile is never redone.
           if (r.reshapes) {
-            this.heights[2 * slot] = PLANET.minHeight;
-            this.heights[2 * slot + 1] = PLANET.maxHeight;
+            this.heights[2 * slot] = this.body.minHeight;
+            this.heights[2 * slot + 1] = this.body.maxHeight;
           }
         }
       }
@@ -431,7 +433,7 @@ export class Terrain {
    * the requested ones, or -1 when no child is resident and splitting is moot.
    */
   private requestChildren(face: number, level: number, x: number, y: number, slot: number, distance: number): number {
-    const pad = heightPad(level + 1);
+    const pad = heightPad(this.body.radius, level + 1);
     const lo = this.heights[2 * slot] - pad, hi = this.heights[2 * slot + 1] + pad;
     let missing = 0;
     let resident = false;
@@ -473,7 +475,7 @@ export class Terrain {
     this.corners.set(face, level, x, y);
     const dirs = this.corners.dirs[level];
     const norms = this.corners.norms[level];
-    const R = PLANET.radius;
+    const R = this.body.radius;
     for (let c = 0; c < 4; c++) {
       splitPosition(this.recordInts, this.recordFloats, 8 * c, dirs[3 * c] * R, dirs[3 * c + 1] * R, dirs[3 * c + 2] * R);
       this.recordFloats[8 * c + 3] = norms[c];
@@ -495,7 +497,7 @@ export class Terrain {
       const at = LEVELS_AT + 4 * level;
       f[at] = this.camera.morphStart(level);
       f[at + 1] = this.camera.morphEnd(level);
-      f[at + 2] = Math.min(tileSize(level) * 0.05, 5_000);
+      f[at + 2] = Math.min(tileSize(this.body.radius, level) * 0.05, 5_000);
     }
     this.detail.write(this.detailWords);
   }
@@ -536,12 +538,12 @@ export class Terrain {
     this.born[slot] = -1;
     const h = this.heights;
     if (parentSlot < 0) {
-      h[2 * slot] = PLANET.minHeight;
-      h[2 * slot + 1] = PLANET.maxHeight;
+      h[2 * slot] = this.body.minHeight;
+      h[2 * slot + 1] = this.body.maxHeight;
     } else {
-      const pad = heightPad(level);
-      h[2 * slot] = Math.max(PLANET.minHeight, h[2 * parentSlot] - pad);
-      h[2 * slot + 1] = Math.min(PLANET.maxHeight, h[2 * parentSlot + 1] + pad);
+      const pad = heightPad(this.body.radius, level);
+      h[2 * slot] = Math.max(this.body.minHeight, h[2 * parentSlot] - pad);
+      h[2 * slot + 1] = Math.min(this.body.maxHeight, h[2 * parentSlot + 1] + pad);
     }
     const tile: TileId = { face: face as TileId["face"], level, x, y };
     this.tiles[slot] = tile;

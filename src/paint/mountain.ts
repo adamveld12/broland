@@ -1,4 +1,4 @@
-import { PLANET, type Vec3 } from "../contracts.ts";
+import { type Vec3 } from "../contracts.ts";
 import { hash, makeOctave, sample, type Octave } from "../planet/noise.ts";
 
 /**
@@ -6,12 +6,12 @@ import { hash, makeOctave, sample, type Octave } from "../planet/noise.ts";
  * `radius` metres. The noise is fixed to the ground, so the dabs of one stroke
  * join into a range.
  */
-export function mountainShape(seed: number, radius: number, finest: number): (dir: Vec3, distance: number) => number {
+export function mountainShape(planet: number, seed: number, radius: number, finest: number): (dir: Vec3, distance: number) => number {
   const octaves: Octave[] = [];
   for (let w = radius * 0.8; w >= finest && octaves.length < 8; w /= 2) octaves.push(makeOctave(w, hash(octaves.length, seed, 0, 0x6d74)));
   const outline = makeOctave(radius * 0.7, hash(99, seed, 0, 0x6d74));
   return (dir, distance) => {
-    const x = dir[0] * PLANET.radius, y = dir[1] * PLANET.radius, z = dir[2] * PLANET.radius;
+    const x = dir[0] * planet, y = dir[1] * planet, z = dir[2] * planet;
     const d = (distance / radius) * (1 + 0.5 * sample(outline, x, y, z));
     // Zero at the brush's rim, whatever the outline does.
     const rim = Math.max(0, 1 - (distance / radius) ** 2);

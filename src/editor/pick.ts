@@ -1,22 +1,23 @@
 /** Where a ray from the camera meets the terrain or the sea, found with the CPU height field. */
-import { PLANET, type HeightField, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { HeightField, Vec3 } from "../contracts.ts";
 import { addScaled, dot, length, normalize, type MVec3 } from "../nav/math.ts";
 
-const SHELL = PLANET.radius + PLANET.maxHeight;
 const MAX_STEPS = 600;
 
 /** Returns the unit direction of the hit, or null when the ray leaves the planet. */
-export function pickGround(field: HeightField, origin: Vec3, ray: Vec3): MVec3 | null {
+export function pickGround(body: Body, field: HeightField, origin: Vec3, ray: Vec3): MVec3 | null {
+  const shell = body.radius + body.maxHeight;
   const probe: MVec3 = [0, 0, 0];
   const gap = (t: number): number => {
     addScaled(origin, ray, t, probe);
     const r = length(probe);
-    return r - PLANET.radius - Math.max(field.heightAt(normalize(probe, probe)), 0);
+    return r - body.radius - Math.max(field.heightAt(normalize(probe, probe)), 0);
   };
 
   // Skip the empty space above the highest ground.
   const along = dot(origin, ray);
-  const outside = dot(origin, origin) - SHELL * SHELL;
+  const outside = dot(origin, origin) - shell * shell;
   let t = 0;
   if (outside > 0) {
     const disc = along * along - outside;
@@ -40,7 +41,7 @@ export function pickGround(field: HeightField, origin: Vec3, ray: Vec3): MVec3 |
     last = t;
     t += Math.max(0.25, height * 0.5, t * 0.002);
     height = gap(t);
-    if (height > PLANET.maxHeight - PLANET.minHeight && dot(probe, ray) > 0) break;
+    if (height > body.maxHeight - body.minHeight && dot(probe, ray) > 0) break;
   }
   return null;
 }

@@ -3,7 +3,6 @@
  * was before any paint, so the result depends on the ground alone and not on
  * when the features loaded or in which order the ground was painted.
  */
-import { PLANET } from "../contracts.ts";
 import type { PaintStore } from "../paint/store.ts";
 import type { ChangedRegion } from "./types.ts";
 import { buildArea, MAX_CUT, MAX_ROAD_SIDE, type AreaRecord, type CurveRecord, type Network, type NodeRecord } from "./network.ts";
@@ -78,7 +77,7 @@ export function* relevel(
     yield;
   }
   for (const { area } of edited.areas) {
-    if (!area.island) network.areas.set(area.id, buildArea(area, network.areaLevel(area)));
+    if (!area.island) network.areas.set(area.id, buildArea(network.body.radius, area, network.areaLevel(area)));
     yield;
   }
   yield* network.solving(network.curves.keys());
@@ -107,7 +106,7 @@ export function* relevel(
   for (const { area } of edited.areas) {
     if (area.island) {
       const level = network.areaLevel(area);
-      network.areas.set(area.id, buildArea({ ...area, bankWidth: network.islandBank(area, level) }, level));
+      network.areas.set(area.id, buildArea(network.body.radius, { ...area, bankWidth: network.islandBank(area, level) }, level));
       yield;
     } else {
       const now = network.areas.get(area.id)!;
@@ -171,7 +170,7 @@ export class Releveller {
   private readonly painted = (record: CurveRecord | AreaRecord): boolean => {
     const b = record.bounds;
     const l = Math.hypot(b[0], b[1], b[2]);
-    return this.paint.touches([b[0] / l, b[1] / l, b[2] / l], (b[3] + beyond(record)) / PLANET.radius);
+    return this.paint.touches([b[0] / l, b[1] / l, b[2] / l], (b[3] + beyond(record)) / this.features.network.body.radius);
   };
 
   private keys(): Set<number> {
@@ -266,7 +265,7 @@ export class Releveller {
   }
 
   private repaint(regions: readonly ChangedRegion[]): void {
-    const R = PLANET.radius;
+    const R = this.features.network.body.radius;
     this.quietUntil = performance.now() + QUIET;
     const hit = new Set<number>();
     const test = (key: number, record: CurveRecord | AreaRecord): void => {

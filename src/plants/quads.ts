@@ -2,6 +2,8 @@
  * Distant trees and shrubs, one quad each drawn from baked views, and the
  * trees' shadows. Trees are chosen one by one on the GPU, shrubs a cell per draw.
  */
+import { bodyWgsl } from "../bodies/body.ts";
+import { TERRA } from "../bodies/home.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type ShadowCascade, type Vec3 } from "../contracts.ts";
 import { FOREST_LIGHT_WGSL } from "../forest/index.ts";
 import casterShader from "./caster.wgsl" with { type: "text" };
@@ -44,7 +46,8 @@ export class Quads {
     this.select = new Select(device, library, layers[LAYER_TREE]);
     const module = device.createShaderModule({
       label: "plant quads",
-      code: `${frameShader}\n${scene.lighting.wgsl}\n${COMMON_WGSL}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${shader}`,
+      code: `${bodyWgsl(TERRA)}${frameShader}
+${scene.lighting.wgsl}\n${COMMON_WGSL}\n${treeShader}\n${FOREST_LIGHT_WGSL}\n${shader}`,
     });
     const instances: GPUVertexBufferLayout = {
       arrayStride: INSTANCE_STRIDE,

@@ -56,24 +56,24 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const uniforms = new FrameUniforms(device, TERRA);
   const targets = new SceneTargets(device);
   const paint = new PaintStore();
-  const vectors = new Vectors(PLANET.seed, paint);
-  const heightField = new CpuHeightField(PLANET.seed, vectors, paint);
+  const vectors = new Vectors(TERRA, paint);
+  const heightField = new CpuHeightField(TERRA, vectors, paint);
   /** The painted ground without features, which the editor and the brush work against. */
-  const bare = new CpuHeightField(PLANET.seed, undefined, paint);
+  const bare = new CpuHeightField(TERRA, undefined, paint);
   const navigator = new Navigator(HOME.bodies[0]!, HOME.star, canvas, heightField, (dir, height) => {
-    const { temperature, moisture } = climateAt(dir, height, paint.at(dir));
+    const { temperature, moisture } = climateAt(TERRA.radius, dir, height, paint.at(dir));
     return temperature > 10 && temperature < 24 && moisture > 0.55;
   });
-  const cloudField = new Clouds(device, (dir, height) => climateAt(dir, height, paint.at(dir)), (dir) => bare.baseHeightAt(dir));
+  const cloudField = new Clouds(device, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)), (dir) => bare.baseHeightAt(dir));
   paint.onChange(({ regions, climate }) => cloudField.paintChanged(regions, climate));
   const shadows = new TreeShadows(device);
-  const producer = new PlanetProducer(device, PLANET.seed, vectors, paint);
-  const relief = new Relief(device, producer, paint);
+  const producer = new PlanetProducer(device, TERRA, vectors, paint);
+  const relief = new Relief(device, TERRA, producer, paint);
   paint.onChange(({ regions }) => relief.invalidate(regions));
   const air = new Air();
   const wind = new Wind(device, cloudField.weather, air, (dir) => bare.heightAt(dir));
-  const precipitation = new Precipitation(device, cloudField.weather, wind, (dir, height) => climateAt(dir, height, paint.at(dir)));
-  const localAir = new LocalAir((dir, height) => climateAt(dir, height, paint.at(dir)), (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
+  const precipitation = new Precipitation(device, cloudField.weather, wind, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)));
+  const localAir = new LocalAir((dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)), (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
   const airPlace = newPlace();
   const sky = new Sky(device, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
@@ -89,7 +89,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const broland = { sim, lightning, scene };
   Object.assign(window, { broland });
   const tracks = new TrackWindow(device, sim.tracks, (dir) => heightField.heightAt(dir));
-  const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
+  const terrain = new Terrain(device, TERRA, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
     tracks,
     lightingLayout: sky.lightingLayout,
@@ -97,9 +97,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   });
   vectors.onChange((regions) => terrain.invalidate(regions));
   paint.onChange(({ regions }) => terrain.invalidate(regions));
-  const rivers = new Rivers(device, vectors, uniforms.layout, lighting, precipitation, ocean);
+  const rivers = new Rivers(device, TERRA, vectors, uniforms.layout, lighting, precipitation, ocean);
   navigator.iceAt = (dir) => rivers.iceAt(dir);
-  const roads = new Roads(device, vectors, heightField, uniforms.layout, lighting, shadows.casterLayout);
+  const roads = new Roads(device, TERRA, vectors, heightField, uniforms.layout, lighting, shadows.casterLayout);
   // Trees and bridges share the shadow maps.
   const casters: ShadowCaster = {
     drawShadow(pass, cascade) {
@@ -188,12 +188,12 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   };
   const studio = new Studio({ canvas, ui, corner: hud.corner, navigator });
   const editor = new Editor({
-    device, format, canvas, ui, features: vectors, heightField, bare, paint, history: studio.history, frameLayout: uniforms.layout,
+    device, body: TERRA, format, canvas, ui, features: vectors, heightField, bare, paint, history: studio.history, frameLayout: uniforms.layout,
   });
   const brush = new BrushTool({
-    device, format, canvas, ui, paint, heightField, bare, history: studio.history, frameLayout: uniforms.layout,
+    device, body: TERRA, format, canvas, ui, paint, heightField, bare, history: studio.history, frameLayout: uniforms.layout,
   });
-  const world = new World(TERRA, { sections: [featureSection(vectors), paintSection(paint), cloudField.weather.section, air.section], navigator });
+  const world = new World(TERRA, { sections: [featureSection(vectors), paintSection(TERRA.radius, paint), cloudField.weather.section, air.section], navigator });
   studio.add(editor.tab, editor.toolFor(false));
   studio.add(editor.roadsTab, editor.toolFor(true));
   studio.add(new TerrainTab(brush), brush);

@@ -1,9 +1,10 @@
 /**
  * Rivers and lakes of one basin: a square of a cube face whose water never
- * leaves it, so that a basin depends on the planet seed and its address alone.
+ * leaves it, so that a basin depends on the body and its address alone.
  * Water is routed over a grid of terrain samples by priority flood.
  */
-import { FACE_AXIS, FACE_U, FACE_V, PLANET, type Vec3 } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import { FACE_AXIS, FACE_U, FACE_V, type Vec3 } from "../contracts.ts";
 import { hash, noise } from "../planet/noise.ts";
 import { BIOMES, biomeAt, climateAt, HOME, HOME_NEAR, type Biome } from "../planet/biomes.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
@@ -113,8 +114,8 @@ function openSpline(p: Vec3[]): Vec3[] {
 }
 
 /** Whether the drawn line of a closed outline crosses itself. */
-function crossesItself(outline: Vec3[]): boolean {
-  const { m, e1, e2 } = buildArea({ id: 0, outline, island: false, bankWidth: 0 }, 0);
+function crossesItself(radius: number, outline: Vec3[]): boolean {
+  const { m, e1, e2 } = buildArea(radius, { id: 0, outline, island: false, bankWidth: 0 }, 0);
   const n = m.length / 3;
   const u = new Float64Array(n), v = new Float64Array(n);
   for (let i = 0; i < n; i++) {
@@ -180,8 +181,8 @@ function contour(value: (i: number, j: number) => number, i0: number, i1: number
   return best;
 }
 
-export function generateBasin(seed: number, face: number, bx: number, by: number): Basin {
-  const field = new CpuHeightField(seed);
+export function generateBasin(body: Body, face: number, bx: number, by: number): Basin {
+  const field = new CpuHeightField(body);
   const key = basinKey(face, bx, by);
   const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
   const cellSize = 2 / BASINS / GRID;
@@ -190,7 +191,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     const u = u0 + (i + 0.5) * cellSize, v = v0 + (j + 0.5) * cellSize;
     return unit(axis[0] + u * fu[0] + v * fv[0], axis[1] + u * fu[1] + v * fv[1], axis[2] + u * fu[2] + v * fv[2]);
   };
-  const random = (a: number, b: number): number => hash(a, b, key, seed ^ 0x71ba) / 4294967296;
+  const random = (a: number, b: number): number => hash(a, b, key, body.seed ^ 0x71ba) / 4294967296;
 
   const count = GRID * GRID;
   const position: Vec3[] = new Array(count);
@@ -199,7 +200,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
   }
   // Basins that reach near the start keep the rules and the ground they were
   // first routed by, so that the rivers there stay as they are.
-  const home = position.some((p) => Math.hypot(p[0] - HOME[0], p[1] - HOME[1], p[2] - HOME[2]) * PLANET.radius < HOME_NEAR);
+  const home = position.some((p) => Math.hypot(p[0] - HOME[0], p[1] - HOME[1], p[2] - HOME[2]) * body.radius < HOME_NEAR);
   const height = new Float64Array(count);
   let sea = 0;
   for (let c = 0; c < count; c++) {
@@ -216,12 +217,12 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
   const weights = new Float32Array(BIOMES.length);
   for (let c = 0; c < count; c++) {
     if (home) {
-      const t = Math.max(0, Math.min(1, (climateAt(position[c], height[c]).moisture - 0.35) / 0.35));
+      const t = Math.max(0, Math.min(1, (climateAt(body.radius, position[c], height[c]).moisture - 0.35) / 0.35));
       const wet = t * t * (3 - 2 * t);
       rules[c] = { source: 1 + 5 * (1 - wet), lakes: 0.6 * wet ** 2, depth: 3, cells: 4, sink: 30 };
       continue;
     }
-    biomeAt(position[c], height[c], 0, weights);
+    biomeAt(body.radius, position[c], height[c], 0, weights);
     const mixed = { source: 0, lakes: 0, depth: 0, cells: 0, sink: 0 };
     BIOMES.forEach((biome, b) => {
       const r = BIOME_RULES[biome];
@@ -324,7 +325,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     if (pass === 3) drain();
   }
 
-  const area = ((PLANET.radius * cellSize) / Math.hypot(1, u0 + 1 / BASINS, v0 + 1 / BASINS) ** 1.5) ** 2;
+  const area = ((body.radius * cellSize) / Math.hypot(1, u0 + 1 / BASINS, v0 + 1 / BASINS) ** 1.5) ** 2;
   const drained = new Float64Array(count).fill(area);
   const top = Float64Array.from(height);
   for (let k = count - 1; k >= 0; k--) {
@@ -390,13 +391,13 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
   let serial = 0;
   const id = (): number => key * IDS + serial++;
   const nodes = new Map<number, NodeRecord>();
-  const network = new Network((p) => field.heightAt(p));
+  const network = new Network(body, (p) => field.heightAt(p));
   // A river that ends in a lake goes on until it is inside the drawn shore.
   const reach = (cell: number): Vec3 => {
     const shore = shores.get(lake[cell]);
     const from = position[cell];
     if (!shore) return from;
-    const inside = (p: Vec3): boolean => insideArea(shore, p[0] * PLANET.radius, p[1] * PLANET.radius, p[2] * PLANET.radius);
+    const inside = (p: Vec3): boolean => insideArea(shore, p[0] * body.radius, p[1] * body.radius, p[2] * body.radius);
     if (inside(from)) return from;
     let to = position[lakeCells[lake[cell]].reduce((a, b) => (height[b] < height[a] ? b : a))];
     if (!inside(to)) to = unit(shore.bounds[0], shore.bounds[1], shore.bounds[2]);
@@ -431,16 +432,16 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
   const squeeze = (x: number, from: number, edge: number, along: number, rough: number): number => {
     const to = from + 2 / BASINS;
     const low = x - from < to - x;
-    const d = (low ? x - from : to - x) * PLANET.radius;
-    const s = along * PLANET.radius, side = 7.3 * (edge + (low ? 0 : 1));
+    const d = (low ? x - from : to - x) * body.radius;
+    const s = along * body.radius, side = 7.3 * (edge + (low ? 0 : 1));
     const margin = BORDER_MARGIN + rough * (700 * Math.abs(noise(s / 700, side, 0.5, 41)) + 220 * Math.abs(noise(s / 200, side, 0.5, 42)));
-    const inward = (d >= margin + BORDER_BAND ? d : margin + BORDER_BAND * Math.exp((d - margin) / BORDER_BAND - 1)) / PLANET.radius;
+    const inward = (d >= margin + BORDER_BAND ? d : margin + BORDER_BAND * Math.exp((d - margin) / BORDER_BAND - 1)) / body.radius;
     return low ? from + inward : to - inward;
   };
   const keptIn = (outline: Vec3[], rough: number): Vec3[] => {
     const inside = outline.every((p) => {
       const [u, v] = faceUV(p);
-      return Math.min(u - u0, v - v0, u0 + 2 / BASINS - u, v0 + 2 / BASINS - v) >= BORDER_MARGIN / PLANET.radius;
+      return Math.min(u - u0, v - v0, u0 + 2 / BASINS - u, v0 + 2 / BASINS - v) >= BORDER_MARGIN / body.radius;
     });
     return inside ? outline : outline.map((p) => {
       const [x, y] = faceUV(p);
@@ -453,7 +454,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
   /** The area of each lake, by index into `lakeCells`. */
   const shores = new Map<number, AreaRecord>();
   const addArea = (outline: Vec3[], island: boolean, bankWidth: number, level: number): void => {
-    const record = buildArea({ id: id(), outline, island, bankWidth }, level);
+    const record = buildArea(body.radius, { id: id(), outline, island, bankWidth }, level);
     areas.push(record);
     network.areas.set(record.area.id, record);
   };
@@ -500,7 +501,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     const placed = (points: [number, number][], rough: boolean): Vec3[] => points.map(([i, j]) => {
       let p = at(i, j);
       if (rough) {
-        const s = 1 / PLANET.radius;
+        const s = 1 / body.radius;
         const x = p[0] / s, y = p[1] / s, z = p[2] / s;
         // Two octaves, 250 and 90 m, a fifth of a sample at most.
         const shift = (seedOf: number): number => 55 * noise(x / 250, y / 250, z / 250, seedOf) + 20 * noise(x / 90, y / 90, z / 90, seedOf + 1);
@@ -517,7 +518,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
       // Rounding an irregular shape, or roughening a narrow one, can fold it
       // over: then take less of each, down to the traced shape itself.
       for (const [share, shifted] of [[0.5, true], [0.25, true], [0, true], [0, false], [null, false]] as const) {
-        if (!crossesItself(closedSpline(shore))) break;
+        if (!crossesItself(body.radius, closedSpline(shore))) break;
         shore = keptIn(placed(share === null ? ring : shaped(round * share), shifted), rough);
       }
     }
@@ -529,7 +530,7 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
     const middle = unit(...([0, 1, 2].map((c) => shore.reduce((sum, p) => sum + p[c], 0)) as [number, number, number]));
     const around = shore.map((p) => {
       const out = unit(p[0] - middle[0], p[1] - middle[1], p[2] - middle[2]);
-      const s = SHORE_REACH / PLANET.radius;
+      const s = SHORE_REACH / body.radius;
       return field.heightAt(unit(p[0] + s * out[0], p[1] + s * out[1], p[2] + s * out[2]));
     }).sort((a, b) => a - b);
     addArea(closedSpline(shore), false, Math.max(30, Math.min(300, 4 * (around[Math.floor(0.9 * around.length)] - surface))), surface);
@@ -578,8 +579,8 @@ export function generateBasin(seed: number, face: number, bx: number, by: number
       const a = path[i - 1], p = path[i], b = path[i + 1];
       const along = unit(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
       const across = unit(p[1] * along[2] - p[2] * along[1], p[2] * along[0] - p[0] * along[2], p[0] * along[1] - p[1] * along[0]);
-      const half = Math.min((1.5 * width) / PLANET.radius, 0.3 * Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
-      const wide = (0.14 * width) / PLANET.radius;
+      const half = Math.min((1.5 * width) / body.radius, 0.3 * Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]));
+      const wide = (0.14 * width) / body.radius;
       const outline = Array.from({ length: 8 }, (_, k) => {
         const s = Math.cos((k * Math.PI) / 4) * half, t = Math.sin((k * Math.PI) / 4) * wide;
         return unit(p[0] + s * along[0] + t * across[0], p[1] + s * along[1] + t * across[1], p[2] + s * along[2] + t * across[2]);
