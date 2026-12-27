@@ -24,7 +24,7 @@ struct Band { row: u32, face: u32 }
 struct System {
   centre: vec3f, radius: f32,
   strength: f32, twist: f32, phase: f32,
-  kind: f32,            // the hemisphere's sign; twice that for a tropical cluster
+  kind: f32,            // the hemisphere's sign times 1 low, 2 tropical cluster, 3 high, 4 seat
 }
 
 // Systems are uploaded as eight snorm16, scaled as systems.ts packs them.
@@ -85,17 +85,30 @@ fn storms_at(d: vec3f, weight: f32) -> Storms {
     let away = distance(d, system.centre) / system.radius;
     if (away >= 2.6 || system.strength <= 0.0) { continue; }
     system.strength *= weight;
+    let sort = abs(system.kind);
+    if (sort > 2.5) {
+      // A high's sinking air clears the sky out to where its wind ends.
+      let calm = system.strength * (1.0 - smoothstep(0.2, 2.0, away));
+      s.arms -= 0.75 * calm;
+      s.high -= 0.3 * calm;
+      continue;
+    }
     system.twist *= weight;
     let hemisphere = sign(system.kind);
+    let tropical = sort > 1.5;
+    // A low deeper than middling spreads wider more than it thickens, which keeps the gaps between its arms.
+    let depth = select(max(system.strength, 1.0), 1.0, tropical);
+    let thick = system.strength - 0.75 * (depth - 1.0);
     // Reaches nothing at the edge, so that a passing system leaves no step.
-    let fall = max(exp(-away * away * 0.7) - 0.0088, 0.0);
+    let spread = 0.7 / depth;
+    let fall = max(exp(-away * away * spread) - exp(-6.76 * spread), 0.0);
     let east = normalize(cross(vec3f(0.0, 0.0, 1.0), system.centre));
     let north = cross(system.centre, east);
     let local = vec2f(dot(d, east), dot(d, north)) / system.radius;
     let angle = atan2(local.y, local.x + 1e-6);
     // Lows turn anticlockwise north of the equator, and their arms curl inward that way.
     let spiral = cos(2.0 * angle + hemisphere * 6.0 * sqrt(away + 0.05) - hemisphere * system.phase);
-    if (abs(system.kind) > 1.5) {
+    if (tropical) {
       s.arms += system.strength * fall * (0.6 + 0.3 * spiral);
       s.towers += system.strength * fall;
       s.high += system.strength * fall * 0.35;
@@ -105,9 +118,9 @@ fn storms_at(d: vec3f, weight: f32) -> Storms {
       let off = (local.x - 0.35 + 0.3 * trail * trail) / (0.16 + 0.05 * abs(trail));
       let front = system.strength * exp(-min(off * off, 30.0)) * smoothstep(0.1, 0.6, trail) * (1.0 - smoothstep(1.4, 2.3, trail));
       // The arms meet in the middle, where they would be finer than a texel.
-      s.arms += system.strength * fall * mix(0.8, 1.3 * spiral + 0.2, smoothstep(0.05, 0.45, away)) + 0.55 * front;
+      s.arms += thick * fall * mix(0.8, 1.3 * spiral + 0.2, smoothstep(0.05, 0.45, away)) + 0.55 * front;
       s.towers += 0.35 * front;
-      s.high += system.strength * sqrt(fall) * 0.15;
+      s.high += thick * sqrt(fall) * 0.15;
     }
     s.source = turned(s.source, system.centre, -hemisphere * system.twist * fall);
   }
@@ -155,7 +168,7 @@ fn paint(@builtin(global_invocation_id) id: vec3u) {
   // The climate stays with the ground.
   let moist = textureSampleLevel(moisture, pattern_sampler, d, 0.0).r;
   // Wanted cloudiness by latitude.
-  var want = 0.27 + 0.3 * tropics - 0.2 * band(abs(lat), 23.0, 10.0) + 0.24 * stormy + 0.06 * band(abs(lat), 85.0, 18.0);
+  var want = 0.27 + 0.3 * tropics - 0.12 * band(abs(lat), 23.0, 10.0) + 0.24 * stormy + 0.06 * band(abs(lat), 85.0, 18.0);
   want += 0.45 * (moist - 0.5);
 
   let level = ground.a.r + 0.42 * storms.arms + 0.62 * (want - 0.5) - ${BIAS};
