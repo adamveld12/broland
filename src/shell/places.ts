@@ -8,6 +8,8 @@ export interface Spot {
   readonly lon: number;
   /** Where to look on arrival, degrees clockwise from north. */
   readonly facing?: number;
+  /** Time of the clock, s, for what is dark or hidden at others. */
+  readonly time?: number;
 }
 
 /** Something to be seen from a spot at one time of the clock, s: the star or another body, by name. */
@@ -51,8 +53,10 @@ export const MARS_PLACES: Places = [
   ["Olympus Mons, summit", { lat: 18.04869, lon: 226.08547, facing: 45 }],
   ["Olympus Mons, cliff", { lat: 24, lon: 226.2, facing: 200 }],
   ["Dune field", { lat: -45.6446, lon: 37.444, facing: 150 }],
-  ["North cap", { lat: 86, lon: 120, facing: 300 }],
-  ["Edge of the north cap", { lat: 83.961, lon: 314.2355, facing: 290 }],
+  ["North cap", { lat: 86, lon: 120, facing: 300, time: 0 }],
+  ["Edge of the north cap", { lat: 83.961, lon: 314.2355, facing: 290, time: 0 }],
+  // Its midsummer.
+  ["South cap", { lat: -86.1938, lon: 310.5806, facing: 0, time: 42_523_225 }],
   ["Hellas basin", { lat: -42, lon: 70 }],
   ["Northern plains", { lat: 40, lon: 150 }],
 ];

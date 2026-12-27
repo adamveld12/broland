@@ -118,7 +118,8 @@ export class Air {
     out[at + 7] = air.dustFalloff;
     out.fill(dust, at + 8, at + 11);
     out[at + 11] = air.height;
-    out.set([-1, 0, 1].map((side) => Math.min(0.95, Math.max(0, air.glow + side * air.glowTint))), at + 12);
+    // Green on red's side: in the middle, the way from the blue glow to red dust would lead through green.
+    out.set([-1, -0.25, 1].map((side) => Math.min(0.95, Math.max(0, air.glow + side * air.glowTint))), at + 12);
     out[at + 15] = air.ground;
     out.set(air.absorbColour.map((c) => air.absorb * OZONE * c), at + 16);
     out[at + 19] = air.absorbAltitude;

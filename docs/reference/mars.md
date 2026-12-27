@@ -29,10 +29,10 @@ To start there, add `?at=Mars` to the engine's address. To get there from Terra,
 
 **Boulders.** Each stone is a low mound in the ground itself, so walkers and simulators feel it. `Rocks` draws a boulder over it, one of 12 shapes, out to 26 cells of its size. They throw shadows but do not stop a walker.
 
-**Air.** The `mars` preset with other amounts of gas and dust. As there is no sea, the air starts at the lowest ground, 9.8 km below height 0. Sunlight falls off with the distance to the sun, and the exposure makes up for most of that. Dust scatters blue light forwards, so the glow around a setting sun is blue.
+**Air.** The `mars` preset with other amounts of gas and dust. As there is no sea, the air starts at the lowest ground, 9.8 km below height 0. Sunlight falls off with the distance to the sun, and the exposure makes up for most of that. Dust throws blue light further forward than red, so the sky around a setting sun is blue and turns grey, then brown, away from it. The exposure falls by up to 3.5 e-folds when the camera faces it, so the ground is then dark.
 
 ![A small sun in a pale blue glow over dark stony ground, with a brown sky around it.](../images/mars-sunset.webp)
-*Sunset.*
+*Sunset, with the exposure set by the sky around the sun.*
 
 **Wind and temperature** are functions of the place, height, clock and sun, with nothing stored. The day swings by 36 K either way near the ground. By day the air climbs slopes, by night it runs down them.
 
@@ -60,5 +60,5 @@ Measured at 1920 × 1080: 1.3 to 3 ms of GPU time on the ground, about 0.5 ms fr
 
 - No dust storms, dust devils, ice clouds or frost, and no Phobos or Deimos.
 - The world editor and saved worlds are for Terra only.
-- The southern cap is in the dark when the clock starts, in northern spring.
+- The southern cap is in the dark when the clock starts, in northern spring. The menu's **South cap** sets the clock to its midsummer, at 42,523,225 s, and the two places on the northern cap set it back to 0.
 - The haze is the same everywhere, so a canyon's far wall is often hidden.

@@ -104,7 +104,7 @@ A movement key (W A S D, Q, E, Space, C), F, 1, 2 or 3 ends any of the three at 
 | Solar eclipse | Set the clock to a total one, at 47,243,160 s, and look up at it from the sea |
 | Lunar eclipse | Set the clock to a total one, at 173,662,200 s, and look up at the copper Moon |
 
-These are Terra's. Mars has the canyon's rim and floor, the summit and cliff of Olympus Mons, a dune field, the north cap and its edge, the Hellas basin and the northern plains. Luna has only the start.
+These are Terra's. Mars has the canyon's rim and floor, the summit and cliff of Olympus Mons, a dune field, the north cap and its edge, the south cap at its midsummer, the Hellas basin and the northern plains. Luna has only the start.
 
 While a simulator holds the camera (`sim.look`, see [Simulator API](simulator-api.md#camera)), choosing a place does not move it. The flights set the time to 15:00 if it is dark there. When there is no such weather, a line under the menu says so. The menu returns to "Choose a place" after each choice. The lists are in `src/shell/places.ts`.
 

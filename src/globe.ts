@@ -415,7 +415,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
         if (place === "storm") goToStorm();
         else if (place === "rain") void goToRain();
         else if (place === "thunder") void goToThunder();
-        else if (place && "time" in place) watch(place);
+        else if (place && "toward" in place) watch(place);
         else navigator.goTo(place);
         clearView();
       });
@@ -608,6 +608,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       scene.enter(body, lighting);
       places = new PlacesMenu(controls, arid ? MARS_PLACES : START, (place) => {
         const spot = place && typeof place === "object" ? place : null;
+        if (spot?.time !== undefined) navigator.setTime(spot.time);
         navigator.goTo(spot);
         if (spot && dot(normalize(navigator.view.surfacePos), normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
         if (spot?.facing !== undefined) navigator.faceHeading(spot.facing);

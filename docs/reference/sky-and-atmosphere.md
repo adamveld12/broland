@@ -61,7 +61,7 @@ The **Planet** row picks a preset. Sliders move on a square-root-like scale (val
 | `dustAbsorption` | Absorption | share | 0 to 1 | 0.1 |
 | `dustFalloff` | Dust thins out over | km (e-folding) | 0.5 to 50 | 1.2 |
 | `glow` | Glow around the sun | Mie asymmetry g | 0 to 0.95 | 0.8 |
-| `glowTint` | Glow colour | g offset: red g−tint, blue g+tint | −0.3 to 0.3 | 0 |
+| `glowTint` | Glow colour | g offset: red g−tint, green g−0.25 tint, blue g+tint | −0.3 to 0.3 | 0 |
 | `absorb` | Absorbing layer strength | × Earth ozone | 0 to 20 | 1 |
 | `absorbColour` | Colour it absorbs | linear RGB | | 0.346, 1, 0.045 |
 | `absorbAltitude` | Altitude | km | 0 to 100 | 25 |

@@ -77,7 +77,7 @@ const USED = 0.75;
 /** Cosine of the sun from the vertical below which the eye opens for it on a world without clouds. */
 const LOW_SUN = 0.6;
 /** e-folds by which it closes when it faces a setting sun there. */
-const GLARE = 2.5;
+const GLARE = 3.5;
 /** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
 fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {

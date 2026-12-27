@@ -22,7 +22,7 @@ export const MARS: Body = {
       dust: [0.4, 0.215, 0.105], dark: [0.12, 0.08, 0.057], rock: [0.15, 0.1, 0.075], sand: [0.095, 0.066, 0.052],
       frost: [0.86, 0.85, 0.83], veil: [0.52, 0.35, 0.24], wall: [0.21, 0.13, 0.085], strata: [0.52, 0.37, 0.27],
     },
-    air: { ...PRESETS.mars, density: 0.1, dust: 9.5, dustColour: [0.98, 0.8, 0.6], glowTint: 0.19 },
+    air: { ...PRESETS.mars, density: 0.1, dust: 9.5, dustColour: [0.95, 0.75, 0.565], glow: 0.642, glowTint: 0.183 },
     climate: { mean: 213, frost: 148, swing: 36, lapse: 0.0025, vapour: 0.12, pressure: 610, gas: 188.9 },
     high: 1_800,
     low: { lat: 67, lon: 208, long: 89 * DEG, short: 72 * DEG, height: -4_400 },
