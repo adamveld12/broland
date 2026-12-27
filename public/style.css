@@ -290,6 +290,22 @@ kbd {
   filter: drop-shadow(0 0 2px #000);
 }
 
+.travel {
+  display: grid;
+  gap: 8px;
+}
+
+/* The ring is drawn outside its pin, which has no size of its own. */
+.pin.clickable::before {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.pin-label.clickable {
+  pointer-events: auto;
+  cursor: pointer;
+}
+
 .pin.arrow::before {
   top: -10px;
   left: -8px;

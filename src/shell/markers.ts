@@ -74,9 +74,11 @@ function distanceLabel(metres: number): string {
   return `${km < 100 ? km.toFixed(1) : Math.round(km).toLocaleString("en-US")} km`;
 }
 
-class Marker {
+export class Marker {
   readonly point: ScreenPoint = { x: 0, y: 0, onScreen: false, angle: 0 };
   visible = false;
+  /** Drawn fainter, as for something behind the ground. */
+  dimmed = false;
   distance = 0;
   labelX = 0;
   labelY = 0;
@@ -90,21 +92,27 @@ class Marker {
   private textX = NaN;
   private textY = NaN;
 
-  constructor(layer: HTMLElement, name: string) {
+  constructor(layer: HTMLElement, name: string, onClick?: () => void) {
     this.pin = element(layer, "div", "pin");
     this.label = element(layer, "div", "h-card pin-label");
     element(this.label, "span", "h-label", name);
     this.text = element(this.label, "span");
     this.pin.hidden = this.label.hidden = true;
+    if (onClick) {
+      for (const node of [this.pin, this.label]) {
+        node.classList.add("clickable");
+        node.addEventListener("click", onClick);
+      }
+    }
   }
 
-  draw(dimmed: boolean, textDue: boolean): void {
+  draw(textDue: boolean): void {
     const appeared = this.visible && this.pin.hidden;
     if (this.pin.hidden === this.visible) this.pin.hidden = this.label.hidden = !this.visible;
     if (!this.visible) return;
     this.pin.classList.toggle("arrow", !this.point.onScreen);
-    this.pin.classList.toggle("dimmed", dimmed);
-    this.label.classList.toggle("dimmed", dimmed);
+    this.pin.classList.toggle("dimmed", this.dimmed);
+    this.label.classList.toggle("dimmed", this.dimmed);
     if (textDue || appeared) {
       const text = distanceLabel(this.distance);
       if (this.text.textContent !== text) this.text.textContent = text;
@@ -129,24 +137,18 @@ class Marker {
   }
 }
 
-export class Markers {
-  private readonly layer: HTMLElement;
-  private readonly sun: Marker;
-  private readonly planet: Marker;
-  private readonly start: Marker;
-  private readonly all: Marker[];
-  private startPos: [number, number, number] | null = null;
+/** Marks over the view, behind the panels: where they are drawn and how their labels are kept apart. */
+export class MarkLayer {
+  readonly element: HTMLElement;
+  private readonly all: Marker[] = [];
   private width = 0;
-  private height = 0;
+  height = 0;
   private inset = 0;
 
   constructor(root: HTMLElement) {
-    this.layer = element(root, "div", "markers");
-    this.layer.hidden = true;
-    this.sun = new Marker(this.layer, "Sun");
-    this.planet = new Marker(this.layer, "Planet");
-    this.start = new Marker(this.layer, "Start");
-    this.all = [this.sun, this.planet, this.start];
+    this.element = element(root, "div", "markers");
+    // First, so that marks pass behind the panels and never cover their text.
+    root.prepend(this.element);
     // The root covers the canvas, so its size gives the aspect without reading layout each frame.
     new ResizeObserver(([entry]) => {
       this.width = entry.contentRect.width / SCALE;
@@ -156,54 +158,24 @@ export class Markers {
     new ResizeObserver(([entry]) => (this.inset = entry.contentRect.width / SCALE)).observe(element(root, "div", "markers-inset"));
   }
 
-  toggle(): void {
-    this.layer.hidden = !this.layer.hidden;
+  get shown(): boolean {
+    return !this.element.hidden && this.width > 0;
   }
 
-  /** `radius` is that of the body the camera is at. */
-  update(view: ViewState, radius: number, textDue: boolean): void {
-    const s = view.surfacePos;
-    this.startPos ??= [s[0], s[1], s[2]];
-    if (this.layer.hidden || this.width === 0) return;
-
-    const o = view.sunOffset;
-    this.place(this.sun, view, o[0], o[1], o[2]);
-    this.sun.visible = this.discWidth(SUN.radius, this.sun.distance, view.fovY) <= 60;
-
-    this.place(this.planet, view, -s[0], -s[1], -s[2]);
-    this.planet.visible =
-      (view.altitudeSea === null || view.altitudeSea > 2_000_000) &&
-      this.discWidth(radius, this.planet.distance, view.fovY) <= 300;
-
-    const a = this.startPos;
-    const dx = a[0] - s[0];
-    const dy = a[1] - s[1];
-    const dz = a[2] - s[2];
-    this.place(this.start, view, dx, dy, dz);
-    this.start.visible = view.altitudeSea !== null && this.start.distance >= 30;
-    // Hidden when the sight line passes under the surface.
-    const length2 = this.start.distance ** 2;
-    const t = length2 > 0 ? Math.max(0, Math.min(1, -(s[0] * dx + s[1] * dy + s[2] * dz) / length2)) : 0;
-    const occluded =
-      Math.hypot(s[0] + t * dx, s[1] + t * dy, s[2] + t * dz) <
-      Math.min(radius, Math.hypot(a[0], a[1], a[2])) - 10;
-
-    this.placeLabels();
-    for (const marker of this.all) marker.draw(marker === this.start && occluded, textDue);
+  add(name: string, onClick?: () => void): Marker {
+    const marker = new Marker(this.element, name, onClick);
+    this.all.push(marker);
+    return marker;
   }
 
-  private place(marker: Marker, view: ViewState, x: number, y: number, z: number): void {
+  /** `orientation` turns camera axes into those of the offset. */
+  place(marker: Marker, orientation: Quat, fovY: number, x: number, y: number, z: number): void {
     marker.distance = Math.hypot(x, y, z);
-    project(marker.point, x, y, z, view.orientation, view.fovY, this.width, this.height, this.inset);
-  }
-
-  private discWidth(radius: number, distance: number, fovY: number): number {
-    if (distance <= radius) return Infinity;
-    return (radius / Math.sqrt(distance ** 2 - radius ** 2) / Math.tan(fovY / 2)) * this.height;
+    project(marker.point, x, y, z, orientation, fovY, this.width, this.height, this.inset);
   }
 
   /** Labels sit under their marker (above, near the bottom) and stack instead of overlapping. */
-  private placeLabels(): void {
+  draw(textDue: boolean): void {
     const half = LABEL_WIDTH / 2;
     for (let i = 0; i < this.all.length; i++) {
       const marker = this.all[i];
@@ -226,5 +198,66 @@ export class Markers {
         }
       }
     }
+    for (const marker of this.all) marker.draw(textDue);
+  }
+}
+
+export class Markers {
+  private readonly layer: MarkLayer;
+  private readonly sun: Marker;
+  private readonly planet: Marker;
+  private readonly start: Marker;
+  private startPos: [number, number, number] | null = null;
+
+  constructor(root: HTMLElement) {
+    this.layer = new MarkLayer(root);
+    this.layer.element.hidden = true;
+    this.sun = this.layer.add("Sun");
+    this.planet = this.layer.add("Planet");
+    this.start = this.layer.add("Start");
+  }
+
+  toggle(): void {
+    this.layer.element.hidden = !this.layer.element.hidden;
+  }
+
+  /** `radius` is that of the body the camera is at. */
+  update(view: ViewState, radius: number, textDue: boolean): void {
+    const s = view.surfacePos;
+    this.startPos ??= [s[0], s[1], s[2]];
+    if (!this.layer.shown) return;
+
+    const o = view.sunOffset;
+    this.place(this.sun, view, o[0], o[1], o[2]);
+    this.sun.visible = this.discWidth(SUN.radius, this.sun.distance, view.fovY) <= 60;
+
+    this.place(this.planet, view, -s[0], -s[1], -s[2]);
+    this.planet.visible =
+      (view.altitudeSea === null || view.altitudeSea > 2_000_000) &&
+      this.discWidth(radius, this.planet.distance, view.fovY) <= 300;
+
+    const a = this.startPos;
+    const dx = a[0] - s[0];
+    const dy = a[1] - s[1];
+    const dz = a[2] - s[2];
+    this.place(this.start, view, dx, dy, dz);
+    this.start.visible = view.altitudeSea !== null && this.start.distance >= 30;
+    // Hidden when the sight line passes under the surface.
+    const length2 = this.start.distance ** 2;
+    const t = length2 > 0 ? Math.max(0, Math.min(1, -(s[0] * dx + s[1] * dy + s[2] * dz) / length2)) : 0;
+    this.start.dimmed =
+      Math.hypot(s[0] + t * dx, s[1] + t * dy, s[2] + t * dz) <
+      Math.min(radius, Math.hypot(a[0], a[1], a[2])) - 10;
+
+    this.layer.draw(textDue);
+  }
+
+  private place(marker: Marker, view: ViewState, x: number, y: number, z: number): void {
+    this.layer.place(marker, view.orientation, view.fovY, x, y, z);
+  }
+
+  private discWidth(radius: number, distance: number, fovY: number): number {
+    if (distance <= radius) return Infinity;
+    return (radius / Math.sqrt(distance ** 2 - radius ** 2) / Math.tan(fovY / 2)) * this.layer.height;
   }
 }

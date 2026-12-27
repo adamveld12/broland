@@ -68,6 +68,22 @@ Off at start. Each has a ring, a label and a distance; off screen it becomes an 
 | Planet | above 2,000 km or outside the sphere of influence, while its disc is at most 300 px |
 | Start | inside the sphere of influence, 30 m or more away; dimmed when the planet is in the way |
 
+### Other worlds
+
+More than 100 km above the nearest body, each other body has a mark with its name and its distance to the surface; off screen it becomes an arrow at the window edge, and behind the ground or another body it is fainter. Clicking a mark flies there (with the mouse captured, press Esc first). H hides the marks with the rest; N does not affect them (`src/shell/travel.ts`).
+
+### Travel
+
+Under the flight data's time buttons (`src/shell/travel.ts`, `src/nav/travel.ts`).
+
+| Control | Effect |
+|---|---|
+| Travel list, or a mark | The camera flies there by itself in 25 s: it turns to the body, climbs clear of the ground, and arrives one radius above its sunlit side, where it holds an orbit |
+| Orbit (O) | Circles the nearest body at the speed of a circular orbit for that height, times the time speed; the mouse looks about. From 1 km above the highest ground to 10 radii |
+| Land | In orbit of the world shown, comes down in 25 s to walk on dry, sunlit ground. Disabled over any other body |
+
+A movement key (W A S D, Q, E, Space, C), F, 1, 2 or 3 ends any of the three at once, leaving the camera flying; dragging or moving the captured mouse also ends a flight or a landing.
+
 ### Time buttons
 
 **Pause** (P) stops the planet's clock; [ and ] step through 1×, 60×, 600× and 3600×. Choosing a speed also resumes. The speed scales the sun, the orbit and the weather. Waves run on real time and stop only when paused.
@@ -260,6 +276,7 @@ Movement is described in [Navigation](navigation.md).
 | Wheel | Flight speed |
 | F | Walk or fly |
 | 1, 2, 3 (also numpad) | When flying, follow the sun, planet or start; again to stop |
+| O | Hold an orbit, or end it ([Travel](#travel)) |
 | [ ] | Time speed. In edit mode on Terrain or Biomes: brush radius |
 | P | Pause time |
 | H | Hide the interface |

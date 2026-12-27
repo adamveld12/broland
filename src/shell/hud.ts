@@ -21,6 +21,7 @@ const HINTS = [
   ["Wheel", "speed"],
   ["F", "walk or fly"],
   ["1 2 3", "face sun, planet, start"],
+  ["O", "hold an orbit"],
   ["[ ]", "time speed"],
   ["P", "pause"],
   ["/", "help"],
@@ -110,7 +111,6 @@ export class Hud {
   private lastText = -Infinity;
 
   constructor(root: HTMLElement) {
-    // First, so that markers pass behind the panels and never cover their text.
     this.markers = new Markers(root);
     element(root, "div", "crosshair").setAttribute("aria-hidden", "true");
 

@@ -13,6 +13,7 @@ import {
   type MQuat, type MVec3,
 } from "./math";
 import { findSpawn, type SpawnFilter } from "./spawn";
+import { Travel, type Pose } from "./travel";
 import { Water } from "./water";
 
 export * from "./math";
@@ -96,6 +97,10 @@ export class Navigator {
   private readonly influence: number;
   private readonly input: Input;
   private readonly star: Star;
+  /** Flies and orbits by itself; the shell tells it where to. */
+  readonly travel: Travel;
+  private readonly pose: Pose = { position: [0, 0, 0], velocity: [0, 0, 0], orientation: [0, 0, 0, 1] };
+  private readonly groundAt = (dir: Vec3): number => groundRadius(this.body.radius, this.field, dir, this.water.still);
   /** What is walked on and flown over: the ground of the globe that is shown. */
   field!: HeightField;
   /** Shift and the wheel as the speed feels them, eased. */
@@ -163,6 +168,7 @@ export class Navigator {
     this.gravity = gravityOf(body);
     this.influence = sphereOfInfluence(system, placed);
     this.input = new Input(canvas);
+    this.travel = new Travel(system);
     this.state = {
       time: 0,
       weatherTime: 0,
@@ -221,8 +227,14 @@ export class Navigator {
     if (this.held) {
       // Keys pressed meanwhile are dropped, not kept for later.
       this.input.takeFollow();
+      this.travel.stop();
       this.carry(dt);
       this.time = t1;
+      this.input.consume();
+      this.publish();
+      return this.state;
+    }
+    if (this.travel.active && this.travelled(toggled, dt, t0, t1)) {
       this.input.consume();
       this.publish();
       return this.state;
@@ -242,6 +254,32 @@ export class Navigator {
     this.input.consume();
     this.publish();
     return this.state;
+  }
+
+  /** One frame of travel; false when it has just handed the camera back, at `t0`, to be flown as usual. */
+  private travelled(interrupt: boolean, dt: number, t0: number, t1: number): boolean {
+    const { frames, frame, pos, vel, orient, pose } = this;
+    frames.convertPosition(pos, frame, "system", t0, pose.position);
+    frames.convertVelocity(vel, pos, frame, "system", t0, pose.velocity);
+    frames.convertOrientation(orient, frame, "system", t0, pose.orientation);
+    interrupt = this.input.takeFollow() !== 0 || interrupt;
+    const outcome = this.travel.step(pose, t0, t1, dt, this.input, interrupt, this.groundAt);
+    this.walking = false;
+    this.swim = false;
+    this.followed = null;
+    this.floor = NaN;
+    if (outcome !== "released") this.time = t1;
+    this.frame = "system";
+    copy(pose.position, pos);
+    copy(pose.velocity, vel);
+    quatCopy(pose.orientation, orient);
+    this.switchFrames();
+    if (outcome === "walking") {
+      this.walking = true;
+      this.grounded = false;
+      set(0, 0, 0, vel);
+    }
+    return outcome !== "released";
   }
 
   /**
@@ -392,6 +430,7 @@ export class Navigator {
     this.followed = null;
     this.floor = NaN;
     set(0, 0, 0, this.vel);
+    this.travel.stop();
   }
 
   /** Unit direction from the planet to the sun, surface frame. */
@@ -704,6 +743,8 @@ export class Navigator {
     this.frames.convertPosition(pos, frame, "planet", time, this.planetPos);
     add(this.planetPos, this.frames.planetPosition(time, this.systemPos), this.systemPos);
     this.frames.convertOrientation(this.orient, frame, "surface", time, this.viewOrientation);
+    this.frames.convertOrientation(this.orient, frame, "system", time, this.travel.orientation);
+    this.travel.see(this.systemPos, time, this.body);
     quatConjugate(this.frames.surfaceRotation(time, this.q), this.q);
     rotate(this.q, set(-this.systemPos[0], -this.systemPos[1], -this.systemPos[2], this.sunOffset), this.sunOffset);
 

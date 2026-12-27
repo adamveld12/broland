@@ -7,6 +7,7 @@ import { Navigator } from "./nav/index.ts";
 import { Bloom, Fxaa, MotionBlur, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, showFatal, TimeControl } from "./shell/index.ts";
 import { OrbitLines } from "./shell/orbit-lines.ts";
+import { TravelControls } from "./shell/travel.ts";
 import { Video } from "./shell/video.ts";
 import { Studio } from "./studio/index.ts";
 import { SettingsTab } from "./studio/settings.ts";
@@ -65,6 +66,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const motionBlur = new MotionBlur(device, uniforms, (pass, view) => globe.scene.drawRiding(pass, view));
   const post = new PostPipeline(passes, format, [ssao, motionBlur, bloom, fxaa]);
   globe.open(hud.controls, studio);
+  const travel = new TravelControls(ui, hud.controls, HOME, navigator.travel);
   studio.add(new SettingsTab(video, pacer, canvas, targets));
   await globe.world?.start();
   // Now that the saved world has loaded, pages may look at it and replace it.
@@ -155,6 +157,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const hour = view.altitudeSea === null || view.altitudeSea > SPACE ? null : navigator.localTime;
     const { wind, waves, air, falling } = globe.readings;
     hud.update(view, radius, stats, timeControl.timeScale, cursor.distance, hour, wind, waves, air, falling);
+    travel.update(view);
     if (loading?.(elapsed)) loading = null;
     pacer.next(frame);
   };
