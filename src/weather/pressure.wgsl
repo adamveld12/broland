@@ -35,15 +35,17 @@ fn pressure_spin(z: f32) -> f32 {
 // The slope at `d`, with the centres at `weight` of their depth.
 fn pressure_slope(d: vec3f, weight: f32) -> pressure_Slope {
   let flat = max(length(d.xy), 1e-6);
-  let latitude = degrees(atan2(d.z, flat)) - wind_params.shift;
+  // The belts stay where they are at the poles, so that there is no kink there.
+  let latitude = degrees(atan2(d.z, flat)) - wind_params.shift * length(d.xy);
   var fall = pressure_belt_slope(pressure_BELTS[0], latitude);
   for (var b = 1; b < ${BELT_COUNT}; b++) {
     fall += pressure_belt_slope(pressure_BELTS[b], latitude) - pressure_belt_slope(pressure_BELTS[b], -latitude);
   }
   // Pa/m towards the north.
-  let north = 100.0 * degrees(fall) / body_RADIUS;
+  let north = 100.0 * degrees(fall) / body_RADIUS * (1.0 + radians(wind_params.shift) * d.z);
   var rise = vec3f(-d.z * d.xy / flat, flat) * north;
-  var around = 0.0;
+  var fast = 0.0;
+  var slow = 0.0;
   var storm = 0.0;
   for (var i = 0; i < ${SYSTEMS}; i++) {
     let c = wind_params.centres[i].centre;
@@ -59,11 +61,14 @@ fn pressure_slope(d: vec3f, weight: f32) -> pressure_Slope {
     rise -= push * (away - d * dot(away, d));
     let f = wind_params.centres[i].spin;
     let k = max(-push / (${DENSITY} * body_RADIUS), -0.25 * f * f);
-    around += wind_params.centres[i].side * 2.0 * k / max(f + sqrt(max(f * f + 4.0 * k, 0.0)), 1e-9);
+    let around = wind_params.centres[i].side * 2.0 * k / max(f + sqrt(max(f * f + 4.0 * k, 0.0)), 1e-9);
+    if (k > 0.0) { fast += around; } else { slow += around; }
     storm += wind_params.centres[i].storm * min(1.0, -depth / 20.0) * t2 * t;
   }
-  // Highs slow the turning, but never to less than half of the planet's.
+  // Highs change the turning by no more than half of the planet's. Lows keep
+  // theirs, also across the equator, where the planet does not turn the wind.
   let spin = pressure_spin(d.z);
-  let turn = select(max(spin + around, 0.5 * spin), min(spin + around, 0.5 * spin), d.z < 0.0);
+  let most = 0.5 * abs(spin);
+  let turn = spin + clamp(slow, -most, most) + fast;
   return pressure_Slope(rise, turn, min(1.0, storm));
 }

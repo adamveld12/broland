@@ -8,6 +8,7 @@ import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
 import { EQUINOX, type Season } from "./heat.ts";
 import type { Weather } from "./index.ts";
+import shader from "./pressure.wgsl" with { type: "text" };
 import { STATE, SYSTEMS } from "./systems.ts";
 
 /** hPa of calm air; everything else here is the difference from it. */
@@ -17,7 +18,7 @@ export const DENSITY = 1.2;
 /** How far a centre reaches, in its radii. Its wind is strongest at 0.3 of that. */
 const REACH = 2;
 /** hPa, degrees of the middle and of the width of each belt; all but the first lie in both hemispheres. */
-export const BELTS = [[-4, 0, 12], [7, 31, 11], [-11, 63, 12]] as const;
+export const BELTS = [[-5, 0, 14], [8, 31, 13], [-24, 64, 15], [4, 90, 18]] as const;
 /** Degrees that the belts follow the sun by at the height of summer. */
 export const BELT_SHIFT = 6;
 /** Numbers of one centre in `table`. */
@@ -80,7 +81,9 @@ export class Pressure {
   /** hPa over NORMAL, with the centres at `weight` of their depth. pressure_at. */
   at(dir: Vec3, weight = 1): number {
     const [x, y, z] = dir;
-    const latitude = Math.atan2(z, Math.hypot(x, y)) * DEGREES - this.shift;
+    const flat = Math.hypot(x, y);
+    // The belts stay where they are at the poles, so that there is no kink there.
+    const latitude = Math.atan2(z, flat) * DEGREES - this.shift * flat;
     let sum = belt(BELTS[0], latitude);
     for (let b = 1; b < BELTS.length; b++) sum += belt(BELTS[b], latitude) + belt(BELTS[b], -latitude);
     const { table } = this;
@@ -97,13 +100,13 @@ export class Pressure {
     const { table, body: { radius } } = this;
     const [x, y, z] = dir;
     const flat = Math.max(Math.hypot(x, y), 1e-6);
-    const latitude = Math.atan2(z, flat) * DEGREES - this.shift;
+    const latitude = Math.atan2(z, flat) * DEGREES - this.shift * flat;
     let fall = beltSlope(BELTS[0], latitude);
     for (let b = 1; b < BELTS.length; b++) fall += beltSlope(BELTS[b], latitude) - beltSlope(BELTS[b], -latitude);
     // Pa/m towards the north.
-    const north = (100 * fall * DEGREES) / radius;
+    const north = ((100 * fall * DEGREES) / radius) * (1 + (this.shift / DEGREES) * z);
     let rx = (-z * x * north) / flat, ry = (-z * y * north) / flat, rz = flat * north;
-    let around = 0, storm = 0;
+    let fast = 0, slow = 0, storm = 0;
     for (let at = 0; at < table.length; at += CENTRE) {
       const cx = table[at], cy = table[at + 1], cz = table[at + 2], inverse = table[at + 3];
       const dx = x - cx, dy = y - cy, dz = z - cz;
@@ -120,15 +123,19 @@ export class Pressure {
       // The wind's turning around the centre, from the balance of slope, spin and its own circling.
       const f = table[at + 5];
       const k = Math.max(-push / (DENSITY * radius), -0.25 * f * f);
-      around += (table[at + 6] * 2 * k) / Math.max(f + Math.sqrt(Math.max(f * f + 4 * k, 0)), 1e-9);
+      const around = (table[at + 6] * 2 * k) / Math.max(f + Math.sqrt(Math.max(f * f + 4 * k, 0)), 1e-9);
+      if (k > 0) fast += around;
+      else slow += around;
       storm += table[at + 7] * Math.min(1, -depth / 20) * t2 * t;
     }
     out.rise[0] = rx;
     out.rise[1] = ry;
     out.rise[2] = rz;
-    // Highs slow the turning, but never to less than half of the planet's.
+    // Highs change the turning by no more than half of the planet's. Lows keep
+    // theirs, also across the equator, where the planet does not turn the wind.
     const spin = spinAt(this.body, z);
-    out.turn = z < 0 ? Math.min(spin + around, 0.5 * spin) : Math.max(spin + around, 0.5 * spin);
+    const most = 0.5 * Math.abs(spin);
+    out.turn = spin + Math.min(most, Math.max(-most, slow)) + fast;
     out.storm = Math.min(1, storm);
     return out;
   }
@@ -138,6 +145,19 @@ const DEGREES = 180 / Math.PI;
 
 /** How fast the planet turns the wind at the sine of a latitude, 1/s. */
 export const spinAt = ({ day }: Body, z: number): number => ((4 * Math.PI) / day) * z;
+
+/** pressure.wgsl with its numbers, in front of `code`. `body`'s bodyWgsl goes before. */
+export function withPressure(body: Body, code: string): string {
+  const float = (n: number): string => (Number.isInteger(n) ? n.toFixed(1) : String(n));
+  const values: Record<string, string> = {
+    BELT_COUNT: String(BELTS.length),
+    PRESSURE_BELTS: BELTS.map((b) => `vec3f(${b.map(float).join(", ")})`).join(", "),
+    SYSTEMS: String(SYSTEMS),
+    SPIN: float(spinAt(body, 1)),
+    DENSITY: float(DENSITY),
+  };
+  return shader.replace(/\$\{(\w+)\}/g, (_, name: string) => values[name]) + code;
+}
 
 type Belt = (typeof BELTS)[number];
 
