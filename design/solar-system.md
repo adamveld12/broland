@@ -25,7 +25,19 @@ Status: agreed, being built in the order of [the build plan](build-plan.md).
 
 ## How it works
 
-**One world in full detail at a time.** Terrain, plants, water and weather exist for the body you are at. All others are drawn as lit balls with their own colours, air and rings. The change happens far away, where both look like balls, so it cannot be seen. Memory is aimed at 1.5 GB, about what Terra takes today. Terra is the most demanding world, because of its plants, sea and weather: every other world must take less, and does not load what it lacks. The balls share a small fixed amount. Only during a flight between two worlds may it rise, never above 2.5 GB, so that the ground is ready before you arrive; the world you left is then freed.
+**One world in full detail at a time.** Terrain, plants, water and weather exist for the body you are at. All others are drawn as lit balls with their own colours, air and rings. The change happens far away, where both look like balls, so it cannot be seen. Memory is aimed at 1.5 GB, about what Terra takes today. Terra is the most demanding world, because of its plants, sea and weather: every other world must take less, and does not load what it lacks. The balls share a small fixed amount. Only during a flight between two worlds may it rise, never above 2.5 GB, so that the ground is ready before you arrive; the world you left is then trimmed, if it is of the same family, or freed.
+
+**A planet's family stays ready.** A family is a planet and its moons: one to three bodies. While the camera is within the planet's reach, a world of the family that you have left is kept, trimmed, so that going back is fast. The first arrival still costs the full time; only returns are faster.
+
+| Kept | Freed, and made again on return |
+|---|---|
+| Compiled pipelines | Fine terrain tiles |
+| The state of the cloud field | Plants and their maps |
+| River, road and other vector data | Shadow maps |
+| Height fields and paint on the CPU | Weather textures |
+| Edits, so nothing is saved and restored inside the family | |
+
+The shown world, a world being loaded and the trimmed worlds must together stay under 2.5 GB. If they do not fit, a trimmed world is dropped first, the one left longest ago, and whole: its edits are saved, and the next visit costs as much as the first. All trimmed worlds are freed, with their edits saved, when the camera leaves the planet's reach.
 
 **Where a body takes over.** At the edge of its sphere of influence, or at 10 radii if that is further. The second rule is needed: the sphere of influence of Phobos is about 7 km, less than its own radius of 11 km.
 
@@ -110,6 +122,7 @@ Each step is shipped by itself. Sizes are guesses from the work so far.
 | GPU memory at Terra | 1.5 GB | 2.5 GB |
 | GPU memory at any other world | less than Terra | 2.5 GB |
 | GPU memory between two worlds | as little as hides the loading | 2.5 GB |
+| GPU memory with a family kept ready: shown, loading and trimmed worlds together | as little as makes a return fast | 2.5 GB |
 
 Each step is measured against these before it ships. A step that adds to Terra's memory says how much and why.
 
@@ -119,8 +132,17 @@ Distant trees are grainy: each pixel of theirs is drawn or not by a noise patter
 
 ## Risks
 
-- **Two worlds at once** must fit in the limit. If they do not, the one you are leaving is freed first.
+- **Several worlds at once** must fit in the limit. If they do not, a trimmed world is dropped first; then, in flight, the one you are leaving.
 - **Step 2 touches almost everything.** It is done alone, with no other work beside it, and pictures of Terra before and after are compared.
 - **Depth and precision** beyond the planet: positions are 64-bit already, but the balls need care so that they do not flicker behind the terrain.
 - **Night by moonlight** changes the look of every night, and may need the exposure tuned again.
 - **Phobos and Deimos are not round.** At first they are balls with very deep relief.
+
+## Open questions
+
+To be measured before the family is kept ready:
+
+- How much GPU and CPU memory does each trimmed world take? A live Terra takes 1298 MiB of GPU memory with nothing freed.
+- How fast is a return? From Luna to Terra, terrain is in after about 1.3 s, clouds settle about 6.8 s after arrival, and at 3 km up, rivers and other vectors about 24 s after. Which of these waits does keeping the data remove?
+- What must be made again for the freed parts, and can it be done before the ground is seen?
+- The clock runs on while a world is trimmed. Is its cloud field still right on return, or must it be brought forward?
