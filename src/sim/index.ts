@@ -18,6 +18,7 @@ import { FELT_BYTES, WAVES_MADE, type HullShape, type SplashShape, type WakeHull
 import type { CpuHeightField } from "../planet/terrain.ts";
 import type { Tree } from "../plants/index.ts";
 import type { Precipitation } from "../precipitation/index.ts";
+import { MAX_SINK, TrackStore } from "../tracks/tiles.ts";
 import { iceCover } from "../rivers/ice.ts";
 import type { Air } from "../sky/air.ts";
 import type { Weather } from "../weather/index.ts";
@@ -115,8 +116,10 @@ export interface Sample {
   ready: boolean;
   /** Null over dry land, and while not `ready`. */
   water: Water | null;
-  /** Height of the ground or sea bed, roads, river beds and painting included. */
+  /** Height of the ground or sea bed, roads, river beds, painting and ruts included. */
   ground: number;
+  /** Metres that snow is pressed down here by `Simulators.press`. */
+  track: number;
   /** What the ground is, or what lies on it. */
   surface: Surface;
   /** Still-water depth, 0 on dry land. */
@@ -244,6 +247,8 @@ interface Flight {
 }
 
 export class Simulators {
+  /** The ruts in the snow, which src/tracks/window.ts shows. */
+  readonly tracks = new TrackStore();
   private readonly hulls = new WeakMap<Hull, WakeHull>();
   private readonly listeners = new Set<(step: Step) => void>();
   private readonly probes: PointProbe[] = [];
@@ -353,6 +358,35 @@ export class Simulators {
     return this.treesAt(position(at), radius);
   }
 
+  /**
+   * A tyre or runner `width` metres wide rolled from `from` to `to`, bearing
+   * `load`, 0 to 1 of the deepest rut. Leaves a mark only where the ground's
+   * surface is snow, no deeper than the snow.
+   */
+  press(from: Point, to: Point, width: number, load: number): void {
+    const a = position(from), b = position(to);
+    const middle: Vec3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+    const radius = Math.hypot(...middle);
+    const dir: Vec3 = [middle[0] / radius, middle[1] / radius, middle[2] / radius];
+    const ground = this.field.heightAt(dir);
+    const pond = this.field.pond, loose = Math.max(this.field.sand, this.field.wash);
+    // Ruts are in the terrain, not on the decks above it.
+    const deck = this.field.deckAt(dir);
+    if (deck > -Infinity && radius - R >= deck - DECK_STEP) return;
+    const inland = this.field.waterAt(dir);
+    const { road, water } = this.field.edges(dir);
+    const land = landAt(dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
+      { kind: "grass", flat: 1, snowfield: false });
+    const here = this.precipitation.here;
+    const surface = surfaceAt(land, {
+      road, water, flooded: ground < 0 || inland > ground || pond > 0.5,
+      ice: inland > Math.max(ground, 0) ? this.iceAt(dir) : -Infinity,
+      snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
+    }, { kind: "grass", under: "grass", snow: 0, wetness: 0 });
+    if (surface.kind !== "snow") return;
+    this.tracks.stamp(a, b, width, Math.min(1, Math.max(0, load)) * Math.min(surface.snow, MAX_SINK));
+  }
+
   /** East, north and up at a place; without one, at sea level under the camera. */
   frame(at?: Point): LocalFrame {
     const origin: Vec3 = at ? position(at) : scaled(this.camera, R);
@@ -441,7 +475,7 @@ export class Simulators {
     for (let i = 0; i < points.length; i++) {
       const slot = (slots[i] ??= newSlot());
       const sample = (samples[i] ??= {
-        ready: false, water: null, ground: 0, surface: { kind: "grass", under: "grass", snow: 0, wetness: 0 },
+        ready: false, water: null, ground: 0, track: 0, surface: { kind: "grass", under: "grass", snow: 0, wetness: 0 },
         depth: 0, ice: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
       });
       const p = position(points[i]);
@@ -472,7 +506,8 @@ export class Simulators {
 
       // At or above a bridge deck, or a step below, a point stands on it: dry road.
       const onDeck = slot.deck > -Infinity && altitude >= slot.deck - DECK_STEP;
-      sample.ground = onDeck ? slot.deck : slot.ground;
+      sample.track = onDeck ? 0 : this.tracks.sinkAt(dir);
+      sample.ground = onDeck ? slot.deck : slot.ground - sample.track;
       if (onDeck) {
         sample.water = null;
         sample.ready = true;

@@ -31,6 +31,7 @@ import { Scene } from "./scene.ts";
 import { Simulators } from "./sim/index.ts";
 import { Roads } from "./roads/index.ts";
 import { Terrain } from "./terrain/index.ts";
+import { TrackWindow } from "./tracks/window.ts";
 import { Video } from "./shell/video.ts";
 import { LocalAir, newPlace } from "./weather/local.ts";
 import { Wind } from "./wind/index.ts";
@@ -86,8 +87,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const scene = new Scene(device, uniforms, lighting);
   const broland = { sim, lightning, scene };
   Object.assign(window, { broland });
+  const tracks = new TrackWindow(device, sim.tracks, (dir) => heightField.heightAt(dir));
   const terrain = new Terrain(device, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
+    tracks,
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });
@@ -277,6 +280,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     rivers.update(view, targets.width, targets.height, waveStep, encoder);
     plants.update(view, targets.width / targets.height, encoder, waveStep);
     roads.update(view, targets.width / targets.height);
+    // After the simulators' steps, which press the ruts.
+    const here = precipitation.here;
+    tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, casters);
     cloudField.present = air.settings.clouds;

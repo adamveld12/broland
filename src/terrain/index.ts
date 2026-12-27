@@ -9,6 +9,8 @@ import { THINNEST } from "../vector/shape.ts";
 import type { ChangedRegion } from "../vector/types.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
+import tracksSource from "../tracks/tracks.wgsl" with { type: "text" };
+import { PATCH_SUB, type TrackWindow } from "../tracks/window.ts";
 import { createGrain, GRAIN_CELLS, GRAIN_SLOPE } from "./grain.ts";
 import { Camera, Corners, MAX_SPLIT, MIN_SPLIT, tileKey, tileSize } from "./quadtree.ts";
 import terrainSource from "./terrain.wgsl" with { type: "text" };
@@ -47,6 +49,8 @@ export interface TerrainOptions {
   lightingBindGroup: GPUBindGroup;
   /** Waves, in group 3. `lightingWgsl` must define shade_water(). */
   ocean: OceanSurface;
+  /** Ruts in the snow around the camera. */
+  tracks: TrackWindow;
 }
 
 /** How far a tile's detail may leave its parent's height range. */
@@ -59,10 +63,14 @@ export class Terrain {
   readonly stats = { tilesDrawn: 0, tilesCached: 0, tilesPending: 0, gpuBytes: 0 };
 
   private readonly pipeline: GPURenderPipeline;
-  /** `pipeline` with the sea's wakes, once asked for and built. */
-  private wakePipeline: GPURenderPipeline | null = null;
-  private wakeAsked = false;
-  private readonly buildWake: () => Promise<GPURenderPipeline>;
+  /** Other pipelines by `wake` and `tracks`, built once asked for. */
+  private readonly variants = new Map<string, GPURenderPipeline | null>();
+  private readonly build: (wake: boolean, tracks: number) => Promise<GPURenderPipeline>;
+  private readonly tracks: TrackWindow;
+  private readonly patchIndices: GPUBuffer;
+  private patchQuads = 0;
+  /** Face, level, x and y of each record's tile. */
+  private readonly recordTiles = new Int32Array(RECORDS * 4);
   private readonly bindGroup: GPUBindGroup;
   private readonly lightingBindGroup: GPUBindGroup;
   private readonly ocean: OceanSurface;
@@ -142,9 +150,13 @@ export class Terrain {
       .replace("${SPLIT}", String(TILE_SPLIT))
       .replaceAll("${GRAIN_CELLS}", String(GRAIN_CELLS))
       .replace("${GRAIN_SLOPE}", `${GRAIN_SLOPE}.0`)
+      .replace("${SUB}", String(PATCH_SUB))
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
-    const module = device.createShaderModule({ code: `${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${code}` });
+    const module = device.createShaderModule({
+      code: `${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${tracksSource}\n${code}`,
+    });
+    this.tracks = options.tracks;
 
     const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
@@ -159,21 +171,29 @@ export class Terrain {
         { binding: 7, visibility: V, buffer: { type: "read-only-storage" } },
         { binding: 8, visibility: F, texture: {} },
         { binding: 9, visibility: F, sampler: {} },
+        { binding: 10, visibility: V | F, buffer: { type: "uniform" } },
+        { binding: 11, visibility: V | F, buffer: { type: "read-only-storage" } },
+        { binding: 12, visibility: V, buffer: { type: "read-only-storage" } },
       ],
     });
     const grain = createGrain(device);
     this.lightingBindGroup = options.lightingBindGroup;
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] });
-    const describe = (wake: boolean): GPURenderPipelineDescriptor => ({
-      layout: pipelineLayout,
-      vertex: { module, entryPoint: "vs", constants: wake ? { ocean_WAKE: 1 } : {} },
-      fragment: { module, entryPoint: "fs", constants: wake ? { ocean_WAKE: 1 } : {}, targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-    });
-    this.pipeline = device.createRenderPipeline(describe(false));
-    // Built when a hull first shows, without a stall; a world without hulls never pays for it.
-    this.buildWake = () => device.createRenderPipelineAsync(describe(true));
+    const describe = (wake: boolean, tracks: number): GPURenderPipelineDescriptor => {
+      const constants: Record<string, number> = { TRACKS: tracks, ...(wake ? { ocean_WAKE: 1 } : {}) };
+      // The vertex stage reads no constant of the tracks.
+      const vertex: Record<string, number> = wake ? { ocean_WAKE: 1 } : {};
+      return {
+        layout: pipelineLayout,
+        vertex: { module, entryPoint: tracks === 2 ? "vs_patch" : "vs", constants: vertex },
+        fragment: { module, entryPoint: "fs", constants, targets: [{ format: HDR_FORMAT }] },
+        primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+      };
+    };
+    this.pipeline = device.createRenderPipeline(describe(false, 0));
+    // Built when a hull or a rut first shows, without a stall; a world without either never pays for it.
+    this.build = (wake, tracks) => device.createRenderPipelineAsync(describe(wake, tracks));
 
     this.records = device.createBuffer({
       label: "terrain tiles",
@@ -202,6 +222,9 @@ export class Terrain {
         { binding: 6, resource: view(this.textures.cover) },
         { binding: 7, resource: { buffer: this.list.buffer } },
         { binding: 8, resource: grain.createView() },
+        { binding: 10, resource: { buffer: options.tracks.uniform } },
+        { binding: 11, resource: { buffer: options.tracks.cells } },
+        { binding: 12, resource: { buffer: options.tracks.quads } },
         {
           binding: 9,
           resource: device.createSampler({
@@ -224,6 +247,18 @@ export class Terrain {
       }
     }
     device.queue.writeBuffer(this.indices, 0, index);
+
+    const patch = new Uint16Array(PATCH_SUB * PATCH_SUB * 6);
+    n = 0;
+    for (let y = 0; y < PATCH_SUB; y++) {
+      for (let x = 0; x < PATCH_SUB; x++) {
+        const a = y * (PATCH_SUB + 1) + x, b = a + 1, c = a + PATCH_SUB + 1, d = c + 1;
+        patch[n++] = a; patch[n++] = b; patch[n++] = c;
+        patch[n++] = b; patch[n++] = d; patch[n++] = c;
+      }
+    }
+    this.patchIndices = device.createBuffer({ size: patch.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    device.queue.writeBuffer(this.patchIndices, 0, patch);
 
     this.bounds = new BoundsReader(device, view(this.textures.height), MOST_PRODUCED, (slot, key, min, max) => {
       // A read of an outdated tile would bring back the range that invalidate widened.
@@ -314,6 +349,11 @@ export class Terrain {
     this.bounds.record(encoder, this.producedSlots, this.producedKeys, this.produced);
 
     this.list.write(this.listData, this.drawn);
+    this.patchQuads = this.tracks.patch(this.drawn, (draw) => {
+      const at = 4 * (this.listData[draw] & 4095);
+      const t = this.recordTiles;
+      return { face: t[at] as TileId["face"], level: t[at + 1], x: t[at + 2], y: t[at + 3] };
+    });
     this.stats.tilesDrawn = this.drawn;
     this.stats.tilesCached = this.cache.size;
     this.stats.tilesPending = pending;
@@ -323,16 +363,31 @@ export class Terrain {
   /** The caller binds the Frame uniform to group 0 first. */
   draw(pass: GPURenderPassEncoder): void {
     if (this.drawn === 0) return;
-    if (this.ocean.hulls && !this.wakeAsked) {
-      this.wakeAsked = true;
-      this.buildWake().then((pipeline) => (this.wakePipeline = pipeline), console.error);
-    }
-    pass.setPipeline((this.ocean.hulls && this.wakePipeline) || this.pipeline);
+    const wake = this.ocean.hulls;
+    const open = this.tracks.active ? this.variant(wake, 1) : null;
+    const patch = this.tracks.active ? this.variant(wake, 2) : null;
+    // Only together: the one leaves a hole that the other fills.
+    const rutted = open && patch;
+    pass.setPipeline(rutted ? open : (wake && this.variant(true, 0)) || this.pipeline);
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lightingBindGroup);
     pass.setBindGroup(3, this.ocean.bindGroup);
     pass.setIndexBuffer(this.indices, "uint16");
     pass.drawIndexed(INDEX_COUNT, this.drawn);
+    if (rutted && this.patchQuads > 0) {
+      pass.setPipeline(patch);
+      pass.setIndexBuffer(this.patchIndices, "uint16");
+      pass.drawIndexed(PATCH_SUB * PATCH_SUB * 6, this.patchQuads);
+    }
+  }
+
+  private variant(wake: boolean, tracks: number): GPURenderPipeline | null {
+    const key = `${wake} ${tracks}`;
+    const built = this.variants.get(key);
+    if (built !== undefined) return built;
+    this.variants.set(key, null);
+    this.build(wake, tracks).then((pipeline) => this.variants.set(key, pipeline), console.error);
+    return null;
   }
 
   private visit(face: number, level: number, x: number, y: number, slot: number, parentSlot: number): void {
@@ -408,6 +463,11 @@ export class Terrain {
     const key = tileKey(face, level, x, y);
     if (this.recordKeys[record] === key) return;
     this.recordKeys[record] = key;
+    const tile = this.recordTiles;
+    tile[4 * record] = face;
+    tile[4 * record + 1] = level;
+    tile[4 * record + 2] = x;
+    tile[4 * record + 3] = y;
     this.corners.set(face, level, x, y);
     const dirs = this.corners.dirs[level];
     const norms = this.corners.norms[level];

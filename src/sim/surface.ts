@@ -16,7 +16,7 @@ export interface Surface {
   kind: SurfaceKind;
   /** What lies under snow or water; under ice and on bare ground, the same as `kind`, the bed for water. */
   under: GroundKind;
-  /** Depth of fresh snow, metres. Lasting snow fields have none of their own. */
+  /** Depth of snow, metres: what has fallen, over a nominal depth on lasting snow fields. */
   snow: number;
   /** 0 dry to 1 soaked or under water. */
   wetness: number;
@@ -40,6 +40,8 @@ const STEEP = 0.135;
 const COVERED = 0.12;
 /** Centimetres of fresh snow that hide half of level ground: sky_snowCover. */
 const HIDDEN = 2.5;
+/** Metres of snow that a wheel finds on a lasting snow field. */
+const FIELD_DEPTH = 0.3;
 const [RAINFOREST, DESERT, SHRUBLAND, TEMPERATE, WETLAND, TUNDRA, ALPINE] =
   (["rainforest", "desert", "shrubland", "temperateForest", "wetland", "tundra", "alpine"] as const).map((b) => BIOMES.indexOf(b));
 const shares = new Float32Array(BIOMES.length);
@@ -95,9 +97,10 @@ export function surfaceAt(land: Land, { road, water, flooded, ice, snow, wetness
   }
   const top = frozen ? "ice" : ground;
   const lying = snow * (frozen ? 1 : smoothstep(0.55, 0.85, land.flat));
-  out.kind = lying >= HIDDEN || (land.snowfield && top !== "road" && !frozen) ? "snow" : top;
+  const field = land.snowfield && top !== "road" && !frozen;
+  out.kind = lying >= HIDDEN || field ? "snow" : top;
   out.under = top;
-  out.snow = lying / 100;
+  out.snow = lying / 100 + (field ? FIELD_DEPTH : 0);
   out.wetness = wetness;
   return out;
 }

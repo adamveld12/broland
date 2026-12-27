@@ -40,6 +40,10 @@ struct Detail {
 // The close detail's noise with mipmaps: see grain.ts.
 @group(1) @binding(8) var grainTex: texture_2d<f32>;
 @group(1) @binding(9) var grainSampler: sampler;
+// Ruts in snow. 0: none; 1: the plain mesh, which leaves the patch open; 2: the patch.
+override TRACKS: u32 = 0u;
+// Patch quads per side of a mesh quad.
+const SUB = ${SUB}u;
 
 const FADE_FRAMES = 15.0;
 
@@ -123,13 +127,42 @@ fn sphere_point(t: Patch, f: vec2f) -> SpherePoint {
 
 @vertex
 fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
+  // The outermost ring of the grid repeats the edge vertices, lowered, as a skirt.
+  return mesh_vertex(instance, vec2i(i32(vertex % (QUADS + 3u)), i32(vertex / (QUADS + 3u))) - 1);
+}
+
+// A vertex of a patch quad: on the mesh's own triangle, sunk into the ruts.
+@vertex
+fn vs_patch(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
+  let word = tracks_quads[instance];
+  let draw = word & 1023u;
+  let quad = vec2i(i32((word >> 10u) & 63u), i32((word >> 16u) & 63u));
+  let f = vec2f(f32(vertex % (SUB + 1u)), f32(vertex / (SUB + 1u))) / f32(SUB);
+  // A mesh quad's triangles meet along (1,0)-(0,1).
+  let upper = f.x + f.y > 1.0;
+  let w = select(vec3f(1.0 - f.x - f.y, f.x, f.y), vec3f(1.0 - f.y, f.x + f.y - 1.0, 1.0 - f.x), upper);
+  var out = mesh_vertex(draw, quad + select(vec2i(0), vec2i(1, 0), upper));
+  let b = mesh_vertex(draw, quad + select(vec2i(1, 0), vec2i(1, 1), upper));
+  let c = mesh_vertex(draw, quad + vec2i(0, 1));
+  out.offset = w.x * out.offset + w.y * b.offset + w.z * c.offset;
+  out.vertical = w.x * out.vertical + w.y * b.vertical + w.z * c.vertical;
+  out.grid = w.x * out.grid + w.y * b.grid + w.z * c.grid;
+  out.heightMorph = w.x * out.heightMorph + w.y * b.heightMorph + w.z * c.heightMorph;
+  out.sea = w.x * out.sea + w.y * b.sea + w.z * c.sea;
+  out.weather = w.x * out.weather + w.y * b.weather + w.z * c.weather;
+  let rim = 1.0 - smoothstep(tracks.radius - 3.0, tracks.radius, tracks_away(out.offset));
+  out.offset -= out.vertical * (tracks_sink(out.offset) * rim);
+  out.position = frame.viewProj * vec4f(out.offset, 1.0);
+  return out;
+}
+
+// `ring` is the grid position, outside [0, QUADS] on the skirt.
+fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   let draw = draws[instance];
   let record = draw & 4095u;
   let quadrant = tiles[record].quadrant;
   let level = detail.levels[tiles[record].level];
   let t = patch_of(record);
-  // The outermost ring of the grid repeats the edge vertices, lowered, as a skirt.
-  let ring = vec2i(i32(vertex % (QUADS + 3u)), i32(vertex / (QUADS + 3u))) - 1;
   let g = clamp(ring, vec2i(0), vec2i(i32(QUADS)));
   let skirt = select(0.0, level.z, any(ring != g));
   let f = vec2f(g) / f32(QUADS);
@@ -546,6 +579,17 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
       }
     }
   }
+  if (TRACKS != 0u && seen) {
+    let sink = tracks_sink(in.offset);
+    if (sink > 0.002) {
+      // Pressed snow is darker and rougher, and its walls catch the light.
+      let packed = smoothstep(0.0, 0.06, sink);
+      surfaced.albedo *= mix(vec3f(1.0), vec3f(0.72, 0.76, 0.84), packed);
+      gloss = mix(gloss, 0.85, packed);
+    }
+    let resolved = 1.0 - smoothstep(0.1, 0.4, footprint);
+    if (resolved > 0.0) { surfaced.normal = normalize(surfaced.normal + tracks_slope(in.offset) * resolved); }
+  }
   let light = sky_lightShaded(in.offset, 0.0, seen);
   var color = vec3f(0.0);
   if (seen) { color = shade_lit(light, surfaced.albedo, gloss, surfaced.normal, in.offset, open, film); }
@@ -565,6 +609,10 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let gridDy = dpdy(in.grid);
   let dx = dpdx(in.offset);
   let dy = dpdy(in.offset);
+  // The mesh opens where the patch has ruts below it; elsewhere the two coincide,
+  // and the mesh covers any cracks between the patch's quads.
+  if ((TRACKS == 1u && tracks_away(in.offset) < tracks.radius && tracks_sink(in.offset) > 0.002) ||
+    (TRACKS == 2u && tracks_away(in.offset) >= tracks.radius)) { discard; }
   // At least a texel, which doubles as the tile turns into its parent.
   let texel = sqrt((dot(dx, dx) + dot(dy, dy)) / max(dot(gridDx, gridDx) + dot(gridDy, gridDy), 1e-12)) / SPLIT;
   let sunPixels = forest_sunPixels(dx, dy, normalize(in.vertical), max(forest_RELIEF_REACH, texel * (1.0 + in.heightMorph.y)));
