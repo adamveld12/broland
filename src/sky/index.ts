@@ -9,7 +9,9 @@ import { AIR_FLOATS, type Air } from "./air.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
 import ballsSrc from "../bodies/balls.wgsl" with { type: "text" };
 import cloudSkySrc from "./cloudsky.wgsl" with { type: "text" };
+import eclipseSrc from "../bodies/eclipse.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
+import type { MainLight } from "./light.ts";
 import lightingSrc from "./lighting.wgsl" with { type: "text" };
 import lutSrc from "./luts.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
@@ -22,7 +24,13 @@ const AIR_AT = 32;
 const SHAFTS_AT = AIR_AT + 24;
 const FLASH_AT = AIR_AT + AIR_FLOATS;
 const FOG_AT = FLASH_AT + 4;
-const UNIFORM_FLOATS = FOG_AT + 4;
+/** light, airLight, occluder and umbra, each padded to 4. */
+const LIGHT_AT = FOG_AT + 4;
+const UNIFORM_FLOATS = LIGHT_AT + 16;
+/** Where Air.pack puts the airglow and starlight. */
+const NIGHT_AT = AIR_AT + 20;
+/** The eclipse functions go with the common code, which uses them. */
+const common = `${eclipseSrc}\n${commonSrc}`;
 /** Extinction per metre of the thickest fog, and the metres in which it thins out: more by a share of how far the ground rises. */
 const FOG_THICK = 0.012;
 const FOG_HEIGHT = 40;
@@ -177,6 +185,8 @@ export class Sky {
   private readonly tables: Tables;
   /** Version of the air the tables show. */
   private airShown: number;
+  /** Airglow and starlight of the air shown, before any moon outshines them. */
+  private readonly night: Float32Array;
   /** Times the dust of the settings: what it is easing through, and what the tables show. */
   private haze = 1;
   private hazeShown = 1;
@@ -197,7 +207,7 @@ export class Sky {
 
   constructor(device: GPUDevice, private readonly body: Body, frameLayout: GPUBindGroupLayout, private readonly air: Air, trees: TreeShadowMap, relief: ReliefMap, precipitation: Precipitation, shadow?: CloudField["shadow"]) {
     this.device = device;
-    this.lightingWgsl = `${commonSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${lightingSrc}`;
+    this.lightingWgsl = `${common}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${trees.wgsl}\n${relief.wgsl}\n${cloudSkySrc}\n${precipitation.wgsl}\n${lightingSrc}`;
     this.uniforms = device.createBuffer({ label: "sky uniforms", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
     const transmittance = this.table("sky transmittance", 256, 64);
@@ -208,6 +218,7 @@ export class Sky {
     // Before any world is loaded, so these are the Earth's, which the exposure is tuned to.
     air.pack(this.data, AIR_AT);
     this.airShown = air.version;
+    this.night = this.data.slice(NIGHT_AT, NIGHT_AT + 3);
     device.queue.writeBuffer(this.uniforms, 0, this.data);
     const encoder = device.createCommandEncoder();
     this.computeTables(encoder);
@@ -227,7 +238,7 @@ export class Sky {
     const surfaceEntry: GPUBindGroupLayoutEntry = { binding: 4, visibility: stages, texture: { viewDimension: "3d" } };
     const cloudMap = shadow?.map ?? device.createTexture({ label: "sky no cloud shadow", size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
     const cloudParams = shadow?.params ?? device.createBuffer({ label: "sky no cloud shadow", size: 16, usage: GPUBufferUsage.UNIFORM });
-    const skyMapModule = device.createShaderModule({ label: "sky map", code: `${bodyWgsl(body)}${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${cloudSkySrc}\n${skyMapSrc}` });
+    const skyMapModule = device.createShaderModule({ label: "sky map", code: `${bodyWgsl(body)}${common}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${cloudSkySrc}\n${skyMapSrc}` });
     const cloudEntries = [{ binding: 5, resource: cloudMap }, { binding: 6, resource: { buffer: cloudParams } }];
     this.skyMap = this.createSkyMap(skyMapModule, [...shared, { binding: 3, resource: multi }], [{ binding: 4, resource: irradiance }, ...cloudEntries]);
     this.meter = this.createMeter(skyMapModule, [...shared.slice(0, 2), ...cloudEntries]);
@@ -294,7 +305,7 @@ export class Sky {
     this.hazeLayout = device.createBindGroupLayout({ entries: [textureEntry(2, "depth"), textureEntry(7, "unfilterable-float"), textureEntry(8)] });
     const noneLayout = device.createBindGroupLayout({ entries: [] });
 
-    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}\n${ballsSrc}` });
+    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(body)}${frameShader}\n${common}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}\n${ballsSrc}` });
     this.composing = { module: atmosphere, layouts: [frameLayout, commonLayout, this.compositeLayout] };
     const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, formats: GPUTextureFormat[], constants?: Record<string, number>): GPURenderPipeline =>
       device.createRenderPipeline({
@@ -322,7 +333,7 @@ export class Sky {
   }
 
   /** `ground` tells of the air on the ground around the camera. */
-  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, ground: GroundAir): void {
+  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, ground: GroundAir, light: MainLight): void {
     this.readCurve(encoder);
     this.readMeter();
     const altitude = view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - this.body.radius;
@@ -333,9 +344,10 @@ export class Sky {
       this.airShown = this.air.version;
       this.hazeShown = this.haze;
       this.air.pack(this.data, AIR_AT, this.haze);
+      this.night.set(this.data.subarray(NIGHT_AT, NIGHT_AT + 3));
       this.mapBuilt = -Infinity;
     }
-    this.writeUniforms(view);
+    this.writeUniforms(view, light);
     const muSun = (view.surfacePos[0] * this.data[0] + view.surfacePos[1] * this.data[1] + view.surfacePos[2] * this.data[2]) / Math.hypot(...view.surfacePos);
     this.data[SHAFTS_AT] = settings.shafts && settings.density + settings.dust > 0 && altitude < SHAFT_CEILING && muSun > SHAFT_DARK ? 1 : 0;
     const rebuild = altitude < MAP_CEILING && this.frameSkyMap(view, altitude);
@@ -570,7 +582,7 @@ export class Sky {
 
   private createTables(transmittance: GPUTextureView, multi: GPUTextureView, irradiance: GPUTextureView, surfaceSky: GPUTextureView): Tables {
     const device = this.device;
-    const module = device.createShaderModule({ label: "sky tables", code: `${bodyWgsl(this.body)}${commonSrc}\n${marchSrc}\n${lutSrc}` });
+    const module = device.createShaderModule({ label: "sky tables", code: `${bodyWgsl(this.body)}${common}\n${marchSrc}\n${lutSrc}` });
     const result = device.createBuffer({ label: "sky curve", size: CURVE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     const readback = device.createBuffer({ label: "sky curve readback", size: CURVE * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     const step = (entryPoint: string, size: readonly [number, number, number], entries: GPUBindGroupEntry[]): Tables["steps"][number] => {
@@ -683,7 +695,7 @@ export class Sky {
     });
   }
 
-  private writeUniforms(view: ViewState): void {
+  private writeUniforms(view: ViewState, light: MainLight): void {
     const data = this.data;
     const { surfacePos: s, sunOffset: o } = view;
     const sunDistance = Math.hypot(o[0], o[1], o[2]) || AU;
@@ -701,7 +713,20 @@ export class Sky {
     // Surface axes to the star field's, as a mat3x3f with padded columns.
     surfaceRotation(this.body, view.time, rotation);
     for (let i = 0; i < 3; i++) data.set(rotate(rotation, AXES[i], column), 8 + i * 4);
-    data[20] = this.adapt(view, data[0], data[1], data[2], alpha);
+    data[20] = this.adapt(view, data[0], data[1], data[2], alpha, light.eclipse);
+    // From here on the main light's direction: the sun's, or a moon's from the camera.
+    if (!light.isSun) {
+      const [x, y, z] = light.offset;
+      const far = Math.hypot(x, y, z);
+      data[0] = x / far;
+      data[1] = y / far;
+      data[2] = z / far;
+    }
+    data.set(light.ground, LIGHT_AT);
+    data.set(light.air, LIGHT_AT + 4);
+    data.set(light.occluder, LIGHT_AT + 8);
+    data.set(light.umbra, LIGHT_AT + 12);
+    for (let i = 0; i < 3; i++) data[NIGHT_AT + i] = this.night[i] * light.night;
   }
 
   /** Moves the haze towards what the surroundings call for; call before `adapt` marks the frame's time. */
@@ -727,7 +752,7 @@ export class Sky {
   }
 
   /** Exposure from where the camera and sun are; no image readback. */
-  private adapt(view: ViewState, sx: number, sy: number, sz: number, alpha: number): number {
+  private adapt(view: ViewState, sx: number, sy: number, sz: number, alpha: number, eclipse: number): number {
     const p = view.surfacePos;
     const radius = Math.hypot(p[0], p[1], p[2]) || 1;
     const altitude = radius - this.body.radius;
@@ -738,7 +763,9 @@ export class Sky {
     // An eye gets used to most of the difference another air makes, not to all of it.
     const used = 0.75 * Math.log(this.dimming(muSun)) * (1 - smoothstep(10_000, 60_000, altitude));
     const clouded = OVERCAST_USED * Math.log(Math.max(1, OVERCAST / this.metered)) * day * (1 - above);
-    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above), day) + used + clouded;
+    // The eye opens as an eclipse closes, though never as far as at night.
+    const eclipsed = 2 * smoothstep(0.6, 1, eclipse) * day;
+    const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above), day) + used + clouded + eclipsed;
     // From space the lit planet and sun dominate; lift only on the close night side.
     const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / this.body.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);

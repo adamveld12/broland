@@ -3,6 +3,7 @@ import { CloudRenderer } from "./clouds/render/index.ts";
 import { Balls } from "./bodies/balls.ts";
 import { HOME, TERRA } from "./bodies/home.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
+import { MainLight } from "./sky/light.ts";
 import type { EngineStats, FrameTargets, ShadowCaster, Vec3 } from "./contracts.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
@@ -79,9 +80,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const localAir = new LocalAir(TERRA, (dir, height) => climateAt(TERRA.radius, dir, height, paint.at(dir)), (dir) => heightField.heightAt(dir), cloudField.weather, precipitation);
   const airPlace = newPlace();
   const sky = new Sky(device, TERRA, uniforms.layout, air, shadows, relief, precipitation, cloudField.shadow);
-  const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   const neighbours = new Neighbours(HOME, HOME.bodies[0]!);
-  const balls = new Balls(device, sky.composing, neighbours, TERRA.name);
+  const mainLight = new MainLight(TERRA);
+  const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
+  const balls = new Balls(device, sky.composing, neighbours, TERRA);
   const clouds = new CloudRenderer(device, TERRA, uniforms.layout, cloudField, lighting);
   const fall = new Fall(device, TERRA, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
@@ -272,8 +274,9 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     sim.update(navigator.view, waveStep, navigator.jumps);
     navigator.setWater(ocean.heightAtCamera, ocean.maxHeight);
     const view = navigator.update(elapsed / 1000, timeControl.timeScale);
-    uniforms.write(view, targets.width, targets.height);
     neighbours.update(view);
+    mainLight.update(view, neighbours);
+    uniforms.write(view, mainLight, targets.width, targets.height);
     vectors.update(view.surfacePos);
     studio.update(view);
 
@@ -292,13 +295,13 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const here = precipitation.here;
     tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
-    shadows.update(view, encoder, casters);
+    shadows.update(view, mainLight.offset, encoder, casters);
     cloudField.present = air.settings.clouds;
-    cloudField.update(view, encoder);
+    cloudField.update(view, mainLight.offset, encoder);
     wind.update(view.surfacePos);
     precipitation.update(view, encoder, cloudField.present, airHere.temperature);
     fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, plants);
-    relief.update(view, encoder);
+    relief.update(view, mainLight.offset, encoder);
     // The air on the ground, for the haze and fog. Wind stirs fog away.
     const under = normalize(view.surfacePos);
     const { humidity } = localAir.at(under, airPlace.ground, airPlace);
@@ -307,7 +310,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const groundAir = { humidity, fog, height: airPlace.ground, low: airPlace.low, cover: precipitation.here?.cover ?? 0.3 };
     lightning.update(view, cloudField.weather.time, sky.flash);
     clouds.lit = lightning.lit;
-    sky.prepare(encoder, uniforms.bindGroup, view, groundAir);
+    sky.prepare(encoder, uniforms.bindGroup, view, groundAir, mainLight);
 
     // What shades heavily and has few edges is drawn with one sample: WebKit runs
     // a fragment shader once for every sample. What is thin follows with four.
@@ -359,7 +362,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     scene.drawTransparent(encoder, image, targets.depth, view);
     orbits.draw(encoder, image, targets.depth, view, sky.exposure * 2 ** settings.brightness);
     const output = context.getCurrentTexture().createView();
-    post.present(postFrame, image, sky.exposure * 2 ** settings.brightness, output, canvas, timer.endWrites);
+    post.present(postFrame, image, sky.exposure * 2 ** settings.brightness, mainLight.dark, output, canvas, timer.endWrites);
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);

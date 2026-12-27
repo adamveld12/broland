@@ -4,6 +4,8 @@ struct post_Uniforms {
   // Share of the image that is bloom.
   bloom: f32,
   bloomLevels: f32,
+  // How far the eye has gone over to night vision, 0 to 1.
+  night: f32,
 }
 
 @group(0) @binding(0) var<uniform> post_u: post_Uniforms;

@@ -117,7 +117,7 @@ fn sky_reflection(dir: vec3f, up: vec3f, muS: f32, sigma: f32) -> vec3f {
   let high = sqrt(clamp(centre + 0.7 * spread, 0.0, 1.0));
   let at = (vec3f(x, low, z) * (size - 1.0) + 0.5) / size;
   let y = (high * (size.y - 1.0) + 0.5) / size.y;
-  return 0.5 * (textureSampleLevel(sky_surface, sky_sampler, at, 0.0).rgb
+  return 0.5 * sky_u.airLight * (textureSampleLevel(sky_surface, sky_sampler, at, 0.0).rgb
     + textureSampleLevel(sky_surface, sky_sampler, vec3f(at.x, y, at.z), 0.0).rgb);
 }
 
@@ -146,11 +146,11 @@ fn shade_water(normal: vec3f, vertical: vec3f, wind: vec3f, variance: vec2f, foa
   if (near > 0.0) {
     let x = normalize(sky_u.mapX - vertical * dot(sky_u.mapX, vertical));
     let toMap = mat3x3f(x, cross(vertical, x), vertical);
-    reflected = near * sky_meanSkyRadiance(v * toMap, n * toMap, tx * toMap, ty * toMap, s2);
+    reflected = near * sky_skylit(offset) * sky_meanSkyRadiance(v * toMap, n * toMap, tx * toMap, ty * toMap, s2);
   }
   if (near < 1.0) {
     let mirror = reflect(-v, n);
-    let table = sky_reflection(mirror, vertical, muS, sqrt(0.5 * (s2.x + s2.y)));
+    let table = sky_reflection(mirror, vertical, muS, sqrt(0.5 * (s2.x + s2.y))) * sky_skylit(offset);
     let cover = sky_cloudCover(sky_cloudMap, sky_sampler, sky_cloud, offset, vertical, mirror);
     reflected += (1.0 - near) * mix(table, sky_cloudRadiance(light.clearSun, muS, light.skyE), cover);
   }
@@ -225,8 +225,9 @@ fn sky_lightShaded(offset: vec3f, lift: f32, trees: bool) -> sky_Light {
   // Trees and terrain block the sun outright.
   var solid = relief.x;
   if (trees) { solid *= shadow_trees(sky_treeMap, sky_treeSampler, sky_trees, offset + sky_u.sunDir * lift); }
-  let clearSun = sky_SUN_E * sky_sunTransmittance(h, muS);
-  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb * relief.y;
+  let clearSun = sky_SUN_E * sky_u.light * sky_eclipse(offset) * sky_sunTransmittance(h, muS);
+  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(h, muS, vec2f(64.0, 16.0)), 0.0).rgb * relief.y
+    * sky_u.light * sky_skylit(offset);
   // What clouds scatter on to the ground comes from the whole sky, like skylight.
   let scattered = clearSun * (max(muS, 0.0) * (deck - cloud.x) * relief.y);
   let flash = sky_flash(offset);
@@ -288,7 +289,7 @@ fn sky_foliage(albedo: vec3f, wet: f32, gloss: f32, snow: f32) -> vec3f {
 
 // Sky radiance seen in a mirror at camera + offset, under the clouds there are.
 fn sky_mirrored(dir: vec3f, light: sky_Light, offset: vec3f, sigma: f32) -> vec3f {
-  let clear = sky_reflection(dir, light.up, light.muS, sigma);
+  let clear = sky_reflection(dir, light.up, light.muS, sigma) * sky_skylit(offset);
   let cover = sky_cloudCover(sky_cloudMap, sky_sampler, sky_cloud, offset, light.up, dir);
   return mix(clear, light.diffuse / sky_PI, cover) + sky_u.night * 0.06;
 }

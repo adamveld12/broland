@@ -31,7 +31,7 @@ fn sky_mapStrip(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   let muS = sky_u.mapMuS;
   let nu = mu * muS + ce * cos(x.x * sky_PI) * sqrt(max(0.0, 1.0 - muS * muS));
   let ray = sky_ray(0.0005, mu, ce);
-  return vec4f(sky_march(ray, nu, muS, ray.s0, ray.s1, 32, 1).L, 1.0);
+  return vec4f(sky_march(ray, nu, muS, ray.s0, ray.s1, 32, 1).L * sky_u.airLight, 1.0);
 }
 
 @fragment
@@ -39,11 +39,11 @@ fn sky_map(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   var u = (pos.xy / sky_MAP_SIZE - 0.5) * 2.2;
   var l = dot(u, u);
   let muS = sky_u.mapMuS;
-  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.0, muS, vec2f(64.0, 16.0)), 0.0).rgb;
+  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.0, muS, vec2f(64.0, 16.0)), 0.0).rgb * sky_u.light;
   if (l > 1.02) {
     // Below the horizon: average Fresnel times average sky radiance, for the
     // light reflected more than once between waves.
-    return vec4f(skyE / sky_PI * 0.17, 1.0);
+    return vec4f(skyE / sky_PI * 0.17 * sky_u.airLight / max(sky_u.light, vec3f(1e-9)), 1.0);
   }
   if (l > 1.0) {
     u /= l;
@@ -62,7 +62,7 @@ fn sky_map(@builtin(position) pos: vec4f) -> @location(0) vec4f {
 
   let dir = x * r.x + y * r.y + up * r.z;
   let cover = sky_cloudCover(sky_cloudMap, sky_sampler, sky_cloud, -up * sky_u.mapAltitude, up, dir);
-  let clearSun = sky_SUN_E * sky_sunTransmittance(0.0, muS);
+  let clearSun = sky_SUN_E * sky_u.light * sky_sunTransmittance(0.0, muS);
   color = mix(color, sky_cloudRadiance(clearSun, muS, skyE), cover);
   return vec4f(color, 1.0);
 }

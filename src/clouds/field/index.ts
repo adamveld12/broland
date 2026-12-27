@@ -289,7 +289,8 @@ export class Clouds implements CloudField {
     this.changed = performance.now();
   }
 
-  update(view: ViewState, encoder: GPUCommandEncoder): void {
+  /** `light` is from the camera to the main light, whose shadows the clouds cast. */
+  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder): void {
     const weather = this.weather;
     if (this.changed === 0) {
       weather.readGround();
@@ -313,7 +314,7 @@ export class Clouds implements CloudField {
     const spin = [[c, s, 0], [-s, c, 0], [0, 0, 1]] as const;
     const wind = (p: Vec3): Vec3 => [dot(spin[0], p), dot(spin[1], p), p[2]];
     const camQ = wind(view.surfacePos);
-    const sun = wind(normalize(view.sunOffset));
+    const sun = wind(normalize(light));
 
     this.drifting.update(view.surfacePos, encoder);
     writeParams(this.params, camQ, spin, time, weather.settings.stability, this.drifting.phases);

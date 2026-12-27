@@ -14,10 +14,18 @@ fn post_aces(c: vec3f) -> vec3f {
   return clamp(output * (a / b), vec3f(0.0), vec3f(1.0));
 }
 
+// In the dark an eye loses colour and sees blue. What is still bright once
+// exposed, as lamps, glows and a sunlit moon, keeps its colour.
+fn post_nightSight(c: vec3f) -> vec3f {
+  let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  let lost = 0.75 * post_u.night * (1.0 - smoothstep(1.0, 3.0, lum));
+  return mix(c, lum * vec3f(0.86, 0.98, 1.27), lost);
+}
+
 // The preferred canvas formats do not encode, so this does.
 @fragment
 fn post_tonemap(in: post_Vertex) -> @location(0) vec4f {
-  let mapped = post_aces(post_tap(in.uv) * post_u.exposure);
+  let mapped = post_aces(post_nightSight(post_tap(in.uv) * post_u.exposure));
   let encoded = select(1.055 * pow(mapped, vec3f(1.0 / 2.4)) - 0.055, mapped * 12.92, mapped <= vec3f(0.0031308));
   // Triangular dither of one 8-bit step, applied in the encoded domain.
   let n = fract(52.9829189 * fract(dot(in.position.xy, vec2f(0.06711056, 0.00583715))));

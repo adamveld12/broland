@@ -78,7 +78,7 @@ fn sky_viewTable(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     let rt = sky_RG + sky_u.height;
     ray.s1 = sqrt(max((rt - ray.perp) * (rt + ray.perp), 0.0));
   }
-  return vec4f(sky_march(ray, nu, muS, ray.s0, ray.s1, 32, 1).L, 1.0);
+  return vec4f(sky_march(ray, nu, muS, ray.s0, ray.s1, 32, 1).L * sky_u.airLight, 1.0);
 }
 
 fn sky_sampleView(dir: vec3f, mu: f32, sinv: f32, h: f32) -> vec3f {
@@ -110,7 +110,9 @@ fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   let top = sqrt(max((rt - ray.perp) * (rt + ray.perp), 0.0));
   let end = min(dist + ray.r * mu, top);
   if (end <= ray.s0) { return result; }
-  return sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, steps, select(1, 2, mu < 0.0));
+  result = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, end, steps, select(1, 2, mu < 0.0));
+  result.L *= sky_u.airLight * sky_skylit(dir * (dist * 1000.0));
+  return result;
 }
 
 struct sky_Aerial {
@@ -156,7 +158,11 @@ fn sky_cloudHaze(@builtin(position) pos: vec4f) -> sky_Cloud {
   let span = vec2f(limit, min(dist, sky_FAR));
   if (dist <= 0.0) { return sky_Cloud(cloud, span); }
   let air = sky_aerial(normalize(sky_unproject(uv, 1.0)), dist, 4);
-  return sky_Cloud(vec4f(air.T * cloud.rgb + (1.0 - cloud.a) * air.L, cloud.a), span);
+  // Under a moon the air's own blue light is held back (airLight), so it must
+  // not take the blue out of the clouds behind it either, which turns them brown.
+  let held = saturate(2.5 * (1.0 - sky_u.airLight.r / max(sky_u.light.r, 1e-9))) * step(1e-9, sky_u.light.r);
+  let through = mix(air.T, vec3f(dot(air.T, vec3f(0.2126, 0.7152, 0.0722))), held);
+  return sky_Cloud(vec4f(through * cloud.rgb + (1.0 - cloud.a) * air.L, cloud.a), span);
 }
 
 // Edge-aware upsample for a pixel whose surface is `dist` km away. The texel
@@ -311,7 +317,7 @@ fn sky_fogged(color: vec3f, share: f32, dir: vec3f, dist: f32) -> vec3f {
   let side = normalize(level + 0.2 * frame.camUp);
   let sideUp = dot(side, frame.camUp);
   let sky = 0.5 * (sky_sampleView(frame.camUp, 1.0, 0.0, h) + sky_sampleView(side, sideUp, sqrt(1.0 - sideUp * sideUp), h));
-  let sun = fog.w * 0.6 * max(muS, 0.0) * sky_SUN_E * sky_sunTransmittance(0.1, muS) / sky_PI;
+  let sun = fog.w * 0.6 * max(muS, 0.0) * sky_SUN_E * sky_u.light * sky_eclipse(vec3f(0.0)) * sky_sunTransmittance(0.1, muS) / sky_PI;
   return mix((sky + sun + sky_u.night / sky_PI) * share, color, through);
 }
 
@@ -381,16 +387,31 @@ fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
     if (march > 0.0) {
       let light = sky_march(ray, dot(dir, sky_u.sunDir), dot(frame.camUp, sky_u.sunDir), ray.s0, ray.s1,
         24, select(3, 2, ray.ground));
-      L += light.L * march;
+      L += light.L * sky_u.airLight * march;
       T = mix(T, light.T, march);
     }
+    // An eclipse dims the air where the ray meets the ground, else where it
+    // passes some 8 km up, or closest from above: far off it may be outside the shadow.
+    var s = ray.s1;
+    if (!ray.ground) {
+      let shell = sky_RG + 8.0;
+      s = select(0.0, sqrt(max((shell - ray.perp) * (shell + ray.perp), 0.0)), h < 8.0);
+    }
+    L *= sky_skylit(dir * (max(s - ray.r * ray.mu, 0.0) * 1000.0));
   }
 
   var color = L;
   // The sun also hides whatever lies behind it, the planet included.
   let cosSun = dot(dir, sky_u.sunView);
   let angle = atan2(length(cross(dir, sky_u.sunView)), cosSun);
-  let disc = clamp((sky_u.sunAlpha - angle) / max(pixel, 1e-6) + 0.5, 0.0, 1.0);
+  var disc = clamp((sky_u.sunAlpha - angle) / max(pixel, 1e-6) + 0.5, 0.0, 1.0);
+  if (disc > 0.0 && sky_u.occluder.w > 0.0) {
+    let away = length(sky_u.occluder.xyz);
+    let dark = sky_u.occluder.xyz / away;
+    let from_ = atan2(length(cross(dir, dark)), dot(dir, dark));
+    // Taken off, not multiplied, so that the two edges of a total eclipse leave no ring.
+    disc = max(disc - clamp((asin(min(sky_u.occluder.w / away, 1.0)) - from_) / max(pixel, 1e-6) + 0.5, 0.0, 1.0), 0.0);
+  }
   let entry = (ray.s0 - ray.r * mu) * 0.001;
   let behind = ray.hit && entry > sky_u.sunDist * 0.001;
   if (behind && disc > 0.0) { color *= 1.0 - disc; T = mix(T, vec3f(1.0), disc); ground = false; }

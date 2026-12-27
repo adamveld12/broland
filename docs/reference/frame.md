@@ -58,8 +58,8 @@ The pipelines that draw the view have it at group 0, binding 0 (`src/frame.wgsl`
 | 64 | `invViewProj` | its inverse |
 | 128 | `camUp` | unit vector, planet centre to camera |
 | 140 | `camRadius` | distance to the planet's centre, m |
-| 144 | `sunDir` | unit vector to the sun |
-| 156 | `sunAngularRadius` | rad |
+| 144 | `sunDir` | unit vector to the main light: the sun, or [at night a moon](sky-and-atmosphere.md#moonlight-and-eclipses) |
+| 156 | `sunAngularRadius` | the main light's, rad |
 | 160 | `viewport` | scene size, px |
 | 168 | `time` | weather time, wrapped to one hour, s |
 | 172 | `camAltitude` | above sea level, m, computed in 64-bit |

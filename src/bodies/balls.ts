@@ -6,6 +6,7 @@ import { HDR_FORMAT, type Vec3 } from "../contracts.ts";
 import { airlessCode, AIRLESS_TILE_BYTES, Airless } from "../planet/airless.ts";
 import { frameTile, terrainCode } from "../planet/producer.ts";
 import { bodyWgsl, type Body } from "./body.ts";
+import { eclipsedLight } from "./eclipse.ts";
 import type { Neighbour, Neighbours } from "./neighbours.ts";
 import mipShader from "./balls-mip.wgsl" with { type: "text" };
 import moonShader from "./balls-moon.wgsl" with { type: "text" };
@@ -16,7 +17,7 @@ import { dot, length } from "../nav/math.ts";
 const SIDE = 384;
 const LEVELS = Math.floor(Math.log2(SIDE)) + 1;
 /** Bytes of `balls_Ball`. */
-const BALL_BYTES = 64;
+const BALL_BYTES = 80;
 /** Light on a moon's night side under a full planet, as a share of sunlight: far more than true, so that it shows. */
 const EARTHSHINE = 0.018;
 
@@ -41,9 +42,10 @@ export class Balls {
   private readonly balls = new Map<Neighbour, Ball>();
   private readonly pipelines: { clear: GPURenderPipeline; clouded: GPURenderPipeline };
   private readonly order: Neighbour[];
+  private readonly light: [number, number, number] = [1, 1, 1];
 
-  /** `here` is the name of the body the camera is at. */
-  constructor(private readonly device: GPUDevice, composing: { readonly module: GPUShaderModule; readonly layouts: readonly GPUBindGroupLayout[] }, neighbours: Neighbours, private readonly here: string) {
+  /** `here` is the body the camera is at. */
+  constructor(private readonly device: GPUDevice, composing: { readonly module: GPUShaderModule; readonly layouts: readonly GPUBindGroupLayout[] }, neighbours: Neighbours, private readonly here: Body) {
     const visibility = GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
       label: "balls",
@@ -91,8 +93,9 @@ export class Balls {
       data.set([toStar[0], toStar[1], toStar[2], distance], 4);
       data.set([-rotation[0], -rotation[1], -rotation[2], rotation[3]], 8);
       // A full planet stands over a moon's night when the moon is on the sun's side of it.
-      const shine = parent === this.here ? EARTHSHINE * 0.5 * (1 + dot(toStar, centre) / length(centre)) : 0;
+      const shine = parent === this.here.name ? EARTHSHINE * 0.5 * (1 + dot(toStar, centre) / length(centre)) : 0;
       data.set([body.airHeight > 0 ? 0 : 1, shine, body.radius, (0.06 * body.airHeight) / body.radius], 12);
+      data.set(eclipsedLight(neighbour, this.here, this.light), 16);
       this.device.queue.writeBuffer(uniform, 0, data);
       pass.setBindGroup(3, group);
       pass.draw(4);

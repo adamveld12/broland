@@ -187,8 +187,11 @@ export class Relief implements ReliefMap {
     }
   }
 
-  /** Records at most one band of work; nothing while the camera, sun and ground stand still. */
-  update(view: ViewState, encoder: GPUCommandEncoder): void {
+  /**
+   * Records at most one band of work; nothing while the camera, light and ground stand still.
+   * `light` is from the camera to the main light, whose shadows the land casts.
+   */
+  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder): void {
     const altitude = view.altitudeSea;
     const strength = altitude === null ? 0 : 1 - smoothstep(60_000, 200_000, altitude);
     if (strength !== this.strength) {
@@ -196,14 +199,14 @@ export class Relief implements ReliefMap {
       this.writeParams();
     }
     if (strength === 0) return;
-    this.job ??= this.nextJob(view);
+    this.job ??= this.nextJob(view, light);
     if (this.job) this.step(this.job, encoder);
   }
 
-  private nextJob(view: ViewState): Job | null {
+  private nextJob(view: ViewState, light: Vec3): Job | null {
     const at = unit(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]);
     if (this.pending === 0) {
-      const sun = unit(view.sunOffset[0], view.sunOffset[1], view.sunOffset[2]);
+      const sun = unit(light[0], light[1], light[2]);
       if (Math.hypot(sun[0] - this.sun[0], sun[1] - this.sun[1], sun[2] - this.sun[2]) > SUN_STEP) {
         this.sun = sun;
         this.pending = (1 << LEVELS) - 1;

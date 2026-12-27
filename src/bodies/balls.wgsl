@@ -7,6 +7,7 @@ struct balls_Ball {
   sun: vec4f,    // xyz: from the ball to the sun; w: distance to its centre, m
   turn: vec4f,   // quaternion from our axes to its own
   look: vec4f,   // x: 1 without air; y: light from the planet on its night side, share of sunlight; z: radius, m; w: air's rim, share of the radius
+  light: vec4f,  // rgb: what an eclipse leaves of the sunlight on it
 }
 
 @group(3) @binding(0) var<uniform> balls_ball: balls_Ball;
@@ -127,7 +128,7 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
       result += vec4f(balls_AIR * sky_SUN_E / sky_PI * 0.3 * glow, 0.0) * whole;
     }
   }
-  return vec4f(result.rgb * bright, result.a);
+  return vec4f(result.rgb * balls_ball.light.rgb * bright, result.a);
 }
 
 @fragment

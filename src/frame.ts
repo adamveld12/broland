@@ -1,5 +1,6 @@
 import type { Body } from "./bodies/body.ts";
-import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, SCENE_SAMPLES, SUN, type Quat, type ViewState } from "./contracts.ts";
+import { DEPTH_FORMAT, FRAME_UNIFORM_SIZE, HDR_FORMAT, SCENE_SAMPLES, type Quat, type ViewState } from "./contracts.ts";
+import type { MainLight } from "./sky/light.ts";
 import resolveShader from "./resolve.wgsl" with { type: "text" };
 
 /** Distance of the near plane, metres; a pixel's depth is this over its distance straight ahead. */
@@ -35,7 +36,8 @@ export class FrameUniforms {
     return this.data.subarray(0, 16);
   }
 
-  write(view: ViewState, width: number, height: number): void {
+  /** `light` is the main light, the sun or at night a moon. */
+  write(view: ViewState, light: Pick<MainLight, "offset" | "angularRadius">, width: number, height: number): void {
     const d = this.data;
     writeViewProjection(d, view.orientation, view.fovY, width / height);
 
@@ -46,12 +48,12 @@ export class FrameUniforms {
     d[34] = pz / radius;
     d[35] = radius;
 
-    const [sx, sy, sz] = view.sunOffset;
-    const sunDistance = Math.hypot(sx, sy, sz);
-    d[36] = sx / sunDistance;
-    d[37] = sy / sunDistance;
-    d[38] = sz / sunDistance;
-    d[39] = Math.asin(Math.min(1, SUN.radius / sunDistance));
+    const [sx, sy, sz] = light.offset;
+    const far = Math.hypot(sx, sy, sz);
+    d[36] = sx / far;
+    d[37] = sy / far;
+    d[38] = sz / far;
+    d[39] = light.angularRadius;
 
     d[40] = width;
     d[41] = height;

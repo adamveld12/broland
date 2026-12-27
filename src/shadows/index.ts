@@ -79,14 +79,14 @@ export class TreeShadows implements TreeShadowMap {
   }
 
   /** Redraws the cascades that are due. Call after the caster's own update for this frame. */
-  update(view: ViewState, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
+  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
     const data = this.data;
     const [px, py, pz] = view.surfacePos;
-    const [sx, sy, sz] = view.sunOffset;
+    const [sx, sy, sz] = light;
     const sunK = 1 / Math.hypot(sx, sy, sz);
     const muS = ((px * sx + py * sy + pz * sz) * sunK) / Math.hypot(px, py, pz);
     const altitude = view.altitudeGround;
-    // From just below the horizon, where sunlight ends, to full just above it.
+    // From just below the horizon, where its light ends, to full just above it.
     const strength = altitude === null || altitude > CEILING ? 0 : Math.min(1, Math.max(0, (muS + 0.02) / 0.04));
     data[51] = strength;
     if (strength === 0) {

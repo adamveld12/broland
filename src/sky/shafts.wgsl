@@ -110,7 +110,7 @@ fn sky_shafts(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       if (shaded > 0.0) {
         let muP = clamp((ray.r * muS + t * nu) / rp, -1.0, 1.0);
         let seen = select(1.0, through, t > cloud);
-        missing += T * (1.0 - step) / ext * (shaded * seen) * sky_SUN_E * sky_sunTransmittance(altitude, muP)
+        missing += T * (1.0 - step) / ext * (shaded * seen) * sky_SUN_E * sky_u.airLight * sky_skylit(vec3f(0.0)) * sky_sunTransmittance(altitude, muP)
           * (m.rayleigh * phaseR + m.mie * phaseM);
       }
       T *= step;

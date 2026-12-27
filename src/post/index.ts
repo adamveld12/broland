@@ -85,10 +85,11 @@ export class PostPipeline {
     }, color);
   }
 
-  /** From the sky's finished image to the canvas. The last pass takes `timestampWrites`, so the GPU timer covers all. */
-  present(frame: PostFrame, color: GPUTextureView, exposure: number, output: GPUTextureView,
+  /** From the sky's finished image to the canvas. `night` is how far the eye sees by night, 0 to 1. The last pass takes `timestampWrites`, so the GPU timer covers all. */
+  present(frame: PostFrame, color: GPUTextureView, exposure: number, night: number, output: GPUTextureView,
     canvas: { readonly width: number; readonly height: number }, timestampWrites?: GPURenderPassTimestampWrites): void {
     this.passes.data[0] = exposure;
+    this.passes.data[3] = night;
     let source = this.apply("hdr", frame, color);
     const stages = this.active("display");
     // A scene larger than the canvas is scaled down by the tone mapping.

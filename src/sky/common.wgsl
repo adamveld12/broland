@@ -49,6 +49,26 @@ struct sky_Uniforms {
   // Fog on the ground: extinction per metre at its foot, the foot's altitude and
   // the metres in which it thins out, and the share of the sun on it.
   fog: vec4f,
+  // The main light, the sun or at night a moon: what reaches a face turned to it
+  // and what the air scatters of it, as shares of the sun's.
+  light: vec3f,
+  airLight: vec3f,
+  // A body that may be hiding the sun: from the camera to it, and its radius,
+  // metres, 0 for none; and what is left of the light in the middle of its shadow.
+  occluder: vec4f,
+  umbra: vec3f,
+}
+
+// The share of the sun's light, by colour, that an eclipse leaves at camera + offset.
+fn sky_eclipse(offset: vec3f) -> vec3f {
+  if (sky_u.occluder.w <= 0.0) { return vec3f(1.0); }
+  let share = eclipse_share(sky_u.sunDir, sky_u.sunAlpha, sky_u.occluder.xyz - offset, sky_u.occluder.w);
+  return mix(vec3f(1.0), sky_u.umbra, share);
+}
+
+// The same for the sky and air there, which the land around the shadow still lights.
+fn sky_skylit(offset: vec3f) -> vec3f {
+  return max(sky_eclipse(offset), vec3f(0.02));
 }
 
 // Bruneton's (altitude, zenith cosine) mapping, written in terms of altitude so

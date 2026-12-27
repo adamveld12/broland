@@ -202,6 +202,25 @@ Cloud thins the sunlight and scatters part of it back as diffuse light. At least
 
 Water uses the BRDF of Bruneton, Neyret and Holzschuch 2010: Gaussian wave slopes, sun glitter with Smith shadowing, mean Fresnel, and sky radiance from the sky map by anisotropic filtering. Away from the sun angle and altitude of the map (3 to 10 km) it changes to the sea-level sky table.
 
+### Moonlight and eclipses
+
+There is one main light, which casts the shadows (`src/sky/light.ts`): the sun, and at night the brightest other body in the sky. Every surface, cloud, shadow map and the air take their light's direction and strength from it.
+
+| Sun's angle below everything in view | Main light |
+|---|---|
+| less than 8° | the sun, whole |
+| 8° to 12.6° | the sun, fading to nothing |
+| 12.6° to 17° | a moon, fading in |
+| more than 17° | the moon, whole |
+
+The full Moon lights the ground 1/80 as strongly as the sun. The real share is 1/400,000, which the night's exposure would show as nothing. Phases follow the square root of the Moon's real curve of brightness (Allen), so a half moon gives about 0.3 of full and a new moon nothing. The colour is a slightly warm grey. A moonlit sky is shown at 0.4 (red) to 1 (blue) of what that light would make it. A full moon high up outshines a quarter of the airglow and starlight; without a moon the night is as bright as before.
+
+Once the sun's light is gone, tone mapping takes up to three quarters of the colour from whatever is dim after exposure and leaves it bluish grey, as an eye sees at night (`post_nightSight`). Lamps, glows and a sunlit moon keep their colour.
+
+A solar eclipse is the share of the sun's disc that another body covers, from the overlap of two discs (`src/bodies/eclipse.ts` and `eclipse.wgsl`), worked out at each lit point, so the shadow is a soft spot that crosses the globe. The sky and air keep at least 0.02 of their light. When the planet hides the sun from a moon, the moonlight falls and turns copper; `eclipsedLight` gives the same for the moon's own disc.
+
+A world without air needs only the `none` air preset and a `MainLight` of its own: the light then has no skylight, and at night the planet it circles lights it.
+
 ### Exposure
 
 `Sky.adapt` computes exposure from the camera and sun positions. The only image-related input is a meter of the cloud above.
@@ -209,6 +228,7 @@ Water uses the BRDF of Bruneton, Neyret and Holzschuch 2010: Gaussian wave slope
 | Situation | Exposure |
 |---|---|
 | Night on the ground | 10 |
+| Total solar eclipse | 7.4 times the day's |
 | Day on the ground | 1.1 |
 | Day above 10 km | 0.7 |
 | Day side from space (300 km and up) | 0.65 |

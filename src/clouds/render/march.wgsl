@@ -73,8 +73,9 @@ fn sunDepth(offset: vec3f, altitude: f32, up: vec3f, footprint: f32) -> f32 {
 fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32, extinction: f32) -> vec3f {
   let muS = dot(up, sky_u.sunDir);
   let km = max(altitude, 0.0) * 0.001;
-  let sun = sky_SUN_E * sky_sunTransmittance(km, muS);
-  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(km, muS, vec2f(64.0, 16.0)), 0.0).rgb;
+  let sun = sky_SUN_E * sky_u.light * sky_eclipse(offset) * sky_sunTransmittance(km, muS);
+  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(km, muS, vec2f(64.0, 16.0)), 0.0).rgb
+    * sky_u.light * sky_skylit(offset);
 
   var lobes = 0.0;
   var depth = 0.0;
@@ -212,8 +213,9 @@ const RAIN_STEPS = 12;
 fn marchRain(state: ptr<function, State>, dir: vec3f, mu: f32, span: vec2f, jitter: f32, cosSun: f32) {
   if (span.y <= span.x || precip_params.present == 0.0) { return; }
   let muS = dot(frame.camUp, sky_u.sunDir);
-  let sun = sky_SUN_E * sky_sunTransmittance(0.5, muS);
-  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.5, muS, vec2f(64.0, 16.0)), 0.0).rgb;
+  let sun = sky_SUN_E * sky_u.light * sky_eclipse(vec3f(0.0)) * sky_sunTransmittance(0.5, muS);
+  let skyE = textureSampleLevel(sky_irradiance, sky_sampler, sky_sunTableUv(0.5, muS, vec2f(64.0, 16.0)), 0.0).rgb
+    * sky_u.light * sky_skylit(vec3f(0.0));
   let forward = 0.5 * henyey(cosSun, 0.6) + 0.5 * henyey(cosSun, 0.0);
   var near = span.x;
   for (var i = 1; i <= RAIN_STEPS; i++) {
