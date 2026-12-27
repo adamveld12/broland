@@ -3,6 +3,11 @@ const STORAGE_KEY = "save-memory";
 const INTERVAL = 1000 / 60;
 /** Refreshes come a little early or late, and must not cost a whole one. */
 const TOLERANCE = 2;
+/**
+ * Frames on the GPU at most. Without a bound, a WebKit view that is off screen
+ * never frees the canvas's surfaces once the GPU falls behind.
+ */
+const FRAMES_AHEAD = 2;
 
 export class FramePacer {
   /**
@@ -11,7 +16,8 @@ export class FramePacer {
    * until the browser ends the page.
    */
   private saving = localStorage.getItem(STORAGE_KEY) === "1";
-  private busy = false;
+  /** Frames submitted that the GPU has not finished. */
+  private flying = 0;
   /** When the next frame is due. */
   private due = 0;
   private waiting: FrameRequestCallback | null = null;
@@ -29,23 +35,26 @@ export class FramePacer {
 
   /** Call after the frame's last submit. */
   next(frame: FrameRequestCallback): void {
-    if (this.saving) {
-      this.busy = true;
-      void this.queue.onSubmittedWorkDone().then(() => {
-        this.busy = false;
-        const { waiting } = this;
-        this.waiting = null;
-        // Late already: waiting for another refresh would halve the frame rate.
-        if (waiting) this.run(waiting, performance.now());
-      });
-    }
+    this.flying++;
+    void this.queue.onSubmittedWorkDone().then(() => {
+      this.flying--;
+      const { waiting } = this;
+      if (!waiting || this.full) return;
+      this.waiting = null;
+      // Late already: waiting for another refresh would halve the frame rate.
+      this.run(waiting, performance.now());
+    });
     this.request(frame);
+  }
+
+  private get full(): boolean {
+    return this.flying >= (this.saving ? 1 : FRAMES_AHEAD);
   }
 
   private request(frame: FrameRequestCallback): void {
     requestAnimationFrame((now) => {
       if (now < this.due - TOLERANCE && this.saving) this.request(frame);
-      else if (this.busy) this.waiting = frame;
+      else if (this.full) this.waiting = frame;
       else this.run(frame, now);
     });
   }

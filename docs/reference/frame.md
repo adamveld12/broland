@@ -144,7 +144,7 @@ To add a stage:
 | Weather time | the same, but not moved by jumps |
 | Wave step | real time, at most 0.1 s; 0 while paused |
 
-**Frame pacing** (`src/shell/pacer.ts`). Normally the next frame is the next animation frame. With **Save memory (60 fps)** on, frames start at most 60 times a second and only after the GPU has finished the last one.
+**Frame pacing** (`src/shell/pacer.ts`). The next frame is the next animation frame, unless two frames are still on the GPU: then it waits for one to finish, or a WebKit view that is off screen never frees the canvas's surfaces. With **Save memory (60 fps)** on, frames start at most 60 times a second and only after the GPU has finished the last one.
 
 **GPU timer** (`src/shell/gpu-timer.ts`). One timestamp at the start of a small compute pass, one at the end of the last post-processing pass. It covers steps 1 to 20, not the editor overlay or queue uploads. Four read-back buffers; a frame is skipped when all are in flight. The value lags a few frames. It is null without `timestamp-query`.
 
