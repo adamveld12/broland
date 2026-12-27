@@ -11,7 +11,7 @@ Try it in the browser console:
 await broland.sim.read()
 ```
 
-Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](../how-to/sample-the-ground.md), [float a boat](../how-to/float-a-boat.md). Lessons: [drive a car](../tutorials/drive-a-car.md), [fly an airplane](../tutorials/fly-an-airplane.md), [build an offroad game](../tutorials/offroad-game.md).
+Tasks: [fly between worlds](../how-to/fly-between-worlds.md), [look up the weather](../how-to/look-up-weather.md), [sample the ground](../how-to/sample-the-ground.md), [float a boat](../how-to/float-a-boat.md). Lessons: [drive a car](../tutorials/drive-a-car.md), [fly an airplane](../tutorials/fly-an-airplane.md), [build an offroad game](../tutorials/offroad-game.md).
 
 ## What it does
 
@@ -26,7 +26,8 @@ Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](
 | `sim.rails(at, radius)` | The guardrails within `radius` metres of `at`, measured along the ground, bridges' included: straight pieces of about 2 m as `{ a, b, height }`, with `a` and `b` at the foot on the face towards the road and `height` in metres to the top of the beam. These are the rails as drawn: they are built within about 500 m of the camera, a little after its roads, and not while a road is being edited. |
 | `sim.press(from, to, width, load)` | Presses a tyre or runner track into soft ground. See [ruts](#ruts). |
 | `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
-| `sim.body` | The world's data: `name`, `radius` of sea level in metres, `mass`, `day` and so on (`src/bodies/body.ts`). Take the radius from here, not from a number of your own. |
+| `sim.body` | The body you are at: `name`, `radius` of sea level in metres, `mass`, `day` and so on ([other bodies](#other-bodies)). Take the radius from here, not from a number of your own. |
+| `sim.bodies`, `sim.time`, `sim.gravity(point)`, `sim.convert(position, velocity, from, to)` | [Other bodies](#other-bodies), gravity and changing axes. |
 | `sim.look(pose)` | Takes the camera. `sim.look(null)` gives it back. |
 | `sim.hull(shape)` | Puts a hull in the water, with a wake; the water stays out of it. `lift()` takes it out, leaving its wake to fade. See [make waves](../how-to/make-waves.md). |
 | `sim.splash(position, { radius, height })` | Sends out rings of waves. See [make waves](../how-to/make-waves.md). |
@@ -36,9 +37,50 @@ Call `probe.sample` every step and keep each index for the same point. The array
 
 ### Units and axes
 
-SI units. A `Point` is `[x, y, z]` in metres from the planet's centre, in surface axes (they turn with the planet, z along the spin axis), or `{ lat, lon, height }` in degrees and metres. Heights are metres above sea level. All vectors are in surface axes. The planet's radius is 6,360 km.
+SI units. A `Point` is `[x, y, z]` in metres from the centre of the body you are at, in its surface axes (they turn with it, z along the spin axis), or `{ lat, lon, height }` in degrees and metres. Heights are metres above sea level, or above `radius` where there is no sea. All vectors are in these surface axes. Terra's radius is 6,360 km.
 
 A frame has `origin`, `east`, `north` and `up`. `frame.point(east, north, up)` is the position that many metres from the origin along the tangent plane, and `frame.local(vector)` turns a vector into `[east, north, up]`. The tangent plane leaves the planet's curve: a point 1 km from the origin is 8 cm higher above the sea than `up` says, and one 10 km away 8 m higher. Make a new frame as you travel.
+
+### Other bodies
+
+| Member | Meaning |
+|---|---|
+| `sim.body` | The body you are at. Every other call answers for it. |
+| `sim.bodies` | All of them, the star first. |
+| `body.name`, `radius`, `mass` | m and kg. |
+| `body.sphereOfInfluence` | Radius within which its pull rules a craft's motion, m. `Infinity` for the star. |
+| `body.day` | One turn about its axis as it is drawn, s. Undefined for the star, whose turn is not modelled. |
+| `body.parent` | What it goes round; undefined for the star. |
+| `body.at(time)` | `{ position, velocity }` of its centre in the system's axes: the star at the origin, x-y the plane of the orbits, not turning. Any time, past or future. |
+| `sim.time` | Seconds of the clock that moves the bodies, also `step.time`. The time buttons speed it up and the clock sliders set it. |
+| `sim.gravity(point, time?)` | m/s² felt at the point, in the surface axes of the current body. |
+| `sim.convert(position, velocity, from, to, time?)` | `{ position, velocity }` in the surface axes of `to`. `from` and `to` are bodies or their names; the star (`"Sun"`) means the system's axes. A velocity is relative to its own axes, so one at rest on the ground stays 0 only there. |
+| `step.body`, `step.bodyChanged` | The current body, and in the one step of a change the old one, otherwise undefined. |
+
+`time` is `sim.time` if left out.
+
+A point may name a body, `{ lat, lon, height, body: "Luna" }`. Only `sim.gravity` answers for a body you are not at. Ground, water, weather, `frame`, `trees`, `press`, hulls, splashes and `look` throw.
+
+**At a change of body** the axes of all points and vectors become the new body's. Take each craft across, then carry on: `sim.convert(position, velocity, step.bodyChanged, step.body)`. `jumped` is not set for the change itself. The engine does not change worlds yet: `bodyChanged` stays undefined while it stays at Terra.
+
+**Gravity and the turning axes.** The bodies move on fixed ellipses. `gravity` is the pull of the star and every body, less what the centre of the current body falls by along its ellipse, so it is what moves a craft relative to that body. The surface axes also turn, at `w = 2π / sim.body.day` about z, so a craft that you move in them also feels Coriolis and centrifugal acceleration, which `gravity` leaves out:
+
+```js
+let position = sim.frame({ lat: 0, lon: 0, height: 400_000 }).origin, velocity = [0, 7170, 0];
+let time = sim.time;
+sim.onStep((step) => {
+  while (time < step.time) {
+    const h = Math.min(0.1, step.time - time);
+    const g = sim.gravity(position, time), w = (2 * Math.PI) / sim.body.day;
+    const a = [g[0] + 2 * w * velocity[1] + w * w * position[0], g[1] - 2 * w * velocity[0] + w * w * position[1], g[2]];
+    velocity = velocity.map((v, i) => v + a[i] * h);
+    position = position.map((p, i) => p + velocity[i] * h);
+    time += h;
+  }
+});
+```
+
+This simple step is good for minutes to hours near a body. Far from it the turning axes sweep at many km/s: use a fourth-order step, as [fly between worlds](../how-to/fly-between-worlds.md) does.
 
 ### Samples
 
@@ -140,7 +182,8 @@ sim.look(null)
 
 | `Step` field | Meaning |
 |---|---|
-| `dt` | Seconds the waves advanced: real time, at most 0.1, and 0 while paused. Integrate motion with it. |
+| `dt` | Seconds the waves advanced: real time, at most 0.1, and 0 while paused. Integrate a vehicle's motion with it. |
+| `time`, `body`, `bodyChanged` | See [other bodies](#other-bodies). Integrate orbits with the differences of `time`, which runs with the bodies. |
 | `waveTime` | Seconds the waves have run. |
 | `weatherTime`, `weatherDt` | Seconds of weather, the planet's time, which the time buttons speed up to 3600 times. |
 | `paused` | True while `dt` is 0. |
@@ -260,14 +303,19 @@ A lasting snow field needs cold (the climate's temperature, made ragged by noise
 Exported types of `src/sim/index.ts`:
 
 ```ts
-type Point = Vec3 | { lat: number; lon: number; height?: number };
+type Point = Vec3 | { lat: number; lon: number; height?: number; body?: string };
+interface World {
+  name: string; radius: number; mass: number; sphereOfInfluence: number;
+  day?: number; parent?: World;
+  at(time: number): { position: Vec3; velocity: Vec3 };
+}
 type GroundKind = "ice" | "road" | "grass" | "dirt" | "sand" | "rock";
 type SurfaceKind = GroundKind | "water" | "snow";
 
 interface Surface { kind: SurfaceKind; under: GroundKind; snow: number; wetness: number }
 interface Pose { position: Point; forward: Vec3; up?: Vec3 }
 interface Water { height: number; normal: [number, number, number]; velocity: [number, number, number]; rise: number }
-interface Step { dt: number; waveTime: number; weatherTime: number; weatherDt: number; paused: boolean; jumped: boolean }
+interface Step { body: World; bodyChanged?: World; time: number; dt: number; waveTime: number; weatherTime: number; weatherDt: number; paused: boolean; jumped: boolean }
 
 interface Sample {
   ready: boolean;

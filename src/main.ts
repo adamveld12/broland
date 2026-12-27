@@ -5,6 +5,7 @@ import type { EngineStats, FrameTargets, ShadowCaster, Vec3 } from "./contracts.
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Navigator, normalize } from "./nav/index.ts";
 import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
+import { OrbitLines } from "./shell/orbit-lines.ts";
 import { Ocean } from "./ocean/index.ts";
 import { PaintStore, paintSection } from "./paint/index.ts";
 import { Bloom, Fxaa, MotionBlur, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
@@ -81,7 +82,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const fall = new Fall(device, TERRA, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
   const ocean = new Ocean(device, TERRA, heightField, wind, cloudField.weather);
-  const sim = new Simulators(device, TERRA, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius), (at, radius) => roads.rails(at, radius));
+  const sim = new Simulators(device, TERRA, HOME, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius), (at, radius) => roads.rails(at, radius));
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
   const lightning = new Lightning(device, TERRA, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
@@ -113,6 +114,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
   clearView();
   const hud = new Hud(TERRA, ui);
+  const orbits = new OrbitLines(device, HOME, TERRA.name, uniforms, canvas, ui, hud.debugBody);
   const timeControl = new TimeControl(hud.controls);
   const places = new PlacesMenu(hud.controls, (place) => {
     if (place === "storm") goToStorm();
@@ -347,6 +349,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup),
       cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
     scene.drawTransparent(encoder, image, targets.depth, view);
+    orbits.draw(encoder, image, targets.depth, view, sky.exposure * 2 ** settings.brightness);
     const output = context.getCurrentTexture().createView();
     post.present(postFrame, image, sky.exposure * 2 ** settings.brightness, output, canvas, timer.endWrites);
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);

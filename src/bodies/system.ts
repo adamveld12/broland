@@ -59,6 +59,9 @@ function axisRotation({ orbit, body }: Placed, out: MQuat): MQuat {
   return quatMul(node, lean, out);
 }
 
+/** One turn of a body as it is drawn, s: a locked moon's is its month. */
+export const turnPeriod = (system: System, placed: Placed): number => lockedPeriod(system, placed) ?? placed.body.day;
+
 /** Rotation from a body's surface axes to system axes. */
 export function bodyRotation(system: System, placed: Placed, time: number, out: MQuat = [0, 0, 0, 1]): MQuat {
   const locked = lockedPeriod(system, placed);
@@ -77,7 +80,7 @@ const axes: MQuat = [0, 0, 0, 1];
 
 /** Angular velocity of the surface axes, in system axes. */
 export function bodySpin(system: System, placed: Placed, out: MVec3 = [0, 0, 0]): MVec3 {
-  const rate = (2 * Math.PI) / (lockedPeriod(system, placed) ?? placed.body.day);
+  const rate = (2 * Math.PI) / turnPeriod(system, placed);
   return rotate(axisRotation(placed, axes), set(0, 0, rate, out), out);
 }
 
@@ -131,6 +134,17 @@ export function gravityAt(system: System, point: Vec3, time: number, out: MVec3 
   for (const placed of system.bodies) {
     bodyState(system, placed, time, centre, drift);
     pull(at, centre, placed.body.mass, out);
+  }
+  return out;
+}
+
+/** m/s² of a body's centre along its ellipse and its parents', in system axes. */
+export function bodyAcceleration(system: System, placed: Placed, time: number, out: MVec3 = [0, 0, 0]): MVec3 {
+  set(0, 0, 0, out);
+  for (let link: Placed | undefined = placed; link; link = parentOf(system, link)) {
+    const mass = orbitMass(system, link);
+    orbitState(link.orbit, mass, time, centre, drift);
+    pull(centre, ORIGIN, mass, out);
   }
   return out;
 }

@@ -316,6 +316,13 @@ kbd {
   opacity: 0.45;
 }
 
+.body-name {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+}
+
 .markers-inset {
   position: absolute;
   width: 0;

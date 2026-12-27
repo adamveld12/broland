@@ -96,6 +96,8 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 21 | `studio.draw` | editor overlay on the canvas |
 | 22 | Timer resolve, submit | |
 
+The debug card's **Orbits and spheres** switch (`src/shell/orbit-lines.ts`) adds a pass after step 19: each body's equator, poles, sphere of influence and orbit as lines into the HDR image, tested against the scene's depth, with names over them. Off, it records nothing.
+
 After submit: the read-backs are collected, the HUD is updated, and the pacer asks for the next frame.
 
 The order matters: ocean before simulators and terrain, plants before shadows, cloud field and relief before Sky, depth before clouds.

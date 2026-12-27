@@ -102,6 +102,8 @@ export class Hud {
   private readonly readout;
   private readonly debug;
   private readonly debugPanel: HTMLElement;
+  /** Where the debug card's switches go. */
+  readonly debugBody: HTMLElement;
   private readonly frameMs = new Float32Array(FRAME_SAMPLES);
   private readonly sorted = new Float32Array(FRAME_SAMPLES);
   private frameCount = 0;
@@ -138,6 +140,7 @@ export class Hud {
     const debug = card(root, "debug", "Debug");
     this.debugPanel = debug.root;
     this.debugPanel.hidden = true;
+    this.debugBody = debug.body;
     this.debug = rows(debug.body, {
       fps: "FPS",
       low: "1% low",

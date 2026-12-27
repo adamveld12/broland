@@ -29,6 +29,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Look up the weather](how-to/look-up-weather.md)
 - [Sample the ground](how-to/sample-the-ground.md): road, dirt, grass, sand, rock, snow, ice, water
 - [Float a boat](how-to/float-a-boat.md)
+- [Fly between worlds](how-to/fly-between-worlds.md)
 - [Make waves](how-to/make-waves.md)
 
 **Making a world**
