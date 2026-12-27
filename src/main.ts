@@ -143,8 +143,11 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     bloom.enabled = settings.bloom;
     bloom.strength = settings.bloomStrength;
     fxaa.enabled = settings.fxaa;
-    canvas.width = Math.max(1, Math.round(canvas.clientWidth * pixels));
-    canvas.height = Math.max(1, Math.round(canvas.clientHeight * pixels));
+    const width = Math.max(1, Math.round(canvas.clientWidth * pixels));
+    const height = Math.max(1, Math.round(canvas.clientHeight * pixels));
+    // Setting a canvas's size resets it, even to the size it has.
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     const renderScale = Math.min(full * adapted, device.limits.maxTextureDimension2D / Math.max(canvas.width, canvas.height));
     targets.resize(
       Math.max(1, Math.round(canvas.width * renderScale)),
