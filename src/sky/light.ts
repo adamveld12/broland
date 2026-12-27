@@ -6,8 +6,9 @@
 import type { Body } from "../bodies/body.ts";
 import { eclipsedLight, hiddenShare, shadowRadius, umbra } from "../bodies/eclipse.ts";
 import type { Neighbour, Neighbours } from "../bodies/neighbours.ts";
+import { levelHeight, upAt } from "../bodies/shape.ts";
 import { SUN, type Vec3, type ViewState } from "../contracts.ts";
-import { copy, length, type MVec3 } from "../nav/math.ts";
+import { copy, dot, length, normalize, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 
 /**
@@ -15,6 +16,8 @@ import { smoothstep } from "../planet/biomes.ts";
  * night's exposure would show as nothing; an eye opens far further.
  */
 const FULL_MOON = 1 / 80;
+/** Most that a light in the night is taken to be, in roots of a full Moon: a planet that fills the sky lights a tenth of what the sun does. */
+const BRIGHTEST = 8;
 /** (radius / distance)² of the Moon from Terra, which `FULL_MOON` is for. */
 const MOON_SIZE = (1_737_400 / 384_400_000) ** 2;
 /**
@@ -48,6 +51,7 @@ export class MainLight {
   /** Share of the sun hidden at the camera. */
   eclipse = 0;
   private readonly shade: [number, number, number] = [1, 1, 1];
+  private readonly up: MVec3 = [0, 0, 0];
 
   constructor(private readonly body: Body) {}
 
@@ -55,9 +59,11 @@ export class MainLight {
     const { surfacePos: p, sunOffset: sun } = view;
     const radius = length(p) || 1;
     const sunDistance = length(sun) || 1;
-    const muSun = (p[0] * sun[0] + p[1] * sun[1] + p[2] * sun[2]) / (radius * sunDistance);
+    const level = this.body.radius + levelHeight(this.body, normalize(p, this.up));
+    const up = upAt(this.body, p, this.up);
+    const muSun = dot(up, sun) / sunDistance;
     // From high up the ground in view reaches round to where the sun is higher.
-    const highest = Math.asin(Math.max(-1, Math.min(1, muSun))) + Math.acos(Math.min(1, this.body.radius / radius));
+    const highest = Math.asin(Math.max(-1, Math.min(1, muSun))) + Math.acos(Math.min(1, level / radius));
     const sunAngle = Math.asin(Math.min(1, SUN.radius / sunDistance));
 
     let moon: Neighbour | undefined;
@@ -82,15 +88,15 @@ export class MainLight {
     this.isSun = highest > SWITCH || !moon;
     this.dark = 1 - smoothstep(SWITCH, SUN_WHOLE, highest);
     // The eye's share: the real curve of brightness, halved in stops, so that a half moon is still seen.
-    const bright = Math.sqrt(strength);
+    const bright = Math.min(Math.sqrt(strength), BRIGHTEST);
     const share = 1 - smoothstep(MOON_WHOLE, SWITCH, highest);
-    let up = 0;
+    let high = 0;
     if (moon) {
       const { offset, distance } = moon;
       // A low moon gives little, so it may outshine little: no night may get darker.
-      up = Math.min(1, Math.max(0, (2 * (p[0] * offset[0] + p[1] * offset[1] + p[2] * offset[2])) / (radius * distance)));
+      high = Math.min(1, Math.max(0, (2 * dot(up, offset)) / distance));
     }
-    this.night = 1 - OUTSHONE * Math.min(1, bright) * share * up;
+    this.night = 1 - OUTSHONE * Math.min(1, bright) * share * high;
 
     if (this.isSun) {
       copy(sun, this.offset);
@@ -104,8 +110,8 @@ export class MainLight {
     copy(offset, this.offset);
     this.angularRadius = Math.asin(Math.min(1, placed.body.radius / distance));
     this.occluder[3] = 0;
-    // Slightly warm grey from rock, bluish from a world with air.
-    const colour = placed.body.airHeight > 0 ? [0.85, 0.97, 1.2] : [1.06, 1, 0.9];
+    // Slightly warm grey from rock, bluish from a world with a sea and ochre from dust.
+    const colour = placed.body.sea ? [0.85, 0.97, 1.2] : placed.body.arid ? [1.3, 0.93, 0.62] : [1.06, 1, 0.9];
     eclipsedLight(moon!, this.body, this.shade);
     for (let i = 0; i < 3; i++) {
       this.ground[i] = colour[i] * FULL_MOON * bright * share * this.shade[i];

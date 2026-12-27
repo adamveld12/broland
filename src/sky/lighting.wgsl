@@ -210,7 +210,7 @@ fn sky_lightShaded(offset: vec3f, lift: f32, trees: bool) -> sky_Light {
   let base = frame.camUp * frame.camRadius;
   let p = base + offset;
   let radius = length(p);
-  let up = p / radius;
+  let up = body_up(p / radius);
   let h = max(frame.camAltitude + dot(offset, 2.0 * base + offset) / (radius + frame.camRadius), 0.0) * 0.001;
   let muS = dot(up, sky_u.sunDir);
   // x: straight through, y: straight or scattered.

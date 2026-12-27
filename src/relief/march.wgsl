@@ -45,6 +45,13 @@ fn direction(texel: vec2u) -> vec3f {
   return normalize(w.centre + a.x * w.axisU + a.y * w.axisV);
 }
 
+// How high the ground stands over a level line of length `d` along `along` from
+// `from_`, by the true shape: a small moon falls away too fast for a parabola.
+fn rise_at(from_: vec3f, along: vec3f, up: vec3f, d: f32) -> f32 {
+  let n = normalize(from_ + along * d);
+  return dot(n * max(body_RADIUS + height_at(n), 0.0) - from_, up) / d;
+}
+
 // The share of the sky in sight, from the horizon in eight directions.
 @compute @workgroup_size(8, 8)
 fn openness(@builtin(global_invocation_id) id: vec3u) {
@@ -53,8 +60,9 @@ fn openness(@builtin(global_invocation_id) id: vec3u) {
   let w = march.target_;
   let at = w.slot * SIDE * SIDE + texel.y * SIDE + texel.x;
   let q = direction(texel);
-  let u = normalize(w.axisU - q * dot(w.axisU, q));
-  let v = cross(q, u);
+  let up = body_up(q);
+  let u = normalize(w.axisU - up * dot(w.axisU, up));
+  let v = cross(up, u);
   let own = texels[at].x + 0.05 * w.spacing;
   var hidden = 0.0;
   for (var k = 0; k < 8; k++) {
@@ -63,6 +71,11 @@ fn openness(@builtin(global_invocation_id) id: vec3u) {
     var rise = 0.0;
     var d = 1.2 * w.spacing;
     for (var n = 0; n < 13; n++) {
+      if (!body_ROUND) {
+        rise = max(rise, rise_at(q * (body_RADIUS + own), along, up, d));
+        d *= 1.45;
+        continue;
+      }
       rise = max(rise, (height_at(normalize(q + along * (d / body_RADIUS))) - own - d * d / (2.0 * body_RADIUS)) / d);
       d *= 1.45;
     }
@@ -94,9 +107,14 @@ fn sun(@builtin(global_invocation_id) id: vec3u) {
   var soft = 1.0;
   var d = w.spacing;
   for (var n = 0; n < 96; n++) {
-    let ray = own + d * slope + d * d / (2.0 * body_RADIUS);
+    var ray = own + d * slope + d * d / (2.0 * body_RADIUS);
+    var under = q + along * (d / body_RADIUS);
+    if (!body_ROUND) {
+      under = q * (body_RADIUS + own) + march.sun * d;
+      ray = length(under) - body_RADIUS;
+    }
     if (ray - 0.5 * PENUMBRA * d > HIGHEST) { break; }
-    let over = ray - height_at(normalize(q + along * (d / body_RADIUS)));
+    let over = ray - height_at(normalize(under));
     visible = min(visible, saturate(0.5 + over / (d * PENUMBRA)));
     if (own - over > edge) {
       edge = own - over;

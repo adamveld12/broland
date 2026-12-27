@@ -227,7 +227,7 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   var out: Varyings;
   out.position = frame.viewProj * vec4f(position, 1.0);
   out.offset = position;
-  out.vertical = at.m / at.k;
+  out.vertical = body_up(at.m / at.k);
   out.grid = vec2f(g);
   out.heightMorph = vec2f(raw, morph);
   out.ids = vec4u(slot, (draw >> 12u) & 511u, quadrant);

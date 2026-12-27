@@ -1,7 +1,8 @@
 import { airFloor, bodyWgsl, type Body } from "../bodies/body.ts";
 import { AU, HDR_FORMAT, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
+import { levelHeight, upAt } from "../bodies/shape.ts";
 import { createForestTables } from "../forest/index.ts";
-import { rotate, type MQuat, type MVec3 } from "../nav/math.ts";
+import { normalize, rotate, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { AIR_FLOATS, type Air } from "./air.ts";
@@ -78,6 +79,8 @@ const USED = 0.75;
 const LOW_SUN = 0.6;
 /** e-folds by which it closes when it faces a setting sun there. */
 const GLARE = 3.5;
+/** What it opens by over ground that throws back half of what the Moon's does. */
+const DARK_GROUND = 0.3;
 /** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
 fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {
@@ -151,11 +154,11 @@ export interface GroundAir {
 export type SkyWeather = Pick<Precipitation, "wgsl" | "buffer" | "weatherView" | "climateView" | "historyView" | "sampler">;
 
 /** Colour of the ground that throws light back, and the share of it that reaches shadows where there is no sky to light them. */
-const groundWgsl = ({ airHeight, arid }: Body): string => arid
+const groundWgsl = ({ airHeight, arid, moonlet }: Body): string => arid
   ? `const sky_GROUND = vec3f(${arid.ground.join(", ")});\nconst sky_AROUND = 0.0;`
   : airHeight > 0
   ? "const sky_GROUND = vec3f(0.22, 0.22, 0.14);\nconst sky_AROUND = 0.0;"
-  : "const sky_GROUND = vec3f(0.12, 0.116, 0.11);\nconst sky_AROUND = 0.15;";
+  : `const sky_GROUND = vec3f(${(moonlet?.colours.dust ?? [0.12, 0.116, 0.11]).join(", ")});\nconst sky_AROUND = 0.15;`;
 
 export class Sky {
   /** What draws into the composite pass with the sky's functions builds on this: its groups 0 to 2 are bound there. */
@@ -777,8 +780,12 @@ export class Sky {
   private adapt(view: ViewState, sx: number, sy: number, sz: number, alpha: number, eclipse: number): number {
     const p = view.surfacePos;
     const radius = Math.hypot(p[0], p[1], p[2]) || 1;
-    const altitude = radius - this.body.radius;
-    const muSun = (p[0] * sx + p[1] * sy + p[2] * sz) / radius;
+    const { body } = this;
+    const height = radius - body.radius - levelHeight(body, normalize(p, column));
+    // A small moon is seen whole from a tenth as high.
+    const altitude = body.axes ? 10 * height : height;
+    const [ux, uy, uz] = upAt(body, p, column);
+    const muSun = ux * sx + uy * sy + uz * sz;
     const day = smoothstep(-0.18, 0.2, muSun);
     // Above the cloud tops, leave headroom so their shape shows.
     const above = this.body.arid ? 0 : smoothstep(2_000, 10_000, altitude);
@@ -787,15 +794,17 @@ export class Sky {
     // The eye opens as an eclipse closes, though never as far as at night.
     const eclipsed = 2 * smoothstep(0.6, 1, eclipse) * day;
     const ground = mix(Math.log(10), mix(Math.log(1.1), Math.log(0.7), above), day) + used + clouded + eclipsed;
+    // It opens for ground as dark as a small moon's, too.
+    const dark = body.moonlet ? DARK_GROUND : 0;
     // From space the lit planet and sun dominate; lift only on the close night side.
-    const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, altitude / this.body.radius));
+    const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, height / body.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);
     // Further from the sun it opens for most of what is missing.
     const o = view.sunOffset;
     // The poles never see a high sun; from far off the whole ball is in view.
     const low = this.body.arid ? USED * Math.log(LOW_SUN / Math.min(LOW_SUN, Math.max(0.12, muSun))) * day * (1 - smoothstep(300_000, 3_000_000, altitude)) : 0;
     const far = low + mix(USED, 1, smoothstep(20_000, 300_000, altitude)) * 2 * Math.log(Math.hypot(o[0], o[1], o[2]) / AU);
-    let target = mix(ground, space, smoothstep(20_000, 300_000, altitude)) + far;
+    let target = mix(ground, space, smoothstep(20_000, 300_000, altitude)) + far + dark;
 
     const [x, y, z, w] = view.orientation;
     const facing = -(2 * (x * z + w * y) * o[0] + 2 * (y * z - w * x) * o[1] + (1 - 2 * (x * x + y * y)) * o[2]) / (Math.hypot(o[0], o[1], o[2]) || 1);

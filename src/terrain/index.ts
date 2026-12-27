@@ -43,6 +43,8 @@ const FADE_FRAMES = 15;
 const MAX_REQUESTS = SLOTS * 4;
 /** Tiles no larger than this, metres, are not split. A small world sees further round itself, and would run out of slots. */
 const FINEST_TILE = 52;
+/** The same where the horizon is a few hundred metres off, which leaves slots for more. */
+const FINEST_ON_MOONLET = 13;
 /** Tiles a first view takes, about. */
 const FIRST_VIEW = 300;
 
@@ -137,7 +139,7 @@ export class Terrain {
     options: TerrainOptions,
   ) {
     this.camera = new Camera(body);
-    this.finest = Math.min(MAX_LEVEL, Math.ceil(Math.log2(tileSize(body.radius, 0) / FINEST_TILE)));
+    this.finest = Math.min(MAX_LEVEL, Math.ceil(Math.log2(tileSize(body.radius, 0) / (body.axes ? FINEST_ON_MOONLET : FINEST_TILE))));
     const texture = (format: GPUTextureFormat, side: number) => device.createTexture({
       size: [side, side, SLOTS],
       format,

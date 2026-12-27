@@ -17,9 +17,9 @@ import marchShader from "./march.wgsl" with { type: "text" };
 const SIDE = 384;
 /** 32-bit words of paint a texel, as heights.wgsl reads them. */
 const PAINT_WORDS = 5;
-/** Metres a texel, finest first; the last window reaches 295 km to each side. */
-const SPACINGS = [24, 96, 384, 1536];
-const LEVELS = SPACINGS.length;
+/** Metres a texel in the last window, which reaches 295 km to each side: less on a small body, or it would reach past the edge of it. */
+const COARSEST = 1536;
+const LEVELS = 4;
 /** One more than the windows, for the one being rebuilt. */
 const SLOTS = LEVELS + 1;
 const TEXELS = SIDE * SIDE;
@@ -82,9 +82,8 @@ function offCentre(radius: number, w: Window, at: Vec3): number {
   return (Math.max(Math.abs(dot(at, w.axisU)), Math.abs(dot(at, w.axisV))) / z) * radius;
 }
 
-/** A window of `level` around `at`: whole texels from the old one, if it is near. */
-function around(radius: number, old: Window, at: Vec3, level: number, slot: number): Window {
-  const spacing = SPACINGS[level];
+/** A window with texels of `spacing` metres around `at`: whole texels from the old one, if it is near. */
+function around(radius: number, old: Window, at: Vec3, spacing: number, slot: number): Window {
   let centre: Direction, axisU: Direction;
   if (offCentre(radius, old, at) < SIDE * spacing) {
     const k = radius / dot(at, old.centre) / spacing;
@@ -133,7 +132,9 @@ export class Relief implements ReliefMap {
   private readonly marchWords = new Uint32Array(this.marchFloats.buffer);
   private readonly paramFloats = new Float32Array(PARAMS);
   private readonly paramWords = new Uint32Array(this.paramFloats.buffer);
-  private readonly windows: Window[] = SPACINGS.map((_, slot) => (
+  /** Metres a texel, finest first. */
+  private readonly spacings: readonly number[];
+  private readonly windows: Window[] = Array.from({ length: LEVELS }, (_, slot) => (
     { centre: [0, 0, 0], axisU: [0, 0, 0], axisV: [0, 0, 0], slot, spacing: 0, dirty: false }
   ));
   private spare = LEVELS;
@@ -146,6 +147,9 @@ export class Relief implements ReliefMap {
   private last = 0;
 
   constructor(private readonly device: GPUDevice, private readonly body: Body, private readonly producer: HeightSource, private readonly paint: PaintStore) {
+    // The last then reaches some 59 degrees round the body.
+    const coarsest = Math.min(COARSEST, body.radius / 115);
+    this.spacings = Array.from({ length: LEVELS }, (_, level) => coarsest / 4 ** (LEVELS - 1 - level));
     const buffer = (label: string, size: number, usage: number): GPUBuffer =>
       device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
     const texels = device.createBuffer({ label: "relief texels", size: SLOTS * TEXELS * 8, usage: GPUBufferUsage.STORAGE });
@@ -223,9 +227,9 @@ export class Relief implements ReliefMap {
       const level = (this.last - n + LEVELS) % LEVELS;
       const old = this.windows[level];
       const off = offCentre(this.body.radius, old, at);
-      const side = SIDE * SPACINGS[level];
+      const side = SIDE * this.spacings[level];
       if (off <= side / 8 && !old.dirty) continue;
-      const target = around(this.body.radius, old, at, level, this.spare);
+      const target = around(this.body.radius, old, at, this.spacings[level], this.spare);
       const angle = (side * 0.75) / this.body.radius;
       this.last = level;
       return { level, target, stage: Stage.Heights, row: 0, build: true, whole: off > side / 2, painted: this.paint.touches(target.centre, angle) };

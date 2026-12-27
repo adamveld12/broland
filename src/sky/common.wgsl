@@ -96,6 +96,8 @@ fn sky_dip(h: f32) -> f32 {
 
 // Transmittance towards the sun, including the planet's own shadow.
 fn sky_sunTransmittance(h: f32, muS: f32) -> vec3f {
+  // A small moon has no air, and no ball to be hidden by: its slopes and long shadows make its night, but for walls far beyond them.
+  if (!body_ROUND) { return vec3f(smoothstep(-0.4, -0.25, muS)); }
   let alt = max(h, 0.0);
   let horizon = -sqrt(alt * (2.0 * sky_RG + alt)) / (sky_RG + alt);
   let visible = smoothstep(-sky_SUN_ALPHA, sky_SUN_ALPHA, muS - horizon);
