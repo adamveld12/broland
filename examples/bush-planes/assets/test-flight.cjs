@@ -25,7 +25,7 @@ function scene(p,opt={}){
  }
  return {run,f}
 }
-for(const p of fleet){
+for(const p of fleet.filter(p=>!p.physics.jet&&!p.physics.transport)){
  const a=scene(p),s=a.run(40),fuel=s.fuelL
  assert.ok(fuel<p.physics.tankL&&fuel>p.physics.tankL-.1)
  a.f.setFuel(.0001);a.run(80);assert.equal(s.fuelL,0);assert.equal(s.flowLph,0);assert.ok(s.rpm<1&&s.mass<p.mass)
@@ -44,7 +44,7 @@ for(const p of fleet){
   opt.input.yaw=.25;ground.run(8)
   assert.ok(Math.abs(r.wheels.WheelL-r.wheels.WheelR)>.01);opt.input.yaw=0
  }
- ground.run(230)
+ ground.run(p.id==='osprey'?365:255)
  assert.ok(!r.contact&&r.h>4)
  console.log(p.name,'fuel, gust, density, stall, contact, takeoff OK')
 }

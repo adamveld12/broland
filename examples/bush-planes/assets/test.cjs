@@ -6,7 +6,8 @@ for(const p of fleet){
  const model=fs.readFileSync(__dirname+'/'+p.model)
  assert.equal(model.readUInt32LE(8),model.length)
  const gltf=JSON.parse(model.subarray(20,20+model.readUInt32LE(12)))
- assert.equal(gltf.nodes[1].name,'Propeller')
+ if(p.physics.jet){assert.ok(gltf.nodes.some(n=>n.name==='FanL'));continue}
+ if(!p.physics.transport)assert.equal(gltf.nodes[1].name,'Propeller')
  assert.deepEqual(p,JSON.parse(fs.readFileSync(__dirname+'/models/'+p.id+'.json')))
  let tick,closed=0,registered=0,poses=0
  const sim={
@@ -25,7 +26,7 @@ for(const p of fleet){
    }}
   }
  }
- const f=mount({id:p.id,sim,height:96,controls:s=>({power:.18,pitch:0}),render:pose=>{
+ const f=mount({id:p.id,sim,height:96,start:p.physics.transport?'surface':'air',controls:s=>({power:.18,pitch:0}),render:pose=>{
   poses++;assert.ok(pose.position.every(Number.isFinite))
   assert.ok(Math.abs(Math.hypot(...pose.right)-1)<1e-6)
  }})

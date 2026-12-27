@@ -7,7 +7,7 @@ class Dummy {
  removeFromParent(){this.removed=true}
 }
 class SpotLight extends Dummy {constructor(){super();this.target=new Dummy()}}
-for(const id of ['kestrel','osprey','lynx']){
+for(const id of ['kestrel','osprey','lynx','veyra','torren','torrenpolar']){
  const file=readFileSync(new URL('./models/'+id+'.glb',import.meta.url))
  const g=JSON.parse(file.subarray(20,20+file.readUInt32LE(12)))
  const cfg=g.nodes.find(n=>n.name==='Aircraft').extras.broland
@@ -18,10 +18,21 @@ for(const id of ['kestrel','osprey','lynx']){
  close(pose.Rudder.y,-Math.PI/6);close(pose.FlapR.x,Math.PI/9);close(pose.FlapL.x,pose.FlapR.x)
  assert.ok(pose.LandingLightL.lit&&pose.LandingLightR.lit&&!pose.TaxiLight.lit)
  if(id==='kestrel'){
-  close(pose.WheelL.x,-.2/.46);close(pose.TailWheel.x,-.2/.17);assert.ok(pose.TailWheel.y<0)
+  close(pose.WheelL.x,-.2/.386);close(pose.TailWheel.x,-.2/.119);assert.ok(pose.TailWheel.y<0)
   close(mixer.step({},0).WheelL.x,pose.WheelL.x)
   const diff=mixer.step({WheelLMps:0,WheelRMps:1,TailWheelRad:.55},.1)
-  close(diff.WheelL.x,pose.WheelL.x);close(diff.WheelR.x,-.3/.46);close(diff.TailWheel.x,.55)
+  close(diff.WheelL.x,pose.WheelL.x);close(diff.WheelR.x,-.3/.386);close(diff.TailWheel.x,.55)
+  }else if(id==='veyra'){
+  close(pose.Stick.x,pose.StickR.x);close(pose.Stick.z,pose.StickR.z)
+  assert.ok(cfg.cockpit.eyeXYZ[0]<0&&cfg.cockpit.displayPlanes.length===2)
+  close(pose.WheelL.x,-.2/.29);close(pose.WheelNose.x,-.2/.223)
+  const jet=mixer.step({gear:0,spoilers:1,n1L:52,n1R:68,throttleL:.4,throttleR:.6},.05)
+  assert.ok(!jet.WheelL.visible&&jet.SpoilerL.x<0&&jet.FanL.z!==jet.FanR.z&&jet.Throttle.x!==jet.ThrottleR.x)
+ }else if(cfg.physics.transport){
+  assert.ok(g.animations.some(c=>c.name==='CargoCycle'))
+  assert.equal(pose.Stick.x,pose.StickR.x)
+  assert.equal(pose.Stick.z,pose.StickR.z)
+  assert.ok(pose.WheelLA.x<0&&pose.WheelNose.y>0)
  }else assert.ok(!pose.WheelL&&!pose.TailWheel)
  mixer.reset()
  const control=mixer.step({pitch:.5,roll:-1,throttle:1,nav:true,strobe:true,SkiLRad:.08,SkiRRad:-.04,TailSkiRad:.17},.02)
@@ -32,12 +43,19 @@ for(const id of ['kestrel','osprey','lynx']){
  if(id==='lynx'){
   close(control.SkiL.x,.08);close(control.SkiR.x,-.04);close(control.TailSki.x,.17)
  }
+ const on=mixer.step({nav:true,taxi:true,strobe:true,landing:true,brake:true,ignition:true},.3)
+ const during=mixer.step({nav:false,taxi:false,strobe:false,landing:false,brake:false,ignition:false},.06)
+ const off=mixer.step({},.2)
+ for(const k of ['Nav','Taxi','Strobe','Landing','Brake','Ignition']){
+  const key='Switch'+k
+  assert.ok(on[key].x<during[key].x&&during[key].x<off[key].x)
+ }
  const nodes={Aircraft:{userData:{broland:cfg}}}
  for(const [name,meta] of Object.entries(cfg.rig)){
   const n=g.nodes.find(q=>q.name===name)
   assert.deepEqual(n.translation,meta.pivot)
   assert.ok(g.meshes[n.mesh].primitives.length)
-  nodes[name]={isMesh:true,material:{clone:()=>({dispose(){},emissive:{setHex(){}}})},rotation:{set(x,y,z,order){this.x=x;this.y=y;assert.equal(order,'YXZ')}},traverse(f){f(this)},add(){}}
+  nodes[name]={position:{},isMesh:true,material:{clone:()=>({dispose(){},emissive:{setHex(){}}})},rotation:{set(x,y,z,order){this.x=x;this.y=y;assert.equal(order,'YXZ')}},traverse(f){f(this)},add(){}}
  }
  for(const clip of g.animations)for(const c of clip.channels){
   const n=g.nodes[c.target.node],s=clip.samplers[c.sampler]

@@ -1,0 +1,936 @@
+{
+  "id": "torrenpolar",
+  "name": "Torren T4 Polar",
+  "gear": "Wheel / ski",
+  "color": "#e45624",
+  "span": 40.41,
+  "mass": 68000,
+  "area": 162.1,
+  "thrust": 211000,
+  "cd": 0.036,
+  "model": "models/torrenpolar.glb",
+  "points": [
+    {
+      "name": "center",
+      "role": "air",
+      "fru": [
+        0,
+        0,
+        0
+      ],
+      "index": 0,
+      "node": "probe_00_center",
+      "xyz": [
+        0,
+        0,
+        0
+      ]
+    },
+    {
+      "name": "LWing",
+      "role": "lift",
+      "fru": [
+        0,
+        -9,
+        1.8
+      ],
+      "index": 1,
+      "node": "probe_01_LWing",
+      "xyz": [
+        -9,
+        1.8,
+        0
+      ]
+    },
+    {
+      "name": "LTip",
+      "role": "strike",
+      "fru": [
+        -1,
+        -20,
+        1.92
+      ],
+      "index": 2,
+      "node": "probe_02_LTip",
+      "xyz": [
+        -20,
+        1.92,
+        1
+      ]
+    },
+    {
+      "name": "Engine2",
+      "role": "engine",
+      "fru": [
+        4.12,
+        -5.03,
+        1.37
+      ],
+      "index": 3,
+      "node": "probe_03_Engine2",
+      "xyz": [
+        -5.03,
+        1.37,
+        -4.12
+      ]
+    },
+    {
+      "name": "Arc2",
+      "role": "strike",
+      "fru": [
+        4.12,
+        -5.03,
+        -0.65
+      ],
+      "index": 4,
+      "node": "probe_04_Arc2",
+      "xyz": [
+        -5.03,
+        -0.65,
+        -4.12
+      ]
+    },
+    {
+      "name": "Engine1",
+      "role": "engine",
+      "fru": [
+        4.12,
+        -10.02,
+        1.37
+      ],
+      "index": 5,
+      "node": "probe_05_Engine1",
+      "xyz": [
+        -10.02,
+        1.37,
+        -4.12
+      ]
+    },
+    {
+      "name": "Arc1",
+      "role": "strike",
+      "fru": [
+        4.12,
+        -10.02,
+        -0.65
+      ],
+      "index": 6,
+      "node": "probe_06_Arc1",
+      "xyz": [
+        -10.02,
+        -0.65,
+        -4.12
+      ]
+    },
+    {
+      "name": "RWing",
+      "role": "lift",
+      "fru": [
+        0,
+        9,
+        1.8
+      ],
+      "index": 7,
+      "node": "probe_07_RWing",
+      "xyz": [
+        9,
+        1.8,
+        0
+      ]
+    },
+    {
+      "name": "RTip",
+      "role": "strike",
+      "fru": [
+        -1,
+        20,
+        1.92
+      ],
+      "index": 8,
+      "node": "probe_08_RTip",
+      "xyz": [
+        20,
+        1.92,
+        1
+      ]
+    },
+    {
+      "name": "Engine3",
+      "role": "engine",
+      "fru": [
+        4.12,
+        5.03,
+        1.37
+      ],
+      "index": 9,
+      "node": "probe_09_Engine3",
+      "xyz": [
+        5.03,
+        1.37,
+        -4.12
+      ]
+    },
+    {
+      "name": "Arc3",
+      "role": "strike",
+      "fru": [
+        4.12,
+        5.03,
+        -0.65
+      ],
+      "index": 10,
+      "node": "probe_10_Arc3",
+      "xyz": [
+        5.03,
+        -0.65,
+        -4.12
+      ]
+    },
+    {
+      "name": "Engine4",
+      "role": "engine",
+      "fru": [
+        4.12,
+        10.02,
+        1.37
+      ],
+      "index": 11,
+      "node": "probe_11_Engine4",
+      "xyz": [
+        10.02,
+        1.37,
+        -4.12
+      ]
+    },
+    {
+      "name": "Arc4",
+      "role": "strike",
+      "fru": [
+        4.12,
+        10.02,
+        -0.65
+      ],
+      "index": 12,
+      "node": "probe_12_Arc4",
+      "xyz": [
+        10.02,
+        -0.65,
+        -4.12
+      ]
+    },
+    {
+      "name": "L",
+      "role": "wheel",
+      "fru": [
+        -1.14,
+        -2.11,
+        -2.5
+      ],
+      "index": 13,
+      "node": "probe_13_L",
+      "xyz": [
+        -2.11,
+        -2.5,
+        1.14
+      ]
+    },
+    {
+      "name": "LAft",
+      "role": "ski",
+      "fru": [
+        -2.8602,
+        -2.11,
+        -2.66
+      ],
+      "index": 14,
+      "node": "probe_14_LAft",
+      "xyz": [
+        -2.11,
+        -2.66,
+        2.8602
+      ]
+    },
+    {
+      "name": "LFore",
+      "role": "ski",
+      "fru": [
+        0.5802,
+        -2.11,
+        -2.66
+      ],
+      "index": 15,
+      "node": "probe_15_LFore",
+      "xyz": [
+        -2.11,
+        -2.66,
+        -0.5802
+      ]
+    },
+    {
+      "name": "R",
+      "role": "wheel",
+      "fru": [
+        -1.14,
+        2.11,
+        -2.5
+      ],
+      "index": 16,
+      "node": "probe_16_R",
+      "xyz": [
+        2.11,
+        -2.5,
+        1.14
+      ]
+    },
+    {
+      "name": "RAft",
+      "role": "ski",
+      "fru": [
+        -2.8602,
+        2.11,
+        -2.66
+      ],
+      "index": 17,
+      "node": "probe_17_RAft",
+      "xyz": [
+        2.11,
+        -2.66,
+        2.8602
+      ]
+    },
+    {
+      "name": "RFore",
+      "role": "ski",
+      "fru": [
+        0.5802,
+        2.11,
+        -2.66
+      ],
+      "index": 18,
+      "node": "probe_18_RFore",
+      "xyz": [
+        2.11,
+        -2.66,
+        -0.5802
+      ]
+    },
+    {
+      "name": "Nose",
+      "role": "wheel",
+      "fru": [
+        8.43,
+        0,
+        -2.5
+      ],
+      "index": 19,
+      "node": "probe_19_Nose",
+      "xyz": [
+        0,
+        -2.5,
+        -8.43
+      ]
+    },
+    {
+      "name": "tailAft",
+      "role": "ski",
+      "fru": [
+        7.5211,
+        0,
+        -2.66
+      ],
+      "index": 20,
+      "node": "probe_20_tailAft",
+      "xyz": [
+        0,
+        -2.66,
+        -7.5211
+      ]
+    },
+    {
+      "name": "tailFore",
+      "role": "ski",
+      "fru": [
+        9.3389,
+        0,
+        -2.66
+      ],
+      "index": 21,
+      "node": "probe_21_tailFore",
+      "xyz": [
+        0,
+        -2.66,
+        -9.3389
+      ]
+    },
+    {
+      "name": "stabilizer",
+      "role": "tail",
+      "fru": [
+        -14,
+        0,
+        2.3
+      ],
+      "index": 22,
+      "node": "probe_22_stabilizer",
+      "xyz": [
+        0,
+        2.3,
+        14
+      ]
+    },
+    {
+      "name": "belly",
+      "role": "strike",
+      "fru": [
+        0,
+        0,
+        -2.24
+      ],
+      "index": 23,
+      "node": "probe_23_belly",
+      "xyz": [
+        0,
+        -2.24,
+        0
+      ]
+    },
+    {
+      "name": "ramp",
+      "role": "strike",
+      "fru": [
+        -7,
+        0,
+        -1.39
+      ],
+      "index": 24,
+      "node": "probe_24_ramp",
+      "xyz": [
+        0,
+        -1.39,
+        7
+      ]
+    },
+    {
+      "name": "chin",
+      "role": "strike",
+      "fru": [
+        8,
+        0,
+        -2
+      ],
+      "index": 25,
+      "node": "probe_25_chin",
+      "xyz": [
+        0,
+        -2,
+        -8
+      ]
+    },
+    {
+      "name": "rampTip",
+      "role": "ramp",
+      "fru": [
+        -10.35,
+        0,
+        -0.18
+      ],
+      "index": 26,
+      "node": "probe_26_rampTip",
+      "xyz": [
+        0,
+        -0.18,
+        10.35
+      ]
+    }
+  ],
+  "rig": {
+    "FlapL": {
+      "pivot": [
+        -1.7,
+        1.81,
+        1.87
+      ]
+    },
+    "AileronL": {
+      "pivot": [
+        -13.72,
+        1.87,
+        1.87
+      ]
+    },
+    "SpoilerL": {
+      "pivot": [
+        -6,
+        2.14,
+        0.85
+      ]
+    },
+    "ElevatorL": {
+      "pivot": [
+        -0.5,
+        2.15,
+        15.94
+      ]
+    },
+    "NavL": {
+      "pivot": [
+        -20.08,
+        2.06,
+        0.18
+      ],
+      "light": "nav",
+      "downDeg": 6
+    },
+    "StrobeL": {
+      "pivot": [
+        -20.08,
+        2.06,
+        1.8
+      ],
+      "light": "strobe",
+      "downDeg": 6
+    },
+    "LandingLightL": {
+      "pivot": [
+        -7.5,
+        1.73,
+        -2.25
+      ],
+      "light": "landing",
+      "downDeg": 6
+    },
+    "Prop2": {
+      "pivot": [
+        -5.03,
+        1.37,
+        -4.12
+      ]
+    },
+    "Prop1": {
+      "pivot": [
+        -10.02,
+        1.37,
+        -4.12
+      ]
+    },
+    "FlapR": {
+      "pivot": [
+        1.7,
+        1.81,
+        1.87
+      ]
+    },
+    "AileronR": {
+      "pivot": [
+        13.72,
+        1.87,
+        1.87
+      ]
+    },
+    "SpoilerR": {
+      "pivot": [
+        6,
+        2.14,
+        0.85
+      ]
+    },
+    "ElevatorR": {
+      "pivot": [
+        0.5,
+        2.15,
+        15.94
+      ]
+    },
+    "NavR": {
+      "pivot": [
+        20.08,
+        2.06,
+        0.18
+      ],
+      "light": "nav",
+      "downDeg": 6
+    },
+    "StrobeR": {
+      "pivot": [
+        20.08,
+        2.06,
+        1.8
+      ],
+      "light": "strobe",
+      "downDeg": 6
+    },
+    "LandingLightR": {
+      "pivot": [
+        7.5,
+        1.73,
+        -2.25
+      ],
+      "light": "landing",
+      "downDeg": 6
+    },
+    "Prop3": {
+      "pivot": [
+        5.03,
+        1.37,
+        -4.12
+      ]
+    },
+    "Prop4": {
+      "pivot": [
+        10.02,
+        1.37,
+        -4.12
+      ]
+    },
+    "Rudder": {
+      "pivot": [
+        0,
+        2.54,
+        16.06
+      ]
+    },
+    "StrutL": {
+      "pivot": [
+        -2.11,
+        -1.3,
+        1.14
+      ],
+      "gear": true
+    },
+    "WheelLA": {
+      "pivot": [
+        -2.11,
+        -1.99,
+        1.73
+      ],
+      "radius": 0.51,
+      "gear": true
+    },
+    "WheelL": {
+      "pivot": [
+        -2.11,
+        -1.99,
+        0.5499999999999999
+      ],
+      "radius": 0.51,
+      "gear": true
+    },
+    "SkiL": {
+      "pivot": [
+        -2.11,
+        -2.47,
+        1.14
+      ],
+      "gear": true,
+      "ski": true
+    },
+    "StrutR": {
+      "pivot": [
+        2.11,
+        -1.3,
+        1.14
+      ],
+      "gear": true
+    },
+    "WheelRA": {
+      "pivot": [
+        2.11,
+        -1.99,
+        1.73
+      ],
+      "radius": 0.51,
+      "gear": true
+    },
+    "WheelR": {
+      "pivot": [
+        2.11,
+        -1.99,
+        0.5499999999999999
+      ],
+      "radius": 0.51,
+      "gear": true
+    },
+    "SkiR": {
+      "pivot": [
+        2.11,
+        -2.47,
+        1.14
+      ],
+      "gear": true,
+      "ski": true
+    },
+    "StrutNose": {
+      "pivot": [
+        0,
+        -1.3,
+        -8.43
+      ],
+      "gear": true
+    },
+    "WheelNose": {
+      "pivot": [
+        0,
+        -2.08,
+        -8.43
+      ],
+      "radius": 0.42,
+      "gear": true
+    },
+    "TailSki": {
+      "pivot": [
+        0,
+        -2.47,
+        -8.43
+      ],
+      "gear": true,
+      "ski": true
+    },
+    "TaxiLight": {
+      "pivot": [
+        0,
+        -1.82,
+        -9.12
+      ],
+      "light": "taxi",
+      "downDeg": 15
+    },
+    "CargoRamp": {
+      "pivot": [
+        0,
+        -1.31,
+        7
+      ],
+      "travelDeg": 36.5
+    },
+    "CargoDoor": {
+      "pivot": [
+        0,
+        1.17,
+        12
+      ],
+      "travelDeg": 47
+    },
+    "Cabin": {
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "fixed": true
+    },
+    "SwitchNav": {
+      "pivot": [
+        -0.8215384615384616,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "nav",
+      "label": "NAV"
+    },
+    "SwitchStrobe": {
+      "pivot": [
+        -0.6846153846153846,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "strobe",
+      "label": "STRB"
+    },
+    "SwitchTaxi": {
+      "pivot": [
+        -0.5476923076923077,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "taxi",
+      "label": "TAXI"
+    },
+    "SwitchRampOpen": {
+      "pivot": [
+        -0.4107692307692308,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "rampOpen",
+      "label": "RAMP"
+    },
+    "SwitchLanding": {
+      "pivot": [
+        -0.27384615384615385,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "landing",
+      "label": "LAND"
+    },
+    "SwitchIgnition": {
+      "pivot": [
+        -0.13692307692307693,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "ignition",
+      "label": "IGN"
+    },
+    "SwitchBrake": {
+      "pivot": [
+        0.0,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "brake",
+      "label": "BRK"
+    },
+    "SwitchFlaps": {
+      "pivot": [
+        0.13692307692307693,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "flaps",
+      "label": "FLAP"
+    },
+    "SwitchTrim": {
+      "pivot": [
+        0.27384615384615385,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "trim",
+      "label": "TRIM"
+    },
+    "SwitchIgnitionL": {
+      "pivot": [
+        0.4107692307692308,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "ignitionL",
+      "label": "ENG L"
+    },
+    "SwitchIgnitionR": {
+      "pivot": [
+        0.5476923076923077,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "ignitionR",
+      "label": "ENG R"
+    },
+    "SwitchGear": {
+      "pivot": [
+        0.6846153846153846,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "gear",
+      "label": "GEAR"
+    },
+    "SwitchSkisDown": {
+      "pivot": [
+        0.8215384615384616,
+        0.9279999999999999,
+        -8.328
+      ],
+      "switch": "skisDown",
+      "label": "SKI"
+    },
+    "Stick": {
+      "pivot": [
+        -0.645,
+        0.36,
+        -7.959
+      ]
+    },
+    "StickR": {
+      "pivot": [
+        0.645,
+        0.36,
+        -7.959
+      ]
+    },
+    "Throttle": {
+      "pivot": [
+        -0.1185,
+        0.362,
+        -7.75
+      ],
+      "engine": 1
+    },
+    "Throttle2": {
+      "pivot": [
+        -0.0395,
+        0.362,
+        -7.75
+      ],
+      "engine": 2
+    },
+    "Throttle3": {
+      "pivot": [
+        0.0395,
+        0.362,
+        -7.75
+      ],
+      "engine": 3
+    },
+    "ThrottleR": {
+      "pivot": [
+        0.1185,
+        0.362,
+        -7.75
+      ],
+      "engine": 4
+    }
+  },
+  "physics": {
+    "tankL": 25500,
+    "transport": true,
+    "skiGear": true,
+    "gearTravel": 2,
+    "maxKW": 13696,
+    "fuelDensity": 0.8,
+    "airStart": 100,
+    "inertia": [
+      2350000,
+      3200000,
+      4850000
+    ],
+    "cl0": 0.34,
+    "slope": 5.25,
+    "stallDeg": 16,
+    "efficiency": 0.81,
+    "trimRad": 0.066
+  },
+  "reference": {
+    "lengthM": 29.79,
+    "heightM": 11.84,
+    "engines": "4 \u00d7 3,424 kW turboprop",
+    "blades": 8
+  },
+  "units": "m",
+  "fruAxes": [
+    "forward",
+    "right",
+    "up"
+  ],
+  "xyzAxes": [
+    "right",
+    "up",
+    "aft"
+  ],
+  "cockpit": {
+    "panel": "InstrumentPanel",
+    "eye": "PilotEye",
+    "telemetryModule": "../instruments.mjs",
+    "textureSize": [
+      2160,
+      500
+    ],
+    "seat": "left",
+    "eyeXYZ": [
+      -0.645,
+      1.19,
+      -7.08
+    ]
+  }
+}

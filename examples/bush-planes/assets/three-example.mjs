@@ -29,7 +29,7 @@ export async function addPlane({THREE,loader,scene,id='kestrel',origin=()=>[0,0,
    const s=pose.state
    if(airframe.lastState!==s){airframe.reset();airframe.lastState=s}
    airframe.update({...globalThis.BushPlanes.rigInputs(s),...airframeInput?.(pose)},pose.step.paused?0:pose.step.dt)
-   if(prop)prop.rotation.z=pose.state.prop
+   if(prop&&!airframe.nodes.Propeller)prop.rotation.z=pose.state.prop
    mesh.position.copy(vector(position).sub(vector(origin())))
    mesh.quaternion.setFromRotationMatrix(basis.makeBasis(vector(right),vector(up),vector(forward).negate()))
    onPose?.(pose,mesh)
@@ -55,7 +55,7 @@ export async function followPanel({THREE,loader,scene,origin=()=>[0,0,0],onPose,
   mesh.visible=true
   mesh.position.copy(vector(position).sub(vector(origin())))
   mesh.quaternion.setFromRotationMatrix(basis.makeBasis(vector(right),vector(up),vector(forward).negate()))
-  mesh.getObjectByName('Propeller').rotation.z=prop
+  const propeller=mesh.getObjectByName('Propeller');if(propeller&&!detail.airframe?.Propeller)propeller.rotation.z=prop
   onPose?.(detail,mesh)
  }
  function close(){

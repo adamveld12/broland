@@ -2,392 +2,610 @@
   "id": "osprey",
   "name": "Osprey",
   "gear": "Twin floats",
-  "color": "#f0422d",
-  "span": 13.4,
-  "mass": 1420,
-  "area": 24,
-  "thrust": 5300,
-  "cd": 0.058,
+  "color": "#ffb514",
+  "span": 10.7315,
+  "mass": 850,
+  "area": 16.583,
+  "thrust": 2670,
+  "cd": 0.056,
   "model": "models/osprey.glb",
   "points": [
     {
       "name": "center",
       "role": "air",
       "fru": [
-        0.0,
-        0.0,
-        0.0
+        0,
+        0,
+        0
       ],
       "index": 0,
       "node": "probe_00_center",
       "xyz": [
-        0.0,
-        0.0,
-        -0.0
+        0,
+        0,
+        0
       ]
     },
     {
       "name": "LWing",
       "role": "lift",
       "fru": [
-        0.0,
-        -3.484,
-        1.1439
+        0,
+        -2.62,
+        0.83852
       ],
       "index": 1,
       "node": "probe_01_LWing",
       "xyz": [
-        -3.484,
-        1.1439,
-        -0.0
+        -2.62,
+        0.83852,
+        0
       ]
     },
     {
       "name": "LTip",
       "role": "strike",
       "fru": [
-        -0.246,
-        -6.7,
-        1.23
+        -0.3,
+        -5.34,
+        0.90108
       ],
       "index": 2,
       "node": "probe_02_LTip",
       "xyz": [
-        -6.7,
-        1.23,
-        0.246
-      ]
-    },
-    {
-      "name": "L0",
-      "role": "float",
-      "fru": [
-        -2.829,
-        -1.3284,
-        -1.794263
-      ],
-      "index": 3,
-      "node": "probe_03_L0",
-      "xyz": [
-        -1.3284,
-        -1.794263,
-        2.829
-      ]
-    },
-    {
-      "name": "L1",
-      "role": "float",
-      "fru": [
-        -1.23,
-        -1.3284,
-        -2.0172
-      ],
-      "index": 4,
-      "node": "probe_04_L1",
-      "xyz": [
-        -1.3284,
-        -2.0172,
-        1.23
-      ]
-    },
-    {
-      "name": "L2",
-      "role": "float",
-      "fru": [
-        0.3198,
-        -1.3284,
-        -2.1279
-      ],
-      "index": 5,
-      "node": "probe_05_L2",
-      "xyz": [
-        -1.3284,
-        -2.1279,
-        -0.3198
-      ]
-    },
-    {
-      "name": "L3",
-      "role": "float",
-      "fru": [
-        2.6076,
-        -1.3284,
-        -1.968
-      ],
-      "index": 6,
-      "node": "probe_06_L3",
-      "xyz": [
-        -1.3284,
-        -1.968,
-        -2.6076
+        -5.34,
+        0.90108,
+        0.3
       ]
     },
     {
       "name": "RWing",
       "role": "lift",
       "fru": [
-        0.0,
-        3.484,
-        1.1439
+        0,
+        2.62,
+        0.83852
       ],
-      "index": 7,
-      "node": "probe_07_RWing",
+      "index": 3,
+      "node": "probe_03_RWing",
       "xyz": [
-        3.484,
-        1.1439,
-        -0.0
+        2.62,
+        0.83852,
+        0
       ]
     },
     {
       "name": "RTip",
       "role": "strike",
       "fru": [
-        -0.246,
-        6.7,
-        1.23
+        -0.3,
+        5.34,
+        0.90108
       ],
-      "index": 8,
-      "node": "probe_08_RTip",
+      "index": 4,
+      "node": "probe_04_RTip",
       "xyz": [
-        6.7,
-        1.23,
-        0.246
-      ]
-    },
-    {
-      "name": "R0",
-      "role": "float",
-      "fru": [
-        -2.829,
-        1.3284,
-        -1.794263
-      ],
-      "index": 9,
-      "node": "probe_09_R0",
-      "xyz": [
-        1.3284,
-        -1.794263,
-        2.829
-      ]
-    },
-    {
-      "name": "R1",
-      "role": "float",
-      "fru": [
-        -1.23,
-        1.3284,
-        -2.0172
-      ],
-      "index": 10,
-      "node": "probe_10_R1",
-      "xyz": [
-        1.3284,
-        -2.0172,
-        1.23
-      ]
-    },
-    {
-      "name": "R2",
-      "role": "float",
-      "fru": [
-        0.3198,
-        1.3284,
-        -2.1279
-      ],
-      "index": 11,
-      "node": "probe_11_R2",
-      "xyz": [
-        1.3284,
-        -2.1279,
-        -0.3198
-      ]
-    },
-    {
-      "name": "R3",
-      "role": "float",
-      "fru": [
-        2.6076,
-        1.3284,
-        -1.968
-      ],
-      "index": 12,
-      "node": "probe_12_R3",
-      "xyz": [
-        1.3284,
-        -1.968,
-        -2.6076
+        5.34,
+        0.90108,
+        0.3
       ]
     },
     {
       "name": "stabilizer",
       "role": "tail",
       "fru": [
-        -5.412,
-        0.0,
-        0.2829
+        -4.16,
+        0,
+        0.315
       ],
-      "index": 13,
-      "node": "probe_13_stabilizer",
+      "index": 5,
+      "node": "probe_05_stabilizer",
       "xyz": [
-        0.0,
-        0.2829,
-        5.412
+        0,
+        0.315,
+        4.16
       ]
     },
     {
       "name": "prop",
       "role": "strike",
       "fru": [
-        2.337,
-        0.0,
-        -1.357952
+        1.757,
+        0,
+        -0.94
+      ],
+      "index": 6,
+      "node": "probe_06_prop",
+      "xyz": [
+        0,
+        -0.94,
+        -1.757
+      ]
+    },
+    {
+      "name": "belly",
+      "role": "strike",
+      "fru": [
+        0.13,
+        0,
+        -0.451
+      ],
+      "index": 7,
+      "node": "probe_07_belly",
+      "xyz": [
+        0,
+        -0.451,
+        -0.13
+      ]
+    },
+    {
+      "name": "L-1.91",
+      "role": "float",
+      "fru": [
+        -1.91,
+        -0.877,
+        -1.335
+      ],
+      "index": 8,
+      "node": "probe_08_L-1.91",
+      "xyz": [
+        -0.877,
+        -1.335,
+        1.91
+      ]
+    },
+    {
+      "name": "L-1.01",
+      "role": "float",
+      "fru": [
+        -1.01,
+        -0.877,
+        -1.42
+      ],
+      "index": 9,
+      "node": "probe_09_L-1.01",
+      "xyz": [
+        -0.877,
+        -1.42,
+        1.01
+      ]
+    },
+    {
+      "name": "L0.34",
+      "role": "float",
+      "fru": [
+        0.34,
+        -0.877,
+        -1.584
+      ],
+      "index": 10,
+      "node": "probe_10_L0.34",
+      "xyz": [
+        -0.877,
+        -1.584,
+        -0.34
+      ]
+    },
+    {
+      "name": "L1.55",
+      "role": "float",
+      "fru": [
+        1.55,
+        -0.877,
+        -1.425
+      ],
+      "index": 11,
+      "node": "probe_11_L1.55",
+      "xyz": [
+        -0.877,
+        -1.425,
+        -1.55
+      ]
+    },
+    {
+      "name": "R-1.91",
+      "role": "float",
+      "fru": [
+        -1.91,
+        0.877,
+        -1.335
+      ],
+      "index": 12,
+      "node": "probe_12_R-1.91",
+      "xyz": [
+        0.877,
+        -1.335,
+        1.91
+      ]
+    },
+    {
+      "name": "R-1.01",
+      "role": "float",
+      "fru": [
+        -1.01,
+        0.877,
+        -1.42
+      ],
+      "index": 13,
+      "node": "probe_13_R-1.01",
+      "xyz": [
+        0.877,
+        -1.42,
+        1.01
+      ]
+    },
+    {
+      "name": "R0.34",
+      "role": "float",
+      "fru": [
+        0.34,
+        0.877,
+        -1.584
       ],
       "index": 14,
-      "node": "probe_14_prop",
+      "node": "probe_14_R0.34",
       "xyz": [
-        0.0,
-        -1.357952,
-        -2.337
+        0.877,
+        -1.584,
+        -0.34
+      ]
+    },
+    {
+      "name": "R1.55",
+      "role": "float",
+      "fru": [
+        1.55,
+        0.877,
+        -1.425
+      ],
+      "index": 15,
+      "node": "probe_15_R1.55",
+      "xyz": [
+        0.877,
+        -1.425,
+        -1.55
       ]
     }
   ],
   "rig": {
-    "Stick": {
+    "Propeller": {
       "pivot": [
-        0.0,
-        0.17465999999999998,
-        -0.17220000000000002
+        0,
+        0,
+        -1.757
+      ],
+      "propeller": true
+    },
+    "Window": {
+      "pivot": [
+        0.385,
+        0.757,
+        0.28
       ]
     },
-    "Throttle": {
+    "Door": {
       "pivot": [
-        -0.41451000000000005,
-        0.30258,
-        -0.2337
+        0.358,
+        -0.29,
+        0.28
       ]
     },
     "FlapL": {
       "pivot": [
-        -0.6273,
-        1.1684999999999999,
-        0.5903999999999999
+        -0.48,
+        0.7893,
+        0.8
       ]
     },
     "AileronL": {
       "pivot": [
-        -3.2841,
-        1.1684999999999999,
-        0.5903999999999999
+        -2.061,
+        0.825663,
+        0.8
       ]
     },
-    "ElevatorL": {
+    "BracesL": {
       "pivot": [
-        -0.246,
-        0.30135,
-        5.5842
-      ]
+        0,
+        0,
+        0
+      ],
+      "fixed": true
+    },
+    "NavL": {
+      "pivot": [
+        -5.326,
+        0.9007580000000001,
+        0.31
+      ],
+      "light": "nav",
+      "downDeg": 6
+    },
+    "StrobeL": {
+      "pivot": [
+        -5.305,
+        0.900275,
+        0.478
+      ],
+      "light": "strobe",
+      "downDeg": 6
     },
     "LandingLightL": {
       "pivot": [
-        -2.5092,
-        1.16112,
-        -0.98646
+        -3.82,
+        0.88012,
+        -0.493
       ],
       "light": "landing",
       "downDeg": 6
     },
-    "NavL": {
+    "ElevatorL": {
       "pivot": [
-        -6.7,
-        1.2546,
-        -0.036899999999999995
-      ],
-      "light": "nav"
-    },
-    "StrobeL": {
-      "pivot": [
-        -6.7,
-        1.2546,
-        0.2829
-      ],
-      "light": "strobe"
+        -0.04,
+        0.315,
+        4.21
+      ]
     },
     "FlapR": {
       "pivot": [
-        0.6273,
-        1.1684999999999999,
-        0.5903999999999999
+        0.48,
+        0.7893,
+        0.8
       ]
     },
     "AileronR": {
       "pivot": [
-        3.2841,
-        1.1684999999999999,
-        0.5903999999999999
+        2.061,
+        0.825663,
+        0.8
       ]
     },
-    "ElevatorR": {
+    "BracesR": {
       "pivot": [
-        0.246,
-        0.30135,
-        5.5842
-      ]
+        0,
+        0,
+        0
+      ],
+      "fixed": true
+    },
+    "NavR": {
+      "pivot": [
+        5.326,
+        0.9007580000000001,
+        0.31
+      ],
+      "light": "nav",
+      "downDeg": 6
+    },
+    "StrobeR": {
+      "pivot": [
+        5.305,
+        0.900275,
+        0.478
+      ],
+      "light": "strobe",
+      "downDeg": 6
     },
     "LandingLightR": {
       "pivot": [
-        2.5092,
-        1.16112,
-        -0.98646
+        3.82,
+        0.88012,
+        -0.493
       ],
       "light": "landing",
       "downDeg": 6
     },
-    "NavR": {
+    "ElevatorR": {
       "pivot": [
-        6.7,
-        1.2546,
-        -0.036899999999999995
-      ],
-      "light": "nav"
-    },
-    "StrobeR": {
-      "pivot": [
-        6.7,
-        1.2546,
-        0.2829
-      ],
-      "light": "strobe"
+        0.04,
+        0.315,
+        4.21
+      ]
     },
     "Rudder": {
       "pivot": [
-        0.0,
-        0.3813,
-        5.6826
+        0,
+        0.31,
+        4.217
       ]
     },
     "TaxiLight": {
       "pivot": [
-        0.0,
-        -0.69741,
-        -1.32102
+        0,
+        -0.314,
+        -1.542
       ],
       "light": "taxi",
       "downDeg": 15
+    },
+    "Cabin": {
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "fixed": true
+    },
+    "Stick": {
+      "pivot": [
+        0,
+        -0.304,
+        -0.095
+      ]
+    },
+    "PedalL": {
+      "pivot": [
+        -0.165,
+        -0.291,
+        -0.333
+      ],
+      "pedal": -1
+    },
+    "PedalR": {
+      "pivot": [
+        0.165,
+        -0.291,
+        -0.333
+      ],
+      "pedal": 1
+    },
+    "Throttle": {
+      "pivot": [
+        -0.301,
+        -0.038,
+        0.04400000000000001
+      ]
+    },
+    "StickRear": {
+      "pivot": [
+        0,
+        -0.304,
+        0.5529999999999999
+      ]
+    },
+    "RearPedalL": {
+      "pivot": [
+        -0.258,
+        -0.291,
+        0.307
+      ],
+      "pedal": -1
+    },
+    "RearPedalR": {
+      "pivot": [
+        0.258,
+        -0.291,
+        0.307
+      ],
+      "pedal": 1
+    },
+    "ThrottleRear": {
+      "pivot": [
+        -0.301,
+        -0.038,
+        0.692
+      ]
+    },
+    "CabinFlap": {
+      "pivot": [
+        -0.261,
+        -0.25,
+        0.29
+      ],
+      "lever": "flaps"
+    },
+    "CabinTrim": {
+      "pivot": [
+        -0.317,
+        -0.076,
+        0.359
+      ],
+      "lever": "trim"
+    },
+    "SwitchNav": {
+      "pivot": [
+        -0.2664375,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "nav",
+      "label": "NAV"
+    },
+    "SwitchStrobe": {
+      "pivot": [
+        -0.1903125,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "strobe",
+      "label": "STRB"
+    },
+    "SwitchTaxi": {
+      "pivot": [
+        -0.1141875,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "taxi",
+      "label": "TAXI"
+    },
+    "SwitchLanding": {
+      "pivot": [
+        -0.0380625,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "landing",
+      "label": "LAND"
+    },
+    "SwitchIgnition": {
+      "pivot": [
+        0.0380625,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "ignition",
+      "label": "IGN"
+    },
+    "SwitchBrake": {
+      "pivot": [
+        0.1141875,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "brake",
+      "label": "BRK"
+    },
+    "SwitchFlaps": {
+      "pivot": [
+        0.1903125,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "flaps",
+      "label": "FLAP"
+    },
+    "SwitchTrim": {
+      "pivot": [
+        0.2664375,
+        0.004,
+        -0.40099999999999997
+      ],
+      "switch": "trim",
+      "label": "TRIM"
+    },
+    "FloatFrame": {
+      "pivot": [
+        0,
+        0,
+        0
+      ],
+      "fixed": true
     }
   },
+  "airframe": "tandem",
+  "gearNodes": [
+    "FloatFrame"
+  ],
   "physics": {
-    "tankL": 225,
-    "maxKW": 240,
+    "tankL": 136.27,
+    "maxKW": 111.855,
     "inertia": [
-      2900,
-      3600,
-      5100
+      1330,
+      1870,
+      2590
     ],
-    "cl0": 0.4,
-    "slope": 4.9,
-    "stallDeg": 15,
-    "efficiency": 0.74,
-    "trimRad": 0.089
+    "cl0": 0.35,
+    "slope": 5.1,
+    "stallDeg": 16,
+    "efficiency": 0.8,
+    "trimRad": 0.081
+  },
+  "reference": {
+    "lengthM": 6.8834,
+    "propDiameterM": 1.88,
+    "chordM": 1.6,
+    "engineHP": 150
   },
   "units": "m",
   "fruAxes": [
@@ -400,12 +618,6 @@
     "up",
     "aft"
   ],
-  "propellerNode": "Propeller",
-  "propellerAxis": [
-    0,
-    0,
-    1
-  ],
   "cockpit": {
     "panel": "InstrumentPanel",
     "eye": "PilotEye",
@@ -413,6 +625,22 @@
     "textureSize": [
       1440,
       640
+    ],
+    "seat": "front",
+    "eyeXYZ": [
+      0,
+      0.546,
+      0.21
+    ],
+    "displayPlanes": [
+      [
+        0.422,
+        0.594,
+        0.332,
+        0.264,
+        0,
+        640
+      ]
     ]
   }
 }
