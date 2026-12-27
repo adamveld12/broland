@@ -30,6 +30,7 @@ import { windAngle } from "../clouds/field/index.ts";
 import { bodyWgsl, type Body } from "../bodies/body.ts";
 import type { Vec3, ViewState } from "../contracts.ts";
 import { dot, normalize, rotate } from "../nav/math.ts";
+import { EQUINOX, HEAT_WGSL, seasonAt } from "../weather/heat.ts";
 import { cubeDirection, type Weather } from "../weather/index.ts";
 import { snowShare } from "../weather/local.ts";
 import localSource from "../weather/local.wgsl" with { type: "text" };
@@ -98,7 +99,7 @@ const KEPT = 24;
 const SCOUT_REACH = 0.4;
 /** The camera, the ground under it, and the cells. */
 const ASKED = 2 + AROUND;
-const PARAMS_FLOATS = 8;
+const PARAMS_FLOATS = 12;
 /** Floats of one point and of its result. */
 const POINT = 4;
 const RESULT = 8;
@@ -145,6 +146,8 @@ export class Precipitation {
   private cells: readonly Cell[] = [];
   private readonly rates = new Float32Array(AROUND);
   private painted = NaN;
+  /** The season when the history's last repaint began. */
+  private season = EQUINOX;
   private next = BANDS;
   private dirty = false;
   private version = NaN;
@@ -156,7 +159,7 @@ export class Precipitation {
     wind: Wind,
     private readonly climateAt: Climate,
   ) {
-    this.wgsl = source
+    this.wgsl = HEAT_WGSL + source
       .replace("${STEADY_SHARE}", STEADY_SHARE.toFixed(3))
       .replace("${SHOWER_SHARE}", SHOWER_SHARE.toFixed(3))
       .replace("${DEPTH_SPAN}", DEPTH_SPAN.toFixed(1));
@@ -216,13 +219,17 @@ export class Precipitation {
     this.params.set([
       Math.cos(angle), Math.sin(angle), warm, clouds ? 1 : 0, (drift / SHOWER_LIFE) % 4096, humidity,
     ]);
+    const season = weather.season;
+    this.params.set([season.land, season.sea], 8);
     this.device.queue.writeBuffer(this.buffer, 0, this.params);
 
     // A change of controls or climate repaints the map over some frames; the history follows it whole.
     if (weather.repainting) this.dirty = true;
     const jumped = !(Math.abs(drift - this.painted) <= JUMP) || (this.dirty && !weather.repainting);
-    if (jumped || (this.next === BANDS && Math.abs(drift - this.painted) >= STALE)) {
+    // A new season differs by little, so it is painted a band a frame.
+    if (jumped || (this.next === BANDS && (Math.abs(drift - this.painted) >= STALE || season !== this.season))) {
       this.painted = drift;
+      this.season = season;
       this.next = 0;
       if (!weather.repainting) this.dirty = false;
     }
@@ -271,8 +278,8 @@ export class Precipitation {
 
   /**
    * precip_temperature of precipitation.wgsl, C: the day's mean at a height above
-   * the sea, read from the same coarse map so that both agree. Infinity before the
-   * first frame.
+   * the sea on land in this season, read from the same coarse map so that both
+   * agree. Infinity before the first frame.
    */
   temperatureAt(dir: Vec3, height: number): number {
     if (Number.isNaN(this.version)) return Infinity;
@@ -294,7 +301,8 @@ export class Precipitation {
     const low = texel(i, j) * (1 - s) + texel(i + 1, j) * s;
     const high = texel(i, j + 1) * (1 - s) + texel(i + 1, j + 1) * s;
     const sea = ((low * (1 - t) + high * t) / 255) * 100 - 50;
-    return sea - 0.0065 * Math.min(11_000, Math.max(0, height)) + this.weather.settings.temperature;
+    return sea + seasonAt(dir[2], 1, this.weather.season)
+      - 0.0065 * Math.min(11_000, Math.max(0, height)) + this.weather.settings.temperature;
   }
 
   /**

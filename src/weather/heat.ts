@@ -8,6 +8,7 @@ import { bodyRotation, bodyState } from "../bodies/system.ts";
 import type { Placed, System } from "../bodies/body.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
+import source from "./heat.wgsl" with { type: "text" };
 
 /**
  * How far the year is, as land and sea feel it: 1 at the height of the north's
@@ -53,6 +54,9 @@ export function seasonAt(z: number, land: number, season: Season): number {
   const sea = SWING_SEA * smoothstep(0, 0.6, Math.abs(z)) * Math.sign(z) * season.sea;
   return sea + (SWING_LAND * z * Math.abs(z) * season.land - sea) * land;
 }
+
+/** WGSL's heat_season, the same as seasonAt. */
+export const HEAT_WGSL = source.replace("${SWING_SEA}", SWING_SEA.toFixed(1)).replace("${SWING_LAND}", SWING_LAND.toFixed(1));
 
 /** Degrees C of the sea's surface, without the temperature control. */
 export const seaTemperature = (z: number, season: Season): number =>

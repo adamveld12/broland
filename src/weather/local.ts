@@ -1,6 +1,7 @@
 /**
  * Temperature and humidity of the air at a point, as a function of place, time and
- * the controls. Both start from the climate. The temperature then swings over the
+ * the controls. Both start from the climate, and the temperature from the season
+ * on top of it. It then swings over the
  * day: most in dry air under a clear sky, hardly at all over the sea, from a low
  * near sunrise to a peak three hours after noon. The dew point stays, so that the
  * same air is dry in the afternoon and damp at dawn. Cloud and rain are the
@@ -10,6 +11,7 @@ import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Precipitation } from "../precipitation/index.ts";
+import { seasonAt } from "./heat.ts";
 import type { Weather } from "./index.ts";
 import type { Climate } from "./systems.ts";
 
@@ -83,7 +85,7 @@ export class LocalAir {
     private readonly body: Body,
     private readonly climateAt: Climate,
     private readonly heightAt: (dir: Vec3) => number,
-    private readonly weather: Pick<Weather, "settings">,
+    private readonly weather: Pick<Weather, "settings" | "season">,
     private readonly precipitation: Pick<Precipitation, "here">,
   ) {}
 
@@ -120,8 +122,8 @@ export class LocalAir {
     const { ground } = place;
     const above = Math.max(0, altitude - ground);
     const { swing, gap: below } = this.surface(dir, place);
-    const temperature = place.temperature + this.weather.settings.temperature - LAPSE * Math.min(TOP, Math.max(0, altitude))
-      + swing * Math.exp(-above / SWING_HEIGHT);
+    const temperature = place.temperature + seasonAt(dir[2], place.land, this.weather.season) + this.weather.settings.temperature
+      - LAPSE * Math.min(TOP, Math.max(0, altitude)) + swing * Math.exp(-above / SWING_HEIGHT);
     // It closes up to the cloud's base and opens again above it.
     const base = Math.max(300, (here?.base ?? ground + 1300) - ground);
     let gap = above < base ? below * (1 - above / base) : (above - base) / RISE;

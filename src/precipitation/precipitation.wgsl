@@ -6,6 +6,7 @@
 //   var precip_history: texture_cube<f32>;
 //   var precip_sampler: sampler;    // linear
 // `d` is a unit direction in surface axes and `height` metres above the sea.
+// Follows heat.wgsl, which Precipitation's `wgsl` carries with it.
 
 struct precip_Params {
   spin: vec2f,          // cos and sin from wind to surface coordinates
@@ -15,6 +16,7 @@ struct precip_Params {
   humid: f32,           // -1 very dry, 1 very humid
   falling: f32,         // mm/h of rain at the camera, and the seconds of its rings: see src/fall/
   ripple: f32,
+  season: vec2f,        // land's and sea's, -1 to 1: see heat.wgsl
 }
 
 
@@ -28,9 +30,11 @@ fn precip_weather_at(d: vec3f) -> vec4f {
   return textureSampleLevel(precip_weather, precip_sampler, precip_wind_coords(d), 0.0);
 }
 
-// The day's mean, so that lying snow does not melt and return every day.
+// The day's mean, so that lying snow does not melt and return every day. The
+// season is land's, as that is where snow and ice lie.
 fn precip_temperature(d: vec3f, height: f32) -> f32 {
   return textureSampleLevel(precip_climate, precip_sampler, d, 0.0).r * 100.0 - 50.0
+    + heat_season(d.z, 1.0, precip_params.season)
     - 0.0065 * clamp(height, 0.0, 11000.0) + precip_params.warm;
 }
 
