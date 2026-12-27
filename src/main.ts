@@ -79,7 +79,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const fall = new Fall(device, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
   const ocean = new Ocean(device, heightField, wind, cloudField.weather);
-  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator);
+  const sim = new Simulators(device, ocean, wind, cloudField.weather, air, heightField, localAir, precipitation, (dir) => rivers.iceAt(dir), navigator, (at, radius) => plants.trees(at, radius));
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
   const lightning = new Lightning(device, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));

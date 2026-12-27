@@ -46,6 +46,8 @@ export interface PlantSpecies {
   readonly height: readonly [number, number];
   /** Widest reach from the stem at the mesh's height, metres. */
   readonly reach: number;
+  /** Radius of the trunk, or of a clump of stems, at the mesh's height, metres; none or 0 where nothing would stop a car. */
+  readonly trunk?: number;
   /** Metres between neighbours in a dense stand. */
   readonly spacing: number;
   /** Mean colour of the whole plant from above, for shading it from far away. */

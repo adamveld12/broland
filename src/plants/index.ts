@@ -4,6 +4,7 @@
  * baked views.
  */
 import type { Lighting, ShadowCascade, ShadowCaster, Vec3, ViewState } from "../contracts.ts";
+import { SPECIES } from "../flora/index.ts";
 import { rotate, type MVec3 } from "../nav/math.ts";
 import type { PaintStore } from "../paint/index.ts";
 import type { FeatureData } from "../vector/snapshot.ts";
@@ -36,6 +37,18 @@ const CAMERA_RIGHT: Vec3 = [1, 0, 0];
 const CAMERA_UP: Vec3 = [0, 1, 0];
 const CAMERA_FORWARD: Vec3 = [0, 0, -1];
 
+/** A tree as it is drawn. */
+export interface Tree {
+  /** Foot of the trunk, surface axes, metres. */
+  readonly point: Vec3;
+  /** Radius of the trunk, metres. */
+  readonly trunk: number;
+  readonly height: number;
+}
+
+/** No trunk is thicker than this, metres. */
+const MAX_TRUNK = 6;
+
 /** The rivers, lakes and roads that plants keep out of. */
 export interface PlantFeatures {
   snapshot(region: VectorRegion): FeatureData;
@@ -56,6 +69,8 @@ export class Plants implements ShadowCaster {
   private readonly library: Library;
   private readonly scene: Scene;
   private drawing: Drawing | null = null;
+  /** The instances of each slot of the tree layer, as uploaded. */
+  private readonly treeData: { floats: Float32Array; bytes: Uint8Array }[] = [];
   private readonly sway: Sway;
   private readonly worker = startWorker(PLANTS_WORKER_URL);
   /** Messages from the worker not yet applied. */
@@ -147,6 +162,38 @@ export class Plants implements ShadowCaster {
   /** Metres to which trees are drawn one by one. */
   get treeRange(): number {
     return this.drawing?.quads.range ?? LAYERS[LAYER_TREE].range;
+  }
+
+  /** Trees whose trunk comes within `radius` metres of `at`, along the ground; none where no cell is built yet. */
+  trees(at: Vec3, radius: number): Tree[] {
+    const { slots, highWater, spec } = this.layers[LAYER_TREE];
+    const k = 1 / Math.hypot(at[0], at[1], at[2]);
+    const ux = at[0] * k, uy = at[1] * k, uz = at[2] * k;
+    /** Squared distance from `at` across the ground. */
+    const across = (x: number, y: number, z: number): number => {
+      const dx = x - at[0], dy = y - at[1], dz = z - at[2];
+      const rise = dx * ux + dy * uy + dz * uz;
+      return dx * dx + dy * dy + dz * dz - rise * rise;
+    };
+    // Half a cell's diagonal and a little over.
+    const cellReach = radius + MAX_TRUNK + spec.size * 0.75;
+    const found: Tree[] = [];
+    for (let slot = 0; slot < highWater; slot++) {
+      const cell = slots[slot];
+      // The far side of the planet is also no distance across the ground.
+      if (!cell || cell.ox * ux + cell.oy * uy + cell.oz * uz < 0 || across(cell.ox, cell.oy, cell.oz) > cellReach ** 2) continue;
+      const { floats, bytes } = this.treeData[slot];
+      for (let n = 0; n < bytes.length; n += INSTANCE_STRIDE) {
+        const f = n / 4;
+        const x = cell.ox + floats[f], y = cell.oy + floats[f + 1], z = cell.oz + floats[f + 2];
+        const species = SPECIES[bytes[n + 19]];
+        const scale = floats[f + 3];
+        const trunk = (species.trunk ?? 0) * scale;
+        if (across(x, y, z) > (radius + trunk) ** 2) continue;
+        found.push({ point: [x, y, z], trunk, height: 0.5 * (species.height[0] + species.height[1]) * scale });
+      }
+    }
+    return found;
   }
 
   get gpuBytes(): number {
@@ -342,6 +389,7 @@ export class Plants implements ShadowCaster {
       layer.slots[cell.slot] = cell;
       layer.highWater = Math.max(layer.highWater, cell.slot + 1);
       this.device.queue.writeBuffer(layer.instances, cell.slot * layer.spec.capacity * INSTANCE_STRIDE, data);
+      if (message.layer === LAYER_TREE) this.treeData[cell.slot] = { floats: new Float32Array(data), bytes: new Uint8Array(data) };
       const up = Math.sqrt(cell.ox * cell.ox + cell.oy * cell.oy + cell.oz * cell.oz);
       const floats = this.cellFloats;
       splitPosition(this.cellInts, floats, 0, cell.ox, cell.oy, cell.oz);

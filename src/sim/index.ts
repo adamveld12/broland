@@ -16,6 +16,7 @@ import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
 import { FELT_BYTES, WAVES_MADE, type HullShape, type SplashShape, type WakeHull } from "../ocean/wake.ts";
 import type { CpuHeightField } from "../planet/terrain.ts";
+import type { Tree } from "../plants/index.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import { iceCover } from "../rivers/ice.ts";
 import type { Air } from "../sky/air.ts";
@@ -26,6 +27,7 @@ import probeSource from "./probe.wgsl" with { type: "text" };
 import { landAt, surfaceAt, type Land, type Surface } from "./surface.ts";
 
 export type { HullShape, SplashShape } from "../ocean/wake.ts";
+export type { Tree } from "../plants/index.ts";
 export type { GroundKind, Surface, SurfaceKind } from "./surface.ts";
 
 export interface ProbeOptions {
@@ -270,6 +272,7 @@ export class Simulators {
     private readonly precipitation: Pick<Precipitation, "here">,
     private readonly iceAt: (dir: Vec3) => number,
     private readonly navigator: Pick<Navigator, "hold">,
+    private readonly treesAt: (at: Vec3, radius: number) => Tree[],
   ) {}
 
   /**
@@ -340,6 +343,14 @@ export class Simulators {
       probe.close();
     });
     return promise;
+  }
+
+  /**
+   * The trees, as drawn, whose trunk comes within `radius` metres of `at` along the
+   * ground; none where the plants have not been built.
+   */
+  trees(at: Point, radius: number): Tree[] {
+    return this.treesAt(position(at), radius);
   }
 
   /** East, north and up at a place; without one, at sea level under the camera. */

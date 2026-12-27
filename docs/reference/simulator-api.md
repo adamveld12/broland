@@ -22,6 +22,7 @@ Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](
 | `sim.onStep((step) => ...)` | Calls you once a frame. Returns a function that stops it. A listener that throws is removed and the error is logged. |
 | `sim.probe()` | A set of points. `probe.sample(points)` returns one `Sample` for each. `probe.close()` frees it. |
 | `sim.read(points?)` | Samples once, as a promise. Without points it samples at sea level under the camera. It waits at most 60 steps for the water to be read. |
+| `sim.trees(at, radius)` | The trees whose trunk comes within `radius` metres of `at`, measured along the ground: `{ point, trunk, height }` each, with `point` at the foot and `trunk` the radius in metres. These are the trees as drawn (see [plants](plants.md#asking-for-trees)). |
 | `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
 | `sim.look(pose)` | Takes the camera. `sim.look(null)` gives it back. |
 | `sim.hull(shape)` | Puts a hull in the water, with a wake; the water stays out of it. `lift()` takes it out, leaving its wake to fade. See [make waves](../how-to/make-waves.md). |

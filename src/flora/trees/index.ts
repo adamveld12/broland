@@ -4,7 +4,7 @@ import { MeshBuilder, random } from "../builder.ts";
 import type { PlantMesh, PlantSpecies } from "../types.ts";
 import { conifer, type Conifer } from "./conifer.ts";
 import { crownTree, type Crown } from "./crown.ts";
-import { cactus, creeper, forked, palm, type Palm } from "./exotic.ts";
+import { cactus, creeper, forked, palm, type Cactus, type Forked, type Palm } from "./exotic.ts";
 import type { Grower } from "./grow.ts";
 import * as T from "./tiles.ts";
 
@@ -16,6 +16,8 @@ function tree(
   spacing: number,
   tint: Vec3,
   grower: Grower,
+  /** Radius of what stands at the foot, share of height. */
+  foot = 0,
 ): PlantSpecies {
   const build = (seed: number, detail: 0 | 1): PlantMesh => {
     const b = new MeshBuilder();
@@ -25,6 +27,7 @@ function tree(
   let reach: number | undefined;
   return {
     name, form: "tree", biomes, height, spacing, tint, build,
+    trunk: foot * (height[0] + height[1]) / 2,
     get reach() {
       if (reach === undefined) {
         const { positions } = build(1, 1);
@@ -43,19 +46,34 @@ const seen = (leaves: T.Leaves, tint: Vec3 = [1, 1, 1]): Vec3 =>
 function crowned(
   name: string, biomes: PlantSpecies["biomes"], height: readonly [number, number], spacing: number, spec: Crown,
 ): PlantSpecies {
-  return tree(name, biomes, height, spacing, seen(spec.leaves, spec.tint), crownTree(spec));
+  // Several stems stand 1.5 radii out from the middle.
+  const foot = spec.trunk * ((spec.stems ?? 1) > 1 ? 2.5 : 1);
+  return tree(name, biomes, height, spacing, seen(spec.leaves, spec.tint), crownTree(spec), foot);
 }
 
 function needled(
   name: string, biomes: PlantSpecies["biomes"], height: readonly [number, number], spacing: number, spec: Conifer,
 ): PlantSpecies {
-  return tree(name, biomes, height, spacing, seen(spec.leaves, spec.tint), conifer(spec));
+  return tree(name, biomes, height, spacing, seen(spec.leaves, spec.tint), conifer(spec), spec.trunk);
 }
 
 function palmed(
   name: string, biomes: PlantSpecies["biomes"], height: readonly [number, number], spacing: number, spec: Palm,
 ): PlantSpecies {
-  return tree(name, biomes, height, spacing, seen(spec.leaves, spec.tint), palm(spec));
+  return tree(name, biomes, height, spacing, seen(spec.leaves, spec.tint), palm(spec), spec.trunk);
+}
+
+function forking(
+  name: string, biomes: PlantSpecies["biomes"], height: readonly [number, number], spacing: number, spec: Forked,
+): PlantSpecies {
+  // The foot flares a little past the trunk.
+  return tree(name, biomes, height, spacing, seen(spec.leaves, spec.tint), forked(spec), spec.trunk * 1.15);
+}
+
+function columnar(
+  name: string, biomes: PlantSpecies["biomes"], height: readonly [number, number], spacing: number, tint: Vec3, spec: Cactus,
+): PlantSpecies {
+  return tree(name, biomes, height, spacing, tint, cactus(spec), spec.trunk * (spec.stems ? 2.5 : 1));
 }
 
 const SPRUCE: Conifer = {
@@ -134,23 +152,23 @@ export const TREES: readonly PlantSpecies[] = [
     bark: T.PALE_BARK, leaves: T.FIG, tint: [0.9, 0.95, 0.9], trunk: 0.038, fork: 0.25, limbs: 6, bottom: 0.3, radius: 0.46,
     clumps: 130, clump: 0.12, gnarl: 0.35,
   }),
-  tree("Doum palm", { savanna: 0.1, desert: 0.03 }, [8, 14], 8, seen(T.FAN), forked({
+  forking("Doum palm", { savanna: 0.1, desert: 0.03 }, [8, 14], 8, {
     bark: T.RING_BARK, leaves: T.FAN, barkTint: [0.7, 0.66, 0.6], trunk: 0.018, fork: 0.32, depth: 3, spread: 0.45,
     rosette: 0.28,
-  })),
+  }),
 
   // Desert
-  tree("Saguaro", { desert: 0.16 }, [6, 13], 9, [0.09, 0.12, 0.08],
-    cactus({ skin: T.CACTUS_SKIN, trunk: 0.036, arms: 4 })),
-  tree("Organ pipe cactus", { desert: 0.1 }, [3, 6], 7, [0.07, 0.1, 0.06],
-    cactus({ skin: T.CACTUS_SKIN, tint: [0.75, 0.85, 0.75], trunk: 0.022, arms: 0, stems: 14 })),
-  tree("Joshua tree", { desert: 0.14 }, [4, 10], 9, seen(T.YUCCA), forked({
+  columnar("Saguaro", { desert: 0.16 }, [6, 13], 9, [0.09, 0.12, 0.08],
+    { skin: T.CACTUS_SKIN, trunk: 0.036, arms: 4 }),
+  columnar("Organ pipe cactus", { desert: 0.1 }, [3, 6], 7, [0.07, 0.1, 0.06],
+    { skin: T.CACTUS_SKIN, tint: [0.75, 0.85, 0.75], trunk: 0.022, arms: 0, stems: 14 }),
+  forking("Joshua tree", { desert: 0.14 }, [4, 10], 9, {
     bark: T.SHAG_BARK, leaves: T.YUCCA, trunk: 0.055, fork: 0.26, depth: 4, spread: 0.75, rosette: 0.17,
-  })),
-  tree("Quiver tree", { desert: 0.07 }, [3, 7], 10, seen(T.ALOE), forked({
+  }),
+  forking("Quiver tree", { desert: 0.07 }, [3, 7], 10, {
     bark: T.PLATE_BARK, leaves: T.ALOE, barkTint: [1.5, 1.6, 1.2], trunk: 0.075, fork: 0.42, depth: 4, spread: 0.55,
     rosette: 0.17,
-  })),
+  }),
   palmed("Date palm", { desert: 0.15 }, [10, 20], 8, {
     bark: T.SHAG_BARK, leaves: T.DATE_FROND, trunk: 0.02, fronds: 46, length: 0.28, width: 0.34, droop: 0.45, lean: 0.03,
     dead: 7,

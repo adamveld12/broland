@@ -31,6 +31,14 @@ New cells are built only while the camera's height above ground is below the lay
 
 Density per biome and painted density are described in [Forest](forest.md#growth-per-biome-densityts) and [Painting](painting.md).
 
+## Asking for trees
+
+`Plants.trees(at, radius)`, which scripts reach as `sim.trees` ([simulator API](simulator-api.md)), returns `{ point, trunk, height }` for every tree whose trunk comes within `radius` metres of `at`, measured along the ground. It reads the same instances that are drawn, so positions and sizes match the picture. It is cheap enough to call every frame for each vehicle.
+
+- The list is empty where no cell has been built: before the plants arrive, far from the camera, and while the camera is too high or fast to generate trees.
+- `trunk` is the radius of the stem, or of the whole clump of a tree with several stems. It leaves out the flare at the foot and roots. Creeping forms, such as dwarf willow and creeping juniper, have 0.
+- Shrubs and grass are not returned.
+
 ## How it works
 
 ### Placement (`place.ts`, `worker.ts`)

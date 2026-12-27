@@ -50,7 +50,7 @@ Also see Any game.
 
 ## Any game
 
-- [ ] Trees, plants and guardrails that can be hit or asked for (car, airplane, bush planes). Vehicles pass through them. [`docs/reference/simulator-api.md`]
+- [ ] Shrubs and guardrails that can be hit or asked for (car, airplane, bush planes). Vehicles pass through them. [`docs/reference/simulator-api.md`]
 - [ ] Sound (all games). The engine and examples are silent; lightning only reports when thunder would arrive. [`src/lightning`, `docs/reference/simulator-api.md`]
 - [ ] Rain, fresh snow depth and wetness at a sampled point (car, bush planes, airplane). Every point gets the camera's values. [`src/sim/index.ts`]
 - [ ] Loading terrain, rivers and lakes away from the camera, and waiting for it (bush planes, any game with distant actors). Generated rivers and lakes exist only near the camera, so samples must be taken there. [`docs/reference/simulator-api.md`]
