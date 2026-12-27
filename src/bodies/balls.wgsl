@@ -7,7 +7,8 @@ struct balls_Ball {
   sun: vec4f,    // xyz: from the ball to the sun; w: distance to its centre, m
   turn: vec4f,   // quaternion from our axes to its own
   look: vec4f,   // x: 1 without air; y: light from the planet on its night side, share of sunlight; z: radius, m; w: air's rim, share of the radius
-  light: vec4f,  // rgb: what an eclipse leaves of the sunlight on it
+  shadow: vec4f, // xyz: from its centre to the body the camera is at, m; w: how wide that one's shadow is cast, m
+  light: vec4f,  // rgb: how an eye adapted to it sees the middle of that shadow; w: the sun's angular radius there
 }
 
 @group(3) @binding(0) var<uniform> balls_ball: balls_Ball;
@@ -31,6 +32,20 @@ fn balls_vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
   let reach = s / sqrt(1.0 - s * s) * (1.0 + 4.0 * balls_ball.look.w) + 4.0 * pixel;
   let p = frame.viewProj * vec4f(c + (u * corner.x + v * corner.y) * reach, 1.0);
   return vec4f(p.xy, 0.0, p.w);
+}
+
+// What reaches `point`, from the ball's centre in our axes, past the body the
+// camera is at. In the shadow the eye has adapted: far brighter than the land
+// is lit, and darker towards the shadow's middle.
+fn balls_sunlight(point: vec3f) -> vec3f {
+  let to = balls_ball.shadow.xyz - point;
+  let share = eclipse_share(balls_ball.sun.xyz, balls_ball.light.w, to, balls_ball.shadow.w);
+  if (share <= 0.0) { return vec3f(1.0); }
+  let distance = length(to);
+  let apart = length(cross(balls_ball.sun.xyz, to / distance));
+  let depth = saturate(apart / max(asin(min(balls_ball.shadow.w / distance, 1.0)) - balls_ball.light.w, 1e-6));
+  let copper = balls_ball.light.rgb * mix(0.35, 1.5, depth * depth);
+  return vec3f((1.0 - share) * (1.0 - share)) + copper * smoothstep(0.85, 1.0, share);
 }
 
 fn balls_turned(v: vec3f) -> vec3f {
@@ -108,7 +123,7 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
     const sigma = 0.7;
     let spread = size * size / (2.0 * sigma * sigma) * exp(-off * off / (2.0 * sigma * sigma));
     let phase = acos(clamp(-dot(balls_ball.sun.xyz, c), -1.0, 1.0));
-    result = vec4f(balls_mean(phase) * spread, min(spread, 1.0)) * (1.0 - whole);
+    result = vec4f(balls_mean(phase) * balls_sunlight(vec3f(0.0)) * spread, min(spread, 1.0)) * (1.0 - whole);
   }
   if (whole > 0.0) {
     // The nearest point of the sphere to this ray; at and beyond the edge, the limb.
@@ -120,15 +135,16 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
     let mu = max(-dot(normal, dir), 0.0);
     let cover = saturate(size - off + 0.5);
     let footprint = pixel * (balls_ball.sun.w / balls_ball.look.z - 1.0) / sqrt(max(mu, 0.1));
-    if (cover > 0.0) { result += vec4f(balls_surface(balls_turned(normal), mu, footprint) * cover, cover) * whole; }
+    let sunlight = balls_sunlight(normal * balls_ball.look.z);
+    if (cover > 0.0) { result += vec4f(balls_surface(balls_turned(normal), mu, footprint) * sunlight * cover, cover) * whole; }
     if (halo > 0.0) {
       // The air seen edge on, just outside the disc.
       let day = smoothstep(-0.15, 0.35, dot(normalize(side), balls_ball.sun.xyz));
       let glow = exp(-max(off - size, 0.0) / max(halo, 0.7)) * min(halo, 1.0) * day * (1.0 - cover);
-      result += vec4f(balls_AIR * sky_SUN_E / sky_PI * 0.3 * glow, 0.0) * whole;
+      result += vec4f(balls_AIR * sky_SUN_E / sky_PI * 0.3 * glow * sunlight, 0.0) * whole;
     }
   }
-  return vec4f(result.rgb * balls_ball.light.rgb * bright, result.a);
+  return vec4f(result.rgb * bright, result.a);
 }
 
 @fragment

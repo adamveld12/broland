@@ -15,10 +15,12 @@ fn post_aces(c: vec3f) -> vec3f {
 }
 
 // In the dark an eye loses colour and sees blue. What is still bright once
-// exposed, as lamps, glows and a sunlit moon, keeps its colour.
+// exposed, as lamps, glows and a sunlit moon, keeps its colour, and so does the
+// deep red of an eclipsed moon.
 fn post_nightSight(c: vec3f) -> vec3f {
   let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
-  let lost = 0.75 * post_u.night * (1.0 - smoothstep(1.0, 3.0, lum));
+  let red = smoothstep(2.0, 3.0, c.r / max(c.g, 1e-6));
+  let lost = 0.75 * post_u.night * (1.0 - smoothstep(1.0, 3.0, lum)) * (1.0 - red);
   return mix(c, lum * vec3f(0.86, 0.98, 1.27), lost);
 }
 

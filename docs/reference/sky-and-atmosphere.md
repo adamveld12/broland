@@ -217,7 +217,9 @@ The full Moon lights the ground 1/80 as strongly as the sun. The real share is 1
 
 Once the sun's light is gone, tone mapping takes up to three quarters of the colour from whatever is dim after exposure and leaves it bluish grey, as an eye sees at night (`post_nightSight`). Lamps, glows and a sunlit moon keep their colour.
 
-A solar eclipse is the share of the sun's disc that another body covers, from the overlap of two discs (`src/bodies/eclipse.ts` and `eclipse.wgsl`), worked out at each lit point, so the shadow is a soft spot that crosses the globe. The sky and air keep at least 0.02 of their light. When the planet hides the sun from a moon, the moonlight falls and turns copper; `eclipsedLight` gives the same for the moon's own disc.
+A solar eclipse is the share of the sun's disc that another body covers, from the overlap of two discs (`src/bodies/eclipse.ts` and `eclipse.wgsl`), worked out at each lit point, so the shadow is a soft spot that crosses the globe. The sky and air keep at least 0.02 of their light. When the planet hides the sun from a moon, the moonlight falls and turns copper.
+
+As the camera's own view of the sun is all but covered, the composite draws the corona, a thin pink rim, one bead of sun just before and after totality, and a band of orange twilight round the horizon (`sky_corona`). The moon's ball is shaded per point (`balls_sunlight`): as to an adapted eye, its shaded part is shown far brighter than the land it lights, copper and darker towards the middle of the shadow.
 
 A world without air needs only the `none` air preset and a `MainLight` of its own: the light then has no skylight, and at night the planet it circles lights it.
 

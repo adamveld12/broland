@@ -288,7 +288,8 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     navigator.setTime(sight.time);
     navigator.goTo(sight);
     const up = normalize(navigator.view.surfacePos);
-    const height = body.radius + Math.max(0, heightField.heightAt(up)) + 20;
+    // Above most cloud, which would hide what is looked at.
+    const height = body.radius + Math.max(0, heightField.heightAt(up)) + 14_000;
     neighbours.update(navigator.view);
     const forward = normalize(neighbours.all.find(({ placed: { body: { name } } }) => name === sight.toward)?.offset ?? navigator.view.sunOffset);
     const right = normalize(cross(forward, up));

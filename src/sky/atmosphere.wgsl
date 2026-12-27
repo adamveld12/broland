@@ -366,6 +366,45 @@ fn sky_solid(in: sky_Vertex, depth: f32, color: vec3f, cover: f32) -> vec3f {
   return solid;
 }
 
+// What shows of the sun once it is all but covered: a pearly corona, uneven and
+// with a few long streamers, a thin pink rim, and for the moment before and after
+// the total phase one bead of the sun itself. `cover` is the share hidden at the
+// camera, `angle` the ray's from the sun's middle. a: 1 on the dark disc.
+fn sky_corona(dir: vec3f, angle: f32, pixel: f32, cover: f32) -> vec4f {
+  let r = angle / sky_u.sunAlpha;
+  if (r > 7.0) { return vec4f(0.0); }
+  let away = length(sky_u.occluder.xyz);
+  let dark = sky_u.occluder.xyz / away;
+  // Pixels outside the dark disc's edge.
+  let out_ = (atan2(length(cross(dir, dark)), dot(dir, dark)) - asin(min(sky_u.occluder.w / away, 1.0))) / max(pixel, 1e-6);
+  let outside = saturate(out_ + 0.5);
+  let u = normalize(cross(sky_u.sunView, sky_u.toInertial * vec3f(0.0, 0.0, 1.0)));
+  let v = cross(sky_u.sunView, u);
+  let turn = atan2(dot(dir, v), dot(dir, u));
+  // Broad unevenness only: fine even rays look like a drawn star.
+  let rays = 0.5 + 0.5 * sin(turn * 3.0 + 2.0 * sin(turn * 2.0) + 1.0);
+  // Each its own width, strength and length.
+  let streamers = pow(max(cos(turn - 0.3), 0.0), 9.0) * smoothstep(6.5, 2.0, r)
+    + 0.75 * pow(max(cos(turn - 3.7), 0.0), 16.0) * smoothstep(5.5, 2.0, r)
+    + 0.5 * pow(max(cos(turn - 2.0), 0.0), 24.0) * smoothstep(4.5, 1.5, r);
+  let near = max(r, 1.0);
+  let glow = 1.1 * pow(near, -5.0) + pow(near, -2.4) * (0.14 + 0.12 * rays) * smoothstep(5.0, 2.0, r)
+    + 0.9 * streamers * pow(near, -1.3);
+  let rim = exp(-2.0 * (out_ - 0.6) * (out_ - 0.6));
+  var light = (vec3f(0.55, 0.57, 0.62) * glow * (1.0 - 0.5 * rim) + vec3f(0.6, 0.03, 0.12) * rim * (0.3 + rays))
+    * (outside * smoothstep(0.975, 0.998, cover));
+  // The bead: the last of the limb, on the side away from the dark disc.
+  let bead = smoothstep(0.96, 0.99, cover) * smoothstep(0.0, 0.003, 1.0 - cover);
+  if (bead > 0.0) {
+    let lean = sky_u.sunView - dark;
+    let side = lean - sky_u.sunView * dot(lean, sky_u.sunView);
+    let at = normalize(sky_u.sunView + side * (sky_u.sunAlpha / max(length(side), 1e-9)));
+    let off = length(dir - at) / max(pixel, 1e-6);
+    light += vec3f(1.0, 0.96, 0.9) * (bead * (9.0 * exp(-off * off) + 0.1 * exp(-off / 3.0)));
+  }
+  return vec4f(light, (1.0 - outside) * smoothstep(0.96, 0.99, cover));
+}
+
 // The sky, and the planet's far side of it where no terrain is drawn.
 fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
   let h = max(frame.camAltitude * 0.001, 0.0005);
@@ -415,6 +454,16 @@ fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
   let entry = (ray.s0 - ray.r * mu) * 0.001;
   let behind = ray.hit && entry > sky_u.sunDist * 0.001;
   if (behind && disc > 0.0) { color *= 1.0 - disc; T = mix(T, vec3f(1.0), disc); ground = false; }
+  var hidden = 0.0;
+  if (sky_u.occluder.w > 0.0) { hidden = eclipse_share(sky_u.sunView, sky_u.sunAlpha, sky_u.occluder.xyz, sky_u.occluder.w); }
+  if (hidden > 0.96 && !ground) {
+    let corona = sky_corona(dir, angle, pixel, hidden);
+    // The dark disc is darker than the glow around it, as an eye sees it.
+    color = color * (1.0 - 0.7 * corona.a) + T * corona.rgb * (1.0 - ball.a);
+    // Twilight all round, from the air beyond the shadow that the sun still reaches.
+    let low = max(atan2(mu, sinv) + sky_dip(h), 0.0);
+    color += vec3f(0.085, 0.03, 0.008) * (exp(-low / 0.07) * smoothstep(0.985, 1.0, hidden) * (1.0 - smoothstep(10.0, 40.0, h)));
+  }
   var cloud = vec4f(0.0, 0.0, 0.0, 1.0);
   if (sky_CLOUDS) {
     cloud = sky_cloudAt(in.position.xy, sky_FAR);
