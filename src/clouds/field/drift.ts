@@ -8,6 +8,7 @@
 import { bodyWgsl, type Body } from "../../bodies/body.ts";
 import type { Vec3 } from "../../contracts.ts";
 import type { Air } from "../../sky/air.ts";
+import { EQUINOX, seasonJumped, type Season } from "../../weather/heat.ts";
 import noiseSource from "../../weather/noise.wgsl" with { type: "text" };
 import type { Weather, WeatherSettings } from "../../weather/index.ts";
 import { Wind } from "../../wind/index.ts";
@@ -39,6 +40,8 @@ interface Slot {
   centre: number;
   /** The seed and temperature it was baked for. */
   world: string;
+  /** The season it was baked for, which it keeps while the year runs on, so that its motion is steady. */
+  season: Season;
   readonly jobs: readonly { readonly buffer: GPUBuffer; readonly group: GPUBindGroup }[];
 }
 
@@ -77,7 +80,7 @@ export class CloudDrift {
     let pipeline: GPUComputePipeline | null = null;
     let layer = 0;
     this.slots = KINDS.map((kind) => [0, 1].map(() => {
-      const slot = { centre: 0, world: "" } as { centre: number; world: string };
+      const slot: Pick<Slot, "centre" | "world" | "season"> = { centre: 0, world: "", season: EQUINOX };
       const wind = new Wind(device, body, {
         get settings() {
           return unitSettings();
@@ -86,7 +89,7 @@ export class CloudDrift {
           return slot.centre;
         },
         get season() {
-          return weather.season;
+          return slot.season;
         },
         driftAt: (time) => time,
         fairAt: (drift) => weather.fairAt(drift),
@@ -122,7 +125,7 @@ export class CloudDrift {
   /** Sets `phases` and `velocity` for the weather's drift, baking what they newly need. */
   update(camera: Vec3, encoder: GPUCommandEncoder): void {
     const drift = this.weather.drift;
-    const { seed, temperature } = this.weather.settings;
+    const { settings: { seed, temperature }, season } = this.weather;
     const world = `${seed} ${temperature}`;
     const length = Math.hypot(...camera);
     const up: Vec3 = [camera[0] / length, camera[1] / length, camera[2] / length];
@@ -143,8 +146,9 @@ export class CloudDrift {
         p[at + 4] = weight;
         if (weight <= 0) continue;
         const slot = this.slots[k][index];
-        if (slot.world !== world || slot.centre !== n * period) {
+        if (slot.world !== world || slot.centre !== n * period || seasonJumped(slot.season, season)) {
           slot.world = world;
+          slot.season = season;
           slot.centre = n * period;
           this.bake(slot, encoder);
         }

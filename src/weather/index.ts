@@ -12,7 +12,7 @@ import { dot } from "../nav/math.ts";
 import type { VectorRegion } from "../vector/types.ts";
 import noiseSource from "./noise.wgsl" with { type: "text" };
 import type { Json, Section } from "../studio/types.ts";
-import { EQUINOX, type Season } from "./heat.ts";
+import { EQUINOX, seasonJumped, type Season } from "./heat.ts";
 import { warmest } from "./local.ts";
 import localSource from "./local.wgsl" with { type: "text" };
 import mapSource from "./map.wgsl" with { type: "text" };
@@ -67,8 +67,6 @@ export const START: Vec3 = [-0.79614, -0.19813, -0.57172];
 const BIAS = 0.008;
 /** How far the sun turns, radians, before the cloud's base is painted anew: a quarter of an hour. */
 const SUN_STEP = 0.065;
-/** Change of the season, land's and sea's together, past which the map is painted anew at once. */
-const SEASON_STEP = 0.1;
 const SWEEP_FLOATS = 20;
 
 export class Weather {
@@ -228,8 +226,7 @@ export class Weather {
   set season(season: Season) {
     if (season.land === this.seasonNow.land && season.sea === this.seasonNow.sea) return;
     this.seasonNow = season;
-    // The clock was set to another part of the year.
-    if (Math.abs(season.land - this.seasonPainted.land) + Math.abs(season.sea - this.seasonPainted.sea) > SEASON_STEP) this.queued = 3;
+    if (seasonJumped(this.seasonPainted, season)) this.queued = 3;
   }
 
   /** Seconds of weather so far. */

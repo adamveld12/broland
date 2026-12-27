@@ -21,6 +21,9 @@ export interface Season {
 
 export const EQUINOX: Season = { land: 0, sea: 0 };
 
+/** Whether the clock was set to another part of the year, rather than running on. */
+export const seasonJumped = (from: Season, to: Season): boolean => Math.abs(to.land - from.land) + Math.abs(to.sea - from.sea) > 0.1;
+
 /** Days that land and sea lag the sun by. */
 const LAG_LAND = 25;
 const LAG_SEA = 55;
