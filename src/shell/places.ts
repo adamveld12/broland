@@ -64,10 +64,12 @@ const MARS_PLACES: Places = [
 const PHOBOS_PLACES: Places = [
   ...START,
   ["Rim of Stickney", { lat: -2.6, lon: 290.35, facing: 84, time: 3_060 }],
+  ["Floor of Stickney", { lat: 1, lon: 311, facing: 90, time: 0 }],
 ];
 
 const DEIMOS_PLACES: Places = [
   ...START,
+  ["Edge of the southern hollow", { lat: -31, lon: 261, facing: 195, time: 0 }],
 ];
 
 /** Of the worlds of bare ground, by name. */

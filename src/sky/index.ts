@@ -1,8 +1,8 @@
 import { airFloor, bodyWgsl, type Body } from "../bodies/body.ts";
-import { AU, HDR_FORMAT, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type ViewState } from "../contracts.ts";
+import { AU, HDR_FORMAT, SUN, type CloudField, type CloudLayer, type FrameTargets, type ReliefMap, type TreeShadowMap, type Vec3, type ViewState } from "../contracts.ts";
 import { levelHeight, upAt } from "../bodies/shape.ts";
 import { createForestTables } from "../forest/index.ts";
-import { normalize, rotate, type MQuat, type MVec3 } from "../nav/math.ts";
+import { dot, normalize, rotate, set, type MQuat, type MVec3 } from "../nav/math.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { AIR_FLOATS, type Air } from "./air.ts";
@@ -786,10 +786,12 @@ export class Sky {
     const altitude = body.axes ? 10 * height : height;
     const [ux, uy, uz] = upAt(body, p, column);
     const muSun = ux * sx + uy * sy + uz * sz;
-    const day = smoothstep(-0.18, 0.2, muSun);
+    // From over the night of a bare world, sunlit land in view counts as if it lay below: else it would be all white.
+    const muLit = body.sea ? muSun : sunOnView(muSun, [ux, uy, uz], [sx, sy, sz], view, radius, Math.max(0, view.altitudeGround ?? height));
+    const day = smoothstep(-0.18, 0.2, muLit);
     // Above the cloud tops, leave headroom so their shape shows.
     const above = this.body.arid ? 0 : smoothstep(2_000, 10_000, altitude);
-    const used = USED * Math.log(this.dimming(muSun)) * (1 - smoothstep(10_000, 60_000, altitude));
+    const used = USED * Math.log(this.dimming(muLit)) * (1 - smoothstep(10_000, 60_000, altitude));
     const clouded = OVERCAST_USED * Math.log(Math.max(1, OVERCAST / this.metered)) * day * (1 - above);
     // The eye opens as an eclipse closes, though never as far as at night.
     const eclipsed = 2 * smoothstep(0.6, 1, eclipse) * day;
@@ -797,17 +799,16 @@ export class Sky {
     // It opens for ground as dark as a small moon's, too.
     const dark = body.moonlet ? DARK_GROUND : 0;
     // From space the lit planet and sun dominate; lift only on the close night side.
-    const nightSide = smoothstep(0, 0.5, -muSun) * (1 - smoothstep(1, 4, height / body.radius));
+    const nightSide = smoothstep(0, 0.5, -muLit) * (1 - smoothstep(1, 4, height / body.radius));
     const space = mix(Math.log(0.65), Math.log(4), nightSide);
     // Further from the sun it opens for most of what is missing.
     const o = view.sunOffset;
     // The poles never see a high sun; from far off the whole ball is in view.
-    const low = this.body.arid ? USED * Math.log(LOW_SUN / Math.min(LOW_SUN, Math.max(0.12, muSun))) * day * (1 - smoothstep(300_000, 3_000_000, altitude)) : 0;
+    const low = this.body.arid ? USED * Math.log(LOW_SUN / Math.min(LOW_SUN, Math.max(0.12, muLit))) * day * (1 - smoothstep(300_000, 3_000_000, altitude)) : 0;
     const far = low + mix(USED, 1, smoothstep(20_000, 300_000, altitude)) * 2 * Math.log(Math.hypot(o[0], o[1], o[2]) / AU);
     let target = mix(ground, space, smoothstep(20_000, 300_000, altitude)) + far + dark;
 
-    const [x, y, z, w] = view.orientation;
-    const facing = -(2 * (x * z + w * y) * o[0] + 2 * (y * z - w * x) * o[1] + (1 - 2 * (x * x + y * y)) * o[2]) / (Math.hypot(o[0], o[1], o[2]) || 1);
+    const facing = dot(rotate(view.orientation, AHEAD, probe), o) / (Math.hypot(o[0], o[1], o[2]) || 1);
     const off = Math.acos(Math.max(-1, Math.min(1, facing)));
     const inView = 1 - smoothstep(0, view.fovY, off - alpha);
     // Nor do clouds or trees stand before a setting sun: it closes against the glow around it.
@@ -822,6 +823,29 @@ export class Sky {
   }
 }
 
+/**
+ * Sine of the sun's height where it stands highest over the ground in view, at least `mu`, that
+ * below the camera. `above` is the camera's height over the ground, `radius` from the centre;
+ * `up` and `sun` are unit vectors.
+ */
+function sunOnView(mu: number, up: Vec3, sun: Vec3, { orientation, fovY }: ViewState, radius: number, above: number): number {
+  const ground = radius - above;
+  const reach = Math.tan(fovY / 2);
+  let most = mu;
+  for (let y = -1; y <= 1; y += 0.4) {
+    for (let x = -1.8; x <= 1.8; x += 0.45) {
+      const ray = normalize(rotate(orientation, set(x * reach, y * reach, -1, probe), probe), probe);
+      const along = -dot(ray, up) * radius;
+      const apart = Math.sqrt(Math.max(0, radius * radius - along * along));
+      // Past the edge of the world it takes that, which may be a thin crescent.
+      if (along <= 0 || apart > 1.15 * ground) continue;
+      const far = along - Math.sqrt(Math.max(0, ground * ground - apart * apart));
+      most = Math.max(most, (mu * radius + far * dot(ray, sun)) / Math.max(ground, apart));
+    }
+  }
+  return most;
+}
+
 function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
@@ -829,3 +853,5 @@ function mix(a: number, b: number, t: number): number {
 const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const;
 const rotation: MQuat = [0, 0, 0, 1];
 const column: MVec3 = [0, 0, 0];
+const AHEAD: Vec3 = [0, 0, -1];
+const probe: MVec3 = [0, 0, 0];
