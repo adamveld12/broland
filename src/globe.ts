@@ -27,6 +27,7 @@ import { Precipitation } from "./precipitation/index.ts";
 import { Rehearsal } from "./rehearsal.ts";
 import { Relief } from "./relief/index.ts";
 import { Rivers } from "./rivers/index.ts";
+import { Rocks } from "./rocks/index.ts";
 import { Roads } from "./roads/index.ts";
 import type { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
@@ -532,9 +533,10 @@ function* makeBare(shared: Shared, placed: Placed): Making {
   yield;
   const relief = new Relief(device, body, producer, paint);
   yield;
+  const shadows = arid && new TreeShadows(device);
   const air = new Air();
   // Made in the Earth's air, which the exposure is measured against.
-  const sky = new Sky(device, body, (time, out) => bodyRotation(system, placed, time, out), uniforms.layout, air, noTrees(device), relief, noRain(device));
+  const sky = new Sky(device, body, (time, out) => bodyRotation(system, placed, time, out), uniforms.layout, air, shadows ?? noTrees(device), relief, noRain(device));
   const neighbours = new Neighbours(system, placed);
   const light = new MainLight(body);
   const balls = new Balls(device, sky.composing, neighbours, body);
@@ -552,6 +554,8 @@ function* makeBare(shared: Shared, placed: Placed): Making {
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });
+  yield;
+  const rocks = arid && new Rocks(device, land, arid.colours.rock, uniforms.layout, lighting, shadows!.casterLayout);
   const groundAir = { humidity: 0, fog: 0, height: 0, low: 0, cover: 0 };
   const readings: Readings = weather
     ? {
@@ -583,7 +587,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
     },
     systems: {},
     get ready() {
-      return terrain.settled && relief.settled;
+      return terrain.settled && relief.settled && (rocks?.settled ?? true);
     },
     get progress() {
       return this.ready ? 1 : Math.min(0.05 + 0.95 * terrain.progress, 0.99);
@@ -626,11 +630,18 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       // After the simulators' steps, which press the ruts.
       tracks.update(view, clock.time, navigator.jumps, 0, 0);
       terrain.update(view, encoder, targets.width / targets.height, 1);
+      if (rocks) {
+        rocks.update(view);
+        shadows!.update(view, light.offset, encoder, rocks);
+      }
       relief.update(view, light.offset, encoder);
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },
     draw(encoder, view) {
-      drawScene(shared, encoder, (pass) => terrain.draw(pass), scene.occupied ? (pass) => scene.draw(pass, view) : null);
+      drawScene(shared, encoder, (pass) => {
+        terrain.draw(pass);
+        rocks?.draw(pass);
+      }, scene.occupied ? (pass) => scene.draw(pass, view) : null);
     },
     finish(frame, view) {
       const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, undefined, (pass) => balls.draw(pass, false));

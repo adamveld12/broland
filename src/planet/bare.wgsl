@@ -1,6 +1,6 @@
 // The ground of any world without a sea or life. Mirrors bare.ts, formula for
 // formula. A world puts its own shader after it, which gives land_Own,
-// land_CROWD, land_DEPTH, land_HOLD, land_start(), land_kept(), land_colour() and land_face(): see bareCode.
+// land_CROWD, land_DEPTH, land_MOUND, land_HOLD, land_start(), land_kept(), land_colour() and land_face(): see bareCode.
 // Needs `body_RADIUS`, the body's height bounds and hash() and corner() of
 // terrain.wgsl before it. As there, no large coordinate is held in f32: positions are
 // metres from the tile centre, and each lattice carries that centre's cell and
@@ -46,7 +46,7 @@ const bare_LARGEST_CELL = 560000.0;
 struct bare_State {
   a: vec4f,          // xy: height at both spacings; z: tone; w: age of what has wiped the ground since
   b: vec4f,          // x: fresh dust; y: rays; z: share of smooth plains; w: albedo of the large ground
-  c: vec4f,          // x: factor on the small roughness; y: on the stones; z: share under dunes
+  c: vec4f,          // x: factor on the small roughness; y: share of the stones that lie here; z: share under dunes
 }
 
 var<private> bare_state: bare_State;
@@ -166,10 +166,10 @@ fn bare_craters(delta: vec3f, spacings: vec2f, from_: i32, to: i32) {
         let b = hash(c, seed ^ 0x9e3779b9u);
         if (second == 3u && size < 40.0) {
           let share = f32(b & 1023u) / 1023.0;
-          let stone = size * (0.035 + 0.09 * share * share * share * share);
+          let stone = size * (0.035 + 0.09 * share * share * share * share) * land_MOUND;
           let x = sqrt(max(across, 0.0)) / stone * (1.0 + 0.3 * clamp(n, -1.0, 1.0));
           if (x >= 1.0 || (b & 0x100000u) == 0u) { continue; }
-          let w = inside * bare_weights(3.0 * stone, spacings) * own.y;
+          let w = inside * bare_weights(3.0 * stone, spacings) * saturate((own.y - f32((b >> 21u) & 1023u) / 1023.0) * 8.0 + own.y);
           h += w * 0.7 * stone * (1.0 - x * x);
           bright = max(bright, w.x * saturate(3.0 * (1.0 - x)));
           continue;

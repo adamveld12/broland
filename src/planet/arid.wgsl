@@ -52,9 +52,10 @@ struct land_Own {
 
 const arid_TURN = 6.283185307;
 
-// Wind and sand have worn the small craters away.
+// Wind and sand have worn the small craters away, and ice and dunes lie over them.
 fn land_kept(radius: f32, age: f32) -> f32 {
-  return saturate((age - 0.92 * (1.0 - saturate(log2(radius / 40.0) / 7.0))) * 8.0);
+  return saturate((age - 0.92 * (1.0 - saturate(log2(radius / 40.0) / 7.0))) * 8.0)
+    * (1.0 - max(saturate(bare_state.b.w), saturate(bare_state.c.z)) * (1.0 - smoothstep(400.0, 3000.0, radius)));
 }
 
 // A slope of `rise` metres in layers.
@@ -71,7 +72,7 @@ fn arid_weight(i: i32, spacing: f32) -> f32 {
 }
 
 fn arid_crest(t: f32) -> f32 {
-  return select(0.5 + 0.5 * cos(3.14159265 * (t - 0.8) / 0.2), 0.5 - 0.5 * cos(3.14159265 * t / 0.8), t < 0.8);
+  return select(0.5 + 0.5 * cos(3.14159265 * (t - 0.7) / 0.3), 0.5 - 0.5 * cos(3.14159265 * t / 0.7), t < 0.7);
 }
 
 // Place between two crests of the dunes on noise `i`'s lattice.
@@ -98,8 +99,9 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     lowland.height.x + 250.0 * n[1] + 130.0 * n[2] + 70.0 * n[3], low);
   var smooth_ = low;
   var rough = 1.0;
-  var stony = 1.0;
-  var dark = 0.42 + 0.45 * n[1] + 0.5 * n[2] + 0.3 * n[3] + 0.2 * n[4] + 0.1 * n[5];
+  // Stones lie in fields, with bare dust between.
+  var stony = 0.12 + 0.75 * smoothstep(-0.12, 0.3, n[10] + 0.7 * n[12]);
+  var dark = 0.4 + 0.3 * n[1] + 0.3 * n[2] + 0.35 * n[3] + 0.3 * n[4] + 0.25 * n[5] + 0.2 * n[6] + 0.12 * n[7];
 
   let rise = bare.own.rise;
   let swell = 1.0 - smoothstep(0.0, 1.0, length(delta - rise.at.xyz) * R / rise.at.w * (1.0 + 0.12 * n[1] + 0.08 * n[2]));
@@ -126,8 +128,9 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     let distance = length(from_) * R;
     let radius = shield.at.w;
     if (distance >= 1.25 * radius) { continue; }
-    let x = distance / radius * (1.0 + 0.05 * n[4] + 0.035 * n[5] + 0.022 * n[6] + 0.012 * n[7] + 0.006 * n[8] + 0.003 * n[9]);
-    let edge = 1.0 - smoothstep(0.965, 1.02, x);
+    let x = distance / radius * (1.0 + 0.05 * n[4] + 0.035 * n[5] + 0.022 * n[6]
+      + 0.022 * abs(n[7]) + 0.014 * abs(n[8]) + 0.007 * abs(n[9]) + 0.003 * abs(n[10]) - 0.01);
+    let edge = 1.0 - smoothstep(0.975, 1.012, x);
     let te = dot(from_, shield.east.xyz);
     let tn = from_.z * cos(shield.east.w) - (from_.x * shield.east.y - from_.y * shield.east.x) * sin(shield.east.w);
     let turn = atan2(tn, select(te, 1.0, distance < 0.01)) / arid_TURN + 0.5;
@@ -147,7 +150,7 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     let cliff = shield.form.y;
     let top = h + shield.form.x + cliff;
     var foot = 0.0;
-    if (cliff > 0.0) { foot = arid_steps(cliff * edge, arid_LAYER, 0.5 * arid_weight(9, spacing)); }
+    if (cliff > 0.0) { foot = arid_steps(cliff * edge, arid_LAYER, 0.25 * arid_weight(9, spacing)); }
     h += foot + shield.form.x * max(0.0, 1.0 - pow(x, 1.4)) + 220.0 * flows;
     let caldera = shield.form.z;
     for (var k = 0; k < 3; k++) {
@@ -161,7 +164,7 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     }
     smooth_ = max(smooth_, edge);
     erased = max(erased, 1.1 * edge);
-    dark += (0.62 + 0.45 * flows - 0.35 * x - dark) * 0.85 * select(smoothstep(0.0, 0.6, 1.0 - x), edge, cliff > 0.0);
+    dark += (0.7 + 0.45 * flows - 0.3 * x - dark) * 0.85 * select(smoothstep(0.0, 0.6, 1.0 - x), edge, cliff > 0.0);
   }
 
   // The caps: domes of layers, cut by troughs that wind out from the pole.
@@ -195,10 +198,10 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     ice = 1.0 - smoothstep(0.985, 1.005, wide);
     // The wall towards the equator shows its layers; the ice thins to its edge.
     dust = saturate(0.95 * deep * smoothstep(0.01, 0.06, winding) * (1.0 - smoothstep(0.13, 0.2, winding))
-      + 0.85 * smoothstep(0.8, 1.0, wide) + 0.3 * n[4] + 0.15 * n[5] - 0.02);
+      + 0.85 * smoothstep(0.8, 1.0, wide) + 0.25 * n[4] + 0.15 * n[5] - 0.05);
     // The warm south side of its ice is eaten into flat-floored pits.
     if (!north) { h -= 9.0 * ice * smoothstep(0.12, 0.2, n[13]); }
-    erased = max(erased, 1.2 * max(dome, ice));
+    erased = max(erased, 1.2 * (1.0 - smoothstep(0.98, 1.1, u)));
     stony *= 1.0 - max(0.9 * dome, ice);
     rough *= 1.0 - 0.85 * ice;
     dark = mix(dark, 0.25, dome);
@@ -253,7 +256,7 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
     erased = max(erased, 1.08 * slope);
     ice *= 1.0 - slope;
     dust *= 1.0 - slope;
-    dark = mix(dark, 0.8 + 0.7 * n[4] + 0.5 * n[6], inside * slope);
+    dark = mix(dark, 0.95 + 0.6 * n[4] + 0.4 * n[6], inside * slope);
   }
 
   // Dunes, in rows across the wind: a long back and a short steep face.
@@ -267,23 +270,22 @@ fn arid_land(delta: vec3f, spacing: f32) -> bare_State {
   if (sand > 0.0) {
     let polar = abs(dir.z) > 0.75;
     let big = saturate(0.62 + 1.1 * n[11] + 0.5 * n[9]);
-    h += sand * (arid_weight(13, spacing) * 28.0 * big * arid_crest(arid_row(12, polar, local, 0.9 * n[10] + 0.35 * n[11]))
-      + arid_weight(15, spacing) * 2.4 * arid_crest(arid_row(14, polar, local, 1.2 * n[12] + 0.5 * n[13]))
+    h += sand * (arid_weight(13, spacing) * 42.0 * big * arid_crest(arid_row(12, polar, local, 0.9 * n[10] + 0.35 * n[11]))
+      + arid_weight(15, spacing) * 4.5 * arid_crest(arid_row(14, polar, local, 1.2 * n[12] + 0.5 * n[13]))
       + arid_weight(18, spacing) * 0.16 * arid_crest(arid_row(17, polar, local, 2.0 * n[14])));
-    erased = max(erased, 1.2 * sand);
     stony *= 1.0 - sand;
     rough *= 1.0 - 0.85 * sand;
   }
 
   for (var i = 0; i < arid_SHADES; i++) {
     let shade_ = bare.own.shades[i];
-    let x = length(delta - shade_.at.xyz) * R / shade_.at.w + 0.3 * n[2] + 0.25 * n[3] + 0.15 * n[4] + 0.08 * n[5];
-    dark += shade_.form.x * (1.0 - smoothstep(0.35, 1.0, x)) * (1.0 - ice);
+    let x = length(delta - shade_.at.xyz) * R / shade_.at.w + 0.5 * n[2] + 0.5 * n[3] + 0.35 * n[4] + 0.25 * n[5] + 0.15 * n[6];
+    dark += shade_.form.x * (1.0 - smoothstep(0.2, 1.1, x)) * (1.0 - ice);
   }
 
   let tone = 0.06 * n[4] + 0.06 * n[5] + 0.05 * n[6] + 0.05 * n[7];
   // On ice, the dust that veils it.
-  let veil = mix(saturate(dark), dust, saturate(ice));
+  let veil = mix(smoothstep(0.05, 0.95, dark), dust, saturate(ice));
   return bare_State(vec4f(h, h, tone, erased), vec4f(0.0, veil, smooth_, ice), vec4f(rough, stony, sand, 0.0));
 }
 
@@ -300,24 +302,29 @@ fn land_start(delta: vec3f, spacings: vec2f) {
 
 fn land_colour() -> vec3f {
   let s = bare_state;
-  let ground = mix(mix(mix(vec3f(0.39, 0.205, 0.1), vec3f(0.13, 0.084, 0.057), s.b.y) * (1.0 + s.a.z), vec3f(0.15, 0.1, 0.075), 0.6 * saturate(s.b.x)),
-    vec3f(0.095, 0.066, 0.052), 0.85 * saturate(s.c.z));
-  return mix(ground, mix(vec3f(0.8, 0.79, 0.77), vec3f(0.52, 0.35, 0.24), s.b.y) * (1.0 + 0.15 * s.a.z), saturate(s.b.w));
+  let swept = mix(arid_dust, arid_dark, s.b.y) * (1.0 + s.a.z);
+  let ground = mix(mix(swept, arid_rock, 0.6 * saturate(s.b.x)), arid_sand, 0.85 * saturate(s.c.z));
+  return mix(ground, mix(arid_frost, arid_veil, s.b.y) * (1.0 + 0.15 * s.a.z), saturate(s.b.w));
 }
 
-// Layers of `thick` metres, as far as a texel that spans `rise` metres shows them.
+// Layers about `thick` metres thick, each of its own shade, -1 to 1, as far as a texel that spans `rise` metres shows them.
 fn arid_layers(height: f32, thick: f32, rise: f32) -> f32 {
-  return sin(height * arid_TURN / thick) * saturate(thick / (3.0 * rise) - 1.0);
+  let seen = saturate(thick / (2.0 * rise) - 1.0);
+  if (seen <= 0.0) { return 0.0; }
+  let at = height / thick;
+  let i = i32(floor(at));
+  let a = hash(vec3i(i, i32(thick), 0), arid_SEED);
+  let b = hash(vec3i(i + 1, i32(thick), 0), arid_SEED);
+  return seen * (mix(f32(a & 1023u), f32(b & 1023u), smoothstep(0.25, 0.75, fract(at))) / 511.5 - 1.0);
 }
 
 // Dust slides off what is steep, and the layers show.
 fn land_face(colour: vec3f, flatness: f32, height: f32, texel: f32) -> vec3f {
   let slope = sqrt(max(1.0 - flatness * flatness, 0.0));
   let bright = smoothstep(0.35, 0.6, colour.g);
-  let bare_ = mix(smoothstep(0.32, 0.6, slope), 0.8 * smoothstep(0.05, 0.25, slope), bright);
-  if (bare_ <= 0.0) { return colour; }
+  let steep = mix(smoothstep(0.32, 0.6, slope), 0.8 * smoothstep(0.05, 0.25, slope), bright);
+  if (steep <= 0.0) { return colour; }
   let rise = max(slope * texel, 1e-3);
-  let layers = 0.5 * arid_layers(height, 310.0, rise) + 0.5 * arid_layers(height + 40.0, 97.0, rise) + 0.35 * arid_layers(height, 23.0, rise) + 0.25 * arid_layers(height, 6.1, rise);
-  let rock = mix(vec3f(0.2, 0.125, 0.082), vec3f(0.5, 0.35, 0.25), bright);
-  return mix(colour, rock * (1.0 + 0.28 * layers), bare_);
+  let layers = 0.34 * arid_layers(height, 170.0, rise) + 0.3 * arid_layers(height, 47.0, rise) + 0.24 * arid_layers(height, 13.0, rise) + 0.2 * arid_layers(height, 3.0, rise);
+  return mix(colour, mix(arid_wall, arid_strata, bright) * (1.0 + 0.45 * layers), steep);
 }

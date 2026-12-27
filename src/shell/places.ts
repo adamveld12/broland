@@ -46,13 +46,13 @@ export const TERRA_PLACES: Places = [
 
 export const MARS_PLACES: Places = [
   ...START,
-  ["Canyon rim", { lat: -12.285, lon: 286.5, facing: 10 }],
+  ["Canyon rim", { lat: -12.20107, lon: 286.83086, facing: 0 }],
   ["Canyon floor", { lat: -12.05, lon: 286.5, facing: 200 }],
-  ["Olympus Mons, summit", { lat: 17.945, lon: 226.2, facing: 340 }],
+  ["Olympus Mons, summit", { lat: 18.04869, lon: 226.08547, facing: 45 }],
   ["Olympus Mons, cliff", { lat: 24, lon: 226.2, facing: 200 }],
-  ["Dune field", { lat: 80.2, lon: 180, facing: 20 }],
+  ["Dune field", { lat: -45.6446, lon: 37.444, facing: 150 }],
   ["North cap", { lat: 86, lon: 120, facing: 300 }],
-  ["Edge of the north cap", { lat: 80.4, lon: 320, facing: 20 }],
+  ["Edge of the north cap", { lat: 83.961, lon: 314.2355, facing: 290 }],
   ["Hellas basin", { lat: -42, lon: 70 }],
   ["Northern plains", { lat: 40, lon: 150 }],
 ];

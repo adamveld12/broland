@@ -20,6 +20,8 @@ const LEVELS = 20;
 const LEVEL_NOISE = 4;
 const LARGEST_NOISE = 1_600_000;
 const LARGEST_CELL = 560_000;
+/** Which of a small cell's four is its stone. */
+const STONE = 3;
 /** The largest noises, which `start` and the largest craters share. */
 export const EARLY = 6;
 
@@ -28,10 +30,10 @@ const OWN_AT = 16;
 const OCTAVE = 8;
 
 /** The shader of a world's ground, with the hash and gradient helpers it shares with terrain.wgsl. Put `bodyWgsl` before it. */
-export const bareCode = ({ body, own, crowd, depth, hold }: Land): string =>
+export const bareCode = ({ body, own, crowd, depth, mound, hold }: Land): string =>
   `const bare_MIN_HEIGHT = ${body.minHeight.toFixed(1)};\nconst bare_MAX_HEIGHT = ${body.maxHeight.toFixed(1)};\n` +
   terrainShader.slice(terrainShader.indexOf("fn hash("), terrainShader.indexOf("fn noise(")) +
-  `const land_CROWD = ${crowd}u;\nconst land_DEPTH = ${depth.toFixed(4)};\nconst land_HOLD = ${hold.toFixed(1)};\n` + shader + own.shader;
+  `const land_CROWD = ${crowd}u;\nconst land_DEPTH = ${depth.toFixed(4)};\nconst land_MOUND = ${mound.toFixed(4)};\nconst land_HOLD = ${hold.toFixed(1)};\n` + shader + own.shader;
 
 /** Bytes of `bare_Tile`. */
 export const tileBytes = ({ own }: Land): number => (OWN_AT + own.words + (NOISES + LEVELS) * OCTAVE) * 4;
@@ -58,7 +60,7 @@ export interface State {
   rays: number;
   smooth: number;
   base: number;
-  /** Factors on the small roughness and on the stones. */
+  /** Factor on the small roughness, and share of the stones that lie here. */
   rough: number;
   stony: number;
 }
@@ -87,6 +89,8 @@ export abstract class Land {
   /** Large craters in a cell beyond the usual two, and how deep all are against the Moon's. */
   readonly crowd: number = 0;
   readonly depth: number = 1;
+  /** Size of the mounds that stand for the stones, against the stones. */
+  readonly mound: number = 1;
   /** Metres between vertices up to which the large features are worked out at them alone, being smooth between. */
   readonly hold: number = 1e6;
   /** Share of a crater that weather has left. */
@@ -159,6 +163,34 @@ export abstract class Land {
     return last;
   }
 
+  /**
+   * The stone of crater level `level` in a cell of its lattice, where there may be
+   * one: the direction to it, its radius and a random number of its own. Returns null for none.
+   */
+  stoneIn(level: number, x: number, y: number, z: number): { readonly dir: Vec3; readonly radius: number; readonly roll: number } | null {
+    const { wavelength: size, shift, seed: own } = this.levels[level];
+    const seed = own ^ Math.imul(STONE, 0x632be5ab);
+    const b = hash(x, y, z, seed ^ 0x9e3779b9);
+    if ((b & 0x100000) === 0) return null;
+    const a = hash(x, y, z, seed);
+    const at = (cell: number, axis: 0 | 1 | 2): number => (cell + (((a >>> (10 * axis)) & 1023) + 0.5) / 1024 - shift[axis]) * size;
+    const px = at(x, 0), py = at(y, 1), pz = at(z, 2), out = Math.hypot(px, py, pz);
+    if (Math.abs(out - this.body.radius) > 0.25 * size) return null;
+    const share = (b & 1023) / 1023;
+    return { dir: [px / out, py / out, pz / out], radius: size * (0.035 + 0.09 * share ** 4), roll: b };
+  }
+
+  /** Whether a stone with this number lies on the ground last asked for. */
+  bears(roll: number): boolean {
+    const { stony } = this.state;
+    return (stony - ((roll >>> 21) & 1023) / 1023) * 8 + stony > 0.5;
+  }
+
+  /** The levels that have stones, and the size of their cells and where their lattice starts. */
+  get stony(): readonly { readonly level: number; readonly size: number; readonly shift: Vec3 }[] {
+    return this.levels.flatMap(({ wavelength: size, shift }, level) => (size < 40 ? [{ level, size, shift }] : []));
+  }
+
   /** bare_craters of bare.wgsl. */
   private craters(dir: Vec3, px: number, py: number, pz: number, spacing: number): void {
     const { early, state: s, body: { radius: radiusOfBody } } = this;
@@ -197,12 +229,12 @@ export abstract class Land {
         const inside = clamp01((0.3 - Math.abs(lift) / size) * 10);
         if (inside <= 0) continue;
         const b = hash(cx, cy, cz, seed ^ 0x9e3779b9);
-        if (second === 3 && size < 40) {
+        if (second === STONE && size < 40) {
           const share = (b & 1023) / 1023;
-          const stone = size * (0.035 + 0.09 * share * share * share * share);
+          const stone = size * (0.035 + 0.09 * share * share * share * share) * this.mound;
           const x = (Math.sqrt(Math.max(across, 0)) / stone) * (1 + 0.3 * Math.min(Math.max(n, -1), 1));
           if (x >= 1 || (b & 0x100000) === 0) continue;
-          const w = inside * weightOf(3 * stone, spacing) * s.stony;
+          const w = inside * weightOf(3 * stone, spacing) * clamp01((s.stony - ((b >>> 21) & 1023) / 1023) * 8 + s.stony);
           h += w * 0.7 * stone * (1 - x * x);
           bright = Math.max(bright, w * clamp01(3 * (1 - x)));
           continue;

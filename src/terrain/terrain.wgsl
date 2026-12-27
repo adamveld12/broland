@@ -51,8 +51,8 @@ const SEA = ${SEA};
 const FADE_FRAMES = 15.0;
 
 const R = body_RADIUS;
-// Bare gravel of a world without a sea is dust with pebbles in it: fainter.
-const DUST = ${DUST};
+// How strong the pebbles of bare gravel show: less where it is mostly dust.
+const LOOSE = ${LOOSE};
 const QUADS = ${QUADS};
 // Albedo, normal and cover: texels per side and per mesh quad, and the border.
 const TEXELS = ${TEXELS}.0;
@@ -366,7 +366,7 @@ fn grain(offset: vec3f, dx: vec3f, dy: vec3f, flat: vec3f, perMetre: i32) -> Gra
 
 // Sub-texel variation: features of about 1 m, 25 cm and 5 cm worked out per
 // pixel close by, and the first two from the grain texture beyond.
-fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, up: vec3f, offset: vec3f, dx: vec3f, dy: vec3f,
+fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, dune: f32, up: vec3f, offset: vec3f, dx: vec3f, dy: vec3f,
   footprint: f32) -> Ground {
   let near = 1.0 - smoothstep(30.0, 60.0, length(offset));
   // An octave vanishes before its cells shrink to two pixels.
@@ -381,10 +381,11 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, up: vec3
   let snow = smoothstep(0.35, 0.6, luma);
   let grey = 1.0 - smoothstep(0.03, 0.1, albedo.r - albedo.b);
   // Broken stone lies as pebbles, not in the long creases of a rock face.
-  let loose = gravel * (1.0 - snow) * select(1.0, 0.45, DUST);
-  let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow) * (1.0 - gravel);
+  let loose = gravel * (1.0 - snow) * LOOSE;
+  // Without a sea the sand is dark and grey as rock, on slopes too.
+  let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow) * (1.0 - gravel) * (1.0 - dune);
   let grass = smoothstep(-0.05, 0.0, albedo.g - albedo.r) * (1.0 - snow) * (1.0 - rock) * (1.0 - gravel);
-  let soil = max(1.0 - snow - rock - grass - gravel * (1.0 - snow), 0.0);
+  let soil = max(1.0 - snow - rock - grass - gravel * (1.0 - snow), 0.0) * (1.0 - 0.7 * dune);
   // Per octave: albedo contrast, then bump height in metres.
   let contrast = grass * vec3f(0.25, 0.3, 0.45) + soil * vec3f(0.18, 0.22, 0.25)
     + rock * vec3f(0.3, 0.25, 0.18) + snow * vec3f(0.03, 0.02, 0.02) + loose * vec3f(0.35, 0.35, 0.22);
@@ -529,7 +530,7 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   if (albedo.a > 0.2) {
     // z: sand above one half, gravel below it.
     let loose = 2.0 * cover.z - 1.0;
-    ground = ground_detail(albedo.rgb, normal, slope, max(-loose, 0.0), normalize(in.vertical), in.offset, dx, dy, footprint);
+    ground = ground_detail(albedo.rgb, normal, slope, max(-loose, 0.0), max(loose, 0.0) * (1.0 - f32(SEA)), normalize(in.vertical), in.offset, dx, dy, footprint);
     if (length(in.offset) < 80.0) {
       ground = ground_material(ground, max(loose, 0.0), 2.0 * cover.w - 1.0, slope, in.heightMorph.x, in.offset, footprint);
     }

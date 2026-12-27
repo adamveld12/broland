@@ -18,7 +18,11 @@ export const MARS: Body = {
   arid: {
     haze: [0.42, 0.27, 0.16],
     ground: [0.26, 0.145, 0.08],
-    air: PRESETS.mars,
+    colours: {
+      dust: [0.4, 0.215, 0.105], dark: [0.12, 0.08, 0.057], rock: [0.15, 0.1, 0.075], sand: [0.095, 0.066, 0.052],
+      frost: [0.86, 0.85, 0.83], veil: [0.52, 0.35, 0.24], wall: [0.21, 0.13, 0.085], strata: [0.52, 0.37, 0.27],
+    },
+    air: { ...PRESETS.mars, density: 0.1, dust: 9.5, dustColour: [0.98, 0.8, 0.6], glowTint: 0.19 },
     climate: { mean: 213, frost: 148, swing: 36, lapse: 0.0025, vapour: 0.12, pressure: 610, gas: 188.9 },
     high: 1_800,
     low: { lat: 67, lon: 208, long: 89 * DEG, short: 72 * DEG, height: -4_400 },
@@ -72,13 +76,13 @@ export const MARS: Body = {
     ],
     shades: [
       // Syrtis, Acidalia, the dark belt of the south and Utopia.
-      { lat: 10, lon: 69, radius: 750_000, amount: 0.75 }, { lat: 44, lon: 330, radius: 1_150_000, amount: 0.6 },
-      { lat: -28, lon: 350, radius: 1_300_000, amount: 0.45 }, { lat: -22, lon: 115, radius: 1_500_000, amount: 0.4 },
-      { lat: -38, lon: 175, radius: 1_400_000, amount: 0.45 }, { lat: -45, lon: 235, radius: 1_200_000, amount: 0.35 },
-      { lat: -12, lon: 300, radius: 700_000, amount: 0.3 }, { lat: 78, lon: 190, radius: 700_000, amount: 0.45 }, { lat: 50, lon: 105, radius: 900_000, amount: 0.35 },
+      { lat: 10, lon: 69, radius: 750_000, amount: 0.9 }, { lat: 44, lon: 330, radius: 1_150_000, amount: 0.84 },
+      { lat: -28, lon: 350, radius: 1_300_000, amount: 0.63 }, { lat: -22, lon: 115, radius: 1_500_000, amount: 0.56 },
+      { lat: -38, lon: 175, radius: 1_400_000, amount: 0.63 }, { lat: -45, lon: 235, radius: 1_200_000, amount: 0.49 },
+      { lat: -12, lon: 300, radius: 700_000, amount: 0.42 }, { lat: 78, lon: 190, radius: 700_000, amount: 0.63 }, { lat: 50, lon: 105, radius: 900_000, amount: 0.49 },
       // Tharsis, Arabia, Elysium, Amazonis and Hellas lie under bright dust.
-      { lat: 10, lon: 245, radius: 2_100_000, amount: -0.6 }, { lat: 22, lon: 25, radius: 1_500_000, amount: -0.55 },
-      { lat: 22, lon: 160, radius: 1_200_000, amount: -0.45 }, { lat: 15, lon: 200, radius: 1_200_000, amount: -0.45 }, { lat: -43, lon: 70, radius: 1_000_000, amount: -0.5 },
+      { lat: 10, lon: 245, radius: 2_000_000, amount: -0.49 }, { lat: 22, lon: 25, radius: 1_500_000, amount: -0.63 },
+      { lat: 22, lon: 160, radius: 1_200_000, amount: -0.63 }, { lat: 15, lon: 200, radius: 1_200_000, amount: -0.63 }, { lat: -43, lon: 70, radius: 1_000_000, amount: -0.7 },
     ],
   },
 };

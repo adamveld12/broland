@@ -42,7 +42,7 @@ const LEVELS_AT = 12;
 const FADE_FRAMES = 15;
 const MAX_REQUESTS = SLOTS * 4;
 /** Tiles no larger than this, metres, are not split. A small world sees further round itself, and would run out of slots. */
-const FINEST_TILE = 50;
+const FINEST_TILE = 52;
 /** Tiles a first view takes, about. */
 const FIRST_VIEW = 300;
 
@@ -152,7 +152,7 @@ export class Terrain {
 
     const code = terrainSource
       .replace("${QUADS}", `${TILE_QUADS}u`)
-      .replace("${DUST}", String(!body.sea))
+      .replace("${LOOSE}", body.sea ? "1.0" : "0.45")
       .replace("${TEXELS}", String(TILE_FINE_TEXELS))
       .replace("${SPLIT}", String(TILE_SPLIT))
       .replaceAll("${GRAIN_CELLS}", String(GRAIN_CELLS))

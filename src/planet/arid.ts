@@ -6,7 +6,7 @@
  */
 import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
-import type { AirSettings } from "../sky/air.ts";
+import type { AirSettings, Colour } from "../sky/air.ts";
 import type { AridClimate } from "../weather/arid.ts";
 import { clamp01, EARLY, Land, mix, type Own } from "./bare.ts";
 import { smoothstep } from "./biomes.ts";
@@ -26,9 +26,22 @@ interface Round extends Spot {
 
 export interface AridLand {
   /** Colour of the dusty air at the rim of its ball, linear. */
-  readonly haze: readonly [number, number, number];
+  readonly haze: Colour;
   /** What the ground throws back of the light, on the whole. */
-  readonly ground: readonly [number, number, number];
+  readonly ground: Colour;
+  readonly colours: {
+    readonly dust: Colour;
+    /** Ground that the wind has swept. */
+    readonly dark: Colour;
+    readonly rock: Colour;
+    readonly sand: Colour;
+    readonly frost: Colour;
+    /** Ice under dust. */
+    readonly veil: Colour;
+    /** Steep walls, of rock and of ice. */
+    readonly wall: Colour;
+    readonly strata: Colour;
+  };
   readonly air: AirSettings;
   readonly climate: AridClimate;
   /** Heights of the two halves, and the ellipse of the low one: half axes in radians, the short one along the meridian. */
@@ -157,6 +170,8 @@ export class Arid extends Land {
   private readonly n = new Float64Array(NEAR);
   override readonly crowd = CROWD;
   override readonly depth = DEPTH;
+  // Boulders lie over them.
+  override readonly mound = 0.62;
   // Rims and cliffs are sharp.
   override readonly hold = 30;
 
@@ -177,7 +192,8 @@ export class Arid extends Land {
     const counts = { TROUGHS: this.troughs.length, SLIDES: this.slides.length, SHIELDS: this.shields.length, BASINS: this.basins.length, DUNES: this.dunes.length, SHADES: this.shades.length };
     this.own = {
       shader: Object.entries({ ...counts, SEED: `${body.seed}u`, NEAR, LAYER: `${LAYER}.0`, CAP_LAYER: `${CAP_LAYER}.0`, TROUGH: `${TROUGH}.0`, ARMS: `${ARMS}.0` })
-        .map(([name, value]) => `const arid_${name} = ${value};\n`).join("") + shader,
+        .map(([name, value]) => `const arid_${name} = ${value};\n`)
+        .concat(Object.entries(data.colours).map(([name, colour]) => `const arid_${name} = vec3f(${colour.join(", ")});\n`)).join("") + shader,
       words: 4 * (4 + 2 + 2 * 4 + 3 * counts.TROUGHS + 2 * counts.SLIDES + 3 * counts.SHIELDS + 2 * counts.BASINS + counts.DUNES + 2 * counts.SHADES),
     };
   }
@@ -230,9 +246,9 @@ export class Arid extends Land {
     });
   }
 
-  /** Wind and sand have worn the small craters away. */
+  /** Wind and sand have worn the small craters away, and ice and dunes lie over them. */
   protected kept(radius: number, age: number): number {
-    return clamp01((age - 0.92 * (1 - clamp01(Math.log2(radius / 40) / 7))) * 8);
+    return clamp01((age - 0.92 * (1 - clamp01(Math.log2(radius / 40) / 7))) * 8) * (1 - Math.max(this.icy, this.sandy) * (1 - smoothstep(400, 3000, radius)));
   }
 
   /** arid_steps: a slope of `rise` metres in layers, seen from a slope with samples `spacing` apart. */
@@ -256,8 +272,9 @@ export class Arid extends Land {
     const reach = Math.atan2(across, lz) * Math.hypot(lx / data.low.long, ly / data.low.short) / Math.max(across, 1e-6);
     const low = 1 - smoothstep(0.95, 1.05, reach + 0.05 * n[2] + 0.035 * n[3] + 0.022 * n[4] + 0.014 * n[5] + 0.008 * n[6] + 0.005 * n[7]);
     let h = mix(data.high + 700 * n[0] + 600 * n[1] + 450 * n[2] + 280 * n[3], data.low.height + 250 * n[1] + 130 * n[2] + 70 * n[3], low);
-    let smooth = low, rough = 1, stony = 1;
-    let dark = 0.42 + 0.45 * n[1] + 0.5 * n[2] + 0.3 * n[3] + 0.2 * n[4] + 0.1 * n[5];
+    // Stones lie in fields, with bare dust between.
+    let smooth = low, rough = 1, stony = 0.12 + 0.75 * smoothstep(-0.12, 0.3, n[10] + 0.7 * n[12]);
+    let dark = 0.4 + 0.3 * n[1] + 0.3 * n[2] + 0.35 * n[3] + 0.3 * n[4] + 0.25 * n[5] + 0.2 * n[6] + 0.12 * n[7];
 
     const swell = 1 - smoothstep(0, 1, (away(dir, this.rise) * R) / data.rise.radius * (1 + 0.12 * n[1] + 0.08 * n[2]));
     h += data.rise.height * swell;
@@ -281,8 +298,9 @@ export class Arid extends Land {
       const { lat, lon, radius, scarp, caldera, pit, rise } = data.shields[i];
       const distance = away(dir, s) * R;
       if (distance >= 1.25 * radius) return;
-      const x = distance / radius * (1 + 0.05 * n[4] + 0.035 * n[5] + 0.022 * n[6] + 0.012 * n[7] + 0.006 * n[8] + 0.003 * n[9]);
-      const edge = 1 - smoothstep(0.965, 1.02, x);
+      const x = distance / radius * (1 + 0.05 * n[4] + 0.035 * n[5] + 0.022 * n[6]
+        + 0.022 * Math.abs(n[7]) + 0.014 * Math.abs(n[8]) + 0.007 * Math.abs(n[9]) + 0.003 * Math.abs(n[10]) - 0.01);
+      const edge = 1 - smoothstep(0.975, 1.012, x);
       const fx = dir[0] - s[0], fy = dir[1] - s[1], fz = dir[2] - s[2];
       const te = -fx * Math.sin(lon * DEG) + fy * Math.cos(lon * DEG);
       const tn = (fz * Math.cos(lat * DEG) - (fx * Math.cos(lon * DEG) + fy * Math.sin(lon * DEG)) * Math.sin(lat * DEG));
@@ -299,7 +317,7 @@ export class Arid extends Land {
       flows *= smoothstep(0.08, 0.3, x) * edge;
       const top = h + rise;
       const flank = Math.max(0, 1 - x ** 1.4);
-      const foot = scarp > 0 ? this.steps(scarp * edge, LAYER, 0.5 * this.weight(9, spacing)) : 0;
+      const foot = scarp > 0 ? this.steps(scarp * edge, LAYER, 0.25 * this.weight(9, spacing)) : 0;
       h += foot + (rise - scarp) * flank + 220 * flows;
       for (let k = 0; k < 3; k++) {
         const roll = hash(k, i, 5, this.body.seed);
@@ -311,7 +329,7 @@ export class Arid extends Land {
       }
       smooth = Math.max(smooth, edge);
       erased = Math.max(erased, 1.1 * edge);
-      dark += (0.62 + 0.45 * flows - 0.35 * x - dark) * 0.85 * (scarp > 0 ? edge : smoothstep(0, 0.6, 1 - x));
+      dark += (0.7 + 0.45 * flows - 0.3 * x - dark) * 0.85 * (scarp > 0 ? edge : smoothstep(0, 0.6, 1 - x));
     });
 
     // The caps: domes of layers, cut by troughs that wind out from the pole.
@@ -336,10 +354,10 @@ export class Arid extends Land {
       const wide = (away(dir, this.ice[cap]) * R) / iceAt.radius * (1 + ragged) + 0.05 * n[6] + 0.05 * n[7] + 0.05 * n[8] + 0.03 * n[9];
       ice = 1 - smoothstep(0.985, 1.005, wide);
       // The wall towards the equator shows its layers; the ice thins to its edge.
-      dust = clamp01(0.95 * deep * smoothstep(0.01, 0.06, winding) * (1 - smoothstep(0.13, 0.2, winding)) + 0.85 * smoothstep(0.8, 1, wide) + 0.3 * n[4] + 0.15 * n[5] - 0.02);
+      dust = clamp01(0.95 * deep * smoothstep(0.01, 0.06, winding) * (1 - smoothstep(0.13, 0.2, winding)) + 0.85 * smoothstep(0.8, 1, wide) + 0.25 * n[4] + 0.15 * n[5] - 0.05);
       // The warm south side of its ice is eaten into flat-floored pits.
       if (cap === 1) h -= 9 * ice * smoothstep(0.12, 0.2, n[13]);
-      erased = Math.max(erased, 1.2 * Math.max(dome, ice));
+      erased = Math.max(erased, 1.2 * (1 - smoothstep(0.98, 1.1, u)));
       stony *= 1 - Math.max(0.9 * dome, ice);
       rough *= 1 - 0.85 * ice;
       dark = mix(dark, 0.25, dome);
@@ -386,7 +404,7 @@ export class Arid extends Land {
       erased = Math.max(erased, 1.08 * slope);
       ice *= 1 - slope;
       dust *= 1 - slope;
-      dark = mix(dark, 0.8 + 0.7 * n[4] + 0.5 * n[6], inside * slope);
+      dark = mix(dark, 0.95 + 0.6 * n[4] + 0.4 * n[6], inside * slope);
     }
 
     // Dunes, in rows across the wind: a long back and a short steep face.
@@ -399,20 +417,19 @@ export class Arid extends Land {
     if (sand > 0) {
       const polar = Math.abs(dir[2]) > 0.75;
       const row = (k: number, bend: number): number => fract((polar ? this.lattice(DUNES[k], 0, px) : this.lattice(DUNES[k], 2, pz)) + bend);
-      const crest = (t: number): number => (t < 0.8 ? 0.5 - 0.5 * Math.cos((Math.PI * t) / 0.8) : 0.5 + 0.5 * Math.cos((Math.PI * (t - 0.8)) / 0.2));
+      const crest = (t: number): number => (t < 0.7 ? 0.5 - 0.5 * Math.cos((Math.PI * t) / 0.7) : 0.5 + 0.5 * Math.cos((Math.PI * (t - 0.7)) / 0.3));
       const big = clamp01(0.62 + 1.1 * n[11] + 0.5 * n[9]);
-      h += sand * (this.weight(DUNES[0] + 1, spacing) * 28 * big * crest(row(0, 0.9 * n[10] + 0.35 * n[11]))
-        + this.weight(DUNES[1] + 1, spacing) * 2.4 * crest(row(1, 1.2 * n[12] + 0.5 * n[13]))
+      h += sand * (this.weight(DUNES[0] + 1, spacing) * 42 * big * crest(row(0, 0.9 * n[10] + 0.35 * n[11]))
+        + this.weight(DUNES[1] + 1, spacing) * 4.5 * crest(row(1, 1.2 * n[12] + 0.5 * n[13]))
         + this.weight(DUNES[2] + 1, spacing) * 0.16 * crest(row(2, 2 * n[14])));
-      erased = Math.max(erased, 1.2 * sand);
       stony *= 1 - sand;
       rough *= 1 - 0.85 * sand;
     }
 
     this.shades.forEach((s, i) => {
       const { radius, amount } = data.shades[i];
-      const x = (away(dir, s) * R) / radius + 0.3 * n[2] + 0.25 * n[3] + 0.15 * n[4] + 0.08 * n[5];
-      dark += amount * (1 - smoothstep(0.35, 1, x)) * (1 - ice);
+      const x = (away(dir, s) * R) / radius + 0.5 * n[2] + 0.5 * n[3] + 0.35 * n[4] + 0.25 * n[5] + 0.15 * n[6];
+      dark += amount * (1 - smoothstep(0.2, 1.1, x)) * (1 - ice);
     });
 
     state.height = h;
@@ -420,7 +437,7 @@ export class Arid extends Land {
     state.erased = erased;
     state.bright = 0;
     // On ice, the dust that veils it.
-    state.rays = mix(clamp01(dark), dust, clamp01(ice));
+    state.rays = mix(smoothstep(0.05, 0.95, dark), dust, clamp01(ice));
     state.smooth = smooth;
     state.base = ice;
     state.rough = rough;
@@ -431,12 +448,10 @@ export class Arid extends Land {
 
   protected tint(_dir: Vec3, _px: number, _py: number, _pz: number, out: [number, number, number]): void {
     const { tone, bright, rays, base: ice } = this.state;
-    const mixed = (dust: number, dark: number, rock: number, sand: number, frost: number, veil: number): number => {
-      const ground = mix(mix(mix(dust, dark, rays) * (1 + tone), rock, 0.6 * bright), sand, 0.85 * this.sandy);
-      return mix(ground, mix(frost, veil, rays) * (1 + 0.15 * tone), ice);
-    };
-    out[0] = mixed(0.39, 0.13, 0.15, 0.095, 0.8, 0.52);
-    out[1] = mixed(0.205, 0.084, 0.1, 0.066, 0.79, 0.35);
-    out[2] = mixed(0.1, 0.057, 0.075, 0.052, 0.77, 0.24);
+    const { dust, dark, rock, sand, frost, veil } = this.data.colours;
+    for (let i = 0; i < 3; i++) {
+      const ground = mix(mix(mix(dust[i], dark[i], rays) * (1 + tone), rock[i], 0.6 * bright), sand[i], 0.85 * this.sandy);
+      out[i] = mix(ground, mix(frost[i], veil[i], rays) * (1 + 0.15 * tone), ice);
+    }
   }
 }

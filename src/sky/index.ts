@@ -74,6 +74,10 @@ const OVERCAST = 0.4;
 const OVERCAST_USED = 0.75;
 /** An eye gets used to most of the difference that another air or a weaker sun makes, by this power of it. */
 const USED = 0.75;
+/** Cosine of the sun from the vertical below which the eye opens for it on a world without clouds. */
+const LOW_SUN = 0.6;
+/** e-folds by which it closes when it faces a setting sun there. */
+const GLARE = 2.5;
 /** Stands in for `CloudField.shadow.wgsl` when there are no clouds. */
 const NO_SHADOW_WGSL = `struct cloud_Shadow { unused: vec4f }
 fn cloud_shadow(map: texture_2d<f32>, samp: sampler, params: cloud_Shadow, offset: vec3f, altitude: f32) -> f32 {
@@ -788,13 +792,17 @@ export class Sky {
     const space = mix(Math.log(0.65), Math.log(4), nightSide);
     // Further from the sun it opens for most of what is missing.
     const o = view.sunOffset;
-    const far = USED * 2 * Math.log(Math.hypot(o[0], o[1], o[2]) / AU);
+    // The poles never see a high sun; from far off the whole ball is in view.
+    const low = this.body.arid ? USED * Math.log(LOW_SUN / Math.min(LOW_SUN, Math.max(0.12, muSun))) * day * (1 - smoothstep(300_000, 3_000_000, altitude)) : 0;
+    const far = low + mix(USED, 1, smoothstep(20_000, 300_000, altitude)) * 2 * Math.log(Math.hypot(o[0], o[1], o[2]) / AU);
     let target = mix(ground, space, smoothstep(20_000, 300_000, altitude)) + far;
 
     const [x, y, z, w] = view.orientation;
     const facing = -(2 * (x * z + w * y) * o[0] + 2 * (y * z - w * x) * o[1] + (1 - 2 * (x * x + y * y)) * o[2]) / (Math.hypot(o[0], o[1], o[2]) || 1);
     const off = Math.acos(Math.max(-1, Math.min(1, facing)));
     const inView = 1 - smoothstep(0, view.fovY, off - alpha);
+    // Nor do clouds or trees stand before a setting sun: it closes against the glow around it.
+    if (this.body.arid) target -= GLARE * (1 - smoothstep(0, 0.9, off)) * (1 - smoothstep(0.05, 0.4, muSun)) * smoothstep(-0.25, -0.05, muSun) * (1 - smoothstep(20_000, 60_000, altitude));
     target = mix(target, Math.log(0.0007), smoothstep(0.03, 0.3, alpha) * inView);
 
     const now = performance.now();
