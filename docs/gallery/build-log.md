@@ -2,11 +2,25 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 955 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 960 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## Weather from causes
+
+<p class="h-label"><time datetime="2026-12-27T16:57">Sunday 27 December, 16:57</time></p>
+
+The Sun heats Terra, heat sets the air pressure, and pressure drives the wind. Lows and highs now move across the planet with the seasons, so there are calm days and gales. Storm waves are steeper and throw spray, the camera rides them, and it rains about as much as on Earth. The waves had been running against the wind; they now run with it. Hurricanes still have no eye.
+
+<div class="gallery">
+<figure><a href="../images/log/27-1656-36n4ug.webp"><img src="../images/log/small/27-1656-36n4ug.webp" width="640" height="360" alt="Rain falling among palms, ferns and red flowers, with water on red ground."></a><figcaption>Rain in the rainforest.<details><summary>Rain test · main agent · 89k tokens · 41 tool calls</summary>27 December, 16:56. Asked: “let&#x27;s bump precip supply and do it in this PR”</details></figcaption></figure>
+<figure><a href="../images/log/27-1637-7fb32k.webp"><img src="../images/log/small/27-1637-7fb32k.webp" width="640" height="360" alt="A tall dark wave close ahead, higher than the horizon, with spray along its crest."></a><figcaption>The storm seen from between the waves, which now run with the wind.<details><summary>Wave direction test · main agent · 16k tokens · 12 tool calls</summary>27 December, 16:37. Asked: “the storms feel great now, but the waves appear to be going the opposite direction of the spray so I&#x27;m confused by that.”</details></figcaption></figure>
+<figure><a href="../images/log/27-1613-2wp4up.webp"><img src="../images/log/small/27-1613-2wp4up.webp" width="640" height="360" alt="Spray blowing to the right off the crest of a dark wave."></a><figcaption>Spray off a breaking crest.<details><summary>Spray test · main agent · 162k tokens · 63 tool calls</summary>27 December, 16:13. Asked: “the storms look good but the waves still don&#x27;t feel tall enough, can we make them steeper? also is this expected - lots of foam but the sea doesn&#x27;t seem rough. let me know”</details></figcaption></figure>
+<figure><a href="../images/log/27-1602-3fu0j8.webp"><img src="../images/log/small/27-1602-3fu0j8.webp" width="640" height="360" alt="Low waves with patches of foam under a grey sky."></a><figcaption>The storm at sea before its waves were made steeper: much foam on a sea that is not rough.<details><summary>Storm wave test · main agent · 66k tokens · 26 tool calls</summary>27 December, 16:02. Asked: “the storms look good but the waves still don&#x27;t feel tall enough, can we make them steeper? also is this expected - lots of foam but the sea doesn&#x27;t seem rough. let me know”</details></figcaption></figure>
+<figure><a href="../images/log/27-1524-1irlh1.webp"><img src="../images/log/small/27-1524-1irlh1.webp" width="640" height="360" alt="A blue planet with white cloud bands and a comma of cloud over the ocean, against black space."></a><figcaption>Terra from orbit, with cloud wound around the lows.<details><summary>Weather test · main agent · 372k tokens · 135 tool calls</summary>27 December, 15:24. Asked: “ok let&#x27;s build this from the bottom up, start with heat then pressure and wind. first I want a design doc, a plan doc and these should be commited and pushed right away (so we can see them in the doc site) then plan how you will build this with parallel sub agents. Then do it in worktrees and collapse into one new PR. …”</details></figcaption></figure>
+</div>
 
 ## A page that agents can drive
 
