@@ -38,6 +38,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   /** The world the camera is at. */
   const globe = finish(makeGlobe(shared, placed));
   navigator.begin(globe.field, globe.suitable);
+  // The clock starts at a full moon in the middle of an eclipse, which leaves the Moon dark.
+  if (placed.parent) navigator.setTime(6 * 3600);
   const broland = {
     get sim() {
       return globe.sim;
