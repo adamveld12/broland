@@ -74,13 +74,14 @@ fn precip_moved(q: vec3f) -> vec3f {
 
 // The most that a weather sample lets fall, mm/h: x steadily from thick sheets,
 // y in showers from towers. Thin and broken cloud gives nothing, and a sheet
-// rains only in parts some hundred kilometres across.
+// rains only in parts some hundred kilometres across, larger the thicker it is:
+// the thickest lie around lows and in the equator's belt, where air rises.
 fn precip_supply(q: vec3f, weather: vec4f) -> vec2f {
   if (weather.r <= 0.72) { return vec2f(0.0); }
   let deep = smoothstep(0.62, 0.95, weather.g);
   let sheet = smoothstep(0.72, 1.0, weather.r);
   let wide = precip_noise(precip_moved(q) / 150000.0);
-  let steady = (0.2 * smoothstep(0.72, 0.8, weather.r) + 2.6 * sheet * sheet) * (1.0 - deep) * smoothstep(0.46, 0.66, wide);
+  let steady = (0.2 * smoothstep(0.72, 0.8, weather.r) + 2.6 * sheet * sheet) * (1.0 - deep) * smoothstep(0.46, 0.66, wide + 0.12 * sheet);
   let showers = 30.0 * deep * smoothstep(0.72, 0.97, weather.r);
   return vec2f(steady, showers) * precip_params.present;
 }

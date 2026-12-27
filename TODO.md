@@ -64,7 +64,7 @@ Also see Any game.
 
 ## Weather tuning
 
-- [ ] More rain on average. Terra's global mean is 1.9 mm a day; Earth's is about 2.7 to 3. [`src/precipitation/precipitation.wgsl`, `src/weather/map.wgsl`, `docs/explanation/rain-and-storms-in-depth.md`]
+- [x] More rain on average. Terra's global mean is 2.8 mm a day; Earth's is about 2.7 to 3. [`src/precipitation/precipitation.wgsl`, `src/weather/map.wgsl`, `docs/explanation/rain-and-storms-in-depth.md`]
 - [x] About 50% fewer lightning flashes: 400 a second over the globe (Earth has about 45). [`src/precipitation/precipitation.wgsl`, `docs/explanation/lightning-in-depth.md`]
 
 ## World files and editing

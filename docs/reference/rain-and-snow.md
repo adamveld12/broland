@@ -39,7 +39,7 @@ Only cloud with cover above 0.72 gives rain or snow.
 
 | Kind | From | Rate |
 |---|---|---|
-| Steady | Thick sheets, fading out as cloud type goes from 0.62 to 0.95; only in parts some hundred kilometres across | Up to 2.8 mm/h |
+| Steady | Thick sheets, fading out as cloud type goes from 0.62 to 0.95; only in parts some hundred kilometres across, larger under thicker sheets | Up to 2.8 mm/h |
 | Showers | Towers (cloud type above 0.62) | Up to 30 mm/h |
 
 Rain thins on its way down. With `fall` the kilometres below the cloud base, what remains is `max(rate − 0.16·fall²·√rate, 0)`. A high base (dry air, dry ground, afternoon) therefore stops light rain before it lands: from 3.2 km, anything under about 2.7 mm/h. Above the base it fades out within 1 km.
@@ -98,7 +98,7 @@ Nothing under the sea, a river or a lake is wet or snowed. The terrain's permane
 ```
 deep    = smoothstep(0.62, 0.95, type)
 sheet   = smoothstep(0.72, 1, cover)
-steady  = (0.2·smoothstep(0.72, 0.8, cover) + 2.6·sheet²)·(1 − deep)·smoothstep(0.46, 0.66, noise at 150 km)
+steady  = (0.2·smoothstep(0.72, 0.8, cover) + 2.6·sheet²)·(1 − deep)·smoothstep(0.46, 0.66, noise at 150 km + 0.12·sheet)
 showers = 30·deep·smoothstep(0.72, 0.97, cover)
 ```
 

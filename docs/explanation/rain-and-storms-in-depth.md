@@ -12,35 +12,35 @@ All maps are equirectangular, with longitude −180° at the left edge and north
 
 ### Rain statistics
 
-The mean rain over the globe is **0.078 mm/h, which is 1.9 mm a day or 687 mm a year**. Earth has more: about 2.7 to 3 mm a day, about 1000 mm a year.
+The mean rain over the globe is **0.116 mm/h, which is 2.8 mm a day or 1018 mm a year**. Earth has about the same: 2.7 to 3 mm a day, about 1000 mm a year.
 
 These figures average 24 times spread over one year, each in its season, weighted by area.
 
 | Quantity | Value |
 |---|---|
-| Mean, whole globe | 0.078 mm/h (1.9 mm/day, 687 mm/year) |
-| Mean over land / sea | 0.082 / 0.076 mm/h |
-| Lowest and highest global mean of the 24 times | 0.066 and 0.095 mm/h |
-| Area with any rain or snow | 8.1 % |
-| Area above 0.1 mm/h | 6.8 % |
+| Mean, whole globe | 0.116 mm/h (2.8 mm/day, 1018 mm/year) |
+| Mean over land / sea | 0.123 / 0.112 mm/h |
+| Lowest and highest global mean of the 24 times | 0.096 and 0.142 mm/h |
+| Area with any rain or snow | 10.8 % |
+| Area above 0.1 mm/h | 9.4 % |
 | Mean where above 0.1 mm/h | 1.2 mm/h |
-| Median / 95th percentile where raining | 0.73 / 2.0 mm/h |
-| 95th / 99th percentile over all area | 0.43 / 2.0 mm/h |
+| Median / 95th percentile where raining | 0.96 / 2.0 mm/h |
+| 95th / 99th percentile over all area | 1.1 / 2.0 mm/h |
 | Highest sample | 29 mm/h |
 | Mean cloud cover | 22 % |
 | Area more than half covered | 21 % |
 
 | Latitude band | North | South |
 |---|---|---|
-| 0–10° | 0.163 | 0.082 |
-| 10–20° | 0.033 | 0.036 |
-| 20–30° | 0.009 | 0.014 |
-| 30–40° | 0.035 | 0.058 |
-| 40–50° | 0.127 | 0.164 |
-| 50–60° | 0.164 | 0.159 |
-| 60–70° | 0.067 | 0.078 |
-| 70–80° | 0.054 | 0.017 |
-| 80–90° | 0.068 | 0.198 |
+| 0–10° | 0.215 | 0.119 |
+| 10–20° | 0.047 | 0.055 |
+| 20–30° | 0.014 | 0.021 |
+| 30–40° | 0.053 | 0.088 |
+| 40–50° | 0.191 | 0.248 |
+| 50–60° | 0.254 | 0.246 |
+| 60–70° | 0.105 | 0.121 |
+| 70–80° | 0.084 | 0.025 |
+| 80–90° | 0.104 | 0.305 |
 
 Values are in mm/h, each a mean over the 24 times.
 
@@ -178,11 +178,11 @@ snow share  = 1 − smoothstep(0.5, 2, temperature)     // all snow ≤ 0.5 °C,
 deep    = smoothstep(0.62, 0.95, type)
 sheet   = smoothstep(0.72, 1, cover)
 wide    = noise at 150 km
-steady  = (0.2·smoothstep(0.72, 0.8, cover) + 2.6·sheet²) · (1 − deep) · smoothstep(0.46, 0.66, wide)
+steady  = (0.2·smoothstep(0.72, 0.8, cover) + 2.6·sheet²) · (1 − deep) · smoothstep(0.46, 0.66, wide + 0.12·sheet)
 showers = 30 · deep · smoothstep(0.72, 0.97, cover)
 ```
 
-So a sheet gives at most 2.8 mm/h, and only in parts some hundred kilometres across. Towers give up to 30 mm/h. `precip_local` then breaks both into areas a few kilometres wide:
+So a sheet gives at most 2.8 mm/h, and only in parts some hundred kilometres across. The thicker the sheet, the larger these parts. The thickest sheets lie around lows and in the belt at the equator, where air rises, so most of the rain falls there and the dry belts near 25° stay dry. Towers give up to 30 mm/h. `precip_local` then breaks both into areas a few kilometres wide:
 
 ```
 n     = 0.65·noise(11 km) + 0.35·noise(3.7 km)
@@ -191,7 +191,7 @@ local = steady · smoothstep(0.25, 0.55, n) + showers · smoothstep(0.52, 0.85, 
 
 The thresholds are what make the two feel different. Steady rain fills most of its area evenly. Showers need high noise values, so they are separate cells with dry gaps, peaked in the middle. The noise is offset by `drift / 2400`, so showers form and dissolve in tens of minutes.
 
-Where an average over tens of kilometres is wanted (ground history, lightning), `precip_mean` uses `0.75·steady + 0.16·showers` and skips the noise. Over the 24 sample times that average gives 0.086 mm/h after evaporation, against 0.078 mm/h for the local formula.
+Where an average over tens of kilometres is wanted (ground history, lightning), `precip_mean` uses `0.75·steady + 0.16·showers` and skips the noise. Over the 24 sample times that average gives 0.124 mm/h after evaporation, against 0.116 mm/h for the local formula.
 
 ### 6. Evaporation and virga
 
@@ -289,6 +289,6 @@ The particles take their rate from a probe at the camera, a few frames late, and
 - Shower cells are noise laid over the map. They do not correspond to individual clouds that you see.
 - Curtains far away use the camera's snow share and wind slant.
 - Snow adds no depth to the terrain and does not drift; there is no runoff.
-- The global mean rain is below Earth's, and nothing in the code sets it to any target.
+- The global mean rain is near Earth's because the rule for steady rain was tuned to it. Nothing holds it there: other weather settings give other amounts.
 
 Reference: [rain and snow](../reference/rain-and-snow.md), [weather](../reference/weather.md). For the wider picture, see [How the weather fits together](how-the-weather-fits-together.md).

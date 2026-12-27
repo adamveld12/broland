@@ -32,7 +32,7 @@ Rain supply follows from cover and type (`precip_supply` and `precip_mean` in `s
 deep    = smoothstep(0.62, 0.95, type)
 sheet   = smoothstep(0.72, 1.0, cover)
 steady  = (0.2 * smoothstep(0.72, 0.8, cover) + 2.6 * sheet^2)
-          * (1 - deep) * smoothstep(0.46, 0.66, wide_noise)
+          * (1 - deep) * smoothstep(0.46, 0.66, wide_noise + 0.12 * sheet)
 showers = 30 * deep * smoothstep(0.72, 0.97, cover)
 mean    = 0.75 * steady + 0.16 * showers          (mm/h; zero if cover <= 0.72)
 ```
