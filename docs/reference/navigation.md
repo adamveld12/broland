@@ -8,7 +8,7 @@ The camera: flying from a metre above the ground to the stars, walking and swimm
 
 ## What it does
 
-The game starts walking, at a gentle, sunlit, mild and moist place on land, facing 60° from the sun. The vertical field of view is 60°.
+The game starts walking, at a gentle, sunlit, mild and moist place on land. On Terra it starts in the morning, at 324,600 s, in a glade, looking up at Luna with the sun behind; on Luna it faces 60° from the sun. The vertical field of view is 60°.
 
 ### Looking
 
@@ -137,7 +137,9 @@ Positions are 64-bit, in the axes of the active frame. Conversions between frame
 | `localTime`, `setLocalTime(hours)` | Solar time below the camera, hours |
 | `dayOfYear`, `setDayOfYear(day)` | 0 to 364 |
 | `saveState()`, `loadState(state)` | `CameraState`: frame, position (m), orientation, walking, time, weather time (s). `loadState` throws on bad data |
-| `reset()` | Time zero at the start point |
+| `reset()` | The time and view the game started with on Terra; else time zero at the start point |
+| `face(forward)` | Look along a direction in surface axes, head upright |
+| `keepStart()`, `atStart` | Keep the present state for `reset`; whether the camera stands there |
 | `jumps` | Counts clock changes |
 | `swimming` | Afloat |
 | `pointerLook` | False lets the editor own the left button |

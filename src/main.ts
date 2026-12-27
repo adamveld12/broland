@@ -1,10 +1,12 @@
 import { HOME } from "./bodies/home.ts";
+import { Neighbours } from "./bodies/neighbours.ts";
 import { placedOf } from "./bodies/system.ts";
 import type { EngineStats } from "./contracts.ts";
 import { Crossing } from "./crossing.ts";
 import { FrameUniforms, SceneTargets } from "./frame.ts";
 import { makeGlobe, SPACE, type Globe, type Making, type Shared } from "./globe.ts";
 import { Navigator } from "./nav/index.ts";
+import { addScaled, dot, normalize } from "./nav/math.ts";
 import { Bloom, Fxaa, MotionBlur, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
 import { Scene } from "./scene.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, showFatal, TimeControl } from "./shell/index.ts";
@@ -46,6 +48,17 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   navigator.begin(first.field, first.suitable);
   // The clock starts at a full moon in the middle of an eclipse, which leaves the Moon dark.
   if (placed.parent) navigator.setTime(6 * 3600);
+  else {
+    // A low sun behind and a nearly full Luna well above the trees ahead.
+    navigator.setTime(324_600);
+    const neighbours = new Neighbours(HOME, placed);
+    neighbours.update(navigator.view);
+    const up = normalize(navigator.view.surfacePos);
+    const { offset } = neighbours.all.find((other) => other.placed.body.name === "Luna")!;
+    // Tilted up a little, so that Luna is above the middle and the ground stays in the picture.
+    navigator.face(normalize(addScaled(normalize(addScaled(offset, up, -dot(offset, up))), up, 0.33)));
+    navigator.keepStart();
+  }
   const hud = new Hud(ui);
   const orbits = new OrbitLines(device, HOME, placed, uniforms, canvas, ui, hud.debugBody);
   const timeControl = new TimeControl(hud.controls);

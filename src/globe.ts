@@ -12,7 +12,7 @@ import { Fall } from "./fall/index.ts";
 import type { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Lightning } from "./lightning/index.ts";
 import { normalize, type Navigator } from "./nav/index.ts";
-import { addScaled, cross, dot, quatFromBasis, scale } from "./nav/math.ts";
+import { addScaled, cross, dot, quatFromBasis, rotate, scale } from "./nav/math.ts";
 import type { SpawnFilter } from "./nav/spawn.ts";
 import { Ocean } from "./ocean/index.ts";
 import { Owned } from "./owned.ts";
@@ -244,7 +244,15 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), cloudField.weather.section, air.section], navigator });
 
   // Keep the first view of a place clear of trees and shrubs.
-  const clearView = (): void => plants.exclude(normalize(navigator.view.surfacePos), 10, 2);
+  const clearView = (): void => {
+    const { surfacePos, orientation } = navigator.view;
+    if (!navigator.atStart) return plants.exclude(normalize(surfacePos), 10, 2);
+    // The first view looks up at Luna, which takes a glade ahead: one disc from the feet to 60 m out.
+    const up = normalize(surfacePos);
+    const forward = rotate(orientation, [0, 0, -1]);
+    const level = normalize(addScaled(forward, up, -dot(forward, up)));
+    plants.exclude(normalize(addScaled(surfacePos, level, 30)), 32, 32);
+  };
   const say = (text: string): void => places?.say(text);
   const goToRain = async (): Promise<void> => {
     const dir = await precipitation.rainyPlace((at) => bare.heightAt(at), navigator.view.sunOffset);
@@ -298,7 +306,9 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     // Above most cloud, which would hide what is looked at.
     const height = body.radius + Math.max(0, heightField.heightAt(up)) + 14_000;
     neighbours.update(navigator.view);
-    const forward = normalize(neighbours.all.find(({ placed: { body: { name } } }) => name === sight.toward)?.offset ?? navigator.view.sunOffset);
+    const sighted = normalize(neighbours.all.find(({ placed: { body: { name } } }) => name === sight.toward)?.offset ?? navigator.view.sunOffset);
+    // A little above the middle, where the cursor's dot would hide all of a Moon.
+    const forward = normalize(addScaled(sighted, up, -0.02));
     const right = normalize(cross(forward, up));
     navigator.loadState({
       ...navigator.saveState(), walking: false, position: [up[0] * height, up[1] * height, up[2] * height],
@@ -381,7 +391,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       studio.add(new BiomesTab(brush), brush);
       studio.add(new SkyTab(navigator, cloudField.weather, history));
       studio.add(new AirTab(air, history));
-      studio.add(new WorldTab(world, (load) => studio.replace(load)));
+      studio.add(new WorldTab(world, (load) => studio.replace(load).then(clearView)));
     },
     async close() {
       places?.remove();

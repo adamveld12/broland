@@ -164,6 +164,8 @@ export class Navigator {
   private readonly sunOffset: MVec3 = [0, 0, 0];
   private readonly state: Mutable<ViewState>;
 
+  private opening: CameraState | null = null;
+
   /** It has no place until `begin`. */
   constructor(private readonly system: System, placed: Placed, canvas: HTMLCanvasElement) {
     this.star = system.star;
@@ -441,11 +443,29 @@ export class Navigator {
     this.publish();
   }
 
-  /** The first moment, at the start point. */
+  /** Turns the view to look along `forward`, surface axes, with the head upright. */
+  face(forward: Vec3): void {
+    const right = normalize(cross(forward, this.pos));
+    quatFromBasis(right, cross(right, forward), scale(forward, -1), this.orient);
+    this.publish();
+  }
+
+  /** Makes the camera and the clock as they are now what `reset` returns to. */
+  keepStart(): void {
+    this.opening = this.saveState();
+  }
+
+  /** Whether the camera stands where the kept start is. */
+  get atStart(): boolean {
+    return !!this.opening && length(sub(this.pos, this.opening.position, this.a)) < 1;
+  }
+
+  /** The kept start, or else the first moment at the start point. */
   reset(): void {
     this.time = 0;
     this.weatherTime = 0;
     this.goTo(null);
+    if (this.opening) this.loadState(this.opening);
   }
 
   /** Takes up what the orbit adds to a change of the clock, a few minutes a day. */
