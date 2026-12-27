@@ -1,6 +1,6 @@
 # Airless worlds: the Moon's ground
 
-A body whose `airHeight` is 0 has no air, sea, weather, rivers, roads or plants, and its ground is craters, dark plains and dust. Luna, Terra's moon, is the only one so far. The code is in `src/planet/airless.ts`, `airless.wgsl` and `airless-producer.ts`; `makeAirless` in `src/globe.ts` puts it together.
+A body whose `airHeight` is 0 has no air, sea, weather, rivers, roads or plants, and its ground is craters, dark plains and dust. Luna, Terra's moon, is the only one so far. What it shares with [Mars](mars.md) is in `src/planet/bare.ts`, `bare.wgsl` and `bare-producer.ts`, its own basins, maria and rays in `airless.ts` and `airless.wgsl`; `makeBare` in `src/globe.ts` puts such a world together.
 
 ![A round crater among many smaller ones on grey ground under a black sky.](../images/moon-crater.webp)
 *From 1 km up.*
@@ -25,16 +25,16 @@ Craters under about 11 km across are bowls. Above 19 km they have terraced walls
 
 ## How it works
 
-`Airless.ground(dir, spacing)` gives the height and colour in a direction, as a tile with samples `spacing` metres apart shows them; 0 gives all of it. `airless_ground` in `airless.wgsl` is the same formula on the GPU, so what is walked on is what is drawn: the finest tiles differ from it by 5 mm on average and 5 cm at most.
+`Land.ground(dir, spacing)` gives the height and colour in a direction, as a tile with samples `spacing` metres apart shows them; 0 gives all of it. `bare_ground` in `bare.wgsl` is the same formula on the GPU, so what is walked on is what is drawn: the finest tiles differ from it by 5 mm on average and 5 cm at most.
 
 Everything follows from `body.seed`, and heights stay within `body.minHeight` and `body.maxHeight`.
 
 | Name | Does |
 | --- | --- |
-| `AirlessField(body, paint?)` | The ground for the walker, the camera and simulators, with painted height. It has no water, roads or sand |
-| `AirlessProducer(device, body, paint)` | Fills [terrain](terrain.md) tiles: height, colour, normal and cover. It also fills the maps for [long shadows](shadows-and-relief.md) |
+| `BareField(land, paint?)` | The ground for the walker, the camera and simulators, with painted height. It has no water, roads or sand |
+| `BareProducer(device, land, paint)` | Fills [terrain](terrain.md) tiles: height, colour, normal and cover. It also fills the maps for [long shadows](shadows-and-relief.md) |
 
-Dust is the `airHeight === 0` case of the terrain's shader: the same gravel detail as on Terra, but fainter.
+Dust is the case without a sea in the terrain's shader: the same gravel detail as on Terra, but fainter.
 
 ## For simulators
 

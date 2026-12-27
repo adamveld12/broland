@@ -58,6 +58,7 @@ flowchart TD
 | `src/paint/` | What was painted by hand, and the brush |
 | `src/terrain/` | Which tiles to draw, their cache and the terrain pass |
 | `src/flora/`, `src/forest/`, `src/plants/` | Species meshes, what grows where and the far forest, drawing plants |
+| `src/rocks/` | Boulders on bare ground |
 | `src/weather/`, `src/wind/`, `src/precipitation/` | The weather map, the wind, rain and snow |
 | `src/clouds/`, `src/sky/` | Clouds, atmosphere and lighting |
 | `src/post/` | Post-processing stages: SSAO, motion blur, bloom, tone mapping, FXAA |
@@ -84,7 +85,7 @@ Far from its body a globe fades into the ball that other worlds show of it (`src
 
 - `makeGlobe` yields between systems. `makeAside` uses that to make a world while another is shown: it first runs the making against a device that only notes the pipelines (`src/rehearsal.ts`), compiles those one a frame, then makes one system a frame with them.
 - `src/owned.ts` counts the GPU memory made through a globe's device and frees all of it in `destroy()`. A system needs a `destroy` of its own only for workers.
-- A body without air has no sea, weather or plants. `src/absent.ts` stands in for what the ground's shaders and the simulators read of them.
+- A body of bare ground, as Luna and Mars, has no sea, clouds or plants, and is made by `makeBare`. With `body.arid` it has air, wind and boulders too. `src/absent.ts` stands in for what the ground's shaders and the simulators read of them.
 - No module keeps anything of a world in a constant or variable of its own, as two can exist at once.
 
 ## What may import what
@@ -118,6 +119,7 @@ Some things are needed on both sides: the GPU draws them, and the CPU must know 
 | Subject | CPU | GPU |
 |---|---|---|
 | Ground height | `src/planet/terrain.ts`, `noise.ts` | `src/planet/terrain.wgsl` |
+| Ground of Luna and Mars | `src/planet/bare.ts`, `airless.ts`, `arid.ts` | `src/planet/bare.wgsl`, `airless.wgsl`, `arid.wgsl` |
 | Landforms, biomes | `src/planet/landforms.ts`, `biomes.ts` | `src/planet/landforms.wgsl`, `biomes.wgsl` |
 | Where forest grows | `src/forest/density.ts` | `src/forest/density.wgsl` |
 | Temperature and humidity | `src/weather/local.ts` | `src/weather/local.wgsl` |

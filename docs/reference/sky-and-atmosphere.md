@@ -86,7 +86,7 @@ With `clouds` off there are no clouds, no cloud shadows, no humidity haze and no
 
 ### Model
 
-The atmosphere model and the tables follow Hillaire 2020, *A Scalable and Production Ready Sky and Atmosphere Rendering Technique*. Extinction coefficients of the Earth are that paper's (table 1). Three media fill a spherical shell of radius 6360 km to 6360 km + `height` (`sky_medium` in `src/sky/march.wgsl`):
+The atmosphere model and the tables follow Hillaire 2020, *A Scalable and Production Ready Sky and Atmosphere Rendering Technique*. Extinction coefficients of the Earth are that paper's (table 1). Three media fill a spherical shell from the foot of the air, sea level or without a sea the lowest ground, to `height` above it (`sky_medium` in `src/sky/march.wgsl`):
 
 | Medium | Density over altitude | Earth coefficients per km (R, G, B) | Phase function |
 |---|---|---|---|
@@ -94,7 +94,7 @@ The atmosphere model and the tables follow Hillaire 2020, *A Scalable and Produc
 | Dust | exp(−h / `dustFalloff`) | extinction 0.00444, 10 % of it absorbed | Cornette-Shanks, one g per colour |
 | Absorbing layer | tent around `absorbAltitude` | absorption 0.00065, 0.00188, 0.000085 | none |
 
-Sunlight above the air is the constant (10.97, 9.77, 9.43) in linear sRGB (`sky_SUN_E`). Distances in the atmosphere shaders are in km.
+Sunlight above the air is (10.97, 9.77, 9.43) in linear sRGB (`sky_SUN_E`) at 1 AU from the sun and falls with the square of the distance; the main light carries that factor. Distances in the atmosphere shaders are in km.
 
 Where this code departs from the paper:
 
@@ -150,7 +150,7 @@ Passes 1 to 3 are recorded by `Sky.prepare`, 5 to 9 by `Sky.composite`, 10 and 1
 
 **Sun and stars.** The sun's angular radius follows from its distance (0.00465 rad at 1 AU). Thick cloud hides the disc. Stars are procedural, one candidate per cell of a 160 × 160 grid on each cube face, turn with the planet's rotation and fade as the sky brightens. A small night glow (airglow and starlight) scales with the thickness of the air.
 
-**Other bodies.** `src/bodies/balls.ts` draws every body but the one the camera is at as a ball at its true place, size and orientation: a square on screen around each, in the composite pass, farthest first (`balls.wgsl`). The sun and stars are hidden behind it, the air dims it and clouds cover it. Below about two pixels of radius it is drawn as a spot with the disc's light. Each has a cube map of 384 texels a side (4.7 MB), made once at load: for a world without air from the functions of its land, lit by Lommel-Seeliger with relief and faint light from the planet on its night side; for a world with air from the planet's height and colour functions, with a layer of cloud that is not the current weather. By night it is shown dimmer than the open exposure would make it, so that its markings stay.
+**Other bodies.** `src/bodies/balls.ts` draws every body but the one the camera is at as a ball at its true place, size and orientation: a square on screen around each, in the composite pass, farthest first (`balls.wgsl`). The sun and stars are hidden behind it, the air dims it and clouds cover it. Below about two pixels of radius it is drawn as a spot with the disc's light; a planet too far for that shows as a star of its own colour, larger than the others. Each has a cube map of 384 texels a side (4.7 MB), made once at load: for a world of bare ground from the functions of its land (9.4 MB for Mars, whose map has colour); one without air is lit by Lommel-Seeliger with relief and faint light from the planet on its night side; for a world with air from the planet's height and colour functions, with a layer of cloud that is not the current weather. By night it is shown dimmer than the open exposure would make it, so that its markings stay.
 
 ### Light shafts
 
@@ -237,6 +237,8 @@ A world without air needs only the `none` air preset and a `MainLight` of its ow
 | Night side from space | up to 4 |
 | Looking at a nearby sun | down to 0.0007 |
 
+Further from the sun than 1 AU it rises by 0.75 of what the light has lost (in log terms), in space by all of it. Under Mars's air it also rises while the sun is low, and falls when the camera faces a setting sun, so that the glow around it keeps its colour.
+
 On the ground two corrections apply. If the air makes the ground darker than the Earth's air would, exposure rises by 0.75 of the difference (in log terms). The meter averages the cloud transmission at 16 points within 1 km; below 0.4 the exposure rises by (0.4 / transmission)^0.75. The exposure eases with a rate of 2.5 per second.
 
 ### Bloom and tone mapping
@@ -272,7 +274,7 @@ World files are covered in [world-files.md](world-files.md).
 
 | Value | Unit | Meaning | File |
 |---|---|---|---|
-| 6360 | km | Ground radius of the air | `src/sky/common.wgsl` |
+| `sky_RG` | km | Radius of the air's foot: 6360 on Terra | `src/sky/common.wgsl` |
 | 10.97, 9.77, 9.43 | linear sRGB | Sunlight above the air | `src/sky/common.wgsl` |
 | 0.17 | share | Least light through a cloud deck | `src/sky/common.wgsl` |
 | 0.4, 0.7 | × `height` | Sky-view table gives way to marching | `src/sky/atmosphere.wgsl` |
@@ -289,5 +291,4 @@ Not measured. The HUD's GPU time covers the whole frame; see [measure-performanc
 
 - One sun. Another body casts no light or shadow, and its ball does not show painting or edits.
 - The air is the same everywhere. Only haze and fog follow the place, and both are taken from the camera's surroundings for the whole view.
-- Sunlight strength does not change with the distance to the sun.
 - Trees cast no shafts.

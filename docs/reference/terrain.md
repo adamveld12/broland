@@ -127,5 +127,5 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 ## Limits
 
 - At most 6 tiles are made per frame, so fast movement shows coarse stand-ins for a moment.
-- Level 18 is the finest mesh, on a smaller world the first level with tiles of 50 m or less (17 on Luna); smaller detail is shading only.
+- Level 18 is the finest mesh, on a smaller world the first level with tiles of 52 m or less (17 on Luna and Mars); smaller detail is shading only.
 - The mesh is linear between vertices and can differ from the smooth CPU surface ([why](../explanation/planet-scale.md)).
