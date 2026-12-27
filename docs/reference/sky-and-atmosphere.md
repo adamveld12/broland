@@ -213,7 +213,7 @@ There is one main light, which casts the shadows (`src/sky/light.ts`): the sun, 
 | 12.6° to 17° | a moon, fading in |
 | more than 17° | the moon, whole |
 
-The full Moon lights the ground 1/80 as strongly as the sun. The real share is 1/400,000, which the night's exposure would show as nothing. Phases follow the square root of the Moon's real curve of brightness (Allen), so a half moon gives about 0.3 of full and a new moon nothing. The colour is a slightly warm grey. A moonlit sky is shown at 0.4 (red) to 1 (blue) of what that light would make it. A full moon high up outshines a quarter of the airglow and starlight; without a moon the night is as bright as before.
+The full Moon lights the ground 1/80 as strongly as the sun. The real share is 1/400,000, which the night's exposure would show as nothing. Phases follow the square root of the Moon's real curve of brightness (Allen), so a half moon gives about 0.3 of full and a new moon nothing. The colour is a slightly warm grey; Mars gives its moons an ochre light, held to a tenth of the sun's. A moonlit sky is shown at 0.4 (red) to 1 (blue) of what that light would make it. A full moon high up outshines a quarter of the airglow and starlight; without a moon the night is as bright as before.
 
 Once the sun's light is gone, tone mapping takes up to three quarters of the colour from whatever is dim after exposure and leaves it bluish grey, as an eye sees at night (`post_nightSight`). Lamps, glows and a sunlit moon keep their colour.
 
@@ -235,6 +235,7 @@ A world without air needs only the `none` air preset and a `MainLight` of its ow
 | Day above 10 km | 0.7 |
 | Day side from space (300 km and up) | 0.65 |
 | Night side from space | up to 4 |
+| Over the night of a world without a sea, with sunlit ground in view | as by day there |
 | Looking at a nearby sun | down to 0.0007 |
 
 Further from the sun than 1 AU it rises by 0.75 of what the light has lost (in log terms), in space by all of it. Under Mars's air it also rises while the sun is low, and falls when the camera faces a setting sun, so that the glow around it keeps its colour.

@@ -68,7 +68,7 @@ Group 2 is Sky's lighting for the pipelines that shade surfaces.
 
 ## Order of a frame
 
-This is the order on a body with air, such as Terra. A world of bare ground has only steps 1, 7, 13 and 15 to 22 of it, and no clouds, rain or lightning in them; [Mars](mars.md) also draws boulders and their shadows. `?at=Luna` or `?at=Mars` in the address starts there.
+This is the order on a body with air, such as Terra. A world of bare ground has only steps 1, 7, 13 and 15 to 22 of it, and no clouds, rain or lightning in them; [Mars](mars.md) also draws boulders and their shadows. `?at=` and the name of a world in the address starts there.
 
 On the CPU, in order: choose the render scale, size the canvas and targets, run the simulators' steps (`sim.update`, so that the camera a game places is of the same frame as its vehicle), move the camera (`Navigator.update`, which also applies a pose given by `sim.look`), write the frame uniform, update vector features around the camera, update the editor tool and panel. Then one command encoder is recorded:
 

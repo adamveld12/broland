@@ -8,7 +8,9 @@ The camera: flying from a metre above the ground to the stars, walking and swimm
 
 ## What it does
 
-The game starts walking, at a gentle, sunlit, mild and moist place on land. On Terra it starts in the morning, at 324,600 s, in a glade, looking up at Luna with the sun behind; on Luna it faces 60° from the sun. The vertical field of view is 60°.
+The game starts walking, at a gentle, sunlit, mild and moist place on land. On Terra it starts in the morning, at 324,600 s, in a glade, looking up at Luna with the sun behind; on Phobos and Deimos it faces Mars, elsewhere 60° from the sun. The vertical field of view is 60°.
+
+On a body that is not round, up is at right angles to its smooth shape, not away from its centre: see [Phobos and Deimos](phobos-and-deimos.md#shape).
 
 ### Looking
 
@@ -45,13 +47,13 @@ F switches to walking. It works only in the surface frame, less than 50 m above 
 |---|---|
 | Eye height | 1.8 m |
 | Walk, run (Shift) | 5, 10 m/s |
-| Jump speed (Space) | 4.5 m/s |
-| Gravity | 9.81 m/s² |
+| Jump speed (Space) | 4.5 m/s, or less where that would keep you up for more than two minutes |
+| Gravity | the body's own: 9.81 m/s² on Terra |
 | Wading | slows walking, up to 60% at 1.2 m depth |
 | Swimming starts, ends | deeper than 1.2 m, shallower than 1.1 m |
 | Swim, fast swim (Shift) | 2, 3.5 m/s |
 
-- Walking follows the ground downhill unless it drops faster than about 1.5 m per metre; then you fall. No slope is too steep to walk up.
+- Walking follows the ground downhill unless it drops faster than about 1.5 m per metre; then you fall. On a moon that is not round you never fall, but for a jump. No slope is too steep to walk up.
 - Afloat, the eye rides 0.5 m above the waves and never closer than 0.25 m.
 - Rivers and lakes are water. Where their ice is thick enough to carry you it is ground. The sea does not freeze.
 - F switches back to flying at any height.
@@ -89,7 +91,7 @@ The coordinate frame follows the altitude. The readout shows it.
 
 The thresholds differ on the way up and down so that hovering does not switch back and forth.
 
-### Planet and time
+### Terra and time
 
 | | Value |
 |---|---|
@@ -171,5 +173,4 @@ Not measured.
 
 - Free flight has no gravity, drag or orbits. Simulators bring their own physics.
 - Nothing but terrain, water and the sun is solid.
-- One planet, one sun.
 - No touch or gamepad input.

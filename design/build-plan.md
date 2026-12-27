@@ -55,7 +55,8 @@ The main agent writes `Globe` and `main.ts`. Shipped when Terra looks the same a
 |---|---|
 | Files | Recipe inside `.planet`, `.system` files, loading on approach |
 | Map | The system map in the editor |
-| Mars ground (done) | Canyons, volcanoes, caps, dunes, boulders. Still to do: Phobos and Deimos |
+| Mars ground (done) | Canyons, volcanoes, caps, dunes, boulders |
+| Phobos and Deimos (done) | Their true shape as height above a ball, down along it, craters and grooves |
 | Mars air (sky, wind and temperature done) | Dusty sky, blue sunset, wind by the hour and the slopes. Still to do: dust storms, dust devils, ice clouds, frost |
 
 ### Wave 5: the rest

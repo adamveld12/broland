@@ -49,6 +49,7 @@ A frame has `origin`, `east`, `north` and `up`. `frame.point(east, north, up)` i
 | `sim.bodies` | All of them, the star first. |
 | `body.name`, `radius`, `mass` | m and kg. |
 | `body.sphereOfInfluence` | Radius within which its pull rules a craft's motion, m. `Infinity` for the star. |
+| `body.axes` | Half its length along x, y and z in metres, if it is not round: [Phobos and Deimos](phobos-and-deimos.md#shape). |
 | `body.day` | One turn about its axis as it is drawn, s. Undefined for the star, whose turn is not modelled. |
 | `body.parent` | What it goes round; undefined for the star. |
 | `body.at(time)` | `{ position, velocity }` of its centre in the system's axes: the star at the origin, x-y the plane of the orbits, not turning. Any time, past or future. |
@@ -63,7 +64,7 @@ A point may name a body, `{ lat, lon, height, body: "Luna" }`. Only `sim.gravity
 
 **At a change of body** the axes of all points and vectors become the new body's. Take each craft across, then carry on: `sim.convert(position, velocity, step.bodyChanged, step.body)`. `jumped` is not set for the change itself. The engine changes worlds with the camera: see [fly between worlds](../how-to/fly-between-worlds.md#what-the-engine-does-on-the-way).
 
-**Gravity and the turning axes.** The bodies move on fixed ellipses. `gravity` is the pull of the star and every body, less what the centre of the current body falls by along its ellipse, so it is what moves a craft relative to that body. The surface axes also turn, at `w = 2π / sim.body.day` about z, so a craft that you move in them also feels Coriolis and centrifugal acceleration, which `gravity` leaves out:
+**Gravity and the turning axes.** The bodies move on fixed ellipses. `gravity` is the pull of the star and every body, a moon that is not round pulling at right angles to its shape, less what the centre of the current body falls by along its ellipse, so it is what moves a craft relative to that body. The surface axes also turn, at `w = 2π / sim.body.day` about z, so a craft that you move in them also feels Coriolis and centrifugal acceleration, which `gravity` leaves out:
 
 ```js
 let position = sim.frame({ lat: 0, lon: 0, height: 400_000 }).origin, velocity = [0, 7170, 0];
@@ -306,7 +307,7 @@ Exported types of `src/sim/index.ts`:
 type Point = Vec3 | { lat: number; lon: number; height?: number; body?: string };
 interface World {
   name: string; radius: number; mass: number; sphereOfInfluence: number;
-  day?: number; parent?: World;
+  axes?: Vec3; day?: number; parent?: World;
   at(time: number): { position: Vec3; velocity: Vec3 };
 }
 type GroundKind = "ice" | "road" | "grass" | "dirt" | "sand" | "rock";

@@ -32,7 +32,7 @@ The airplane starts facing north. `plane.start(270)` starts it facing west. Take
 
 This step makes the `plane` object, sets it on the ground below the camera and writes the readings.
 
-The planet is round, so up is not one direction. At every place, up points away from the planet's centre: `unit(plane.pos)`. Gravity pulls the other way, and pitch, bank, height and vertical speed are all measured against it. After 100 km of flight, up has turned by 0.9°, and nothing in the program has to know.
+Terra is round, so up is not one direction. At every place, up points away from the planet's centre: `unit(plane.pos)`. Gravity pulls the other way, and pitch, bank, height and vertical speed are all measured against it. After 100 km of flight, up has turned by 0.9°, and nothing in the program has to know.
 
 ```js
 window.plane?.stop(); // a plane from an earlier paste

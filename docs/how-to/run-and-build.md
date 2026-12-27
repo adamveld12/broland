@@ -37,7 +37,7 @@ Get the engine running on your machine and make a build you can host.
 
 5. Open the address it prints, on `localhost`.
 
-To start on the Moon or Mars, add `?at=Luna` or `?at=Mars` to the address.
+To start elsewhere, add `?at=Luna`, `?at=Mars`, `?at=Phobos` or `?at=Deimos` to the address.
 
 There is no watch mode: after a change, build again and reload.
 

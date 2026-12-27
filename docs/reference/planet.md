@@ -1,6 +1,6 @@
 # Planet: height, climate, biomes and landforms
 
-This is Terra; for the Moon see [Airless worlds](airless-worlds.md), for [Mars](mars.md) its own page. The planet is a sphere of radius 6,360 km whose ground height, climate and biome are functions of a direction. The code is in `src/planet/`, `src/cube.ts` and the constants in `src/contracts.ts`; nothing is stored per point except what you [paint](painting.md).
+This is Terra; for the Moon see [Airless worlds](airless-worlds.md), for [Mars](mars.md) and [its moons](phobos-and-deimos.md) their own pages. The planet is a sphere of radius 6,360 km whose ground height, climate and biome are functions of a direction. The code is in `src/planet/`, `src/cube.ts` and the constants in `src/contracts.ts`; nothing is stored per point except what you [paint](painting.md).
 
 ![The planet seen from orbit, with oceans, continents and biome colours.](../images/planet-orbit.webp)
 *The whole planet comes from the same functions as the ground underfoot.*

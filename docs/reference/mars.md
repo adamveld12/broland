@@ -5,7 +5,7 @@ Mars is a world of bare ground under thin, dusty air: no sea, clouds, rain or pl
 ![A wide canyon with ragged walls and side canyons, seen from high above under a thin rim of air.](../images/mars-canyon.webp)
 *Valles Marineris from 160 km up.*
 
-To start there, add `?at=Mars` to the engine's address. To get there from Terra, choose Mars in the [travel list](interface.md#travel): the flight takes about 25 seconds and goes round the sun if that is in the way. The [Go to](interface.md#go-to) menu then has places on Mars.
+To start there, add `?at=Mars` to the engine's address. To get there from Terra, choose Mars in the [travel list](interface.md#travel): the flight takes about 25 seconds and goes round the sun if that is in the way. The [Go to](interface.md#go-to) menu then has places on Mars. Its moons are [Phobos and Deimos](phobos-and-deimos.md).
 
 ## What it does
 
@@ -58,7 +58,7 @@ Measured at 1920 × 1080: 1.3 to 3 ms of GPU time on the ground, about 0.5 ms fr
 
 ## Limits
 
-- No dust storms, dust devils, ice clouds or frost, and no Phobos or Deimos.
+- No dust storms, dust devils, ice clouds or frost.
 - The world editor and saved worlds are for Terra only.
 - The southern cap is in the dark when the clock starts, in northern spring. The menu's **South cap** sets the clock to its midsummer, at 42,523,225 s, and the two places on the northern cap set it back to 0.
 - The haze is the same everywhere, so a canyon's far wall is often hidden.

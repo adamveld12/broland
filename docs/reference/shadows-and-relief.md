@@ -56,6 +56,8 @@ The distant forest has its own self-shading; see [forest.md](forest.md).
 | 2 | 384 | 73.7 km |
 | 3 | 1536 | 294.9 km |
 
+That is for a world of more than 177 km radius. On a smaller one the last level has texels of 1/115 of the radius, so that it reaches 59° round the body, and each finer one a quarter of that: 1.5 m on Phobos. Rays there follow the true shape, not a sphere's curve.
+
 The heights are the terrain generator's, with the painted height offset, calm and biomes, and never below sea level. See [terrain.md](terrain.md).
 
 ### Stages
@@ -112,7 +114,7 @@ Only one job runs at a time. New windows are offset from old ones by whole texel
 | 70, 450, 3000 | m | Cascade half sides | `src/shadows/index.ts` |
 | 2048 | texels | Cascade size | `src/shadows/index.ts` |
 | 0.2 | share | Sunlight left in tree shade | `src/shadows/shadow.wgsl` |
-| 24, 96, 384, 1536 | m | Relief texel spacings | `src/relief/index.ts` |
+| 24, 96, 384, 1536 | m | Relief texel spacings, less on small bodies | `src/relief/index.ts` |
 | 384 | texels | Relief window side | `src/relief/index.ts` |
 | 0.04 | rad | Terrain penumbra | `src/relief/march.wgsl` |
 | 9100 | m | A sun ray above this cannot be blocked | `src/relief/march.wgsl` |
@@ -124,6 +126,6 @@ Not measured. Relief does at most one band of work per frame, except when it fil
 ## Limits
 
 - Only plants cast into the shadow maps. Roads, guardrails and terrain do not; guardrails draw their own shadow on the ground ([Roads](roads.md#guardrails)).
-- Terrain shadows come from 24 m texels at best, so small cliffs and banks cast none.
+- Terrain shadows come from 24 m texels at best, but for small moons, so small cliffs and banks cast none.
 - Relief heights are the generator's and the painted ground only; road and river earthworks are not in them.
 - Tree shadows do not dim the air, so trees cast no light shafts.

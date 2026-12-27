@@ -136,7 +136,7 @@ Distant trees are grainy: each pixel of theirs is drawn or not by a noise patter
 - **Step 2 touches almost everything.** It is done alone, with no other work beside it, and pictures of Terra before and after are compared.
 - **Depth and precision** beyond the planet: positions are 64-bit already, but the balls need care so that they do not flicker behind the terrain.
 - **Night by moonlight** changes the look of every night, and may need the exposure tuned again.
-- **Phobos and Deimos are not round.** At first they are balls with very deep relief.
+- **Phobos and Deimos are not round.** Their ground is height above a ball, with relief of a fifth of the radius, and down follows a smooth ellipsoid.
 
 ## Open questions
 

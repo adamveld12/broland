@@ -29,7 +29,7 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 | Speed / Ground speed / Speed vs planet / Speed vs sun | m/s, km/h or km/s, followed by "Shift" while it is held ([Navigation](navigation.md#flying)); the label follows the coordinate frame | always |
 | Coordinates | Surface, Planet or Star system | always |
 | Position / Lat, long / From centre / From sun | degrees to four decimals; distance from the planet's centre; AU | always |
-| Altitude | above sea level | inside the planet's sphere of influence |
+| Altitude | above sea level, or without a sea above the body's smooth shape | inside the planet's sphere of influence |
 | Above ground | above ground or water | below 10 km |
 | Time of day | local solar time | below 50 km |
 | Temperature | °C | below 50 km, where there is air |
@@ -70,7 +70,7 @@ Off at start. Each has a ring, a label and a distance; off screen it becomes an 
 
 ### Other worlds
 
-More than 100 km above the nearest body, each other body has a mark with its name and its distance to the surface; off screen it becomes an arrow at the window edge, and behind the ground or another body it is fainter. Clicking a mark flies there (with the mouse captured, press Esc first). H hides the marks with the rest; N does not affect them (`src/shell/travel.ts`).
+More than 100 km above the nearest body, or half its radius if that is less, each other body has a mark with its name and its distance to the surface; off screen it becomes an arrow at the window edge, and behind the ground or another body it is fainter. Clicking a mark flies there (with the mouse captured, press Esc first). H hides the marks with the rest; N does not affect them (`src/shell/travel.ts`).
 
 ### Travel
 
@@ -104,7 +104,7 @@ A movement key (W A S D, Q, E, Space, C), F, 1, 2 or 3 ends any of the three at 
 | Solar eclipse | Set the clock to a total one, at 47,243,160 s, and look up at it from the sea |
 | Lunar eclipse | Set the clock to a total one, at 173,662,200 s, and look up at the copper Moon |
 
-These are Terra's. Mars has the canyon's rim and floor, the summit and cliff of Olympus Mons, a dune field, the north cap and its edge, the south cap at its midsummer, the Hellas basin and the northern plains. Luna has only the start.
+These are Terra's. Mars has the canyon's rim and floor, the summit and cliff of Olympus Mons, a dune field, the north cap and its edge, the south cap at its midsummer, the Hellas basin and the northern plains. Phobos has the rim and the floor of Stickney, Deimos the edge of its southern hollow; both set the clock, so that they are lit. Luna has only the start.
 
 While a simulator holds the camera (`sim.look`, see [Simulator API](simulator-api.md#camera)), choosing a place does not move it. The flights set the time to 15:00 if it is dark there. When there is no such weather, a line under the menu says so. The menu returns to "Choose a place" after each choice. The lists are in `src/shell/places.ts`.
 

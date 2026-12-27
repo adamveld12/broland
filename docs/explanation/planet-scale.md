@@ -1,6 +1,6 @@
 # Working at planet scale
 
-The planet has a radius of 6,360 km, and you can stand on it and see individual leaves, or see all of it from orbit. This page explains the three problems that follow: number precision, the amount of detail, and keeping the CPU and GPU in agreement.
+Terra has a radius of 6,360 km, and you can stand on it and see individual leaves, or see all of it from orbit. This page explains the three problems that follow: number precision, the amount of detail, and keeping the CPU and GPU in agreement.
 
 ![The planet seen from orbit.](../images/planet-orbit.webp)
 *The same ground is used from here down to centimetres.*
@@ -27,6 +27,10 @@ The gain is that the shaders never need 64-bit emulation. The cost is that every
 The ground is addressed on the six faces of a cube projected onto the sphere. Each face is a square that splits into four, again and again, so a tile is just `(face, level, x, y)`. A latitude–longitude grid would crowd its cells at the poles; the cube has no such points.
 
 The price is that tiles are not all the same size. With plain cube coordinates a tile near a corner is smaller than one at a face centre, down to 1/√3 in length. The terrain selection accounts for this when it decides where to split (`src/terrain/quadtree.ts`). Plant placement instead warps the coordinates with `u = tan(s·π/4)`, which keeps cells nearly equal, because density per square metre matters there (`src/plants/place.ts`). Seams between faces need care: placement looks up the neighbouring face when a cell search runs past an edge, and tiles hide cracks with skirts.
+
+## Worlds that are not round
+
+Phobos is 26 km long and 18 km thick, and uses the same ball: its ground is a height above a sphere of 11 km, down to −2.7 km and up to 2.1 km. That keeps tiles, collision and painting as they are, at the price of no overhangs. Where a sphere's shape was taken for granted, the smooth ellipsoid replaces it: up, the slope of the ground, the light and the long shadows. Its height is worked out from the tile's centre on, as a radius in `f32` would round to a millimetre, which shows as facets close by. Details: [Phobos and Deimos](../reference/phobos-and-deimos.md).
 
 ## Levels of detail
 
