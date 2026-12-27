@@ -25,6 +25,11 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 ## Gallery: how it was built, and what to look at
 
 - [Build log](gallery/build-log.md): hundreds of pictures from the first evening to today, newest first
+- [Solar eclipse](gallery/solar-eclipse.md), with Luna's shadow on Terra
+- [Lunar eclipse](gallery/lunar-eclipse.md)
+- [Martian sunset](gallery/martian-sunset.md)
+- [Luna from Terra](gallery/moon-from-terra.md)
+- [Terra from Luna](gallery/terra-from-luna.md)
 
 ## How-to guides: get one thing done
 

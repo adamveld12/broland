@@ -6,6 +6,8 @@ These are 937 pictures the agents took to check their own work, faults included,
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
+Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
 ## Maps of the whole planet
 
 <p class="h-label"><time datetime="2026-12-27T10:14">Sunday 27 December, 10:14</time></p>
