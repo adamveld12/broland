@@ -31,7 +31,7 @@ The sky module draws the air of the planet from the ground to orbit, lights ever
 
 ### Sky tab
 
-Time of day and season move the sun. The other sliders are weather settings; [weather.md](weather.md) says what they do.
+Time of day and season move the sun, and the season also changes temperature, pressure and wind. The other sliders are weather settings; [weather.md](weather.md) says what they do.
 
 | Control | Range | Step | Default | Shown as |
 |---|---|---|---|---|

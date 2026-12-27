@@ -35,7 +35,7 @@ Each land pixel shows the biome with the largest share there; the ground itself 
 
 ![Global temperature map: warm equatorial band, cold poles, cold spots on mountains; black coastlines.](../images/map-temperature.webp)
 
-Black lines are coasts. The bands are latitude, the speckle is noise, and the cold patches inside warm bands are high ground. Temperature is a fixed day mean: it has no season, hour or weather in it. The global mean is 11.6 °C and the land mean 7.7 °C.
+Black lines are coasts. The bands are latitude, the speckle is noise, and the cold patches inside warm bands are high ground. Temperature is the yearly mean: it has no season, hour or weather in it. The global mean is 11.6 °C and the land mean 7.7 °C.
 
 ### Moisture
 

@@ -57,7 +57,7 @@ Choosing a Biome makes the brush paint biomes; choosing Plants or Plant density 
 
 **More** paints towards the densest the form grows, **Less** towards bare, **Natural** removes the override.
 
-A painted biome brings its climate, which then drives plants, clouds, snow and weather:
+A painted biome brings its climate, which then drives plants, clouds, snow and the air's temperature and humidity. It does not move the pressure, so lows, highs and wind stay as they were.
 
 | Biome | Sea-level temperature (°C) | Moisture (0 to 1) |
 |---|---|---|

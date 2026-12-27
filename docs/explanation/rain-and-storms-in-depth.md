@@ -1,6 +1,6 @@
 # Rain and storms in depth
 
-Terra has no simulation of the atmosphere. Cloud, rain and storms are formulas of place, weather time, seed and the controls. This page follows them from the 32 moving storm systems to the drops in front of the camera.
+Terra has no simulation of the atmosphere. Cloud, rain and storms are formulas of place, weather time, season, seed and the controls. This page follows them from the moving storm systems to the drops in front of the camera.
 
 All maps are equirectangular, with longitude −180° at the left edge and north at the top. They show a fresh world (weather seed 0, default controls), at weather time 324 600 s for the maps of things that change. They were drawn with the engine's own code by `bun scripts/render-maps.ts`; the numbers are in [map-stats.json](../images/map-stats.json). Towards the poles the projection stretches everything sideways.
 
@@ -46,43 +46,44 @@ Values are in mm/h, each a mean over the 24 times.
 
 ## The model
 
-### 1. The 32 system slots
+### 1. The system slots
 
-`src/weather/systems.ts` defines 32 slots: 0 to 19 are mid-latitude lows (even slots north, odd slots south), 20 to 31 are tropical clusters. A slot holds one system after another. Nothing is stepped forward: the state at any time follows from the time and the seed.
+`src/weather/systems.ts` defines 48 moving slots: 24 mid-latitude lows, 12 highs and 12 tropical clusters (lows and highs alternate north and south). A slot holds one system after another. Nothing is stepped forward: the state at any time follows from the time, the seed, the season and the temperature setting. Another 12 centres stay over the large land areas; they shape the [wind](wind-in-depth.md) and not the cloud.
 
 The time used is the *drift*: seconds of normal wind, which advance `wind` seconds per weather second (`src/weather/index.ts`).
 
 ```
-life       = day · (3 + 5·hash(seed, slot))          // 3 to 8 days, fixed per slot
+life       = day · (3 + 5·hash(seed, slot))          // 3 to 8 days, fixed per slot; highs 5 to 12
 turns      = drift / life + hash'(seed, slot)        // offset, so slots are out of step
 generation = floor(turns)                            // which system the slot holds
 age        = turns − generation                      // 0 born, 1 gone
 ```
 
-| | Lows | Tropical clusters |
-|---|---|---|
-| Born at latitude | 36° to 56° | 4° to 20°, either hemisphere |
-| Born at longitude | 10 places round each hemisphere with a random offset, moved on 2.4 rad each generation | Moistest of 6 random places |
-| Moves | east 11 m/s, poleward 1.5 m/s | west 6 m/s, poleward 0.5 m/s |
-| Radius factor `r0`, planet radii | 0.10 to 0.23 | 0.06 to 0.13 |
+| | Lows | Highs | Tropical clusters |
+|---|---|---|---|
+| Born at latitude | 36° to 56° | 24° to 38° | 4° to 20°, either hemisphere |
+| Born at longitude | 12 places round each hemisphere with a random offset, moved on 2.4 rad each generation | 6 sectors round each hemisphere, with a random offset | Moistest of 6 random places |
+| Moves | east 11 m/s, poleward 1.5 m/s | east 4 m/s | west 6 m/s, poleward 0.5 m/s |
+| Radius, planet radii | 0.10 to 0.23, smaller for severe lows | 0.18 to 0.30 | 0.04 to 0.09 |
 
-The speeds are constants that match the westerlies and trades of the wind belts. Over a life of 5.5 days a low travels about 5200 km east.
+The speeds are constants. Over a life of 5.5 days a low travels about 5200 km east.
 
 ### 2. Life cycle
 
 ```
-radius   = r0 · (0.7 + 0.4·smoothstep(0, 0.7, age))
-strength = smoothstep(0, 0.25, age) · (1 − smoothstep(0.65, 1, age))
-           // tropical only: · max(0, 1 + 0.05·temperature setting)
+envelope = smoothstep(0, 0.25, age) · (1 − smoothstep(0.65, 1, age))
+rank     = hash(seed, slot, generation)³             // lows: most modest, few severe
+depth    = (17 + 23·rank) · envelope · contrast      // lows, hPa; contrast is 1 at 45° in the yearly mean
+         = (17 to 29 for a storm, else 3) · envelope · fed    // tropical clusters
+radius   = r0 · (1 − 0.35·rank) · (0.7 + 0.4·smoothstep(0, 0.7, age))    // lows
+strength = depth / (12 + 0.45·depth)                 // of the cloud; highs: envelope
 twist    = (0.4 + 0.5·smoothstep(0, 0.8, age)) · smoothstep(0, 0.15, age) · (1 − smoothstep(0.7, 1, age))
 phase    = 2π·seconds_alive / (2.5·day) + 2π·size    // size: the random number behind r0
 ```
 
-A system grows over the first quarter of its life, fades over the last third, and widens as it ages. With the planet radius of 6360 km (`src/bodies/home.ts`), lows are about 450 to 1600 km in radius and clusters about 270 to 900 km. When one disappears its strength is already zero, so the next can start somewhere else with no visible jump.
+`fed` is the share of what a warm sea gives: it rises from 0 at a sea temperature of 25.5 °C to 1 at 28 °C and falls to 0 over land. About one cluster in eight becomes a storm. A system grows over the first quarter of its life and fades over the last third. With the planet radius of 6360 km (`src/bodies/home.ts`), lows are about 290 to 1600 km in radius and clusters about 250 to 570 km. When one disappears its strength is already zero, so the next can start somewhere else with no visible jump.
 
-![The 32 storm systems drawn over cloud cover](../images/map-storm-systems.webp)
-
-**Systems.** Yellow L marks lows, red T tropical clusters. A circle is one radius across from its centre, and the line width is the strength, so thin circles are young or dying. The cloud effect reaches 2.6 radii, well beyond the circle. The large comma and S shapes of cloud at the lows are their arms and fronts. Not all cloud belongs to a system: much of it is the background pattern.
+The cloud effect reaches 2.6 radii. The large comma and S shapes of cloud at the lows are their arms and fronts. Not all cloud belongs to a system: much of it is the background pattern.
 
 ### 3. How a system shapes the weather map
 
@@ -101,16 +102,24 @@ towers += strength · fall
 cirrus += strength · fall · 0.35
 ```
 
-A low has stronger arms and a cold front. With `(x, y)` the east and north offset from the centre in radii:
+A high's sinking air clears the sky out to twice its radius:
+
+```
+calm    = strength · (1 − smoothstep(0.2, 2, a))
+arms   −= 0.75 · calm
+cirrus −= 0.3 · calm
+```
+
+A low has stronger arms and a cold front. A low deeper than middling (`strength` above 1) spreads wider more than it thickens, and the gaps between its arms fill: `depth = max(strength, 1)`, `thick = strength − 0.75·(depth − 1)`, and `fall` uses `0.7 / depth` in place of 0.7. With `(x, y)` the east and north offset from the centre in radii:
 
 ```
 trail  = −h·y                                    // distance toward the equator
 off    = (x − 0.35 + 0.3·trail²) / (0.16 + 0.05·|trail|)
 front  = strength · exp(−off²) · smoothstep(0.1, 0.6, trail) · (1 − smoothstep(1.4, 2.3, trail))
 
-arms   += strength · fall · mix(0.8, 1.3·spiral + 0.2, smoothstep(0.05, 0.45, a)) + 0.55·front
+arms   += thick · fall · mix(0.8, 1.3·spiral/depth² + 0.2 + 4·(depth − 1), smoothstep(0.05, 0.45, a)) + 0.55·front
 towers += 0.35 · front
-cirrus += strength · sqrt(fall) · 0.15
+cirrus += thick · sqrt(fall) · 0.15
 ```
 
 Each system also rotates the point at which the background pattern is read, about the system's centre, by `−h·twist·fall` radians. The background cloud is wound into the storm, anticlockwise for northern lows and clockwise for southern ones.
@@ -118,7 +127,7 @@ Each system also rotates the point at which the background pattern is read, abou
 The sum enters one number, `level`, together with the background pattern and the wanted cloudiness of the place:
 
 ```
-want  = 0.27 + 0.3·tropics − 0.2·subtropics + 0.24·midlatitudes + 0.06·polar + 0.45·(moisture − 0.5)
+want  = 0.27 + 0.3·tropics − 0.12·subtropics + 0.24·midlatitudes + 0.06·polar + 0.45·(moisture − 0.5)
 level = background + 0.42·arms + 0.62·(want − 0.5) − 0.008
 core  = smoothstep(−0.02, 0.22, level)
 ```
@@ -146,10 +155,10 @@ The humidity, stability and temperature controls then adjust cover and type; see
 
 ![Day-mean temperature](../images/map-temperature.webp)
 
-**Temperature** at the ground or sea, from −30 °C (violet) to 40 °C (red). It does not change with time. It decides what falls as snow and how fast the ground dries:
+**Temperature** of the climate at the ground or sea, from −30 °C (violet) to 40 °C (red). It is the yearly mean. With the [season](../reference/weather.md#season) added, it decides what falls as snow and how fast the ground dries:
 
 ```
-temperature = climate − 0.0065·height + temperature setting
+temperature = climate + season − 0.0065·height + temperature setting
 snow share  = 1 − smoothstep(0.5, 2, temperature)     // all snow ≤ 0.5 °C, sleet, all rain ≥ 2 °C
 ```
 
@@ -261,16 +270,17 @@ The particles take their rate from a probe at the camera, a few frames late, and
 | Choice | Effect |
 |---|---|
 | Systems are closed-form | No state to save or catch up; the wind and the sea can ask for any time |
-| Systems uploaded as eight 16-bit values each | 512 bytes for all 32 |
-| Map texels skip systems beyond 2.6 radii | Most of the 32 cost one distance test |
+| Systems uploaded as eight 16-bit values each | 960 bytes for all 60 |
+| Map texels skip systems beyond 2.6 radii | Most of the 60 cost one distance test |
 | Map painted in bands of 512×128, at most 3 a frame for passing time, 4 after a change | Bounded GPU cost; a new sweep starts after 100 s of drift |
 | Rain rate computed when read, not stored | Kilometre-wide showers without a kilometre-wide map |
 | Ground history: one 256×16 band a frame, renewed after 600 s of drift | Wetness for the whole planet at small cost |
 
 ## Limits and what is faked
 
-- There is no water budget. Rain removes nothing from a cloud, and storms do not form from conditions or interact. Their birth, path and death are fixed by the formulas.
-- Systems move at constant speeds by kind, not by the wind where they are, and fronts carry no cold air.
+- There is no water budget. Rain removes nothing from a cloud, and storms do not interact. Their birth, path and death are fixed by the formulas; heat sets only their depth.
+- Systems move at constant speeds by kind, not by the wind where they are, and fronts carry no cold air and no sudden change of wind.
+- Tropical storms have no core or eye.
 - The ground history applies today's map and wind to the past, so ground can become wet or dry without matching what you saw fall.
 - Shower cells are noise laid over the map. They do not correspond to individual clouds that you see.
 - Curtains far away use the camera's snow share and wind slant.

@@ -31,7 +31,7 @@ Controls:
 
 - **Wind strength** (Sky tab), 0× to 3×, default 1×. It scales the winds, and so the waves. At 0 there is no storm swell. See [wind](wind.md).
 - The time controls. Waves run on real time, at most 0.1 s per frame, and stop when the planet's clock is stopped. A faster clock changes the weather, not the speed of the waves.
-- **Storm at sea** in the places menu flies the camera 10 m above the sea in the strongest low.
+- **Storm at sea** in the places menu flies the camera 10 m above the sea near a deep low.
 - The on-screen readout shows the significant wave height (m) and peak period (s) while the camera is over the sea and below 1000 m.
 
 The sea is computed once, for the camera's place. Waves far away use the same wave field, with the roughness of the local wind.
@@ -42,8 +42,8 @@ The sea is computed once, for the camera's place. Waves far away use the same wa
 
 `seaAt` is a function of place, weather time, seed and the weather settings.
 
-- **Fetch:** three rays upwind (0 and ±0.35 rad) are walked until they meet land, at most 1000 km, and averaged. Land within 5 km of a camera ashore is stepped over.
-- **Wind sea:** the local wind at 10 m is looked up for each 3 h of the last 48 h. The sea grows by the JONSWAP duration and fetch relations, outlasts a dropping wind, and, where the wind turns away (cosine below 0.7), the old sea is kept as a swell. The result is a wind speed and an inverse wave age between 0.84 (fully grown) and 5.
+- **Fetch:** three rays upwind (0 and ±0.35 rad) are walked until they meet land, at most 1000 km, and averaged. Land within 5 km of a camera ashore is stepped over. The fetch ends where the storm's wind ends: each stretch of open water counts by how much its own wind blows towards the place, compared with the wind there.
+- **Wind sea:** the local wind at 10 m is looked up for each 3 h of the last 48 h. The sea grows by the JONSWAP duration and fetch relations, outlasts a dropping wind, and, where the wind turns away (cosine below 0.7), the old sea is kept as a swell. The result is a wind speed and an inverse wave age between 0.84 (fully grown) and 5. Above 10 m/s the sea stops short of fully grown, as strong winds seldom last long enough.
 - **Storm swell:** for each low, every 6 h over the last 96 h, the strongest wind towards the camera on a ring at 0.6 of its radius gives a height and period (at least 8 m/s). The height falls with distance from a source of the storm's size and arrives at the group speed of its period. Land on the great circle to the storm removes the swell, or cuts it to 0.4 if only one sample of 24 is land.
 - At most three swells of at least 0.15 m are kept, highest first.
 
@@ -86,7 +86,7 @@ Waves in shallow water are reduced per grid: by tanh(2πd/λ) for depth d and a 
 
 `ocean_surface` (`surface.wgsl`) returns a normal, the wind axis, the unresolved slope variance along and across the wind, and foam. Within 5 km it uses the camera's sea; beyond 60 km only the wind of each place; between, a blend.
 
-Whitecap coverage follows Monahan and O'Muircheartaigh 1980: 3.84·10⁻⁶ U^3.41, faded in between 3.5 and 5.5 m/s. Near the camera the foam is drawn where crests break; where it is smaller than a pixel the mean coverage is used. Foam drifts at 2 % of the wind speed and fades to 1/e in 3.5 s.
+Whitecap coverage follows Monahan and O'Muircheartaigh 1980: 3.84·10⁻⁶ U^3.41, faded in between 3.5 and 5.5 m/s. It levels off at about a tenth above 20 m/s. Near the camera the foam is drawn where crests break; where it is smaller than a pixel the mean coverage is used. Foam drifts at 2 % of the wind speed and fades to 1/e in 3.5 s.
 
 `shade_water` (`src/sky/lighting.wgsl`) mixes the water's own light and the reflected sky by a mean Fresnel term, adds sun glitter with Smith shadowing for Gaussian slopes, and lays foam on top. Reflections come from a sky map near the ground and from a sky table and cloud cover otherwise.
 
@@ -125,7 +125,7 @@ Probes that ask for wakes evaluate the same functions on the GPU from the tracks
 |---|---|
 | `windSpeed` | m/s at 10 m, as given to the spectrum |
 | `waveAge` | Inverse wave age, 0.84 to 5 |
-| `fetch` | m of open water upwind |
+| `fetch` | m of open water upwind that the wind raises the sea over |
 | `significantHeight` | m, whole sea |
 | `peakPeriod`, `direction` | s, and unit vector of travel, of the highest train |
 | `windSea` | `{ height, period, direction }` |
@@ -160,6 +160,7 @@ With hulls or splashes in sight, the window and its mips add about 11 MiB and ar
 ## Limits
 
 - One sea state at a time, the camera's.
+- No swell from tropical storms.
 - No breaking surf as geometry, no refraction or diffraction around coasts, no currents, no tides.
 - Wakes and splashes are not reflected from shores or hulls, and are drawn only near one hull: see [make waves](../how-to/make-waves.md#limits).
 - The sea does not freeze.

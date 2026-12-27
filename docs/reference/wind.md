@@ -1,6 +1,6 @@
 # Wind
 
-One wind for everything that moves with the air (`src/wind/`), in metres a second, as a function of place, height, weather time, seed and controls. It has wind belts, the turning of the storm systems, a jet aloft, gusts and, on the CPU, lift and shelter from the ground.
+One wind for everything that moves with the air (`src/wind/`), in metres a second, as a function of place, height, weather time, season, seed and controls. It comes from the slope of the air's pressure, with a jet aloft, gusts and, on the CPU, lift and shelter from the ground.
 
 ![Grass and shrubs on a hillside in a strong wind](../images/wind-trees.webp)
 *Plants lean downwind and sway in gusts.*
@@ -9,34 +9,40 @@ See also [weather](weather.md), [ocean](ocean.md), [plants](plants.md) and the [
 
 ## What it does
 
-### Belts
+### Pressure and wind
 
-Speeds at 10 m above open sea at normal wind strength, positive toward the east.
+The wind balances the push of the [pressure](weather.md#pressure), the turning by the planet's spin, and friction.
 
-| Latitude | Wind |
+```
+G    = slope of the pressure / 1.2 kg/m³
+f    = turning by the spin at this latitude + turning around the centres near by
+r    = friction, more over land, less with height
+wind = (f · (up × G) − r · G) / (f² + r²)
+```
+
+| Result | What you see |
 |---|---|
-| 0° to 20° | Trades, 6 m/s from the east, with up to 2.5 m/s toward the equator below 1 to 5 km |
-| 42° to 62° | Westerlies, 11 m/s |
-| 75° and up | Polar easterlies, 3 m/s, falling to 0 at the pole |
+| Belts of pressure | Trades from the east in the tropics, westerlies in the middle latitudes; they move with the season |
+| Lows and highs | Air circles them, leaks into lows and out of highs near the ground; anticlockwise around a low north of the equator |
+| Between a high and a low | Strong wind |
+| Middle of a low or high | Calm |
+| Equator | Air flows straight down the slope |
 
-The belts blend between these.
+A low's wind is strongest at 0.6 of its radius and ends at twice its radius. Above 1 km the thermal wind, from the contrast of heat between the equator and the pole, builds the westerlies into a jet up to 11 km, and the wind of the pressure's slope weakens to half by 10 km.
 
-### Storms
-
-Each [system](weather.md#storm-systems) adds rotating wind: up to 7.5 m/s for a full-strength low, on a ring at 0.6 of its radius, 0.65 of that for a tropical cluster (scaled by its strength). Below 200 m above the ground it blows 20° inward; above 2 km not at all. The system's own travel is added near the centre. Its effect ends at twice its radius and fades between 6 and 16 km altitude. Anticlockwise north of the equator, clockwise south of it.
+Mean speed over the sea at 10 m over a year, without gusts, is 7.5 m/s at 10° to 20°, 8.9 at 40° to 50° and 3.8 at 60° to 70°. See [the full table](../explanation/wind-in-depth.md#what-you-see).
 
 ![A storm at sea](../images/ocean-storm.webp)
-*The strong ring of a low raises a rough sea.*
+*A deep low raises a rough sea.*
 
 ### Height
 
-| Height | Factor on the 10 m sea wind |
+| Height | Profile factor, 10 m over sea = 1 |
 |---|---|
 | 2 m over sea | 0.85 |
 | 10 m over sea | 1 |
 | 10 m over land | 0.71 |
-| 1 km over either | 1.43 (belts and storms) |
-| 10 km, belts | 1.5 (trades, polar) to 2.5 (westerlies) |
+| 1 km over either | 1.43 |
 
 This is a logarithmic profile with roughness length 0.2 mm over sea and 0.1 m over land, changing over the first 100 m of ground height. All wind fades out between 0.24 and 1 times the top, which is the lesser of 50 km and half the atmosphere's height (50 km on Earth).
 
@@ -48,7 +54,7 @@ Noise at three scales, 2000, 500 and 150 m, changing over 90, 30 and 10 s, and c
 |---|---|
 | Sea | 0.12 |
 | Land | 0.18 |
-| Inside a system | up to 0.05 more |
+| Inside a low or tropical storm | up to 0.05 more |
 | Above 3 km over ground | a quarter of these |
 
 Vertical gusts are 0.4 of horizontal from 30 m up, and none at the ground.
@@ -67,15 +73,18 @@ Forests, buildings and roads have no effect.
 | Control | Effect |
 |---|---|
 | Wind strength (Sky tab, 0× to 3×) | Multiplies every speed, including gusts, and how fast weather moves |
+| Season (the clock) | Moves the pressure belts, deepens winter lows, turns land centres from summer lows to winter highs, changes the jet |
 | Atmosphere density (Air tab) | Below 0.02 × Earth, wind scales down to nothing |
 | Atmosphere height | Sets the top (above) |
-| Temperature | Changes tropical clusters' strength by 5 % per °C |
-| Seed | Different systems and gusts |
+| Temperature | Warms or cools the sea, so more or fewer tropical clusters have depth |
+| Seed | Different centres and gusts |
 | Humidity, stability | No effect |
 
-For seed 0, the start point has no storm wind for the first day of drift.
+Painted land and climate do not move the pressure, so editing a world does not change its wind.
 
-The readout shows the wind at the camera below 50 km. The **Storm at sea** place goes to the windiest open sea near a strong low.
+For seed 0, the start point is spared the centres of pressure for the first day of drift.
+
+The readout shows the wind and the pressure at the camera below 50 km. The **Storm at sea** place goes to the windiest open sea near a deep low.
 
 ## Who reads the wind
 
@@ -108,14 +117,14 @@ The motion runs on real time and stops when time is paused.
 
 `src/wind/index.ts` (CPU) and `src/wind/wind.wgsl` (GPU) do the same arithmetic for the smooth wind.
 
-1. `prepare` takes the systems' state at the drift time and subtracts from each one's travel the belt wind at its latitude.
-2. The belt wind: `u = (−6 + 17·s(20°, 42°) − 14·s(62°, 75°))·(1 − s(75°, 90°))`, where `s` is smoothstep of the absolute latitude.
-3. Each system within 2 radii adds `7.5·strength·exp((1 − x²)/2)·x` m/s around its centre, `x = distance / (0.6·radius)`, turned inward near the ground.
-4. The height profile, jet and fade are applied, then the strength setting.
+1. `Pressure.prepare` (`src/weather/pressure.ts`) takes the centres at the drift time and season and builds a table of them.
+2. The slope of the belts and of every centre in reach is summed. It is a formula, so no neighbouring points are sampled.
+3. The balance above gives the wind from the slope and the turning.
+4. The thermal wind, height profile and fade are applied, then the strength setting.
 5. Lift and shelter (CPU).
 6. Gusts: value noise on a lattice of space and time, two phases of 600 s cross-faded.
 
-The result depends on no stored state, so past wind can be asked for. Past values use the present controls.
+The result depends on no stored state, so past wind can be asked for. Past values use the present controls and season.
 
 ## Interfaces
 
@@ -128,6 +137,7 @@ The result depends on no stored state, so past wind can be asked for. Past value
 | `update(camera)` | Writes the GPU buffer, once a frame |
 | `wgsl`, `buffer` | GPU functions and `wind_Params` |
 | `stormAtSea()` | A unit direction, or null in a calm |
+| `pressureAt(dir)` | hPa at sea level now |
 
 `dir` is a unit direction in surface axes, `altitude` metres above the sea.
 
@@ -145,9 +155,9 @@ From a simulator, use the sample's `wind`. See the [simulator API](simulator-api
 
 | Value | Unit | Meaning | File |
 |---|---|---|---|
-| −6, +17, −14 | m/s | Trades, then what westerlies and polar easterlies add | `src/weather/systems.ts` |
-| 20, 42, 62, 75 | ° | Belt edges | `src/weather/systems.ts` |
-| 7.5 | m/s | Ring speed of a full low | `src/wind/index.ts` |
+| 1.2 | kg/m³ | Air density in the balance | `src/weather/pressure.ts` |
+| 2.5e-5, 6e-5, 1.5e-5 | 1/s | Friction on sea, on land, above 2 km | `src/wind/index.ts` |
+| 260 | K | Air temperature for the thermal wind | `src/wind/index.ts` |
 | 2000, 500, 150 | m | Gust scales | `src/wind/index.ts` |
 | 600 | s | Gust phase | `src/wind/index.ts` |
 | 750, 1500 | m | Slope reach, height of ground influence | `src/wind/index.ts` |
@@ -155,11 +165,12 @@ From a simulator, use the sample's `wind`. See the [simulator API](simulator-api
 
 ## Cost
 
-The GPU parameter buffer is about 1.2 kB. Each evaluation loops over 32 systems; a gust adds up to 96 lattice hashes. A CPU call with terrain reads the ground height three times. Time has not been measured.
+The GPU parameter buffer is about 2 kB. Each evaluation loops over 60 centres; a gust adds up to 96 lattice hashes. A CPU call with terrain reads the ground height three times. Time has not been measured.
 
 ## Limits
 
 - The wind is not a flow solution: it does not conserve air or bend around mountains.
+- No hurricanes' core or eye, and no fronts with a sudden change of wind.
 - No sea breeze, valley wind or thunderstorm outflow.
 - Lift and shelter are not in the GPU wind.
-- No Coriolis turning with height beyond the fading inflow angle.
+- Rivers and lakes do not feel the wind. Mars has its own weather.

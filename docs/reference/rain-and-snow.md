@@ -31,6 +31,8 @@ The share that is snow is `1 − smoothstep(0.5, 2, temperature)`: all snow at 0
 | Falling particles, curtains, readout, simulator samples | The air at the camera, with the daily swing |
 | Lying snow, wet ground, ice | The day's mean, so snow does not melt and return every day |
 
+Both follow the [season](weather.md#season). The day's mean takes the land's swing, over sea too.
+
 ### How much falls
 
 Only cloud with cover above 0.72 gives rain or snow.

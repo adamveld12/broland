@@ -34,6 +34,7 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 | Time of day | local solar time | below 50 km |
 | Temperature | °C | below 50 km, where there is air |
 | Humidity | relative, % | same |
+| Pressure | hPa at sea level | same |
 | Precipitation | None, or Rain, Sleet or Snow with mm/h | same |
 | Wind | m/s and the compass point it comes from, or Calm | below 50 km, where there is air |
 | Waves | significant height in m and peak period in s | below 1 km over the sea |
@@ -98,7 +99,7 @@ A movement key (W A S D, Q, E, Space, C), F, 1, 2 or 3 ends any of the three at 
 |---|---|
 | Start | Stand at the start point |
 | Temperate forest, Rainforest, Savanna, Shrubland, Steppe, Desert, Wetland, Boreal forest, Tundra, Mountains | Stand at a fixed place of that kind |
-| Storm at sea | Fly 10 m above the sea in the strongest low |
+| Storm at sea | Fly 10 m above the sea near a deep low |
 | Rain | Stand where it rains on land |
 | Thunderstorm | Fly 15 km from the tower with the most flashes, looking at it |
 | Solar eclipse | Set the clock to a total one, at 47,243,160 s, and look up at it from the sea |

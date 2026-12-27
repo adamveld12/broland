@@ -80,6 +80,6 @@ if (sea) {
 | `sim.sea` | The sea around the camera |
 | `heard` | Flashes within about 80 km of the camera; distance to your position |
 
-Pressure depends only on height and the settings of the Air tab. There are no highs and lows, so it cannot drive an altimeter error or a barometer's forecast. There is no visibility distance and no cloud data.
+A sample's pressure depends only on height and the settings of the Air tab. The highs and lows that drive the wind are not in it, so it cannot drive an altimeter error or a barometer's forecast. There is no visibility distance and no cloud data.
 
 Weather runs on the planet's time (`step.weatherTime`), which the time buttons speed up.

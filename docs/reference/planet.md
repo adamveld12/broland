@@ -101,7 +101,7 @@ moisture    = clamp(0.5 + noise
               + 0.25·exp(−(lat / 0.2)²))                    wet equator
 ```
 
-`lat` is in radians. Painted biomes pull temperature and moisture towards their own values, then painted temperature and moisture offsets are added.
+`lat` is in radians. This is the yearly mean, which the biomes follow; the weather adds the [season](weather.md#season) to the temperature. Painted biomes pull temperature and moisture towards their own values, then painted temperature and moisture offsets are added.
 
 ### Biomes
 

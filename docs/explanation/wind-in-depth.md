@@ -1,116 +1,113 @@
 # How the wind works
 
-The engine has one wind (`src/wind/`). Clouds, rain, the sea, plants and simulators all read it. It is not a fluid simulation. It is a formula of place, height, weather time, seed and the controls, so the wind at any past or future moment can be computed directly, with no stored state.
+The engine has one wind (`src/wind/`). Clouds, rain, the sea, plants and simulators all read it. It is not a fluid simulation. It is a formula of place, height, weather time, season, seed and the controls, so the wind at any past or future moment can be computed directly, with no stored state.
 
-The exact interface and constants are on the [wind reference page](../reference/wind.md).
+The sun heats the planet unevenly, heat sets the pressure, and pressure drives the wind. The exact interface and constants are on the [wind reference page](../reference/wind.md).
 
 ## What you see
 
-![World map of the mean wind 10 m above ground or sea](../images/map-wind.webp)
+Winds circle lows and highs. A place has calm days and gales. Trades blow from the east in the tropics and westerlies from the west in the middle latitudes.
 
-The map is Terra in a fresh world (weather seed 0, default controls) at weather time 324600 s, with longitude -180° at the left edge. It shows the wind 10 m above the ground or sea, without gusts. Colour is speed in m/s (legend below the map). Arrows point where the air goes, and longer arrows are faster. White lines are coasts.
+Mean speed by 10° of latitude, over the sea at 10 m over a year, without gusts, both hemispheres together:
 
-How to read it:
-
-- **Bands.** Easterlies across the tropics, westerlies in the middle latitudes, weak easterlies near the poles.
-- **Dark lines near 29° and 71°.** The belts change direction there, so the belt speed passes through zero.
-- **Red and orange patches in the middle latitudes.** Lows. On one side the low's rotation adds to the westerlies, on the other it cancels them and leaves a dark patch.
-- **Small spots in the tropics.** Tropical clusters, doing the same to the trades.
-- **Darker land.** Rougher ground slows the wind at 10 m.
-- **Speckles over high land.** See [height profile](#3-height-profile) and [terrain](#4-terrain-lift-and-shelter).
-
-Mean speed by 10° of latitude, averaged over 24 times spread across a year (`docs/images/map-stats.json`; 360×180 samples, gusts off, terrain on):
-
-| Latitude | North, m/s (eastward part) | South, m/s (eastward part) |
-|---|---|---|
-| 0° to 10° | 5.6 (−5.4) | 5.4 (−5.2) |
-| 10° to 20° | 6.0 (−5.6) | 5.9 (−5.5) |
-| 20° to 30° | 3.6 (−3.0) | 3.6 (−3.0) |
-| 30° to 40° | 6.7 (+6.6) | 6.5 (+6.4) |
-| 40° to 50° | 11.2 (+10.8) | 10.5 (+10.1) |
-| 50° to 60° | 8.7 (+8.3) | 9.4 (+8.9) |
-| 60° to 70° | 6.2 (+6.1) | 7.0 (+6.8) |
-| 70° to 80° | 2.1 (−1.9) | 2.2 (−2.0) |
-| 80° to 90° | 1.3 (−1.3) | 1.3 (−1.3) |
+| Latitude | m/s |
+|---|---|
+| 0° to 10° | 5.1 |
+| 10° to 20° | 7.5 |
+| 20° to 30° | 5.7 |
+| 30° to 40° | 5.5 |
+| 40° to 50° | 8.9 |
+| 50° to 60° | 7.8 |
+| 60° to 70° | 3.8 |
+| 70° to 80° | 6.9 |
 
 ## The model, step by step
 
-### 1. Belts
+`smoothstep(a, b, x)` rises smoothly from 0 at `a` to 1 at `b`.
 
-`smoothstep(a, b, x)` rises smoothly from 0 at `a` to 1 at `b`. `lat` is in degrees and `z` is the sine of the latitude.
+### 1. Season and heat
 
-```
-a     = |lat|
-u     = (-6 + 17*smoothstep(20, 42, a) - 14*smoothstep(62, 75, a)) * (1 - smoothstep(75, 90, a))
-north = -2.5 * tanh(z / 0.1) * (1 - smoothstep(20, 35, a))
-```
+The season is a number from −1 (the height of the north's winter) to 1 (the height of its summer). Land follows the sun 25 days late and the sea 55 days late (`src/weather/heat.ts`). It does two things for the wind: it moves the pressure, and it changes the **contrast**, the degrees by which it gets colder for each degree of latitude towards the pole.
 
-`u` is positive toward the east: trades of 6 m/s from the east, westerlies of 11 m/s, polar easterlies of 3 m/s that fall to zero at the pole. `north` is the trades' flow toward the equator. It is zero at the equator and fades out between 20° and 35°. The belt speeds and edges are in `src/weather/systems.ts`, shared with the weather map, which moves its large cloud patterns at the same `u`.
-
-### 2. Lows and tropical clusters
-
-There is no pressure field and there are no highs. The "pressure systems" are 32 rotating disturbances (`src/weather/systems.ts`): 20 mid-latitude lows and 12 tropical clusters. Each slot holds one system after another, and everything about it follows from the seed, the slot number and the time.
-
-| | Lows | Tropical clusters |
-|---|---|---|
-| Born at latitude | 36° to 56° | 4° to 20°, the moistest of 6 candidates |
-| Travel | 11 m/s east, 1.5 m/s poleward | 6 m/s west, 0.5 m/s poleward |
-| Radius before age factor, planet radii | 0.1 to 0.23 | 0.06 to 0.13 |
-| Life | 3 to 8 days | 3 to 8 days |
-
-The radius is multiplied by 0.7 at birth, rising to 1.1 at 70 % of life. Strength rises over the first quarter of life and falls after 65 %.
-
-For each system within twice its radius, with `x = distance / (0.6 * radius)` and `away = distance / radius` (`src/wind/index.ts`):
+### 2. Pressure
 
 ```
-ring     = exp(0.5 * (1 - x*x)) * (1 - smoothstep(1.4, 2.0, away))
-speed    ≈ 7.5 * strength * ring * x                          m/s
-inflow   = 20° * (1 - smoothstep(200, 2000, height_above_ground))
-velocity = speed * (cos(inflow) * around + sin(inflow) * inward)
-         + min(strength, 1) * (1 - smoothstep(0.6, 2.0, away)) * (travel - belt_wind)
+pressure = 1013 hPa + belts(latitude, season) + sum of centres(place, time)
 ```
 
-The speed peaks on a ring at 0.6 of the radius: 7.5 m/s for a full-strength low, times 0.65 for a tropical cluster. Rotation is anticlockwise north of the equator and clockwise south of it. The last term moves the air near the centre along with the system. `belt_wind` is subtracted at the system's own latitude, so the belt is not counted twice.
+**Belts** (`src/weather/pressure.ts`) are bell curves in latitude: a trough of 5 hPa at the equator, highs of 8 hPa at 31°, troughs of 30 hPa at 65° and weak highs of 4 hPa at the poles. They move up to 6° north and south with the season.
 
-With weather seed 0, the area around the start point gets no storm wind at first. This protection fades out over the first day of wind.
+**Centres** (`src/weather/systems.ts`) are round dips and bumps of one shape, `depth · (1 − q²)⁶`, with `q` the distance from the centre over its reach. The reach is twice the centre's radius. The shape is exactly 0 at its edge and its slope is a formula, so the wind needs no neighbouring samples.
+
+| | Lows | Highs | Tropical clusters | Land centres |
+|---|---|---|---|---|
+| How many | 24 | 12 | 12 | 12 |
+| Born at | 36° to 56° | 24° to 38° | 4° to 20° | fixed on large land areas |
+| Moves | 11 m/s east, 1.5 m/s poleward | 4 m/s east | 6 m/s west, 0.5 m/s poleward | does not move |
+| Life | 3 to 8 days | 5 to 12 days | 3 to 8 days | always |
+| Middle, hPa | 17 to 40 below, times the contrast | 6 to 16 above | 3 below, or 17 to 29 for a storm | follows the season |
+
+- A moving centre fills its depth over the first quarter of its life and loses it over the last third.
+- Most lows are modest and a few are severe. The severe ones are tighter. A low is deeper where and when the contrast is higher, so winter lows are stronger.
+- About one cluster in eight becomes a storm. A cluster has depth only over warm sea: it fades in between sea temperatures of 25.5 and 28 °C and fades out over land.
+- A land centre is a low in summer and a high in winter: 0.5 hPa for each degree that the land differs from the sea, times the share of land around it.
+- With weather seed 0, the area around the start point is spared the centres for the first day of wind.
+
+### 3. The balance
+
+Three forces balance: the push of the pressure, the turning by the planet's spin, and friction.
+
+```
+G    = slope of the pressure / 1.2 kg/m³
+f    = turning by the spin at this latitude + turning around the centres near by
+r    = friction: 2.5e-5 /s on the sea, 6e-5 /s on land, 1.5e-5 /s above 2 km
+wind = (f · (up × G) − r · G) / (f² + r²)
+```
+
+- Air circles lows and highs, anticlockwise around a low north of the equator and clockwise south of it.
+- Friction makes air leak into lows and out of highs.
+- At the equator the planet's turning is 0 and air flows straight down the slope.
+- The turning around a centre limits the wind of a deep low. It comes from the balance of the slope, the spin and the air's own circling. For highs it changes `f` by no more than half.
+- Wind is strong between a high and a low, and calm in the middle of either.
+
+Trades and westerlies come out of the belts and move with them.
 
 ![A rough sea with whitecaps and slanting rain](../images/ocean-storm.webp)
-*A sea under a low's strong ring.*
+*A sea under a deep low.*
 
-### 3. Height profile
+### 4. Height profile and jet
 
-The belt and storm values are for 10 m above the open sea. Below 1 km the wind follows a logarithmic profile over the roughness length `z0`:
+The balance gives the wind at 1 km. Below that it follows a logarithmic profile over the roughness length `z0`:
 
 ```
-z0       = 0.2 mm over sea, 0.1 m over land (blended over the first 100 m of ground height)
-gradient = ln(1000 / 0.0002) / ln(10 / 0.0002)                 ≈ 1.43
-h        = height above ground, clamped to 1 .. 1000 m
-surface  = gradient * ln(h / z0) / ln(1000 / z0)
+z0      = 0.2 mm over sea, 0.1 m over land (blended over the first 100 m of ground height)
+h       = height above ground, clamped to 1 .. 1000 m
+surface = ln(h / z0) / ln(1000 / z0)
 ```
 
-| Height | Factor |
+| Height | Profile factor, 10 m over sea = 1 |
 |---|---|
 | 2 m over sea | 0.85 |
 | 10 m over sea | 1 |
 | 10 m over low land | 0.71 |
 | 1 km | 1.43 |
 
+Land also has more friction, which slows the wind further and turns it towards low pressure.
+
 Higher up, using altitude above sea level:
 
 ```
-jet    = 1.5 in trades and polar easterlies, 2.5 in the westerlies
-belts  = mix(surface, jet, smoothstep(1000, 10000, altitude))
-storms = surface * (1 - smoothstep(6000, 16000, altitude))
-top    = min(50 km, atmosphere_height * 500)
-fade   = 1 - smoothstep(0.24 * top, top, altitude)
-wind   = (belts_wind * belts + storm_wind * storms) * fade * setting
+low     = 1 − 0.5 · smoothstep(1000, 10000, altitude)
+thermal = g / 260 K · contrast per metre · f / (f² + r²) · (altitude − 1000, held to 0 .. 10000)
+          · smoothstep(0, 0.26, |sin(latitude)|)          eastward
+top     = min(50 km, atmosphere_height · 500)
+fade    = 1 − smoothstep(0.24 · top, top, altitude)
+wind    = (balance · low + thermal) · surface · fade · setting
 ```
 
-The trades' meridional part also fades out between 1 and 5 km. `setting` is the wind strength control (0× to 3×), scaled toward zero when the air density is below 0.02 of Earth's.
+`thermal` is the thermal wind: the contrast of heat below makes the westerlies grow with height into the jet, strongest at about 11 km. Here `f` is the spin's alone and `r` is the friction above 2 km. `setting` is the wind strength control (0× to 3×), scaled toward zero when the air density is below 0.02 of Earth's.
 
-Because the jet blend uses altitude above sea level, not above ground, the wind 10 m above a high mountain is already partly blended toward the jet. This is why high land on the map can be faster than its surroundings.
-
-### 4. Terrain: lift and shelter
+### 5. Terrain: lift and shelter
 
 This step runs on the CPU only. Within 1500 m of the ground, `Wind.at` reads the ground height 750 m upwind and 750 m downwind of the point.
 
@@ -122,7 +119,7 @@ shelter = 1 - 0.5 * near * smoothstep(0.05, 0.35, (upwind - altitude) / 750)
 
 Air rises where the ground climbs ahead and sinks where it drops. Behind ground that stands 37.5 m to 262 m above the point, the horizontal wind falls by up to half. Sea counts as height 0. Forests, buildings and roads do not affect the wind.
 
-### 5. Gusts
+### 6. Gusts
 
 Gusts are value noise on a lattice of space and time, at three scales:
 
@@ -133,36 +130,36 @@ Gusts are value noise on a lattice of space and time, at three scales:
 | 150 m | 10 s | 0.35 |
 
 ```
-intensity = (0.12 + 0.06*land + 0.05*min(storminess, 1)) * (1 - 0.75*smoothstep(500, 3000, height_above_ground))
+intensity = (0.12 + 0.06*land + 0.05*storm) * (1 - 0.75*smoothstep(500, 3000, height_above_ground))
 gust      = noise * intensity * |mean wind| * 2.1
 ```
 
-The factor 2.1 is chosen in the code to give the noise a root-mean-square length along the ground of 1, so `intensity` is the gust strength as a share of the mean speed. Vertical gusts are zero at the ground and 0.4 of horizontal from 30 m up. On the CPU, terrain shelter scales gusts too.
+`storm` is 0 to 1, how much of the place lies inside a low or a tropical storm. The factor 2.1 is chosen in the code to give the noise a root-mean-square length along the ground of 1, so `intensity` is the gust strength as a share of the mean speed. Vertical gusts are zero at the ground and 0.4 of horizontal from 30 m up. On the CPU, terrain shelter scales gusts too.
 
 The noise is carried downwind. Carrying it forever with a wind that differs from place to place would stretch it without limit, so there are two copies, each carried for 600 s (from 300 s behind to 300 s ahead) and then replaced with new noise. Their weights rise and fall as triangles, offset by half a cycle, and the sum is divided by `sqrt(w1² + w2²)` so the strength does not pulse.
 
-The carrying velocity is the 10 m sea wind with a fixed 20° inflow, not the wind at the point's height.
+The carrying velocity is the balanced wind at 10 m over sea, not the wind at the point's height.
 
 ## CPU and GPU
 
 | | CPU (`index.ts`) | GPU (`wind.wgsl`) |
 |---|---|---|
-| Belts, systems, height profile, jet | Yes | Same arithmetic |
+| Pressure, balance, height profile, thermal wind | Yes | Same arithmetic |
 | Ground height | Reads it | Passed in by the caller |
 | Lift and shelter | Yes | No |
 | Gusts | Same hash and noise | Same hash and noise |
 | Precision | 64-bit | 32-bit |
 
-The two copies of the smooth wind are maintained by hand. The shader's header says they must stay the same arithmetic.
+The two copies of the smooth wind are maintained by hand. The shader's header says they must stay the same arithmetic. The same holds for `src/weather/pressure.ts` and `pressure.wgsl`.
 
 Techniques:
 
-- **System table computed on the CPU.** `prepare` works out the 32 systems once per change of time, seed or temperature. `update` uploads them with the gust phases in a 1168-byte uniform buffer. The shader only loops over them.
+- **Table of centres computed on the CPU.** `Pressure.prepare` works out the 60 centres once per change of time, seed, temperature or season. `update` uploads them with the gust phases in a uniform buffer of about 2 kB. The shader only loops over them.
 - **Camera-relative gust coordinates.** At planet radius, 32-bit floats are too coarse for 150 m noise. The CPU splits the camera position into an integer lattice cell and a fraction for each scale, and the shader adds the point's offset from the camera.
 - **Shared integer hash.** Both sides hash lattice coordinates with the same integer operations, so they get the same gust pattern.
 - **Baking instead of looping per pixel.** The ocean, clouds and rain history evaluate the smooth wind in compute passes or along a few steps, not for every pixel on screen.
 
-A full evaluation loops over 32 systems. A gust adds up to 96 lattice hashes (16 corners × 3 scales × 2 phases). A CPU call with terrain reads the ground height three times. The time cost has not been measured.
+A full evaluation loops over 60 centres. A gust adds up to 96 lattice hashes (16 corners × 3 scales × 2 phases). A CPU call with terrain reads the ground height three times. The time cost has not been measured.
 
 The GPU gust functions (`wind_gust`, `wind_at`) exist but no shader in `src/` calls them today. Every GPU reader uses `wind_mean`.
 
@@ -182,24 +179,26 @@ The GPU gust functions (`wind_gust`, `wind_at`) exist but no shader in `src/` ca
 
 `src/ocean/state.ts` computes the sea at the camera from wind history. It can do this because the wind can be evaluated in the past.
 
-- **Fetch.** The open water upwind, averaged over three rays 0.35 rad apart, up to 1000 km.
+- **Fetch.** The open water upwind, averaged over three rays 0.35 rad apart, up to 1000 km. It ends where the storm's wind ends: each stretch of water counts by how much its own wind blows towards the place, compared with the wind there.
 - **Wind sea.** 16 looks back, 3 hours apart (48 hours). At each, the waves grow with the wind speed and duration, limited by the fetch. When the wind turns by more than about 45°, the old sea continues as swell.
-- **Swell.** 16 looks back, 6 hours apart (4 days), at the 20 lows. A low with strength of at least 0.5 and wind of at least 8 m/s can send swell. It is delayed by travel time, weakened by distance and blocked by land. At most three swells are kept. Tropical clusters send none.
+- **Swell.** 16 looks back, 6 hours apart (4 days), at the 24 lows. A low with cloud strength of at least 0.5 and wind of at least 8 m/s can send swell. It is delayed by travel time, weakened by distance and blocked by land. At most three swells are kept. Tropical clusters send none.
 
 The growth formulas, with `u` the wind, `g` gravity and `t` time:
 
 ```
-x      = min((g*t / (68.8*u))^1.5,  g*fetch / u²,  17890)     nondimensional fetch
+x      = min((g*t / (68.8*u))^1.5,  g*fetch / u²,  17890 * min(1, 10/u))     nondimensional fetch
 period = 0.286 * x^(1/3) * u / g
-height = 0.0016 * sqrt(x) * u² / g                             significant height
+height = 0.0016 * sqrt(x) * u² / g                                           significant height
 ```
+
+Above 10 m/s the sea stops short of fully grown, as strong winds seldom last long enough.
 
 The speed and wave age then select the wave spectrum that the GPU simulates (`src/ocean/spectrum.ts`). The calculation is split into pieces and given about 1 ms per frame, and the surface eases toward a new result over a few seconds. These lookups use no gusts and no terrain.
 
-For the surface away from the camera, `windmap.wgsl` bakes `wind_mean` at 10 m onto a cube of 96×96 texels per face, every 30 frames. Each pixel interpolates it instead of looping over the systems. Near the camera the pixel uses the local sea's direction, and this blends to the map's direction between 5 and 60 km. Whitecap coverage follows the wind `u`:
+For the surface away from the camera, `windmap.wgsl` bakes `wind_mean` at 10 m onto a cube of 96×96 texels per face, every 30 frames. Each pixel interpolates it instead of looping over the centres. Near the camera the pixel uses the local sea's direction, and this blends to the map's direction between 5 and 60 km. Whitecap coverage follows the wind `u`, and levels off at about a tenth above 20 m/s:
 
 ```
-coverage = 3.84e-6 * u^3.41 * smoothstep(3.5, 5.5, u)
+coverage = 3.84e-6 * min(u, 20)^3.41 * smoothstep(3.5, 5.5, u)
 ```
 
 Foam drifts at 2 % of the wind speed.
@@ -232,13 +231,16 @@ The [simulator API](../reference/simulator-api.md) returns `wind` in each sample
 ## Limits
 
 - Not a flow solution. Air is not conserved and does not bend around mountains.
-- Only lows and tropical clusters rotate. There are no highs.
+- No hurricanes' core or eye.
+- No fronts with a sudden change of wind.
 - No sea breeze, valley wind or thunderstorm outflow.
+- No swell from tropical storms.
 - Terrain lift and shelter are missing from the GPU wind, so GPU readers do not see them.
-- Turning with height is limited to the fading inflow angle of the systems.
+- Painting does not move the pressure, so editing a world does not change its wind.
 - The rain history follows the 10 m wind, which is not exactly how the weather map itself moves, so it is an estimate of what fell where.
-- Looking back in time uses the present control settings.
+- Looking back in time uses the present control settings and season.
 - Rivers and lakes do not read the wind: their wind waves come from a fixed westerly (`src/rivers/rivers.wgsl`). Sand ripples also have a fixed direction.
+- Mars has its own weather.
 
 ## Reference
 

@@ -13,7 +13,7 @@ import { CpuHeightField } from "../../src/planet/terrain.ts";
 import { Precipitation } from "../../src/precipitation/index.ts";
 import { createDevice } from "../../src/shell/device.ts";
 import { Air } from "../../src/sky/air.ts";
-import { LOWS, STATE, SYSTEMS } from "../../src/weather/systems.ts";
+import { HIGHS, LOWS, STATE, SYSTEMS } from "../../src/weather/systems.ts";
 import { Wind } from "../../src/wind/index.ts";
 import sampleSource from "./sample.wgsl" with { type: "text" };
 
@@ -355,19 +355,20 @@ async function main(): Promise<void> {
 
   const states = new Float64Array(SYSTEMS * STATE);
   weather.systems.state(states, weather.settings.seed, weather.driftAt(MAP_TIME), 0, weather.season);
-  const low: Rgb = [255, 210, 60], tropical: Rgb = [255, 90, 90];
+  const low: Rgb = [255, 210, 60], high: Rgb = [90, 170, 255], tropical: Rgb = [255, 90, 90];
   await save("storm-systems", {
-    title: `The ${SYSTEMS} moving systems over cloud cover: circle = one system radius (its effect reaches 2.6), line width = strength`,
-    swatches: [["mid-latitude low (slots 0-19)", low], ["tropical cluster (slots 20-31)", tropical]],
+    title: "The moving systems over cloud cover: circle = one system radius (its cloud reaches 2.6), line width = strength",
+    swatches: [["mid-latitude low", low], ["high", high], ["tropical cluster", tropical]],
   }, (x, y) => coast(x, y) ? [110, 130, 110] : ramp(coverStops, cover[y * W + x]), (c) => {
     for (let s = 0; s < SYSTEMS; s++) {
       const [cx, cy, cz, radius, strength] = states.subarray(s * STATE, s * STATE + 5);
       if (strength <= 0.01) continue;
+      const [letter, colour] = s < LOWS ? ["L", low] as const : s < LOWS + HIGHS ? ["H", high] as const : ["T", tropical] as const;
       const east = normalize([-cy, cx, 0]);
       const north: Vec3 = [-cz * east[1], cz * east[0], cx * east[1] - cy * east[0]];
       // `radius` is a chord on the unit sphere.
       const angle = 2 * Math.asin(radius / 2);
-      c.strokeStyle = css(s < LOWS ? low : tropical);
+      c.strokeStyle = css(colour);
       c.lineWidth = 1 + 4 * Math.min(1, strength);
       c.beginPath();
       let last = 0;
@@ -385,7 +386,7 @@ async function main(): Promise<void> {
       c.font = "bold 24px sans-serif";
       c.textAlign = "center";
       c.textBaseline = "middle";
-      c.fillText(s < LOWS ? "L" : "T", px, py);
+      c.fillText(letter, px, py);
     }
   });
 

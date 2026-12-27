@@ -1,6 +1,6 @@
 # How the weather fits together
 
-The weather in BROLAND is not simulated step by step. It is a set of formulas of place, time, seed and five controls. This page follows the chain from climate to waves, says what holds everywhere and what only around the camera, and explains why it is built this way.
+The weather in BROLAND is not simulated step by step. It is a set of formulas of place, time, season, seed and five controls. This page follows the chain from climate and heat to waves, says what holds everywhere and what only around the camera, and explains why it is built this way.
 
 ## Why formulas
 
@@ -17,11 +17,17 @@ The price is that nothing accumulates. There is no water budget and no memory. W
 ```mermaid
 flowchart TD
   accTitle: What feeds what in the weather
-  C[Controls and seed] --> S[Storm systems]
+  C[Controls and seed] --> S[Lows, highs, tropical clusters]
+  SEA[Season] --> HE[Heat: land, sea, contrast]
+  HE --> S
+  HE --> T
+  HE --> PR[Pressure]
+  S --> PR
   K[Climate: temperature, moisture] --> M
   S --> M[Weather map: cover, type, cirrus, base]
   C --> M
-  S --> W[Wind]
+  PR --> W[Wind]
+  HE --> W
   C --> W
   SUN[Sun: time of day] --> T[Temperature]
   K --> T
@@ -44,13 +50,19 @@ flowchart TD
 
 ### Climate and weather systems
 
-Each place has a climate: a temperature from latitude and height, and a moisture from latitude, height and noise (see [the planet](../reference/planet.md)). It never changes with time. The painter can change it.
+Each place has a climate: a temperature from latitude and height, and a moisture from latitude, height and noise (see [the planet](../reference/planet.md)). It is the yearly mean, and biomes follow it. The painter can change it.
 
-Over it move 32 systems: lows in the mid-latitudes and clusters in the tropics. They are born, travel, grow and fade over 3 to 8 days. The climate decides where it is usually cloudy; the systems decide where it is cloudy today.
+Heat adds the season. Land swings widely and follows the sun 25 days late; the sea swings little and follows 55 days late. The temperature, snow and ice follow it.
+
+Pressure is a sum of belts by latitude and of round centres: 24 lows, 12 highs, 12 tropical clusters and 12 centres fixed over the large land areas. The lows, highs and clusters are born, travel, grow and fade over 3 to 12 days. About one cluster in eight becomes a storm over warm sea. The climate decides where it is usually cloudy; the systems decide where it is cloudy today. Painting does not move the pressure, so editing a world does not change its weather.
+
+### Wind
+
+The push of the pressure, the turning by the planet's spin and friction balance. Air circles lows and highs, and the belts give trades and westerlies. The contrast of heat between the equator and the pole builds a jet aloft. See [how the wind works](wind-in-depth.md).
 
 ### Temperature over the day
 
-The day's mean comes from the climate, plus the temperature control, minus 6.5 °C per km of height. Around it the air swings, warmest three hours after noon. Deserts under a clear sky swing most (±11 °C at the equator), wet land less (±4 °C), the sea hardly (±0.5 °C).
+The day's mean comes from the climate, plus the season, plus the temperature control, minus 6.5 °C per km of height. Around it the air swings, warmest three hours after noon. Deserts under a clear sky swing most (±11 °C at the equator), wet land less (±4 °C), the sea hardly (±0.5 °C).
 
 ### Dew point and humidity
 
@@ -68,7 +80,7 @@ Stability has no physical profile behind it. It acts on the cloud map. Unstable 
 
 ### Clouds
 
-The [weather map](../reference/weather.md#the-weather-map) holds four numbers everywhere: cover, type, cirrus and base height. It combines the climate, the systems, noise patterns carried by the wind belts, and the controls. [Clouds](../reference/clouds.md) are drawn from it.
+The [weather map](../reference/weather.md#the-weather-map) holds four numbers everywhere: cover, type, cirrus and base height. It combines the climate, the systems, noise patterns carried by fixed belts of wind, and the controls. [Clouds](../reference/clouds.md) are drawn from it.
 
 ### Rain or snow
 
@@ -92,14 +104,14 @@ Flashes come from towers with heavy rain. Each second of weather time decides by
 
 ### Waves
 
-The [wind](../reference/wind.md) raises the sea. The sea at the camera is built from the wind of the last two days over the open water upwind, plus swell from mid-latitude lows of the last four days. Tropical clusters send no swell. See [ocean](../reference/ocean.md). Lakes and rivers do not respond to the wind.
+The [wind](../reference/wind.md) raises the sea. The sea at the camera is built from the wind of the last two days over the open water upwind, plus swell from mid-latitude lows of the last four days. Waves grow only over the water that the storm's wind reaches, and in strong winds they stop short of a fully grown sea. Tropical clusters send no swell. See [ocean](../reference/ocean.md). Lakes and rivers do not respond to the wind.
 
 ## Where each thing holds
 
 | Holds everywhere on the planet | Holds only around the camera |
 |---|---|
-| Climate | Haze and fog (one value for the view) |
-| Storm systems | Cloud cover, base and rain used in the humidity of any point |
+| Climate and season | Haze and fog (one value for the view) |
+| Pressure and storm systems | Cloud cover, base and rain used in the humidity of any point |
 | Cloud map | Snow share of what falls (particles, curtains, samples, readout) |
 | Wind | Rain and snow reported in simulator samples |
 | Temperature and its daily swing (cover in the swing: camera's) | Drops, splashes, rings, puddles |
@@ -113,12 +125,13 @@ A simulator that samples a point far from the camera gets the right temperature 
 | Setting | Where | What it moves |
 |---|---|---|
 | Humidity | Sky tab | Gap → cloud base, cover, haze, fog, drying, rain |
-| Temperature | Sky tab | Snow or rain, melting, ice, towers, tropical storms |
+| Temperature | Sky tab | Snow or rain, melting, ice, towers, sea warmth for tropical storms |
 | Stability | Sky tab | Cloud type and cover → showers, steady rain, lightning |
 | Wind strength | Sky tab | Every wind, so also waves, plants, fog, slant, speed of the weather |
 | Weather speed, pause | Sky tab | The weather's clock |
 | New weather | Sky tab | Where systems and patterns are |
-| Time of day, season | Sky tab | The sun, so temperature, cloud base and fog |
+| Time of day | Sky tab | The sun, so temperature, cloud base and fog |
+| Season | Sky tab | The sun, so temperature, snow, ice, pressure and wind |
 | Clouds, air | Air tab | Whether there is water in the sky, and air for wind |
 | Biomes, temperature, moisture | Painting | The climate (see [painting](../reference/painting.md)) |
 
@@ -132,7 +145,7 @@ A simulator that samples a point far from the camera gets the right temperature 
 
 **Make it stable.** Towers collapse into a low sheet. Lightning and showers stop. Thick parts give steady rain.
 
-**Warm it.** The snow line climbs about 150 m per degree. Snow melts and ground dries faster, ice retreats, tropical storms strengthen and clouds grow somewhat taller. The cloud base and the biomes do not change.
+**Warm it.** The snow line climbs about 150 m per degree. Snow melts and ground dries faster, ice retreats, tropical storms form over more sea and clouds grow somewhat taller. The cloud base and the biomes do not change.
 
 **Cool it.** The reverse: snow reaches lower ground and stays.
 

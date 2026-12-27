@@ -18,7 +18,7 @@ A NaN in a texture that is read back into itself (the sea's waves, exposure, clo
 
 Ground height, features, wind, local air and ice exist in TypeScript and in WGSL: what is drawn must be what one walks on and what a simulator reads. Change both in the same commit, keep the same names and order, and compare them numerically over some thousand points, near edges most of all.
 
-The pairs: `src/planet/terrain.ts` and `terrain.wgsl`, `src/planet/landforms.ts` and `landforms.wgsl`, `src/planet/biomes.ts` and `biomes.wgsl`, `src/vector/shape.ts` and `src/planet/features.wgsl`, `src/weather/local.ts` and `local.wgsl`, `src/rivers/ice.ts` and `ice.wgsl`.
+The pairs: `src/planet/terrain.ts` and `terrain.wgsl`, `src/planet/landforms.ts` and `landforms.wgsl`, `src/planet/biomes.ts` and `biomes.wgsl`, `src/vector/shape.ts` and `src/planet/features.wgsl`, `src/weather/local.ts` and `local.wgsl`, `src/weather/heat.ts` and `heat.wgsl`, `src/weather/pressure.ts` and `pressure.wgsl`, `src/rivers/ice.ts` and `ice.wgsl`.
 
 ## Precision
 
