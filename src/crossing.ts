@@ -118,6 +118,7 @@ export class Crossing {
       }
       aside.idle = next === aside.placed || this.near(view, aside.placed) ? 0 : aside.idle + elapsed;
       if (aside.idle > PATIENCE || (next && next !== aside.placed)) {
+        if (this.settling?.globe === aside.globe) this.settling = null;
         aside.globe.destroy();
         this.aside = null;
       }
@@ -187,7 +188,7 @@ export class Crossing {
   }
 
   private enter(next: Globe): void {
-    if (this.settling) this.settling.entered = performance.now();
+    if (this.settling?.globe === next) this.settling.entered = performance.now();
     const last = this.globe;
     const { began, madeAt, readyAt, times } = this.aside!;
     console.info(
