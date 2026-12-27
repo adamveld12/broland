@@ -55,6 +55,7 @@ F switches to walking. It works only in the surface frame, less than 50 m above 
 
 - Walking follows the ground downhill unless it drops faster than about 1.5 m per metre; then you fall. On a moon that is not round you never fall, but for a jump. No slope is too steep to walk up.
 - Afloat, the eye rides 0.5 m above the waves and never closer than 0.25 m.
+- In slow flight near the sea the camera rises and falls with the waves: wholly up to 6 m above them, not at all from 14 m or from 50 m/s.
 - Rivers and lakes are water. Where their ice is thick enough to carry you it is ground. The sea does not freeze.
 - F switches back to flying at any height.
 

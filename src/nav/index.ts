@@ -3,6 +3,7 @@ import { gravityOf, type Body, type Placed, type Star, type System } from "../bo
 import { levelHeight, upAt } from "../bodies/shape.ts";
 import { bodyState, takeoverRadius } from "../bodies/system.ts";
 import { DECK_STEP, LIGHT_SPEED, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
+import { smoothstep } from "../planet/biomes";
 import { iceCarries } from "../rivers/ice";
 import { CLEARANCE, groundRadius, sweepBall, sweepPlanet } from "./collide";
 import { route, type Target } from "./follow";
@@ -51,6 +52,9 @@ const FLOAT_BLEND = 0.2;
 /** Flight speeds between which clearance goes from the wave at the camera to the highest possible wave. */
 const WAVE_BOUND_FROM = 10;
 const WAVE_BOUND_FULL = 50;
+/** Metres above the waves up to which slow flight rises and falls with them, and from which it does not. */
+const RIDE_FULL = 6;
+const RIDE_NONE = 14;
 const JUMP_SPEED = 4.5;
 /** Seconds that a jump lasts at most: from a small moon, a leap at full speed would take most of an hour. */
 const LONGEST_LEAP = 120;
@@ -398,6 +402,7 @@ export class Navigator {
     }
     this.frame = "surface";
     this.walking = true;
+    this.water.rest();
     this.rest();
     this.stand(dir);
     this.publish();
@@ -454,6 +459,7 @@ export class Navigator {
     if (!state || !["surface", "planet", "system"].includes(state.frame) || !numbers(state.position, 3)
       || !numbers(state.orientation, 4) || typeof state.walking !== "boolean"
       || !numbers([state.time, state.weatherTime], 2)) throw new Error("bad camera state");
+    this.water.rest();
     this.frame = state.frame;
     copy(state.position, this.pos);
     quatCopy(state.orientation, this.orient);
@@ -685,6 +691,11 @@ export class Navigator {
 
     copy(pos, prevPos);
     addScaled(pos, vel, dt, pos);
+    if (this.frame === "surface" && this.water.risen !== 0) {
+      const above = radius - this.body.radius - this.water.eye;
+      const share = (1 - smoothstep(RIDE_FULL, RIDE_NONE, above)) * (1 - smoothstep(WAVE_BOUND_FROM, WAVE_BOUND_FULL, length(vel)));
+      addScaled(pos, up, this.water.risen * share, pos);
+    }
     this.collide(t0, t1);
   }
 

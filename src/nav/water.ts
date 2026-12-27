@@ -7,7 +7,7 @@ const MIN_FREEBOARD = 0.25;
 const LEAD = 0.1;
 const RATE_TIME = 0.05;
 /** A faster change is a jump between places or a first reading, not a wave. */
-const MAX_RATE = 4;
+const MAX_RATE = 8;
 const STIFFNESS = 12;
 /** Long enough that waves barely move the surface used for speed limits and altitude. */
 const MEAN_TIME = 8;
@@ -26,10 +26,19 @@ export class Water {
   mean: number;
   /** Lowest height above sea level for a floating eye. */
   eye: number;
+  /** Metres that `eye` went up in the last step. */
+  risen = 0;
 
   constructor(private readonly sea: boolean) {
     this.still = this.level = this.max = this.mean = sea ? 0 : -Infinity;
     this.eye = this.still + FREEBOARD;
+  }
+
+  /** Calm until the next reading, for a camera put somewhere by its height above sea level. */
+  rest(): void {
+    this.level = this.mean = this.still;
+    this.eye = this.still + FREEBOARD;
+    this.previous = this.rate = this.eyeRate = this.risen = 0;
   }
 
   /** The highest water to expect: the wave here, or with a share of 1 the highest anywhere. */
@@ -38,7 +47,9 @@ export class Water {
   }
 
   step(dt: number): void {
+    this.risen = 0;
     if (dt <= 0 || !this.sea) return;
+    const before = this.eye;
     const raw = Math.max(-MAX_RATE, Math.min(MAX_RATE, (this.level - this.previous) / dt));
     this.previous = this.level;
     this.rate += (raw - this.rate) * (1 - Math.exp(-dt / RATE_TIME));
@@ -56,5 +67,6 @@ export class Water {
       this.eye = floor;
       this.eyeRate = Math.max(this.eyeRate, this.rate);
     }
+    this.risen = this.eye - before;
   }
 }
