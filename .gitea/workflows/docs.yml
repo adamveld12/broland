@@ -33,19 +33,41 @@ jobs:
         run: bun run docs
 
       - name: Publish to surge.sh
+        id: publish
         env:
           SURGE_TOKEN: ${{ secrets.SURGE_TOKEN }}
         # Pull requests from forks, and those opened with a push to refs/for/, get no secrets: they are only built.
         run: |
           if [ -z "$SURGE_TOKEN" ]; then echo "No SURGE_TOKEN here: not published"; exit 0; fi
           npx --yes surge ./dist-docs "$DOMAIN"
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
-      - name: Link the preview on the pull request
-        if: github.event_name == 'pull_request' && github.event.action == 'opened'
+      # Gitea has no deployments: a commit status with the URL is what the pull request can show.
+      # One comment, edited on each push.
+      - name: Show the preview on the pull request
+        if: github.event_name == 'pull_request' && steps.publish.outputs.published == 'true'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.number }}
         run: |
-          curl -fsS -X POST \
-            -H "Authorization: token $TOKEN" -H "Content-Type: application/json" \
-            -d "{\"body\":\"Documentation preview: https://$DOMAIN\"}" \
-            "$GITHUB_SERVER_URL/api/v1/repos/$GITHUB_REPOSITORY/issues/${{ github.event.number }}/comments"
+          bun run - <<'EOF'
+          const { TOKEN, SHA, PR, DOMAIN, GITHUB_SERVER_URL, GITHUB_REPOSITORY } = process.env;
+          const repo = `${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}`;
+          const url = `https://${DOMAIN}`;
+          async function api(path, method = "GET", body) {
+            const reply = await fetch(repo + path, {
+              method,
+              headers: { Authorization: `token ${TOKEN}`, "Content-Type": "application/json" },
+              body: body && JSON.stringify(body),
+            });
+            if (!reply.ok) throw new Error(`${method} ${path}: ${reply.status} ${await reply.text()}`);
+            return reply.json();
+          }
+          await api(`/statuses/${SHA}`, "POST", { context: "docs/preview", state: "success", target_url: url, description: "Preview deployed" });
+          const marker = "<!-- docs-preview -->";
+          const body = `${marker}\nThis pull request can be viewed at its preview deployment: ${url}\n\nBuilt from ${SHA}.`;
+          const old = (await api(`/issues/${PR}/comments`)).find((comment) => comment.body.startsWith(marker));
+          if (old) await api(`/issues/comments/${old.id}`, "PATCH", { body });
+          else await api(`/issues/${PR}/comments`, "POST", { body });
+          EOF
