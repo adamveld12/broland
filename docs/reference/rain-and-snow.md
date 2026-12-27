@@ -138,9 +138,9 @@ Each frame a compute pass samples the camera, the ground under it and the lightn
 
 ### Ruts
 
-`sim.press` ([simulator API](simulator-api.md#ruts-in-snow)) marks snow that tyres have rolled over. `TrackStore` (`src/tracks/tiles.ts`) keeps it in tiles of 64 m at 0.1 m, only where something was pressed. A cell holds its sink plus the refill there had been when it was pressed, so snowfall fills every rut without touching a cell.
+`sim.press` ([simulator API](simulator-api.md#ruts)) marks snow, mud, sand and turf that tyres have rolled over. `TrackStore` (`src/tracks/tiles.ts`) keeps it in tiles of 64 m at 0.1 m, only where something was pressed: a sink and a byte of material a cell. A cell holds its sink plus the refill there had been when it was pressed (of snowfall for snow, of heavy rain for the rest), so weather fills every rut without touching a cell.
 
-`TrackWindow` (`src/tracks/window.ts`) uploads the 51 m around the camera. The terrain shades pressed snow darker and rougher, with the slope of the rut walls. Within 11 m it leaves its own mesh out and draws each quad again, split in twelve each way and lowered into the ruts (`src/terrain/terrain.wgsl`, `src/tracks/tracks.wgsl`).
+`TrackWindow` (`src/tracks/window.ts`) uploads the 128 m around the camera. The terrain shades each material in its ruts, with the slope of their walls. Within 30 m it draws the quads of its mesh that hold ruts again, split in twelve each way and lowered into them, and leaves its own mesh open there (`src/terrain/terrain.wgsl`, `src/tracks/tracks.wgsl`).
 
 ## Interfaces
 

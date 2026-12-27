@@ -25,7 +25,7 @@ import type { Weather } from "../weather/index.ts";
 import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/local.ts";
 import type { Wind } from "../wind/index.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
-import { landAt, surfaceAt, type Land, type Surface } from "./surface.ts";
+import { landAt, rutIn, surfaceAt, type Land, type Surface } from "./surface.ts";
 
 export type { HullShape, SplashShape } from "../ocean/wake.ts";
 export type { Tree } from "../plants/index.ts";
@@ -118,8 +118,10 @@ export interface Sample {
   water: Water | null;
   /** Height of the ground or sea bed, roads, river beds, painting and ruts included. */
   ground: number;
-  /** Metres that snow is pressed down here by `Simulators.press`. */
+  /** Metres that the ground is pressed down here by `Simulators.press`. */
   track: number;
+  /** How soft the ground is, 0 firm to 1 where a wheel sinks deepest. */
+  soft: number;
   /** What the ground is, or what lies on it. */
   surface: Surface;
   /** Still-water depth, 0 on dry land. */
@@ -202,7 +204,7 @@ const newSlot = (): Slot => ({
   asked: new Float64Array(3), next: new Float64Array(3), at: new Float64Array(3), time: -Infinity, height: 0, rise: 0,
   normal: [0, 0, 0], velocity: [0, 0, 0], dispatched: -Infinity, camera: new Float64Array(3),
   ground: 0, deck: -Infinity, inland: 0, road: Infinity, shore: Infinity, pond: 0, loose: 0, groundAt: new Float64Array([NaN, 0, 0]),
-  land: { kind: "grass", flat: 1, snowfield: false }, landAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
+  land: { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 }, landAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
 });
 
 class PointProbe implements Probe {
@@ -248,7 +250,7 @@ interface Flight {
 
 export class Simulators {
   /** The ruts in the snow, which src/tracks/window.ts shows. */
-  readonly tracks = new TrackStore();
+  readonly tracks = new TrackStore(PLANET.radius);
   private readonly hulls = new WeakMap<Hull, WakeHull>();
   private readonly listeners = new Set<(step: Step) => void>();
   private readonly probes: PointProbe[] = [];
@@ -360,8 +362,8 @@ export class Simulators {
 
   /**
    * A tyre or runner `width` metres wide rolled from `from` to `to`, bearing
-   * `load`, 0 to 1 of the deepest rut. Leaves a mark only where the ground's
-   * surface is snow, no deeper than the snow.
+   * `load`, 0 to 1 of the deepest rut the surface takes. Road, rock, ice and
+   * water take none.
    */
   press(from: Point, to: Point, width: number, load: number): void {
     const a = position(from), b = position(to);
@@ -370,21 +372,21 @@ export class Simulators {
     const dir: Vec3 = [middle[0] / radius, middle[1] / radius, middle[2] / radius];
     const ground = this.field.heightAt(dir);
     const pond = this.field.pond, loose = Math.max(this.field.sand, this.field.wash);
-    // Ruts are in the terrain, not on the decks above it.
+    // Ruts are in the terrain, not on the decks above it. `radius` is from the planet's centre.
     const deck = this.field.deckAt(dir);
     if (deck > -Infinity && radius - R >= deck - DECK_STEP) return;
     const inland = this.field.waterAt(dir);
     const { road, water } = this.field.edges(dir);
     const land = landAt(dir, ground, this.rise(dir, ground), loose, this.field.paint?.at(dir) ?? null,
-      { kind: "grass", flat: 1, snowfield: false });
+      { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 });
     const here = this.precipitation.here;
     const surface = surfaceAt(land, {
       road, water, flooded: ground < 0 || inland > ground || pond > 0.5,
       ice: inland > Math.max(ground, 0) ? this.iceAt(dir) : -Infinity,
       snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
     }, { kind: "grass", under: "grass", snow: 0, wetness: 0 });
-    if (surface.kind !== "snow") return;
-    this.tracks.stamp(a, b, width, Math.min(1, Math.max(0, load)) * Math.min(surface.snow, MAX_SINK));
+    const rut = rutIn(land, surface);
+    this.tracks.stamp(a, b, width, Math.min(1, Math.max(0, load)) * rut.sink, rut.material);
   }
 
   /** East, north and up at a place; without one, at sea level under the camera. */
@@ -475,7 +477,7 @@ export class Simulators {
     for (let i = 0; i < points.length; i++) {
       const slot = (slots[i] ??= newSlot());
       const sample = (samples[i] ??= {
-        ready: false, water: null, ground: 0, track: 0, surface: { kind: "grass", under: "grass", snow: 0, wetness: 0 },
+        ready: false, water: null, ground: 0, track: 0, soft: 0, surface: { kind: "grass", under: "grass", snow: 0, wetness: 0 },
         depth: 0, ice: 0, wind: [0, 0, 0], airDensity: 0, pressure: 0, temperature: 0, humidity: 0, rain: 0, snow: 0,
       });
       const p = position(points[i]);
@@ -520,6 +522,7 @@ export class Simulators {
         flooded: !onDeck && (sample.depth > 0 || slot.pond > 0.5), ice,
         snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
       }, sample.surface);
+      sample.soft = rutIn(slot.land, sample.surface).sink / MAX_SINK;
       this.wind.at(dir, altitude, undefined, sample.wind);
       const { density, falloff } = this.air.settings;
       const { temperature, dewPoint, humidity } = this.localAir.at(dir, altitude, slot.place);

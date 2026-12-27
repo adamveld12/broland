@@ -6,6 +6,7 @@
 import type { Vec3 } from "../contracts.ts";
 import { BIOMES, biomeAt, climateAt, lastBreakup, smoothstep } from "../planet/biomes.ts";
 import { iceCarries } from "../rivers/ice.ts";
+import { DIRT, GRASS, material, MAX_SINK, SAND, SNOW } from "../tracks/tiles.ts";
 
 /** What can lie under something else. */
 export type GroundKind = "ice" | "road" | "grass" | "dirt" | "sand" | "rock";
@@ -29,6 +30,10 @@ export interface Land {
   flat: number;
   /** Snow that the climate keeps there all year. */
   snowfield: boolean;
+  /** How far the soil stays soft without rain, 0 to 1: wetland, rainforest and boreal ground. */
+  soil: number;
+  /** 0 frozen to 1 thawed. */
+  thaw: number;
 }
 
 /** Metres from a river or lake that its bank of sand and stones reaches. */
@@ -42,8 +47,12 @@ const COVERED = 0.12;
 const HIDDEN = 2.5;
 /** Metres of snow that a wheel finds on a lasting snow field. */
 const FIELD_DEPTH = 0.3;
-const [RAINFOREST, DESERT, SHRUBLAND, TEMPERATE, WETLAND, TUNDRA, ALPINE] =
-  (["rainforest", "desert", "shrubland", "temperateForest", "wetland", "tundra", "alpine"] as const).map((b) => BIOMES.indexOf(b));
+const [RAINFOREST, DESERT, SHRUBLAND, TEMPERATE, WETLAND, BOREAL, TUNDRA, ALPINE] =
+  (["rainforest", "desert", "shrubland", "temperateForest", "wetland", "borealForest", "tundra", "alpine"] as const)
+    .map((b) => BIOMES.indexOf(b));
+/** Metres of the rut in dry grass or dirt, and in sand. */
+const DRY_SINK = 0.03;
+const SAND_SINK = 0.12;
 const shares = new Float32Array(BIOMES.length);
 
 /**
@@ -65,6 +74,8 @@ export function landAt(dir: Vec3, height: number, rise: number, loose: number, p
     : biome === DESERT ? (loose > 0.5 ? "sand" : "dirt")
     : biome === SHRUBLAND || (biome === TEMPERATE && moisture < 0.31) ? "dirt"
     : "grass";
+  out.soil = Math.min(1, shares[WETLAND] + 0.6 * shares[RAINFOREST] + 0.3 * shares[BOREAL]);
+  out.thaw = smoothstep(-3, 1, temperature);
   const cold = temperature + 4 * breakup + 7 * shares[TUNDRA];
   out.snowfield = height >= 0
     && (1 - smoothstep(-12 + alpine, -5 + 3 * alpine, cold)) * (1 - smoothstep(0.08, 0.3 - 0.11 * alpine, steep)) > 0.5;
@@ -83,6 +94,15 @@ export interface Cover {
   /** Fresh snow, cm, and wetness of level ground here. */
   readonly snow: number;
   readonly wetness: number;
+}
+
+/** The deepest rut that a surface takes, metres, and the byte that a rut in it is kept as. */
+export function rutIn(land: Land, { kind, snow, wetness }: Surface): { sink: number; material: number } {
+  if (kind === "snow") return { sink: Math.min(snow, MAX_SINK), material: material(SNOW, 0) };
+  if (kind === "sand") return { sink: SAND_SINK, material: material(SAND, 0) };
+  if (kind !== "grass" && kind !== "dirt") return { sink: 0, material: 0 };
+  const mud = (1 - (1 - land.soil) * (1 - smoothstep(0.15, 0.8, wetness))) * land.thaw;
+  return { sink: DRY_SINK + (MAX_SINK - DRY_SINK) * mud, material: material(kind === "grass" ? GRASS : DIRT, mud) };
 }
 
 export function surfaceAt(land: Land, { road, water, flooded, ice, snow, wetness }: Cover, out: Surface): Surface {

@@ -23,7 +23,7 @@ Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](
 | `sim.probe()` | A set of points. `probe.sample(points)` returns one `Sample` for each. `probe.close()` frees it. |
 | `sim.read(points?)` | Samples once, as a promise. Without points it samples at sea level under the camera. It waits at most 60 steps for the water to be read. |
 | `sim.trees(at, radius)` | The trees whose trunk comes within `radius` metres of `at`, measured along the ground: `{ point, trunk, height }` each, with `point` at the foot and `trunk` the radius in metres. These are the trees as drawn (see [plants](plants.md#asking-for-trees)). |
-| `sim.press(from, to, width, load)` | Presses a tyre or runner track into snow. See [ruts in snow](#ruts-in-snow). |
+| `sim.press(from, to, width, load)` | Presses a tyre or runner track into soft ground. See [ruts](#ruts). |
 | `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
 | `sim.look(pose)` | Takes the camera. `sim.look(null)` gives it back. |
 | `sim.hull(shape)` | Puts a hull in the water, with a wake; the water stays out of it. `lift()` takes it out, leaving its wake to fade. See [make waves](../how-to/make-waves.md). |
@@ -48,8 +48,9 @@ A frame has `origin`, `east`, `north` and `up`. `frame.point(east, north, up)` i
 | `water.normal` | Unit normal of the surface. |
 | `water.velocity` | Velocity of the water at the surface, m/s. Zero on rivers and lakes, but for wakes and splashes on a probe that asks for them. |
 | `water.rise` | How fast the surface rises at this fixed place, m/s. |
-| `ground` | Height of the ground, river bed, lake bed or sea bed, m. Roads, rivers, lakes, painting and ruts in snow are included. For a point on or above a bridge, or up to 0.8 m below its road, the deck. |
-| `track` | How far snow is pressed down at the point, m. 0 on a bridge deck and where nothing has been pressed. Already taken off `ground`. |
+| `ground` | Height of the ground, river bed, lake bed or sea bed, m. Roads, rivers, lakes, painting and ruts are included. For a point on or above a bridge, or up to 0.8 m below its road, the deck. |
+| `track` | How far the ground is pressed down at the point, m. 0 on a bridge deck and where nothing has been pressed. Already taken off `ground`. |
+| `soft` | How soft the ground is, 0 to 1: the deepest rut it takes, over 0.25 m. Use it for sinkage drag. |
 | `surface` | What the ground is, or what lies on it. See below. |
 | `depth` | Still-water depth, m; 0 on land. |
 | `ice` | Share of a river or lake under ice here, 0 to 1; 0 elsewhere. The sea does not freeze. |
@@ -79,18 +80,29 @@ Only `ground`, `surface` and `depth` ignore the point's height. Air and wind are
 
 Fresh snow and `wetness` are the camera's values, read at the ground below it. Fresh snow is reduced on slopes, to nothing where steeper than about 57°. A lasting snow field has kind `"snow"` and a nominal depth of 0.3 m. Neither kind of snow has height: `ground` is the surface under it, lowered only by ruts.
 
-### Ruts in snow
+### Ruts
 
 ```ts
 sim.press(from, to, width, load)
 ```
 
-`from` and `to` are the `Point`s a wheel rolled between, `width` the tyre's in metres, and `load` 0 to 1 of the deepest rut, 0.25 m. A rut is never deeper than the snow, and only ground whose `surface.kind` is `"snow"` takes one. Press each step from where each wheel was to where it is.
+`from` and `to` are the `Point`s a wheel rolled between, `width` the tyre's in metres, and `load` 0 to 1 of the deepest rut the surface takes. Press each step from where each wheel was to where it is.
+
+| `surface.kind` | Deepest rut | Looks |
+|---|---|---|
+| `"snow"` | The snow's depth, at most 0.25 m | Compacted, darker |
+| `"grass"`, `"dirt"`, muddy | Up to 0.25 m | Dark glossy mud, with water in the deepest |
+| `"sand"` | 0.12 m | Smoothed, a little darker |
+| `"grass"`, `"dirt"`, dry | 0.03 m | Flattened grass or packed soil |
+| `"road"`, `"rock"`, `"ice"`, `"water"` | None | |
+
+Mud comes from rain (`surface.wetness`) and from the land itself: wetland is soft even when dry, rainforest and boreal ground partly. Frozen ground is firm.
 
 - `probe` reports the rut as `track` and takes it off `ground`.
-- Snowfall fills ruts: the deepest in 15 minutes of weather time at 2 mm/h of snow, faster in heavier snow. Without snowfall they stay.
-- Ruts more than 1 km from the camera are forgotten.
-- They are drawn within about 25 m of the camera, and have depth within 11 m. Where that area crosses an edge of the planet's six cube faces, the far side shows none.
+- Snowfall fills ruts in snow: the deepest in 15 minutes of weather time at 2 mm/h of snow, faster in heavier snow.
+- Heavy rain smooths the others: the deepest in an hour at 8 mm/h. Rain under 2 mm/h does nothing.
+- Otherwise ruts stay until they are 1 km from the camera.
+- They are shaded within about 60 m of the camera, and have depth within 30 m. Where that area crosses an edge of the planet's six cube faces, the far side shows none.
 
 On ice, stand on `water.height`, not on `ground`, which is the bed. That holds when `kind` or `under` is `"ice"`.
 

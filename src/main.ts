@@ -282,7 +282,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     roads.update(view, targets.width / targets.height);
     // After the simulators' steps, which press the ruts.
     const here = precipitation.here;
-    tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0);
+    tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
     terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
     shadows.update(view, encoder, casters);
     cloudField.present = air.settings.clouds;

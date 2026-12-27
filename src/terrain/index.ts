@@ -49,7 +49,7 @@ export interface TerrainOptions {
   lightingBindGroup: GPUBindGroup;
   /** Waves, in group 3. `lightingWgsl` must define shade_water(). */
   ocean: OceanSurface;
-  /** Ruts in the snow around the camera. */
+  /** Ruts in the ground around the camera. */
   tracks: TrackWindow;
 }
 
@@ -174,6 +174,7 @@ export class Terrain {
         { binding: 10, visibility: V | F, buffer: { type: "uniform" } },
         { binding: 11, visibility: V | F, buffer: { type: "read-only-storage" } },
         { binding: 12, visibility: V, buffer: { type: "read-only-storage" } },
+        { binding: 13, visibility: V | F, buffer: { type: "read-only-storage" } },
       ],
     });
     const grain = createGrain(device);
@@ -225,6 +226,7 @@ export class Terrain {
         { binding: 10, resource: { buffer: options.tracks.uniform } },
         { binding: 11, resource: { buffer: options.tracks.cells } },
         { binding: 12, resource: { buffer: options.tracks.quads } },
+        { binding: 13, resource: { buffer: options.tracks.materials } },
         {
           binding: 9,
           resource: device.createSampler({

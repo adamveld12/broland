@@ -40,7 +40,7 @@ struct Detail {
 // The close detail's noise with mipmaps: see grain.ts.
 @group(1) @binding(8) var grainTex: texture_2d<f32>;
 @group(1) @binding(9) var grainSampler: sampler;
-// Ruts in snow. 0: none; 1: the plain mesh, which leaves the patch open; 2: the patch.
+// Ruts in soft ground. 0: none; 1: the plain mesh, which leaves the patch open; 2: the patch.
 override TRACKS: u32 = 0u;
 // Patch quads per side of a mesh quad.
 const SUB = ${SUB}u;
@@ -150,7 +150,7 @@ fn vs_patch(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
   out.heightMorph = w.x * out.heightMorph + w.y * b.heightMorph + w.z * c.heightMorph;
   out.sea = w.x * out.sea + w.y * b.sea + w.z * c.sea;
   out.weather = w.x * out.weather + w.y * b.weather + w.z * c.weather;
-  let rim = 1.0 - smoothstep(tracks.radius - 3.0, tracks.radius, tracks_away(out.offset));
+  let rim = 1.0 - smoothstep(tracks.radius - 5.0, tracks.radius, tracks_away(out.offset));
   out.offset -= out.vertical * (tracks_sink(out.offset) * rim);
   out.position = frame.viewProj * vec4f(out.offset, 1.0);
   return out;
@@ -582,10 +582,36 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   if (TRACKS != 0u && seen) {
     let sink = tracks_sink(in.offset);
     if (sink > 0.002) {
-      // Pressed snow is darker and rougher, and its walls catch the light.
-      let packed = smoothstep(0.0, 0.06, sink);
-      surfaced.albedo *= mix(vec3f(1.0), vec3f(0.72, 0.76, 0.84), packed);
-      gloss = mix(gloss, 0.85, packed);
+      let byte = tracks_material(in.offset);
+      let kind = byte & 3u;
+      let mud = f32(byte >> 2u) / 63.0;
+      // Shallow ruts show as much as their ground can.
+      let packed = smoothstep(0.0, 0.012, sink);
+      if (kind == 0u) {
+        // Pressed snow is darker and rougher.
+        surfaced.albedo *= mix(vec3f(1.0), vec3f(0.72, 0.76, 0.84), smoothstep(0.0, 0.06, sink));
+        gloss = mix(gloss, 0.85, packed);
+      } else {
+        // Tyres smooth what stood on sand, grass and soil.
+        surfaced.normal = normalize(mix(surfaced.normal, normal, packed));
+        if (kind == 1u) {
+          surfaced.albedo *= 1.0 - 0.16 * packed;
+          gloss = mix(gloss, 0.8, packed);
+        } else {
+          // Flattened grass, or packed soil; wet, it churns to dark glossy mud.
+          let dry = select(vec3f(0.62), vec3f(0.64, 0.58, 0.44), kind == 2u);
+          surfaced.albedo *= mix(vec3f(1.0), dry, packed);
+          let churned = packed * smoothstep(0.1, 0.6, mud);
+          surfaced.albedo = mix(surfaced.albedo, vec3f(0.07, 0.048, 0.03), 0.8 * churned);
+          gloss = mix(gloss, 0.22, churned);
+          film = max(film, 0.6 * churned);
+          // Water stands in the bottom of the wettest.
+          let pool = smoothstep(0.65, 0.95, mud) * smoothstep(0.1, 0.17, sink);
+          surfaced.normal = normalize(mix(surfaced.normal, normalize(in.vertical), pool));
+          gloss = mix(gloss, 0.04, pool);
+          film = mix(film, 1.0, pool);
+        }
+      }
     }
     let resolved = 1.0 - smoothstep(0.1, 0.4, footprint);
     if (resolved > 0.0) { surfaced.normal = normalize(surfaced.normal + tracks_slope(in.offset) * resolved); }
