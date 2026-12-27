@@ -1,0 +1,127 @@
+name: places
+
+# A picture of every place of Terra's "Go to" menu, on each pull request, for a person to look over.
+on:
+  pull_request:
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      # Not actions/checkout: it cannot fetch from a repository with SHA-256 object names.
+      - name: Check out
+        run: |
+          git clone --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+
+      # From npm: the runner takes over 15 minutes to clone mise's own action.
+      - name: Install Bun, as mise.toml names it
+        run: npm install --global "bun@$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
+
+      # Google's package where there is one; Ubuntu's own chromium is a snap, which no container runs.
+      - name: Install Chrome, if the runner has none
+        run: |
+          SUDO=$(command -v sudo || true)
+          if ! command -v google-chrome; then
+            $SUDO apt-get update
+            if [ "$(dpkg --print-architecture)" = amd64 ]; then
+              curl -fsSLo /tmp/chrome.deb https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+              $SUDO apt-get install -y /tmp/chrome.deb fonts-dejavu-core
+            else
+              $SUDO apt-get install -y chromium fonts-dejavu-core
+              echo "CHROME=$(command -v chromium)" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Take the screenshots
+        # Short of the job's time, so that what was taken is still shown.
+        timeout-minutes: 30
+        env:
+          # The runner has no GPU: WebGPU runs on SwiftShader, on the processor.
+          CHROME_FLAGS: --use-webgpu-adapter=swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader
+          PLACE_TIMEOUT: "300"
+        run: bun scripts/screenshot-places.ts
+
+      # Not actions/upload-artifact, which would have to be cloned: the same three requests, to Gitea's API.
+      - name: Upload the screenshots as an artifact
+        if: always()
+        run: |
+          bun run - <<'EOF'
+          import { readdir } from "node:fs/promises";
+          const { ACTIONS_RUNTIME_URL, ACTIONS_RUNTIME_TOKEN, GITHUB_RUN_ID } = process.env;
+          const artifacts = `${ACTIONS_RUNTIME_URL.replace(/\/$/, "")}/_apis/pipelines/workflows/${GITHUB_RUN_ID}/artifacts?api-version=6.0-preview`;
+          async function call(url, method, body, headers = {}) {
+            const reply = await fetch(url, { method, body, headers: { Authorization: `Bearer ${ACTIONS_RUNTIME_TOKEN}`, ...headers } });
+            if (!reply.ok) throw new Error(`${method} ${url}: ${reply.status} ${await reply.text()}`);
+            return reply.json();
+          }
+          const json = { "Content-Type": "application/json" };
+          const files = await readdir("dist-places").catch(() => []);
+          if (!files.length) process.exit(0);
+          const { fileContainerResourceUrl } = await call(artifacts, "POST", JSON.stringify({ Type: "actions_storage", Name: "places" }), json);
+          for (const file of files) {
+            const data = await Bun.file(`dist-places/${file}`).bytes();
+            if (!data.length) continue;
+            await call(`${fileContainerResourceUrl}?itemPath=${encodeURIComponent(`places/${file}`)}`, "PUT", data, {
+              "Content-Type": "application/octet-stream",
+              "Content-Range": `bytes 0-${data.length - 1}/${data.length}`,
+              "x-tfs-filelength": String(data.length),
+              "x-actions-results-md5": new Bun.CryptoHasher("md5").update(data).digest("base64"),
+            });
+          }
+          await call(`${artifacts}&artifactName=places`, "PATCH");
+          EOF
+
+      # One comment, edited on each push, with the pictures attached to it.
+      - name: Show the screenshots on the pull request
+        if: always()
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.number }}
+          RUN: ${{ github.run_number }}
+        # Pull requests from forks get a token that cannot comment.
+        run: |
+          if [ -z "$TOKEN" ] || [ "$FORK" = true ]; then echo "No token to comment with here"; exit 0; fi
+          bun run - <<'EOF'
+          const { TOKEN, SHA, PR, RUN, GITHUB_SERVER_URL, GITHUB_REPOSITORY } = process.env;
+          const repo = `${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}`;
+          async function api(path, method = "GET", body) {
+            const form = body instanceof FormData;
+            const reply = await fetch(repo + path, {
+              method,
+              headers: { Authorization: `token ${TOKEN}`, ...(!form && { "Content-Type": "application/json" }) },
+              body: form ? body : body && JSON.stringify(body),
+            });
+            if (!reply.ok) throw new Error(`${method} ${path}: ${reply.status} ${await reply.text()}`);
+            return reply.status === 204 ? null : reply.json();
+          }
+          const results = await Bun.file("dist-places/results.json").json().catch(() => []);
+          const marker = "<!-- place-screenshots -->";
+          const comment =
+            (await api(`/issues/${PR}/comments`)).find((old) => old.body.startsWith(marker)) ??
+            (await api(`/issues/${PR}/comments`, "POST", { body: `${marker}\nUploading screenshots…` }));
+          const assets = `/issues/comments/${comment.id}/assets`;
+          for (const old of await api(assets)) await api(`${assets}/${old.id}`, "DELETE");
+          const rows = [];
+          for (const { name, file, errors } of results) {
+            let image = "none";
+            if (file) {
+              const form = new FormData();
+              form.set("attachment", Bun.file(`dist-places/${file}`), file);
+              const { browser_download_url } = await api(assets, "POST", form);
+              image = `<a href="${browser_download_url}"><img src="${browser_download_url}" width="480" alt="${name}"></a>`;
+            }
+            // One line each, as a table's cell has to be.
+            const status = errors.length ? errors.join("; ").replace(/\s+/g, " ").replace(/[|<>]/g, " ").slice(0, 300) : "ok";
+            rows.push(`| ${name} | ${status} | ${image} |`);
+          }
+          const failed = results.filter((result) => result.errors.length).length;
+          const summary = results.length ? `${results.length} places, ${failed} failed.` : "No screenshots were taken: see the run's log.";
+          await api(`/issues/comments/${comment.id}`, "PATCH", {
+            body: `${marker}\n**Places** at ${SHA}, [run ${RUN}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN}). ${summary}\n\n| Place | Status | Screenshot |\n|---|---|---|\n${rows.join("\n")}`,
+          });
+          EOF

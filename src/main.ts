@@ -102,6 +102,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     get lightning() {
       return crossing.globe.lightning;
     },
+    /** Share of the view loaded, 1 when all of it is; for scripts that wait for it. */
+    get progress() {
+      return crossing.globe.progress;
+    },
   };
   // Before the world's own places, which come and go with it.
   const travel = new TravelControls(ui, hud.controls, HOME, navigator.travel);
