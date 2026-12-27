@@ -1,6 +1,6 @@
 /** What stands in for the trees, rain, wind and sea of a body that has none, where the ground's shaders and the simulators read them. */
 import type { Body } from "./bodies/body.ts";
-import { DEPTH_FORMAT, type OceanSurface, type ReliefMap, type TreeShadowMap } from "./contracts.ts";
+import { DEPTH_FORMAT, type OceanSurface, type TreeShadowMap } from "./contracts.ts";
 import { Wake } from "./ocean/wake.ts";
 import type { SkyWeather } from "./sky/index.ts";
 import type { AirState } from "./weather/local.ts";
@@ -61,14 +61,3 @@ export const noWind = {
 
 /** The mean of the ground stands for the temperature, as there is no air to have one. */
 export const noAir = { at: (): AirState => ({ temperature: -20, dewPoint: -20, humidity: 0 }) };
-
-/** Level ground shades nothing. */
-export function noRelief(device: GPUDevice): ReliefMap {
-  return {
-    wgsl: `struct relief_Params { unused: vec4f }
-fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f) -> vec2f { return vec2f(1.0); }
-fn relief_air(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f, altitude: f32) -> f32 { return 1.0; }`,
-    map: device.createTexture({ label: "absent", size: [1, 1, 1], format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView({ dimension: "2d-array" }),
-    params: uniform(device, 16),
-  };
-}

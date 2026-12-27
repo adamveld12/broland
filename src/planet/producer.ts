@@ -15,6 +15,7 @@ import { fillPaintGrid, PAINT_GRID_BYTES } from "./paint-grid.ts";
 import paintShader from "./paint.wgsl" with { type: "text" };
 import densityShader from "../forest/density.wgsl" with { type: "text" };
 import shader from "./terrain.wgsl" with { type: "text" };
+import reliefShader from "../relief/heights.wgsl" with { type: "text" };
 import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
 
 /** produce() calls that may be recorded before the queue is submitted. */
@@ -56,6 +57,8 @@ export interface TileFeatures {
 }
 
 export class PlanetProducer implements TileProducer {
+  /** For src/relief. */
+  readonly frameBytes = TILE_BYTES;
   private readonly device: GPUDevice;
   private readonly terrain: Terrain;
   private readonly layout: GPUBindGroupLayout;
@@ -143,6 +146,11 @@ export class PlanetProducer implements TileProducer {
     this.spreading = device.createComputePipeline({ layout, compute: { module, entryPoint: "spreading" } });
     this.detail = device.createComputePipeline({ layout, compute: { module, entryPoint: "detail", constants: { FROM_VERTICES: 1 } } });
     this.shade = device.createComputePipeline({ layout, compute: { module, entryPoint: "shade" } });
+  }
+
+  /** For src/relief: the shader that fills its height windows. */
+  get reliefCode(): string {
+    return `${terrainCode(this.body)}\n${reliefShader}`;
   }
 
   /** Memory the painted tiles' samples take on the GPU. */

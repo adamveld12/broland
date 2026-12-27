@@ -3,6 +3,10 @@
 
 import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
+import { CALM, HEIGHT } from "../paint/channels.ts";
+import type { PaintStore } from "../paint/store.ts";
+import type { GroundEdges } from "../vector/snapshot.ts";
+import type { GroundField } from "./terrain.ts";
 import { smoothstep } from "./biomes.ts";
 import shader from "./airless.wgsl" with { type: "text" };
 import { hash, makeOctave, sample, type Octave } from "./noise.ts";
@@ -16,15 +20,15 @@ export const airlessCode = (body: Body): string =>
 
 const BASINS = 12;
 const YOUNG = 8;
-const NOISES = 22;
-const LEVELS = 18;
+const NOISES = 24;
+const LEVELS = 20;
 const LEVEL_NOISE = 4;
 const LARGEST_NOISE = 1_600_000;
 const LARGEST_CELL = 560_000;
 /** Share of the sphere under maria. */
-const MARE_SHARE = 0.165;
+const MARE_SHARE = 0.16;
 
-const HEADER = 4;
+const HEADER = 16;
 const BASIN_AT = HEADER;
 const YOUNG_AT = BASIN_AT + BASINS * 8;
 const NOISE_AT = YOUNG_AT + YOUNG * 12;
@@ -134,7 +138,7 @@ export class Airless {
     this.shore = samples[Math.floor(samples.length * (1 - MARE_SHARE))];
   }
 
-  /** Writes `airless_Tile` for a tile whose centre lies in the unit direction `centre`. */
+  /** Writes `airless_Tile`, without its square of samples, for a tile whose centre lies in the unit direction `centre`. */
   writeTile(centre: Vec3, out: ArrayBuffer): void {
     const f32 = new Float32Array(out), i32 = new Int32Array(out), u32 = new Uint32Array(out);
     f32.set([centre[0], centre[1], centre[2], this.shore]);
@@ -172,6 +176,12 @@ export class Airless {
     return sample(this.noises[i], x, y, z);
   }
 
+  /** airless_jagged of airless.wgsl. */
+  private jagged(i: number, x: number, y: number, z: number, spacing: number): number {
+    return weightOf(this.noises[i].wavelength, spacing) * this.noise(i, x, y, z) +
+      0.5 * weightOf(this.noises[i + 1].wavelength, spacing) * this.noise(i + 1, x, y, z);
+  }
+
   private fillEarly(dir: Vec3): void {
     const r = this.body.radius;
     for (let i = 0; i < 6; i++) this.early[i] = this.noise(i, dir[0] * r, dir[1] * r, dir[2] * r);
@@ -179,8 +189,8 @@ export class Airless {
 
   /** The flood field and what the basins add to the height; `fillEarly` first. */
   private flood(dir: Vec3): { flood: number; rise: number } {
-    const e = this.early, r = this.body.radius;
-    const ragged = 0.3 * e[2] + 0.24 * e[3] + 0.16 * e[4] + 0.12 * e[5] + 0.05 * this.noise(7, dir[0] * r, dir[1] * r, dir[2] * r);
+    const e = this.early;
+    const ragged = 0.2 * e[2] + 0.14 * e[3] + 0.07 * e[4] + 0.035 * e[5];
     let flood = -1, rise = 0;
     for (const b of this.basins) {
       const d = ((Math.hypot(dir[0] - b.at[0], dir[1] - b.at[1], dir[2] - b.at[2]) * this.body.radius) / b.radius) * (1 + ragged);
@@ -218,7 +228,8 @@ export class Airless {
       const x = (distance / radius) * (1 + 0.08 * early[5] + 0.05 * this.noise(7, px, py, pz));
       if (x < 1.6) {
         const fall = clamp01((1.6 - x) / 0.6);
-        h += weightOf(2 * radius, spacing) * profile(x, 2 * radius, 0.9, this.noise(8, px, py, pz), this.noise(8 + (i % 2), px, py, pz));
+        h += weightOf(2 * radius, spacing) *
+          profile(x, 2 * radius, 0.9, this.noise(8, px, py, pz), this.noise(8 + (i % 2), px, py, pz), this.jagged(10, px, py, pz, spacing));
         erased = Math.max(erased, 0.93 * clamp01((1.35 - x) / 0.35));
         bright = Math.max(bright, 0.8 * fall);
       }
@@ -256,17 +267,19 @@ export class Airless {
       const wavelength = this.noises[index].wavelength;
       const weight = weightOf(wavelength, spacing);
       const rough =
-        mix(mix(0.017, 0.004, mare), 0.035, 1 - smoothstep(3, 100, wavelength)) * (1 - 0.35 * smoothstep(10000, 60000, wavelength));
+        mix(mix(0.026, 0.005, mare), 0.035, 1 - smoothstep(3, 100, wavelength)) * (1 - 0.45 * smoothstep(8000, 60000, wavelength));
       h += weight * (rough * wavelength) * n;
-      if (index >= 6) tone += 0.03 * weight * n;
+      if (index >= 6) tone += (0.025 + 0.025 * (1 - smoothstep(2, 60, wavelength))) * weight * n;
 
       const qx = px / size + o.shift[0] - 0.5, qy = py / size + o.shift[1] - 0.5, qz = pz / size + o.shift[2] - 0.5;
       const bx = Math.floor(qx), by = Math.floor(qy), bz = Math.floor(qz);
       let wiped = erased;
-      // Eight cells, two craters to each.
-      for (let j = 0; j < 16; j++) {
-        const cx = bx + ((j >> 1) & 1), cy = by + ((j >> 2) & 1), cz = bz + (j >> 3);
-        const seed = o.seed ^ Math.imul(j & 1, 0x632be5ab);
+      // Eight cells: two craters to each, in the small ones also a pit, in the smallest a stone.
+      const each = size < 40 ? 4 : size < 200 ? 3 : 2;
+      for (let j = 0; j < 8 * each; j++) {
+        const cell = Math.floor(j / each), second = j % each;
+        const cx = bx + (cell & 1), cy = by + ((cell >> 1) & 1), cz = bz + (cell >> 2);
+        const seed = o.seed ^ Math.imul(second, 0x632be5ab);
         const a = hash(cx, cy, cz, seed);
         const vx = (qx + 0.5 - cx - ((a & 1023) + 0.5) / 1024) * size;
         const vy = (qy + 0.5 - cy - (((a >>> 10) & 1023) + 0.5) / 1024) * size;
@@ -278,7 +291,17 @@ export class Airless {
         const inside = clamp01((0.3 - Math.abs(lift) / size) * 10);
         if (inside <= 0) continue;
         const b = hash(cx, cy, cz, seed ^ 0x9e3779b9);
-        const radius = (0.11 * size) / Math.sqrt(1 - (0.75 * (b & 1023)) / 1024);
+        if (second === 3) {
+          const share = (b & 1023) / 1023;
+          const stone = size * (0.035 + 0.09 * share * share * share * share);
+          const x = (Math.sqrt(Math.max(across, 0)) / stone) * (1 + 0.3 * Math.min(Math.max(n, -1), 1));
+          if (x >= 1 || (b & 0x100000) === 0) continue;
+          const w = inside * weightOf(3 * stone, spacing);
+          h += w * 0.7 * stone * (1 - x * x);
+          bright = Math.max(bright, w * clamp01(3 * (1 - x)));
+          continue;
+        }
+        const radius = ((second === 2 ? 0.055 : 0.11) * size) / Math.sqrt(1 - (0.75 * (b & 1023)) / 1024);
         const x = (Math.sqrt(Math.max(across, 0)) / radius) * (1 + 0.12 * Math.min(Math.max(n, -1), 1));
         if (x >= 1.6) continue;
         const age = ((b >>> 10) & 1023) / 1023;
@@ -288,7 +311,8 @@ export class Airless {
         const fresh = mix(mix(0.45, 0.16, smoothstep(4, 400, radius)), 1, age * age * age);
         const w = keep * weightOf(2 * radius, spacing);
         const broken = radius > 5500 ? this.noise(index + 2, px, py, pz) : 0;
-        h += w * profile(x, 2 * radius, fresh, 0.8 * n, broken);
+        const jagged = radius > 1500 ? this.jagged(index + 3, px, py, pz, spacing) : 0;
+        h += w * profile(x, 2 * radius, fresh, 0.8 * n, broken, jagged);
         wiped = Math.max(wiped, keep * clamp01((1.35 - x) / 0.35) * age);
         const young = clamp01((age - 0.84) / 0.16);
         bright = Math.max(bright, w * young * clamp01((1.6 - x) / 0.8));
@@ -316,22 +340,66 @@ const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
 const weightOf = (wavelength: number, spacing: number): number => clamp01((wavelength / (2 * spacing) - 1) / 0.3);
 
 /** airless_profile of airless.wgsl. */
-function profile(x: number, diameter: number, fresh: number, grain: number, broken: number): number {
+function profile(x: number, diameter: number, fresh: number, grain: number, broken: number, jagged: number): number {
   const complex = smoothstep(11000, 19000, diameter);
   const km = diameter * 0.001;
-  const depth = fresh * mix(0.2 * diameter, 1044 * km ** 0.301, complex);
+  const full = mix(0.2 * diameter, 1044 * km ** 0.301, complex);
+  const depth = fresh * full;
   const rim = fresh * mix(0.036 * diameter, 236 * km ** 0.399, complex);
+  const rugged = 0.07 * (0.6 + 0.4 * fresh) * full * jagged * clamp01((x - 0.35) * 4) * clamp01((1.5 - x) * 2.5);
   if (x >= 1) {
     const fall = clamp01((1.6 - x) / 0.6);
-    return rim * fall * fall * fall * (1 + (grain + broken) * clamp01((x - 1) * 6));
+    return rim * fall * fall * fall * (1 + (grain + broken) * clamp01((x - 1) * 6)) + rugged;
   }
   const bowl = rim - depth * (1 - x * x);
-  if (complex <= 0) return bowl;
-  const t = clamp01((x - 0.58) / 0.42 + 0.45 * broken * clamp01((1 - x) * 5));
+  if (complex <= 0) return bowl + rugged;
+  const t = clamp01((x - 0.58) / 0.42 + 0.65 * broken * clamp01((1 - x) * 5));
   const step = t * 3;
   const terraces = (Math.floor(step) + smoothstep(0.2, 0.9, step - Math.floor(step))) / 3;
-  const wall = mix(t * t, terraces, 0.6 * fresh);
+  const wall = mix(t * t, terraces, 0.35 + 0.4 * fresh);
   const peak = clamp01(1 - x / 0.27 + 0.9 * broken);
-  const level = rim - depth * (1 - wall) + depth * (0.3 * peak * peak + 0.03 * broken * clamp01((1 - x) * 5));
-  return mix(bowl, level, complex);
+  const level = rim - depth * (1 - wall) + depth * (0.3 * peak * peak + 0.06 * broken * clamp01((1 - x) * 5));
+  return mix(bowl, level, complex) + rugged;
+}
+
+/**
+ * The land of `body` as the walker, the camera and the simulators ask for it,
+ * with painted heights. It has no water, roads or sand.
+ */
+export class AirlessField implements GroundField {
+  private readonly land: Airless;
+  readonly pond = 0;
+  readonly sand = 0;
+  readonly wash = 0;
+
+  constructor(readonly body: Body, public paint?: PaintStore) {
+    this.land = new Airless(body);
+  }
+
+  heightAt(dir: Vec3): number {
+    const height = this.land.heightAt(dir);
+    const paint = this.paint?.at(dir);
+    if (!paint) return height;
+    return Math.min(Math.max(height * (1 - paint[CALM]) + paint[HEIGHT], this.body.minHeight), this.body.maxHeight);
+  }
+
+  baseHeightAt(dir: Vec3): number {
+    return this.heightAt(dir);
+  }
+
+  waterAt(): number {
+    return -Infinity;
+  }
+
+  deckAt(): number {
+    return -Infinity;
+  }
+
+  edges(): GroundEdges {
+    return { water: Infinity, road: Infinity, deck: Infinity };
+  }
+
+  pondAt(): number {
+    return 0;
+  }
 }

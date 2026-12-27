@@ -1,5 +1,5 @@
 /** Everything that belongs to one body: made as a whole, a system at a time, and freed as a whole. */
-import { noAir, noRain, noRelief, noSea, noTrees, noWind } from "./absent.ts";
+import { noAir, noRain, noSea, noTrees, noWind } from "./absent.ts";
 import { Balls } from "./bodies/balls.ts";
 import type { Placed, System } from "./bodies/body.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
@@ -19,8 +19,7 @@ import { PaintStore, paintSection } from "./paint/index.ts";
 import { BiomesTab, TerrainTab } from "./paint/tabs.ts";
 import { BrushTool } from "./paint/tool.ts";
 import { smoothstep } from "./planet/biomes.ts";
-import { FlatField, FlatProducer } from "./planet/flat.ts";
-import { climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
+import { AirlessField, AirlessProducer, climateAt, CpuHeightField, PlanetProducer } from "./planet/index.ts";
 import type { GroundField } from "./planet/terrain.ts";
 import { Plants } from "./plants/index.ts";
 import { Precipitation } from "./precipitation/index.ts";
@@ -460,11 +459,11 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
   const { body } = placed;
   const owned = new Owned(shared.device);
   const { device } = owned;
-  // STAND-INS until src/planet/airless-producer.ts lands. Then, with a PaintStore: AirlessField(body, paint),
-  // AirlessProducer(device, body, paint) and Relief(device, body, producer, paint).
-  const field: GroundField = new FlatField(body);
-  const producer = new FlatProducer(device);
-  const relief = noRelief(device);
+  const paint = new PaintStore();
+  const field = new AirlessField(body, paint);
+  const producer = new AirlessProducer(device, body, paint);
+  yield;
+  const relief = new Relief(device, body, producer, paint);
   yield;
   const air = new Air();
   // Made in the Earth's air, which the exposure is measured against.
@@ -499,7 +498,7 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
       return { ...terrain.stats, gpuBytes: owned.bytes };
     },
     get progress() {
-      return terrain.settled ? 1 : Math.min(0.05 + 0.95 * terrain.progress, 0.99);
+      return terrain.settled && relief.settled ? 1 : Math.min(0.05 + 0.95 * terrain.progress, 0.99);
     },
     get exposure() {
       return sky.exposure;
@@ -524,6 +523,7 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
       // After the simulators' steps, which press the ruts.
       tracks.update(view, clock.time, navigator.jumps, 0, 0);
       terrain.update(view, encoder, targets.width / targets.height, 1);
+      relief.update(view, light.offset, encoder);
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },
     draw(encoder, view) {

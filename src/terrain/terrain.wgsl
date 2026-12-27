@@ -51,6 +51,8 @@ const SEA = ${SEA};
 const FADE_FRAMES = 15.0;
 
 const R = body_RADIUS;
+// Bare gravel of a world without air is dust with pebbles in it: fainter.
+const DUST = ${DUST};
 const QUADS = ${QUADS};
 // Albedo, normal and cover: texels per side and per mesh quad, and the border.
 const TEXELS = ${TEXELS}.0;
@@ -379,10 +381,10 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, up: vec3
   let snow = smoothstep(0.35, 0.6, luma);
   let grey = 1.0 - smoothstep(0.03, 0.1, albedo.r - albedo.b);
   // Broken stone lies as pebbles, not in the long creases of a rock face.
-  let loose = gravel * (1.0 - snow);
+  let loose = gravel * (1.0 - snow) * select(1.0, 0.45, DUST);
   let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow) * (1.0 - gravel);
   let grass = smoothstep(-0.05, 0.0, albedo.g - albedo.r) * (1.0 - snow) * (1.0 - rock) * (1.0 - gravel);
-  let soil = max(1.0 - snow - rock - grass - loose, 0.0);
+  let soil = max(1.0 - snow - rock - grass - gravel * (1.0 - snow), 0.0);
   // Per octave: albedo contrast, then bump height in metres.
   let contrast = grass * vec3f(0.25, 0.3, 0.45) + soil * vec3f(0.18, 0.22, 0.25)
     + rock * vec3f(0.3, 0.25, 0.18) + snow * vec3f(0.03, 0.02, 0.02) + loose * vec3f(0.35, 0.35, 0.22);

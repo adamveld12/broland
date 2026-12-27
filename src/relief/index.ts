@@ -9,9 +9,8 @@ import { TILE_QUADS, type ReliefMap, type Vec3, type ViewState } from "../contra
 import { BIOME, CALM, CHANNELS, HEIGHT } from "../paint/channels.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { smoothstep } from "../planet/biomes.ts";
-import { terrainCode, TILE_BYTES, type PlanetProducer } from "../planet/producer.ts";
+import type { PlanetProducer } from "../planet/producer.ts";
 import type { ChangedRegion } from "../vector/types.ts";
-import heightShader from "./heights.wgsl" with { type: "text" };
 import lookupShader from "./lookup.wgsl" with { type: "text" };
 import marchShader from "./march.wgsl" with { type: "text" };
 
@@ -33,6 +32,12 @@ const SUN_STEP = 0.0017;
 const WINDOW = 12;
 const PARAMS = LEVELS * WINDOW + 4;
 const MARCH = (LEVELS + 1) * WINDOW + 8;
+
+/**
+ * The producer whose heights the windows hold: `reliefCode` has the compute
+ * shader `relief_heights`, which reads what `frameData` returns at binding 0.
+ */
+export type HeightSource = Pick<PlanetProducer, "frameData" | "frameBytes" | "reliefCode">;
 
 type Direction = [number, number, number];
 
@@ -140,7 +145,7 @@ export class Relief implements ReliefMap {
   /** The level last built. */
   private last = 0;
 
-  constructor(private readonly device: GPUDevice, private readonly body: Body, private readonly producer: PlanetProducer, private readonly paint: PaintStore) {
+  constructor(private readonly device: GPUDevice, private readonly body: Body, private readonly producer: HeightSource, private readonly paint: PaintStore) {
     const buffer = (label: string, size: number, usage: number): GPUBuffer =>
       device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
     const texels = device.createBuffer({ label: "relief texels", size: SLOTS * TEXELS * 8, usage: GPUBufferUsage.STORAGE });
@@ -150,7 +155,7 @@ export class Relief implements ReliefMap {
     });
     this.map = light.createView({ dimension: "2d-array" });
     this.params = buffer("relief windows", PARAMS * 4, GPUBufferUsage.UNIFORM);
-    this.tile = buffer("relief tile", TILE_BYTES, GPUBufferUsage.UNIFORM);
+    this.tile = buffer("relief tile", producer.frameBytes, GPUBufferUsage.UNIFORM);
     this.fill = buffer("relief fill", 16, GPUBufferUsage.UNIFORM);
     this.painted = buffer("relief paint", this.paintData.byteLength, GPUBufferUsage.STORAGE);
     this.march = buffer("relief march", MARCH * 4, GPUBufferUsage.UNIFORM);
@@ -161,7 +166,7 @@ export class Relief implements ReliefMap {
     });
     const group = (of: GPUComputePipeline, entries: [number, GPUBindingResource][]): GPUBindGroup =>
       device.createBindGroup({ layout: of.getBindGroupLayout(0), entries: entries.map(([binding, resource]) => ({ binding, resource })) });
-    this.heights = pipeline(`${terrainCode(body)}\n${heightShader}`, "relief_heights");
+    this.heights = pipeline(producer.reliefCode, "relief_heights");
     const march = `${bodyWgsl(body)}${lookupShader}\n${marchShader}`.replaceAll("${SIDE}", String(SIDE))
       .replace("${HIGHEST}", (body.maxHeight + 100).toFixed(1));
     this.openness = pipeline(march, "openness");
