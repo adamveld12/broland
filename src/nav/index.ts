@@ -368,7 +368,7 @@ export class Navigator {
    * from the sun to the planet, so that it can end up neither far from the
    * planet nor inside the sun.
    */
-  private setTime(time: number): void {
+  setTime(time: number): void {
     const { q, pos, vel, orient } = this;
     if (this.frame !== "surface") {
       if (this.frame === "planet") {

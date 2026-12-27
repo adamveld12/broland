@@ -30,7 +30,7 @@ import { Rivers } from "./rivers/index.ts";
 import { Roads } from "./roads/index.ts";
 import { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
-import { PlacesMenu, START, TERRA_PLACES } from "./shell/index.ts";
+import { PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
 import { Simulators } from "./sim/index.ts";
 import { Air, PRESETS } from "./sky/air.ts";
 import { Sky } from "./sky/index.ts";
@@ -284,6 +284,20 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     navigator.loadState({ ...navigator.saveState(), orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)) });
     clearView();
   };
+  /** Sets the clock and flies above the spot, looking at the body named. */
+  const watch = (sight: Sight): void => {
+    navigator.setTime(sight.time);
+    navigator.goTo(sight);
+    const up = normalize(navigator.view.surfacePos);
+    const height = body.radius + Math.max(0, heightField.heightAt(up)) + 20;
+    neighbours.update(navigator.view);
+    const forward = normalize(neighbours.all.find(({ placed: { body: { name } } }) => name === sight.toward)?.offset ?? navigator.view.sunOffset);
+    const right = normalize(cross(forward, up));
+    navigator.loadState({
+      ...navigator.saveState(), walking: false, position: [up[0] * height, up[1] * height, up[2] * height],
+      orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
+    });
+  };
   /** Flies 10 m above the sea in the strong winds of the strongest low. */
   const goToStorm = (): void => {
     const dir = wind.stormAtSea();
@@ -339,6 +353,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
         if (place === "storm") goToStorm();
         else if (place === "rain") void goToRain();
         else if (place === "thunder") void goToThunder();
+        else if (place && "time" in place) watch(place);
         else navigator.goTo(place);
         clearView();
       });

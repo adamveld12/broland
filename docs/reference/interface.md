@@ -85,6 +85,8 @@ Off at start. Each has a ring, a label and a distance; off screen it becomes an 
 | Storm at sea | Fly 10 m above the sea in the strongest low |
 | Rain | Stand where it rains on land |
 | Thunderstorm | Fly 15 km from the tower with the most flashes, looking at it |
+| Solar eclipse | Set the clock to a total one, at 47,243,160 s, and look up at it from the sea |
+| Lunar eclipse | Set the clock to a total one, at 173,662,200 s, and look up at the copper Moon |
 
 While a simulator holds the camera (`sim.look`, see [Simulator API](simulator-api.md#camera)), choosing a place does not move it. The flights set the time to 15:00 if it is dark there. When there is no such weather, a line under the menu says so. The menu returns to "Choose a place" after each choice. The list is `PLACES` in `src/shell/places.ts`.
 

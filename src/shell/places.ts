@@ -1,9 +1,21 @@
-/** Menu of places to jump to: one per biome, a storm, the rain and a thunderstorm. */
+/** Menu of places to jump to: one per biome, a storm, the rain, a thunderstorm and two eclipses. */
 import { selectRow } from "../studio/controls";
 import { element } from "./dom";
 
-/** Degrees north and east; null is the start, "storm" wherever the sea is rough just now, "rain" where it pours, "thunder" near the tower that flashes most. */
-export type Place = { readonly lat: number; readonly lon: number } | "storm" | "rain" | "thunder" | null;
+/** Degrees north and east. */
+export interface Spot {
+  readonly lat: number;
+  readonly lon: number;
+}
+
+/** Something to be seen from a spot at one time of the clock, s: the star or another body, by name. */
+export interface Sight extends Spot {
+  readonly time: number;
+  readonly toward: string;
+}
+
+/** Null is the start, "storm" wherever the sea is rough just now, "rain" where it pours, "thunder" near the tower that flashes most. */
+export type Place = Spot | Sight | "storm" | "rain" | "thunder" | null;
 
 export type Places = readonly (readonly [name: string, place: Place])[];
 
@@ -25,6 +37,9 @@ export const TERRA_PLACES: Places = [
   ["Storm at sea", "storm"],
   ["Rain", "rain"],
   ["Thunderstorm", "thunder"],
+  // Both total, at their middle.
+  ["Solar eclipse", { lat: 5.818, lon: 36.01, time: 47_243_160, toward: "Sun" }],
+  ["Lunar eclipse", { lat: -34.41, lon: -166.12, time: 173_662_200, toward: "Luna" }],
 ];
 
 export class PlacesMenu {
