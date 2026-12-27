@@ -12,9 +12,12 @@ import airfieldList from "./airfields.json";
 import { along, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 import { Camera, VIEWS } from "./camera.ts";
 import { cockpits, type Cockpit } from "./cockpit.ts";
-import { mount, type Controls, type PlaneId, type PlaneState, type Pose } from "./flight.ts";
+import { mount, type PlaneId, type PlaneState, type Pose } from "./flight.ts";
+import { Floats } from "./floats.ts";
 import { describe, flightCards, startCard, suits } from "./hud.ts";
 import { Markers } from "./markers.ts";
+import { Pilot, type Settings } from "./pilot.ts";
+import { rig, type Lamps } from "./rig.ts";
 
 const AIRFIELDS = airfieldList as Airfield[];
 const R = 6_360_000;
@@ -24,7 +27,11 @@ const degrees = (radians: number): string => `${String(Math.round((radians / DEG
 const kilometres = (m: number): string => (m < 1000 ? `${m.toFixed(0)} m` : `${(m / 1000).toFixed(1)} km`);
 const duration = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 /** The keys of the game, which the engine's own shortcuts must not see. */
-const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyS", "KeyA", "KeyD", "KeyB", "KeyG", "KeyC", "KeyR"];
+const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE", "KeyF", "KeyT", "KeyH", "KeyI", "KeyL", "KeyN", "KeyB", "KeyG", "KeyC", "KeyR"];
+/** Where the browser keeps whether the game helps to fly. */
+const ASSIST = "bush-planes-assist";
+/** Of the flaps, a press of the key. */
+const NOTCH = 0.25;
 
 /** Distance and compass bearing from a point of the surface to another. */
 function course(from: Vec3, to: Vec3): [number, number] {
@@ -48,6 +55,7 @@ async function start(broland: Broland): Promise<void> {
   const parts = new Map<PlaneId, Part[]>();
   const cockpit = cockpits(scene);
   const camera = new Camera(sim);
+  const floats = new Floats(sim);
   const markers = new Markers(sim, scene, AIRFIELDS);
 
   let id: PlaneId = "kestrel";
@@ -58,9 +66,13 @@ async function start(broland: Broland): Promise<void> {
   let model: Model | null = null;
   let seat: Cockpit | null = null;
   let pose: Pose | null = null;
+  let pilot = new Pilot();
+  const set: Settings = { flaps: 0, trim: 0, ignition: true, assist: localStorage.getItem(ASSIST) !== "off" };
+  const lamps: Lamps = { nav: true, strobe: true, taxi: false, landing: false };
+  let animate: ReturnType<typeof rig> | null = null;
   let flying = false;
-  /** Gentle descent with the engine managed, until the nose is moved by hand or the plane is at rest. */
-  let gliding = false;
+  /** The gentle descent, until the nose is moved by hand or the plane is at rest. */
+  let descending = false;
   /** Seconds since takeoff, 0 on the ground; the sink of the last moment in the air and at touchdown. */
   let airborne = 0, sink = 0, touchdown = 0;
   let message = "";
@@ -92,8 +104,11 @@ async function start(broland: Broland): Promise<void> {
 
   function startOver(): void {
     plane?.restart(home);
-    airborne = sink = 0;
-    gliding = false;
+    floats.close();
+    pilot = new Pilot();
+    Object.assign(set, { flaps: 0, trim: 0, ignition: true });
+    airborne = sink = touchdown = 0;
+    descending = false;
     message = "";
     camera.jump();
   }
@@ -109,6 +124,7 @@ async function start(broland: Broland): Promise<void> {
     plane?.close();
     model = paint(meshes);
     model.ridesCamera = true;
+    animate = null;
     spun = disc(meshes.find((part) => part.name === "Propeller")!, "z", 2);
     seat = loaded;
     camera.eye = loaded.eye;
@@ -127,6 +143,8 @@ async function start(broland: Broland): Promise<void> {
 
   // Input
   const held = new Set<string>();
+  /** Which way the trim key turns: up, or down with Shift. */
+  let trimming = 1;
   const axis = (more: string[], less: string[]): number =>
     Number(more.some((k) => held.has(k))) - Number(less.some((k) => held.has(k)));
   // Ahead of the engine's listeners. The editor gets every key.
@@ -135,10 +153,18 @@ async function start(broland: Broland): Promise<void> {
     event.preventDefault();
     event.stopPropagation();
     held.add(event.code);
+    if (event.code === "KeyT") trimming = event.shiftKey ? -1 : 1;
     if (event.repeat) return;
     if (event.code === "KeyC") camera.next();
     else if (event.code === "KeyR") startOver();
-    else if (event.code === "KeyG") gliding = !gliding;
+    else if (event.code === "KeyG") descending = !descending;
+    else if (event.code === "KeyF") set.flaps = clamp(set.flaps + (event.shiftKey ? -NOTCH : NOTCH), 0, 1);
+    else if (event.code === "KeyH") {
+      set.assist = !set.assist;
+      localStorage.setItem(ASSIST, set.assist ? "on" : "off");
+    } else if (event.code === "KeyI") set.ignition = !set.ignition;
+    else if (event.code === "KeyL") lamps.taxi = lamps.landing = !lamps.landing;
+    else if (event.code === "KeyN") lamps.nav = lamps.strobe = !lamps.nav;
   }, true);
   window.addEventListener("keyup", (event) => held.delete(event.code));
   window.addEventListener("blur", () => held.clear());
@@ -151,26 +177,35 @@ async function start(broland: Broland): Promise<void> {
     if (event.target === canvas && !broland.editing) event.stopPropagation();
   }, true);
 
-  function controls(state: PlaneState): Controls {
-    const input = {
-      bank: axis(["ArrowRight", "KeyD"], ["ArrowLeft", "KeyA"]),
+  function controls(state: PlaneState) {
+    const keys = {
+      roll: axis(["ArrowRight", "KeyD"], ["ArrowLeft", "KeyA"]),
       pitch: axis(["ArrowDown"], ["ArrowUp"]),
+      yaw: axis(["KeyE"], ["KeyQ"]),
       throttle: axis(["KeyW"], ["KeyS"]),
-      brake: Number(held.has("KeyB")),
+      brake: held.has("KeyB"),
     };
-    if (input.pitch) gliding = false;
-    if (!gliding) return input;
-    // The kit's pitch asks for a vertical speed of ten times its value, m/s.
-    const low = pose !== null && above(pose) < 8;
-    // Once it has touched, the engine stays idle through any bounce.
-    const idle = state.contact || (airborne > 0 && touchdown > 0) || (pose !== null && down(pose));
-    return { ...input, pitch: low ? -0.07 : -0.2, throttle: idle ? -1 : clamp((27 - state.v) * 0.3, -1, 1) };
+    if (keys.pitch) descending = false;
+    // Once the descent has touched, it stays down through any bounce.
+    const landed = state.contact || (descending && touchdown > 0 && pose !== null && above(pose) < 3) || (pose !== null && down(pose));
+    return pilot.fly(state, keys, set, pose ? above(pose) : 0, pose ? slope(pose) : 0, landed, descending);
   }
 
   /** Metres from the lowest point of the gear to the ground or water below the plane. */
   function above({ state, samples }: Pose): number {
     const gear = -Math.min(...state.p.points.map((p) => p.fru[2]));
     return state.h - (samples[0].water?.height ?? samples[0].ground) - gear;
+  }
+
+  /** How steeply the ground rises from the tail to the wheels or skis in front, radians. */
+  function slope({ state, samples }: Pose): number {
+    const gear = state.p.points.map(({ role, fru }, i) => ({ role, ahead: fru[0], ground: samples[i].ground })).filter(({ role }) => role === "wheel" || role === "ski");
+    // The floats have water under them.
+    if (!gear.length) return 0;
+    const tail = gear.reduce((last, point) => (point.ahead < last.ahead ? point : last));
+    const front = gear.filter((point) => point !== tail);
+    const mean = (key: "ahead" | "ground"): number => front.reduce((sum, point) => sum + point[key], 0) / front.length;
+    return Math.atan2(mean("ground") - tail.ground, mean("ahead") - tail.ahead);
   }
 
   /** Where the plane is, as a unit direction. */
@@ -188,6 +223,9 @@ async function start(broland: Broland): Promise<void> {
 
   /** On the ground or water: the kit's `contact` flickers while rolling over uneven ground. */
   const down = (now: Pose): boolean => now.state.contact || above(now) < 0.3;
+
+  /** Over the ground: the airspeed of a plane at rest is the wind. */
+  const still = ({ state }: Pose): boolean => Math.hypot(...state.velocity) < 0.5;
 
   function score(now: Pose): void {
     const { position, state, samples, step } = now;
@@ -214,15 +252,16 @@ async function start(broland: Broland): Promise<void> {
       if (id === "lynx" && !snowy) message = `Wrong surface: skis on ${kind}, not snow.`;
       else if (id === "kestrel" && snowy) message = `Wrong surface: tires on ${kind}.`;
     }
-    if (state.v > 0.5) return;
-    gliding = false;
+    if (!still(now)) return;
+    descending = false;
     const field = fieldAt(direction(position));
     const soft = touchdown < 0.8 ? "very gentle" : touchdown < 1.8 ? "gentle" : "firm";
     const how = `${duration(airborne)}, ${soft} touchdown at ${touchdown.toFixed(1)} m/s`;
     if (!field) message = `Down and stopped off the airfields after ${how}.`;
     else {
       const wrong = message.startsWith("Wrong") ? ` ${message}` : "";
-      message = `${field === home ? "Back at" : "Hop delivered to"} ${field.name}: ${how}.${wrong}`;
+      message = `${field === home ? "Back at" : "Hop delivered to"} ${field.name}: ${how}.${wrong} Tank filled.`;
+      plane?.refuel();
       // Start over puts the plane where it started, not here, if this is no place for it.
       if (suits(id, field)) home = field;
       if (field === goal) {
@@ -241,12 +280,17 @@ async function start(broland: Broland): Promise<void> {
     cards.height(`${Math.max(0, above(now)).toFixed(0)} m`);
     cards.vertical(`${state.vz > 0.05 ? "+" : ""}${state.vz.toFixed(1)} m/s`);
     cards.heading(degrees(state.yaw));
-    cards.power(`${(state.power * 100).toFixed(0)}%`);
+    cards.power(set.ignition ? `${(state.power * 100).toFixed(0)}%` : "Off");
+    cards.fuel(`${state.fuelL.toFixed(0)} of ${state.p.physics.tankL} L`);
+    cards.flaps(`${(state.stick.flaps * 40).toFixed(0)}°`);
+    cards.trim(set.trim ? `${Math.abs(set.trim * 100).toFixed(0)}% nose ${set.trim > 0 ? "up" : "down"}` : "Neutral");
+    cards.assist(set.assist ? "On" : "Off");
+    cards.lamps([lamps.landing && "landing", lamps.nav && "navigation"].filter(Boolean).join(", ") || "off");
     const [e, n] = state.wind;
     cards.wind(`${Math.hypot(e, n).toFixed(0)} m/s from ${degrees(Math.atan2(-e, -n))}`);
     cards.under(samples[0].surface.kind);
-    const status = now.step.paused ? "Paused" : state.crashed ? "Crashed: R" : down(now) ? (state.v < 0.5 ? "Landed" : "Rolling") : state.status;
-    cards.state(`${status} · ${gliding ? "gliding" : VIEWS[camera.view]}`);
+    const status = now.step.paused ? "Paused" : state.crashed ? "Crashed: R" : down(now) ? (still(now) ? "Landed" : "Rolling") : state.status;
+    cards.state(`${status} · ${descending ? "descending" : VIEWS[camera.view]}`);
     cards.time(duration(airborne));
     cards.say(message);
     const fields = AIRFIELDS.filter((f) => suits(id, f)).map((field) => ({ field, to: course(here, along(field, 0)) })).sort((a, b) => a.to[0] - b.to[0]);
@@ -264,9 +308,13 @@ async function start(broland: Broland): Promise<void> {
     const c = Math.cos(now.state.prop), s = Math.sin(now.state.prop);
     propeller.set([c, s, 0, 0, -s, c]);
     model?.move("Propeller", propeller);
-    // As fast as the kit turns it, radians a second.
-    spin = clamp((8 + 30 * now.state.power - 10) / 12, 0, 1);
+    // From an idle on, the blades would seem to stand or turn backwards.
+    spin = clamp((now.state.rpm - 250) / 300, 0, 1);
+    animate ??= rig(model!, now.state.p);
+    animate(now.state, lamps, now.step.dt);
+    if (held.has("KeyT")) set.trim = clamp(set.trim + 0.4 * trimming * now.step.dt, -1, 1);
     model?.hidden[spin > 0.5 ? "add" : "delete"]("Propeller");
+    floats.follow(now);
     score(now);
     camera.follow(now, elapsed);
     hud(now);

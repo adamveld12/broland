@@ -15,11 +15,13 @@ The build (`scripts/build-example.ts`) builds the engine, then your `main.ts`, a
 
 ## 2. Fly something
 
-The kit (`assets/bush-planes.js`) is the flight model. Each step it samples the ground, water, wind and air under the plane's points, moves the plane and hands you its position and axes. `flight.ts` gives it a simulator of its own making: `frame` puts the plane on a runway instead of under the camera, and `onStep` never reports a jump, which would start the plane over in the air.
+The kit (`assets/bush-planes.js`) is the flight model: forces on each wing, the tail, the engine and every wheel, ski and float, with fuel that burns ([its description](https://git.vdhsn.com/adam/planet-engine/src/branch/main/examples/bush-planes/assets/FLIGHT-MODEL.md)). Each step it samples the ground, water, wind and air under the plane's points, moves the plane and hands you its position and axes. `flight.ts` gives it a simulator of its own making: `frame` puts the plane on a runway instead of under the camera, and `onStep` never reports a jump, which would start the plane over. A lake exists only once the camera has been near it, so on water it looks at the place and tells the kit that nothing is ready until the water is.
+
+Keys are all or nothing, which is more than such a plane forgives. `pilot.ts` stands between them and the kit's controls, and `H` takes it away.
 
 ## 3. Draw it
 
-`examples/shared/model.ts` reads a GLB and draws it through `broland.scene`, lit by the engine's sun and sky. The propeller is a node turned with `model.move`. Nodes without a mesh are passed over, and glass is left out, so that the pilot can see out.
+`examples/shared/model.ts` reads a GLB and draws it through `broland.scene`, lit by the engine's sun and sky. The propeller is a node turned with `model.move`. So are the flaps, ailerons, elevator, rudder, wheels, skis, stick and throttle lever: `rig.ts` asks the kit's `airframe.mjs` how each stands. Lamps are nodes too, lit with `model.glow`. Nodes without a mesh are passed over, and glass is left out, so that the pilot can see out.
 
 ## 4. Take the camera
 
@@ -35,11 +37,13 @@ A screen gives its own light. The engine multiplies the scene by an exposure tha
 
 ## 6. Make the places
 
-Runways are made with the engine's own editor code, headless (`airfields.ts`): each is a road whose height profile is replaced by a straight grade, with the trees painted away around it. The script writes `airfields.planet`, a [world file](../reference/world-files.md). Water lanes and snow strips are the land as it is. The game loads the file with `broland.world.load`, only when the loaded world has another name, so that the player's edits stay.
+Runways are made with the engine's own editor code, headless (`airfields.ts`): each is a road whose height profile is replaced by a straight grade, with the trees painted away around it. The script writes `airfields.planet`, a [world file](../reference/world-files.md). Snow strips are the snow field levelled with the editor's flatten brush; water lanes are the water as it is, on lakes and on sheltered coasts. The game loads the file with `broland.world.load`, only when the loaded world has another name, so that the player's edits stay.
 
 ## 7. Mark them
 
-`markers.ts` makes cones, boards, buoys, windsocks and beacons from a few tapered tubes. It stands them on the ground with `sim.read`, and turns each windsock with the sample's `wind`.
+`markers.ts` makes cones, boards, buoys, windsocks and beacons from a few tapered tubes. It stands them on the ground with `sim.read`, and turns each windsock with the sample's `wind`. The nearest buoys float: a probe with `wakes: true` gives the height and slope of the water under each, so they rock on the waves and when a plane goes by.
+
+`floats.ts` gives each of the Osprey's floats a [hull](../how-to/make-waves.md), which makes its wake and keeps the water out of it, lifts it at takeoff, and splashes at touchdown. The kit itself rides the waves: it samples the water under eight points of the floats.
 
 ## 8. Keep score
 

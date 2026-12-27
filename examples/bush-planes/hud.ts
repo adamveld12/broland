@@ -17,7 +17,10 @@ const BIOMES: Record<string, string> = { temperateForest: "temperate forest", bo
 export const describe = (field: Airfield): string => `${field.name}, ${BIOMES[field.biome] ?? field.biome}`;
 
 const KEYS = [
-  ["← → A D", "Bank, steer on the ground"], ["↓ ↑", "Nose up, down"], ["W S", "Power"], ["B", "Brake"],
+  ["← → A D", "Bank, steer on the ground"], ["↓ ↑", "Nose up, down"], ["Q E", "Rudder"], ["W S", "Power"],
+  ["F", "Flaps down, up with Shift"], ["T", "Trim nose up, down with Shift"], ["B", "Brake"], ["I", "Engine on, off"],
+  ["H", "Assistance on, off: stall, brake and ground handling help"],
+  ["L", "Taxi and landing lights"], ["N", "Navigation lights and strobe"],
   ["G", "Gentle descent"], ["C", "Camera"], ["Drag", "Look around"], ["R", "Start over"], ["V", "Edit the world"],
 ];
 
@@ -94,7 +97,8 @@ export function flightCards(ui: HTMLElement, on: { menu(): void; goal(name: stri
   // Those marked "gauged" are on the plane's own panel too.
   const flight = {
     speed: row("Airspeed", "gauged"), height: row("Above ground"), vertical: row("Vertical", "gauged"), heading: row("Heading", "gauged"),
-    power: row("Power", "gauged"), wind: row("Wind"), under: row("Under you"), state: row("State"), time: row("Flight time"),
+    power: row("Power", "gauged"), fuel: row("Fuel", "gauged"),
+    flaps: row("Flaps"), trim: row("Trim"), lamps: row("Lights"), assist: row("Assistance"), wind: row("Wind"), under: row("Under you"), state: row("State"), time: row("Flight time"),
   };
   const message = element(body, "p");
   message.setAttribute("role", "status");

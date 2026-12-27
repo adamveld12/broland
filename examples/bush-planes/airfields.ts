@@ -1,7 +1,7 @@
 /**
  * Makes airfields.planet, the game's world, from airfields.json with the
  * engine's own editor code: a road with a straight grade for each runway, the
- * trees painted away along the approaches, and fair weather.
+ * snow strips levelled, the trees painted away along the approaches, and fair weather.
  *
  *   bun examples/bush-planes/airfields.ts
  */
@@ -22,8 +22,9 @@ import { encode } from "../../src/world/file.ts";
 import airfields from "./airfields.json";
 import { along, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 
-// The vector features load rivers in a worker, which the build names in a global.
-Object.assign(globalThis, { VECTOR_WORKER_URL: new URL("../../src/vector/worker.ts", import.meta.url).href });
+// The vector features load rivers in a worker, which the build names in a global. It
+// starts as one of the page's own: files have the origin "null".
+Object.assign(globalThis, { VECTOR_WORKER_URL: new URL("../../src/vector/worker.ts", import.meta.url).href, location: { origin: "null" } });
 
 /** Steepest grade given to a runway. */
 const GRADE = 0.015;
@@ -54,9 +55,20 @@ const profileOf = (field: Airfield): RoadProfile => {
 };
 
 for (const field of airfields as Airfield[]) {
-  // Water lanes and snow strips are the land as it is, chosen nearly level: a road
-  // would not read as snow.
-  if (field.surface === "water" || field.surface === "snow") continue;
+  // Water lanes are the land as it is.
+  if (field.surface === "water") continue;
+  if (field.surface === "snow") {
+    // A road would not read as snow: the snow field itself is levelled to a straight grade.
+    const reach = field.length / 2 + 80, step = 10;
+    const places = Array.from({ length: (2 * reach) / step + 1 }, (_, i) => i * step - reach);
+    const heights = places.map((a) => natural.heightAt(along(field, a)));
+    const middle = heights.reduce((sum, h) => sum + h, 0) / heights.length;
+    const grade = places.reduce((sum, a, i) => sum + a * (heights[i] - middle), 0) / places.reduce((sum, a) => sum + a * a, 0);
+    const stroke = new Stroke(paint, (dir) => natural.heightAt(dir));
+    for (const a of places) stroke.stamp({ kind: "flatten", height: middle + Math.max(-GRADE, Math.min(GRADE, grade)) * a }, along(field, a), 1.5 * field.width, 1, 0.5);
+    stroke.end();
+    continue;
+  }
   const ends = [-1, 1].map((end) => along(field, (end * field.length) / 2));
   const [from, to] = ends.map((position) => ({ id: id++, position, z: NaN, natural: NaN }));
   for (const node of [from, to]) network.nodes.set(node.id, node);

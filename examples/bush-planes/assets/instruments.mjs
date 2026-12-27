@@ -1,7 +1,7 @@
 // SI telemetry, clockwise heading, positive pitch up, positive bank right.
-export const defaults={airspeedMps:0,altitudeM:0,verticalSpeedMps:0,headingRad:0,pitchRad:0,bankRad:0,rpm:0,throttle:0}
+export const defaults={airspeedMps:0,altitudeM:0,verticalSpeedMps:0,headingRad:0,pitchRad:0,bankRad:0,rpm:0,throttle:0,fuelL:0,capacityL:0,flowLph:0}
 export function fromFlight(s){
- return {airspeedMps:s.v,altitudeM:s.h,verticalSpeedMps:s.vz,headingRad:s.yaw,pitchRad:s.pitch,bankRad:s.roll,rpm:s.crashed?0:700+2000*s.power,throttle:s.power}
+ return {airspeedMps:s.v,altitudeM:s.h,verticalSpeedMps:s.vz,headingRad:s.yaw,pitchRad:s.pitch,bankRad:s.roll,rpm:s.rpm??0,throttle:s.power,fuelL:s.fuelL??0,capacityL:s.p?.physics.tankL??0,flowLph:s.flowLph??0}
 }
 export function mergeTelemetry(old,patch){
  const t={...old}
@@ -79,8 +79,16 @@ export function paintPanel(canvas,telemetry,model){
  box(1009,144,366,284,'#081818')
  const data=[['TAS',speed.toFixed(1)+' KT'],['MSL',t.altitudeM.toFixed(1)+' M'],['PITCH',(t.pitchRad/rad).toFixed(1)+'°'],['BANK',(t.bankRad/rad).toFixed(1)+'°']]
  data.forEach(([k,v],i)=>{label(k,1079,186+i*66,23,steel);label(v,1258,186+i*66,30,green,'monospace');if(i<3)box(1029,217+i*66,325,2,'#1b3634')})
- label('THROTTLE',1097,473,24);const power=max(0,min(1,t.throttle));label(round(power*100)+'%',1317,473,28,amber)
- for(let j=0;j<24;j++)box(1025+j*14,512,11,40,j<round(power*24)?amber:black)
+ const power=max(0,min(1,t.throttle)),frac=max(0,min(1,t.fuelL/(t.capacityL||model.physics.tankL)))
+ const fuelColor=frac<=.15?'#ff6549':green
+ label('PWR',1054,457,21);label(round(power*100)+'%',1315,457,23,amber)
+ label('FUEL',1054,524,23,fuelColor);label(t.fuelL.toFixed(1)+' L',1287,524,26,fuelColor)
+ for(let j=0;j<28;j++){
+  box(1025+j*12,475,10,16,j<round(power*28)?amber:black)
+  box(1025+j*12,544,10,22,j<round(frac*28)?fuelColor:black)
+ }
+ label(frac===0?'EMPTY':frac<=.15?'LOW FUEL':round(frac*100)+'%',1094,588,20,fuelColor)
+ label(t.flowLph.toFixed(1)+' L/H',1286,588,20,white)
  g.restore()
 }
 // Attach to a loaded THREE.Scene or glTF root. The renderer owns its render loop.

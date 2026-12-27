@@ -171,6 +171,168 @@
       ]
     }
   ],
+  "rig": {
+    "Stick": {
+      "pivot": [
+        0,
+        0.142,
+        -0.14
+      ]
+    },
+    "Throttle": {
+      "pivot": [
+        -0.337,
+        0.246,
+        -0.19
+      ]
+    },
+    "FlapL": {
+      "pivot": [
+        -0.51,
+        0.95,
+        0.48
+      ]
+    },
+    "AileronL": {
+      "pivot": [
+        -2.67,
+        0.95,
+        0.48
+      ]
+    },
+    "ElevatorL": {
+      "pivot": [
+        -0.2,
+        0.245,
+        4.54
+      ]
+    },
+    "LandingLightL": {
+      "pivot": [
+        -2.04,
+        0.944,
+        -0.802
+      ],
+      "light": "landing",
+      "downDeg": 6
+    },
+    "NavL": {
+      "pivot": [
+        -5.3,
+        1.02,
+        -0.03
+      ],
+      "light": "nav"
+    },
+    "StrobeL": {
+      "pivot": [
+        -5.3,
+        1.02,
+        0.23
+      ],
+      "light": "strobe"
+    },
+    "WheelL": {
+      "pivot": [
+        -1.08,
+        -1.18,
+        -0.42
+      ],
+      "radius": 0.46
+    },
+    "FlapR": {
+      "pivot": [
+        0.51,
+        0.95,
+        0.48
+      ]
+    },
+    "AileronR": {
+      "pivot": [
+        2.67,
+        0.95,
+        0.48
+      ]
+    },
+    "ElevatorR": {
+      "pivot": [
+        0.2,
+        0.245,
+        4.54
+      ]
+    },
+    "LandingLightR": {
+      "pivot": [
+        2.04,
+        0.944,
+        -0.802
+      ],
+      "light": "landing",
+      "downDeg": 6
+    },
+    "NavR": {
+      "pivot": [
+        5.3,
+        1.02,
+        -0.03
+      ],
+      "light": "nav"
+    },
+    "StrobeR": {
+      "pivot": [
+        5.3,
+        1.02,
+        0.23
+      ],
+      "light": "strobe"
+    },
+    "WheelR": {
+      "pivot": [
+        1.08,
+        -1.18,
+        -0.42
+      ],
+      "radius": 0.46
+    },
+    "TailWheel": {
+      "pivot": [
+        0,
+        -0.27,
+        4.7
+      ],
+      "radius": 0.17
+    },
+    "Rudder": {
+      "pivot": [
+        0,
+        0.31,
+        4.62
+      ]
+    },
+    "TaxiLight": {
+      "pivot": [
+        0,
+        -0.567,
+        -1.074
+      ],
+      "light": "taxi",
+      "downDeg": 15
+    }
+  },
+  "physics": {
+    "tankL": 115,
+    "maxKW": 115,
+    "inertia": [
+      890,
+      1190,
+      1780
+    ],
+    "cl0": 0.35,
+    "slope": 5.1,
+    "stallDeg": 16,
+    "efficiency": 0.8,
+    "trimRad": 0.049
+  },
   "units": "m",
   "fruAxes": [
     "forward",

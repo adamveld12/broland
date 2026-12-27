@@ -17,6 +17,9 @@ export interface Part {
 
 type Vec3 = readonly [number, number, number];
 
+/** How much brighter than white a lamp is. */
+const GLOW = 6;
+
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 /**
@@ -71,7 +74,7 @@ interface Mesh {
   readonly vertices: GPUBuffer;
   readonly indices: GPUBuffer;
   readonly count: number;
-  /** The node's own transform within the model. */
+  /** The node's own transform within the model, and its glow. */
   readonly node: GPUBuffer;
   readonly bindGroup: GPUBindGroup;
 }
@@ -101,6 +104,12 @@ export class Model {
    */
   move(name: string, matrix: Float32Array<ArrayBuffer>): void {
     for (const mesh of this.meshes) if (mesh.name === name) this.device.queue.writeBuffer(mesh.node, 0, matrix);
+  }
+
+  /** Lights a node up in a linear colour, as a lamp, or puts it out. It lights nothing around it. */
+  glow(name: string, colour: readonly number[] | null): void {
+    const light = new Float32Array(colour?.map((c) => GLOW * c) ?? [0, 0, 0]);
+    for (const mesh of this.meshes) if (mesh.name === name) this.device.queue.writeBuffer(mesh.node, 64, light);
   }
 
   /** `position` is the model's origin and `axes` its x, y and z, all in surface axes. */
@@ -138,7 +147,7 @@ export class Model {
 export function painter(scene: Scene): (parts: Part[]) => Model {
   const { device } = scene;
   const layout = device.createBindGroupLayout({
-    entries: [0, 1].map((binding) => ({ binding, visibility: GPUShaderStage.VERTEX, buffer: {} })),
+    entries: [GPUShaderStage.VERTEX, GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT].map((visibility, binding) => ({ binding, visibility, buffer: {} })),
   });
   const module = device.createShaderModule({ label: "model", code: `${scene.frame.wgsl}\n${scene.lighting.wgsl}\n${shader}` });
   const vertex: GPUVertexState = {
@@ -188,7 +197,8 @@ export function painter(scene: Scene): (parts: Part[]) => Model {
     const uniform = device.createBuffer({ size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     return new Model(device, scene, pipeline, depthPipeline, riders, uniform, parts.map((part) => {
       // At rest, where the model has it.
-      const rest = new Float32Array(IDENTITY);
+      const rest = new Float32Array(20);
+      rest.set(IDENTITY);
       rest.set(part.pivot ?? [0, 0, 0], 12);
       const node = upload(rest, GPUBufferUsage.UNIFORM);
       return {

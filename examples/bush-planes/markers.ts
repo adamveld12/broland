@@ -5,7 +5,7 @@
  */
 import type { Vec3, ViewState } from "../../src/contracts.ts";
 import type { Scene } from "../../src/scene.ts";
-import type { Simulators } from "../../src/sim/index.ts";
+import type { Probe, Simulators } from "../../src/sim/index.ts";
 import { painter, type Model, type Part } from "../shared/model.ts";
 import { along, type Airfield } from "./airfields-shared.ts";
 
@@ -83,15 +83,19 @@ export class Markers {
   private readonly fields = new Map<Airfield, Marker[]>();
   private readonly paint: ReturnType<typeof painter>;
   private waited = AGAIN;
+  /** Under the buoys nearest the camera, which rock on the waves and wakes. */
+  private readonly probe: Probe;
   private busy = false;
 
   constructor(private readonly sim: Simulators, scene: Scene, private readonly airfields: readonly Airfield[]) {
     this.paint = painter(scene);
+    this.probe = sim.probe({ wakes: true });
     scene.add((pass, view) => this.draw(pass, view));
   }
 
   /** Call once a frame; `camera` is where the view is, in surface axes. */
   update(camera: Vec3, dt: number): void {
+    this.rock(camera);
     if (this.busy || (this.waited += dt) < AGAIN) return;
     this.waited = 0;
     const here = unit(camera);
@@ -108,6 +112,21 @@ export class Markers {
 
   private turn = 0;
 
+  /** Floats the buoys of the lane nearest the camera. */
+  private rock(camera: Vec3): void {
+    const away = ({ position }: Marker): number => Math.hypot(...position!.map((c, i) => c - camera[i]));
+    const lanes = [...this.fields.values()].map((markers) => markers.filter(({ shape, position }) => shape === "buoy" && position)).filter((buoys) => buoys.length && away(buoys[0]) < NEAR);
+    if (!lanes.length) return;
+    const buoys = lanes.reduce((near, lane) => (away(lane[0]) < away(near[0]) ? lane : near));
+    this.probe.sample(buoys.map(({ up }) => [up[0] * R, up[1] * R, up[2] * R] as const)).forEach(({ water }, i) => {
+      if (!water) return;
+      const buoy = buoys[i], radius = R + water.height;
+      buoy.position = [buoy.up[0] * radius, buoy.up[1] * radius, buoy.up[2] * radius];
+      const right = unit(cross(buoy.ahead, water.normal));
+      buoy.axes = [right, [...water.normal], cross(right, water.normal)];
+    });
+  }
+
   private async look(field: Airfield): Promise<void> {
     this.busy = true;
     let markers = this.fields.get(field);
@@ -120,8 +139,10 @@ export class Markers {
     const samples = await this.sim.read(markers.map(({ up }) => [up[0] * R, up[1] * R, up[2] * R] as const));
     markers.forEach((marker, i) => {
       const { up, ahead, shape } = marker;
-      const { ground, water, wind } = samples[i];
-      const radius = R + Math.max(ground, water?.height ?? -Infinity) + (shape === "sock" ? 6.5 : 0);
+      const { ground, depth, wind } = samples[i];
+      // Once afloat, a buoy is moved by the water.
+      if (shape === "buoy" && marker.position) return;
+      const radius = R + ground + depth + (shape === "sock" ? 6.5 : 0);
       marker.position = [up[0] * radius, up[1] * radius, up[2] * radius];
       // -z is ahead: along the runway, or for the windsock downwind, drooping in light air.
       let forward = ahead;

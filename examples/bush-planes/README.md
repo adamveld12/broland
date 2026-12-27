@@ -15,7 +15,10 @@ mise exec -- bunx serve dist-examples/bush-planes
 |---|---|
 | `index.html`, `style.css` | The page: the engine's script, the kit, the game. |
 | `main.ts` | The game: loading the world, keys, score, readouts. |
-| `flight.ts` | Flies one plane with the kit: start on the ground, no reset after jumps. |
+| `flight.ts` | Flies one plane with the kit: start on a runway or, once it is there, on water; no reset after jumps. |
+| `pilot.ts` | From keys to the kit's stick: the assistance and the gentle descent. |
+| `rig.ts`, `airframe.d.ts` | Moves the surfaces, wheels, skis, stick and lever, and lights the lamps. |
+| `floats.ts` | The floats' wakes and splashes. |
 | `camera.ts` | Chase, tail, pilot and side views. |
 | `cockpit.ts`, `instruments.d.ts` | The gauges and the pilot's eye, read from the plane's model, and the types of the kit's painter. |
 | `markers.ts` | Cones, boards, buoys, windsocks and beacons. |
@@ -28,6 +31,16 @@ mise exec -- bunx serve dist-examples/bush-planes
 
 `examples/shared/` draws the models (`model.ts`) and the gauges (`screen.ts`), says what the engine leaves on `window` (`broland.ts`) and hands the camera to the editor (`editing.ts`).
 
+## Assistance
+
+The kit flies a plane as it would be: it stalls, noses over under hard brakes and drags a wing. Keys are all or nothing, so `pilot.ts` helps by default:
+
+- Pull eases off before the stall.
+- On the ground and up to 3 m above it the plane keeps its heading and its wings level while no key says otherwise; the arrows steer.
+- The brakes let go while the tail is up, and hold a plane that is parked.
+
+`H` turns all of it off, and the browser remembers it. The keys then move the kit's controls as they are, and only `Q` and `E` steer on the ground. The gentle descent (`G`) works either way.
+
 ## Change the airfields
 
 Edit `airfields.json`, then make the world again:
@@ -37,6 +50,12 @@ mise exec -- bun examples/bush-planes/airfields.ts
 ```
 
 It prints each runway's grade. A visitor who has the earlier world keeps it until **Restore airfields**.
+
+## Limits
+
+- The taxi and landing lights glow but light nothing: the engine has no lights of a game's own.
+- The planes pass through trees.
+- Fuel lasts for hours; coming to rest on an airfield fills the tank.
 
 ## Motion blur
 
