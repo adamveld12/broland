@@ -134,6 +134,7 @@ Each running flash is a point light, placed at the flash's height (2500 to 7000 
 | Receiver | Formula | Source |
 |---|---|---|
 | Surfaces | `E = 2.5 b / (1 + d^2 / 1.6e7)`; direct term `albedo / pi * 0.6 E * max(dot(n, to_flash), 0)` | `sky_flashLight`, `shade_surface` path in `src/sky/lighting.wgsl` |
+| The drawn scene, from a ground strike's bolt | `6 b / (1 + d^2 / 1.6e7) * max(dot(n, to_bolt), 0)`, times the shadows of trees and hills; its `b` in the other rows for surfaces and water is then 0.4 of the flash's | `src/lightning/strike.wgsl` |
 | Surfaces and falling rain, all round | `E * (0.3 + 0.3 * max(dot(to_flash, up), 0))` added to diffuse light | `sky_lightShaded` |
 | Water | `0.06 E` added to the reflection | `src/sky/lighting.wgsl` |
 | Cloud samples | `1.6 b / (1 + r^2 / 2e6) * exp(-r * (1/5000 + 0.05 * extinction))` | `flashGlow` in `src/clouds/render/march.wgsl` |
@@ -182,7 +183,7 @@ With the same weather, a peak of about 0.9 instead of 8 would give Earth's globa
 
 - There is no charge or electric field. The rate is a function of cloud type and smoothed rain.
 - The bolt starts at a fixed 1600 m, whatever the height of the cloud base, and is not connected to the point that lights the cloud, which is higher.
-- Flashes cast no shadows.
+- Only a ground strike casts shadows, one at a time, as if all its light came from the middle of the bolt.
 - Flashes within cloud have no channel, only the glow.
 - The flash list uses the rates read for the current weather, also for times a little in the past.
 - A normal and a fast clock can give the same strike different bolt shapes, because the flicker and the shape use one generator and a fast flash draws fewer numbers for its flicker.

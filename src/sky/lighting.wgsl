@@ -192,7 +192,7 @@ fn sky_flashLight(offset: vec3f, normal: vec3f, around: f32, facing: f32) -> vec
   let z = sky_u.flashZ - offset.z;
   let d2 = x * x + y * y + z * z;
   let facing4 = max((x * normal.x + y * normal.y + z * normal.z) * inverseSqrt(max(d2, vec4f(1.0))), vec4f(0.0));
-  return sky_FLASH * (2.5 * dot(sky_u.flashLight / (1.0 + d2 / 1.6e7), around + facing * facing4));
+  return sky_FLASH * (2.5 * dot(sky_u.flashBelow / (1.0 + d2 / 1.6e7), around + facing * facing4));
 }
 
 const sky_FLASH = vec3f(0.75, 0.82, 1.0);

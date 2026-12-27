@@ -4,7 +4,7 @@
 struct March {
   windows: array<relief_Window, 4>,
   target_: relief_Window, // the window being written, which is level `level`
-  sun: vec3f,
+  sun: vec3f, // the direction to it; for `strike` the place it shines from, metres from the planet's centre
   level: u32,
   row: u32,
 }
@@ -124,4 +124,25 @@ fn sun(@builtin(global_invocation_id) id: vec3u) {
   }
   visible = visible * visible * (3.0 - 2.0 * visible);
   textureStore(lightOut, texel, w.slot, vec4f(visible, here.y, min(edge, 60000.0), min(soft, 60000.0)));
+}
+
+// The share of a lightning strike's light that passes the terrain.
+@compute @workgroup_size(8, 8)
+fn strike(@builtin(global_invocation_id) id: vec3u) {
+  let w = march.target_;
+  let at = w.slot * SIDE * SIDE + id.y * SIDE + id.x;
+  let ground = direction(id.xy) * (body_RADIUS + texels[at].x + 0.1 * w.spacing);
+  let to = march.sun - ground;
+  let far = length(to);
+  let along = to / far;
+  var visible = 1.0;
+  var d = w.spacing;
+  for (var n = 0; n < 96 && d < far; n++) {
+    let ray = ground + along * d;
+    let height = length(ray) - body_RADIUS;
+    if (height - 0.5 * PENUMBRA * d > HIGHEST) { break; }
+    visible = min(visible, saturate(0.5 + (height - height_at(normalize(ray))) / (d * PENUMBRA)));
+    d += max(0.8 * w.spacing, 0.09 * d);
+  }
+  textureStore(lightOut, id.xy, ${SLOTS}u + march.level, vec4f(visible * visible * (3.0 - 2.0 * visible)));
 }

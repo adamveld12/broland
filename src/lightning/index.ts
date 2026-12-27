@@ -7,12 +7,13 @@
  * Several flash at once. A fast clock, and a visitor who asks for reduced
  * motion, get one at a time and at most three peaks of light in any second.
  */
-import type { Body } from "../bodies/body.ts";
-import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";
+import { bodyWgsl, type Body } from "../bodies/body.ts";
+import { DEPTH_FORMAT, HDR_FORMAT, type FrameTargets, type Lighting, type Vec3, type ViewState } from "../contracts.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { normalize } from "../nav/math.ts";
 import type { Flash, Precipitation } from "../precipitation/index.ts";
 import source from "./bolt.wgsl" with { type: "text" };
+import strikeSource from "./strike.wgsl" with { type: "text" };
 
 export interface Thunder extends Flash {
   /** Metres from the listener to the flash. */
@@ -23,6 +24,15 @@ export interface Thunder extends Flash {
 
 /** How many flashes light the scene at once: four miss few even in a large storm. */
 export const FLASHES = 4;
+/** Where the brightnesses, those below the clouds and the strike start in the floats that `Lightning.update` writes. */
+const LIGHT_AT = 3 * FLASHES;
+const BELOW_AT = 4 * FLASHES;
+const STRIKE_AT = 5 * FLASHES;
+export const FLASH_FLOATS = STRIKE_AT + 4;
+/** Share of a strike's light in the cloud that reaches the ground, where its bolt lights it with shadows. */
+const BELOW = 0.4;
+/** Metres within which a strike casts shadows. */
+const CASTS = 12_000;
 /** Metres a second. */
 const SOUND = 343;
 /** Peaks of light a second, where they are held down. */
@@ -56,8 +66,8 @@ interface Lit {
   /** Seconds after `start`, and the share of the full light. */
   readonly peaks: readonly (readonly [number, number])[];
   readonly dim: number;
-  /** Surface axes, metres from the planet's centre; null within the cloud. */
-  readonly foot: Vec3 | null;
+  /** The foot and the middle of the bolt, surface axes, metres from the planet's centre; null within the cloud. */
+  readonly bolt: { readonly foot: Vec3; readonly middle: Vec3 } | null;
 }
 
 export class Lightning {
@@ -67,6 +77,7 @@ export class Lightning {
   private readonly uniforms: GPUBuffer;
   private readonly segments: GPUBuffer;
   private readonly pipeline: GPURenderPipeline;
+  private readonly shining: GPURenderPipeline;
   private readonly data = new Float32Array(FLASHES * BOLT_FLOATS);
   private readonly segmentData = new Float32Array(SEGMENTS * SEGMENT_FLOATS);
   /** The flashes that light the scene; the place of each is that of its bolt in the buffers. */
@@ -75,6 +86,8 @@ export class Lightning {
   private peaks: number[] = [];
   private last = NaN;
   private lastReal = 0;
+  /** The strike that casts shadows, until it is over. */
+  private casting: Lit | null = null;
   /** The flashes whose bolts are to be drawn this frame. */
   private bolts: number[] = [];
 
@@ -82,6 +95,7 @@ export class Lightning {
     private readonly device: GPUDevice,
     private readonly body: Body,
     frameLayout: GPUBindGroupLayout,
+    private readonly lighting: Lighting,
     private readonly precipitation: Pick<Precipitation, "flashes" | "here">,
     private readonly heightAt: (dir: Vec3) => number,
   ) {
@@ -107,12 +121,25 @@ export class Lightning {
       primitive: { topology: "triangle-strip" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "greater-equal" },
     });
+    const depth = device.createBindGroupLayout({ label: "strike", entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } }] });
+    const strike = device.createShaderModule({ label: "strike", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${strikeSource}` });
+    this.shining = device.createRenderPipeline({
+      label: "strike",
+      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, depth, lighting.layout] }),
+      vertex: { module: strike, entryPoint: "strike_fullscreen" },
+      fragment: {
+        module: strike, entryPoint: "strike_shine",
+        // Adds what is there, times the pass's output.
+        targets: [{ format: HDR_FORMAT, blend: { color: { srcFactor: "dst", dstFactor: "one" }, alpha: { srcFactor: "zero", dstFactor: "one" } } }],
+      },
+    });
   }
 
   /**
    * Call once a frame with the weather's seconds: starts the flashes that fell
    * due and writes the lit ones into `light`: all x, y and z from the camera,
-   * then all brightnesses, 0 after the last.
+   * then all brightnesses, 0 after the last, and the same below the clouds. Then
+   * x, y, z and brightness of `strike`.
    */
   update(view: ViewState, weatherTime: number, light: Float32Array): void {
     const now = performance.now() / 1000;
@@ -131,6 +158,7 @@ export class Lightning {
       const age = now - current.start;
       if (age > current.peaks[current.peaks.length - 1][0] + TAIL) {
         this.current[slot] = null;
+        if (current === this.casting) this.casting = null;
         return;
       }
       let envelope = 0;
@@ -139,12 +167,35 @@ export class Lightning {
       const { position } = current.flash;
       // By column, as the shaders compute all at once.
       for (let i = 0; i < 3; i++) light[i * FLASHES + count] = position[i] - view.surfacePos[i];
-      light[3 * FLASHES + count] = brightness;
-      count++;
-      if (current.foot) this.place(view, slot, current.foot, brightness);
+      light[LIGHT_AT + count] = light[BELOW_AT + count] = brightness;
+      const { bolt } = current, at = count++;
+      if (!bolt) return;
+      this.place(view, slot, bolt.foot, brightness);
+      if (!this.casting && between(bolt.middle, view.surfacePos) < CASTS) this.casting = current;
+      if (current !== this.casting) return;
+      for (let i = 0; i < 3; i++) light[STRIKE_AT + i] = bolt.middle[i] - view.surfacePos[i];
+      light[STRIKE_AT + 3] = brightness;
+      light[BELOW_AT + at] = BELOW * brightness;
     });
     this.lit = count > 0;
     if (this.bolts.length > 0) this.device.queue.writeBuffer(this.uniforms, 0, this.data);
+  }
+
+  /** Where the strike that casts shadows shines from, metres from the planet's centre: one array as long as it lasts. */
+  get strike(): Vec3 | null {
+    return this.casting?.bolt?.middle ?? null;
+  }
+
+  /** Lights the drawn scene with the strike that casts shadows, before the clouds. */
+  shine({ encoder, frameBindGroup, hdr, depth }: FrameTargets): void {
+    if (!this.casting) return;
+    const pass = encoder.beginRenderPass({ label: "strike", colorAttachments: [{ view: hdr, loadOp: "load", storeOp: "store" }] });
+    pass.setPipeline(this.shining);
+    pass.setBindGroup(0, frameBindGroup);
+    pass.setBindGroup(1, this.device.createBindGroup({ layout: this.shining.getBindGroupLayout(1), entries: [{ binding: 0, resource: depth }] }));
+    pass.setBindGroup(2, this.lighting.bindGroup);
+    pass.draw(3);
+    pass.end();
   }
 
   /** Adds the bolts to the finished scene, before bloom. */
@@ -205,12 +256,12 @@ export class Lightning {
       return [at, i === 0 ? 1 : 0.4 + 0.6 * random()] as const;
     });
     for (const [at] of peaks) this.peaks.push(now + at);
-    const foot = flash.ground ? this.strike(flash, slot, random) : null;
-    this.current[slot] = { flash, start: now, peaks, dim: fast ? FAST_DIM : 1, foot };
+    const bolt = flash.ground ? this.fork(flash, slot, random) : null;
+    this.current[slot] = { flash, start: now, peaks, dim: fast ? FAST_DIM : 1, bolt };
   }
 
-  /** Makes the channel from the cloud base to the ground below the flash, and returns its foot. */
-  private strike(flash: Flash, slot: number, random: () => number): Vec3 {
+  /** Makes the channel from the cloud base to the ground below the flash. */
+  private fork(flash: Flash, slot: number, random: () => number): Lit["bolt"] {
     const up = normalize(flash.position);
     const east = normalize([-up[1], up[0], 0]);
     const north: Vec3 = [-up[2] * east[1], up[2] * east[0], up[0] * east[1] - up[1] * east[0]];
@@ -250,7 +301,7 @@ export class Lightning {
       add(jagged(from, to, BRANCH), 0.25, 2);
     }
     this.device.queue.writeBuffer(this.segments, slot * this.segmentData.byteLength, this.segmentData);
-    return foot;
+    return { foot, middle: [foot[0] + (up[0] * height) / 2, foot[1] + (up[1] * height) / 2, foot[2] + (up[2] * height) / 2] };
   }
 
   private place(view: ViewState, slot: number, foot: Vec3, brightness: number): void {

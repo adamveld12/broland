@@ -1,7 +1,8 @@
 /**
  * Cascaded shadow maps of the trees: squares in light space around the camera,
  * snapped to their own texels. The far ones are redrawn less often and follow
- * the camera in between by moving their sampling matrix.
+ * the camera in between by moving their sampling matrix. A lightning strike has
+ * two of its own, drawn once.
  */
 import { DEPTH_FORMAT, type ShadowCascade, type ShadowCaster, type TreeShadowMap, type Vec3, type ViewState } from "../contracts.ts";
 import shader from "./shadow.wgsl" with { type: "text" };
@@ -19,8 +20,11 @@ const CEILING = 3000;
 const SUN_STEP = 0.001;
 /** The texel grid hangs from a point this close to the camera, so that turning the light barely shifts it. */
 const ANCHOR_REACH = 2000;
-/** 3 matrices and a vec4f. */
-const PARAM_FLOATS = 52;
+/** Cascades for a strike, as wide as the sun's first ones. */
+const STRIKES = 2;
+/** 3 matrices and a vec4f, and the same for the strike's 2. */
+const STRIKE_AT = 52;
+const PARAM_FLOATS = STRIKE_AT + STRIKES * 16 + 4;
 
 interface Cascade extends ShadowCascade {
   readonly view: GPUTextureView;
@@ -37,6 +41,9 @@ export class TreeShadows implements TreeShadowMap {
   readonly casterLayout: GPUBindGroupLayout;
 
   private readonly cascades: Cascade[];
+  private readonly strikes: Cascade[];
+  /** The strike whose maps are drawn. */
+  private struck: Vec3 | null = null;
   private readonly texture: GPUTexture;
   private readonly data = new Float32Array(PARAM_FLOATS);
   /** Light space axes; z points at the sun. */
@@ -49,7 +56,7 @@ export class TreeShadows implements TreeShadowMap {
   constructor(private readonly device: GPUDevice) {
     this.texture = device.createTexture({
       label: "tree shadows",
-      size: [SIZE, SIZE, RADII.length],
+      size: [SIZE, SIZE, RADII.length + STRIKES],
       format: DEPTH_FORMAT,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
@@ -59,27 +66,90 @@ export class TreeShadows implements TreeShadowMap {
       label: "shadow cascade",
       entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: {} }],
     });
-    this.cascades = RADII.map((radius, index) => {
+    const cascade = (radius: number, index: number, layer: number): Cascade => {
       const buffer = device.createBuffer({ label: "shadow cascade", size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       return {
         index,
         radius,
         viewProj: new Float32Array(16),
         bindGroup: device.createBindGroup({ layout: this.casterLayout, entries: [{ binding: 0, resource: { buffer } }] }),
-        view: this.texture.createView({ dimension: "2d", baseArrayLayer: index, arrayLayerCount: 1 }),
+        view: this.texture.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1 }),
         buffer,
         from: [0, 0, 0],
         drawn: false,
       };
-    });
+    };
+    this.cascades = RADII.map((radius, index) => cascade(radius, index, index));
+    this.strikes = RADII.slice(0, STRIKES).map((radius, index) => cascade(radius, index, RADII.length + index));
   }
 
   get gpuBytes(): number {
-    return SIZE * SIZE * RADII.length * 4 + this.params.size + RADII.length * 64;
+    const layers = RADII.length + STRIKES;
+    return SIZE * SIZE * layers * 4 + this.params.size + layers * 64;
   }
 
-  /** Redraws the cascades that are due. Call after the caster's own update for this frame. */
-  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
+  /**
+   * Redraws the cascades that are due. Call after the caster's own update for this frame.
+   * `strike` is where a lightning strike shines from, in surface axes, the same array as long as it lasts.
+   */
+  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster, strike: Vec3 | null = null): void {
+    this.updateSun(view, light, encoder, caster);
+    this.updateStrike(view, strike, encoder, caster);
+    this.device.queue.writeBuffer(this.params, 0, this.data);
+  }
+
+  private updateStrike(view: ViewState, strike: Vec3 | null, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
+    const { data, struck } = this;
+    const altitude = view.altitudeGround;
+    this.struck = altitude === null || altitude > CEILING ? null : strike;
+    data[STRIKE_AT + STRIKES * 16 + 3] = this.struck ? 1 : 0;
+    if (!this.struck) return;
+    const p = view.surfacePos;
+    if (this.struck !== struck) {
+      const x: [number, number, number] = [0, 0, 0], y: [number, number, number] = [0, 0, 0], z: [number, number, number] = [0, 0, 0];
+      const dx = this.struck[0] - p[0], dy = this.struck[1] - p[1], dz = this.struck[2] - p[2];
+      const k = 1 / Math.hypot(dx, dy, dz);
+      setBasis(x, y, z, dx * k, dy * k, dz * k);
+      for (const cascade of this.strikes) this.draw(cascade, p, x, y, z, 0, 0, encoder, caster);
+    }
+    this.strikes.forEach((cascade, i) => this.place(cascade, p, STRIKE_AT + i * 16, STRIKE_AT + STRIKES * 16 + i));
+  }
+
+  /** Draws a cascade around the camera, whose middle lies `cx` and `cy` from it. */
+  private draw(cascade: Cascade, p: Vec3, x: Vec3, y: Vec3, z: Vec3, cx: number, cy: number, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
+    const { radius, viewProj, from } = cascade;
+    const k = 1 / radius, kz = 0.5 / DEPTH;
+    for (let i = 0; i < 3; i++) {
+      viewProj[i * 4] = x[i] * k;
+      viewProj[i * 4 + 1] = y[i] * k;
+      viewProj[i * 4 + 2] = z[i] * kz;
+      from[i] = p[i];
+    }
+    viewProj[12] = cx * k;
+    viewProj[13] = cy * k;
+    viewProj[14] = 0.5;
+    viewProj[15] = 1;
+    cascade.drawn = true;
+    this.device.queue.writeBuffer(cascade.buffer, 0, viewProj as Float32Array<ArrayBuffer>);
+    const pass = encoder.beginRenderPass({
+      colorAttachments: [],
+      depthStencilAttachment: { view: cascade.view, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+    });
+    caster.drawShadow(pass, cascade);
+    pass.end();
+  }
+
+  /** Writes a cascade's matrix and bias for this frame: the camera has moved on since it was drawn. */
+  private place({ viewProj, from, radius }: Cascade, p: Vec3, at: number, bias: number): void {
+    const { data } = this;
+    data.set(viewProj, at);
+    const dx = p[0] - from[0], dy = p[1] - from[1], dz = p[2] - from[2];
+    for (let row = 0; row < 3; row++) data[at + 12 + row] += viewProj[row] * dx + viewProj[4 + row] * dy + viewProj[8 + row] * dz;
+    // Metres towards the light, as a share of the depth range.
+    data[bias] = (0.15 + (1.5 * radius) / SIZE) / (2 * DEPTH);
+  }
+
+  private updateSun(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
     const data = this.data;
     const [px, py, pz] = view.surfacePos;
     const [sx, sy, sz] = light;
@@ -91,7 +161,6 @@ export class TreeShadows implements TreeShadowMap {
     data[51] = strength;
     if (strength === 0) {
       for (const cascade of this.cascades) cascade.drawn = false;
-      this.device.queue.writeBuffer(this.params, 0, data);
       return;
     }
 
@@ -102,7 +171,7 @@ export class TreeShadows implements TreeShadowMap {
 
     this.frame++;
     for (const cascade of this.cascades) {
-      const { index, radius, from, viewProj } = cascade;
+      const { index, radius, from } = cascade;
       const moved = Math.hypot(px - from[0], py - from[1], pz - from[2]);
       // Offset by the index so that the cascades fall on different frames.
       if (!cascade.drawn || moved > radius * 0.05 || (this.frame + index) % PERIODS[index] === 0) {
@@ -110,37 +179,10 @@ export class TreeShadows implements TreeShadowMap {
         const [ax, ay, az] = this.anchor;
         const cx = (px - ax) * x[0] + (py - ay) * x[1] + (pz - az) * x[2];
         const cy = (px - ax) * y[0] + (py - ay) * y[1] + (pz - az) * y[2];
-        const k = 1 / radius, kz = 0.5 / DEPTH;
-        for (let i = 0; i < 3; i++) {
-          viewProj[i * 4] = x[i] * k;
-          viewProj[i * 4 + 1] = y[i] * k;
-          viewProj[i * 4 + 2] = z[i] * kz;
-        }
-        viewProj[12] = (cx - Math.round(cx / texel) * texel) * k;
-        viewProj[13] = (cy - Math.round(cy / texel) * texel) * k;
-        viewProj[14] = 0.5;
-        viewProj[15] = 1;
-        from[0] = px;
-        from[1] = py;
-        from[2] = pz;
-        cascade.drawn = true;
-        this.device.queue.writeBuffer(cascade.buffer, 0, viewProj as Float32Array<ArrayBuffer>);
-        const pass = encoder.beginRenderPass({
-          colorAttachments: [],
-          depthStencilAttachment: { view: cascade.view, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
-        });
-        caster.drawShadow(pass, cascade);
-        pass.end();
+        this.draw(cascade, view.surfacePos, x, y, z, cx - Math.round(cx / texel) * texel, cy - Math.round(cy / texel) * texel, encoder, caster);
       }
-      // The camera has moved on since the map was drawn.
-      const at = index * 16;
-      data.set(viewProj, at);
-      const dx = px - from[0], dy = py - from[1], dz = pz - from[2];
-      for (let row = 0; row < 3; row++) data[at + 12 + row] += viewProj[row] * dx + viewProj[4 + row] * dy + viewProj[8 + row] * dz;
-      // Metres towards the sun, as a share of the depth range.
-      data[48 + index] = (0.15 + (1.5 * radius) / SIZE) / (2 * DEPTH);
+      this.place(cascade, view.surfacePos, index * 16, 48 + index);
     }
-    this.device.queue.writeBuffer(this.params, 0, data);
   }
 }
 

@@ -22,6 +22,8 @@ const COARSEST = 1536;
 const LEVELS = 4;
 /** One more than the windows, for the one being rebuilt. */
 const SLOTS = LEVELS + 1;
+/** The finest windows, whose land also casts shadows in the light of a lightning strike. */
+const STRIKES = 2;
 const TEXELS = SIDE * SIDE;
 /** Rows a frame: of heights or openness, and of the cheaper sun march. */
 const BAND = 48;
@@ -109,7 +111,7 @@ function packWindow(floats: Float32Array, words: Uint32Array, at: number, w: Win
 }
 
 export class Relief implements ReliefMap {
-  readonly wgsl = lookupShader.replaceAll("${SIDE}", String(SIDE));
+  readonly wgsl = lookupShader.replaceAll("${SIDE}", String(SIDE)).replace("${SLOTS}", String(SLOTS)).replace("${STRIKES}", String(STRIKES));
   readonly map: GPUTextureView;
   readonly params: GPUBuffer;
   readonly gpuBytes: number;
@@ -120,6 +122,10 @@ export class Relief implements ReliefMap {
   private readonly heightGroup: GPUBindGroup;
   private readonly openGroup: GPUBindGroup;
   private readonly sunGroup: GPUBindGroup;
+  private readonly strikeMarch: GPUComputePipeline;
+  private readonly strikes: { readonly march: GPUBuffer; readonly group: GPUBindGroup }[];
+  /** What the strike's shadows were last made from: its place, and the windows. */
+  private struck: readonly unknown[] = [];
   private readonly tile: GPUBuffer;
   private readonly fill: GPUBuffer;
   private readonly fillData = new Uint32Array(4);
@@ -154,7 +160,7 @@ export class Relief implements ReliefMap {
       device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
     const texels = device.createBuffer({ label: "relief texels", size: SLOTS * TEXELS * 8, usage: GPUBufferUsage.STORAGE });
     const light = device.createTexture({
-      label: "relief light", size: [SIDE, SIDE, SLOTS], format: "rgba16float",
+      label: "relief light", size: [SIDE, SIDE, SLOTS + STRIKES], format: "rgba16float",
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
     });
     this.map = light.createView({ dimension: "2d-array" });
@@ -163,7 +169,7 @@ export class Relief implements ReliefMap {
     this.fill = buffer("relief fill", 16, GPUBufferUsage.UNIFORM);
     this.painted = buffer("relief paint", this.paintData.byteLength, GPUBufferUsage.STORAGE);
     this.march = buffer("relief march", MARCH * 4, GPUBufferUsage.UNIFORM);
-    this.gpuBytes = texels.size + SLOTS * TEXELS * 8 + this.painted.size + this.tile.size + this.params.size + this.march.size;
+    this.gpuBytes = texels.size + (SLOTS + STRIKES) * TEXELS * 8 + this.painted.size + this.tile.size + this.params.size + (1 + STRIKES) * this.march.size;
 
     const pipeline = (code: string, entryPoint: string): GPUComputePipeline => device.createComputePipeline({
       label: entryPoint, layout: "auto", compute: { module: device.createShaderModule({ label: entryPoint, code }), entryPoint },
@@ -171,13 +177,18 @@ export class Relief implements ReliefMap {
     const group = (of: GPUComputePipeline, entries: [number, GPUBindingResource][]): GPUBindGroup =>
       device.createBindGroup({ layout: of.getBindGroupLayout(0), entries: entries.map(([binding, resource]) => ({ binding, resource })) });
     this.heights = pipeline(producer.reliefCode, "relief_heights");
-    const march = `${bodyWgsl(body)}${lookupShader}\n${marchShader}`.replaceAll("${SIDE}", String(SIDE))
+    const march = `${bodyWgsl(body)}${this.wgsl}\n${marchShader}`.replaceAll("${SIDE}", String(SIDE)).replace("${SLOTS}", String(SLOTS))
       .replace("${HIGHEST}", (body.maxHeight + 100).toFixed(1));
     this.openness = pipeline(march, "openness");
     this.sunMarch = pipeline(march, "sun");
     this.heightGroup = group(this.heights, [[0, { buffer: this.tile }], [8, { buffer: this.fill }], [9, { buffer: texels }], [10, { buffer: this.painted }]]);
     this.openGroup = group(this.openness, [[0, { buffer: this.march }], [1, { buffer: texels }]]);
     this.sunGroup = group(this.sunMarch, [[0, { buffer: this.march }], [1, { buffer: texels }], [2, this.map]]);
+    this.strikeMarch = pipeline(march, "strike");
+    this.strikes = Array.from({ length: STRIKES }, () => {
+      const own = buffer("relief strike", MARCH * 4, GPUBufferUsage.UNIFORM);
+      return { march: own, group: group(this.strikeMarch, [[0, { buffer: own }], [1, { buffer: texels }], [2, this.map]]) };
+    });
   }
 
   /** Every window has been filled once, or the camera is too high to need them. */
@@ -198,9 +209,10 @@ export class Relief implements ReliefMap {
 
   /**
    * Records at most one band of work; nothing while the camera, light and ground stand still.
-   * `light` is from the camera to the main light, whose shadows the land casts.
+   * `light` is from the camera to the main light, whose shadows the land casts. The shadows of
+   * a `strike`, metres from the planet's centre, are made at once when it is another array.
    */
-  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder): void {
+  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, strike: Vec3 | null = null): void {
     const altitude = view.altitudeSea;
     const strength = altitude === null ? 0 : 1 - smoothstep(60_000, 200_000, altitude);
     if (strength !== this.strength) {
@@ -210,6 +222,32 @@ export class Relief implements ReliefMap {
     if (strength === 0) return;
     this.job ??= this.nextJob(view, light);
     if (this.job) this.step(this.job, encoder);
+    if (strike) this.strike(strike, encoder);
+  }
+
+  private strike(from: Vec3, encoder: GPUCommandEncoder): void {
+    const now = [from, ...this.windows];
+    if (now.every((part, i) => part === this.struck[i])) return;
+    this.struck = now;
+    const pass = encoder.beginComputePass({ label: "relief strike" });
+    pass.setPipeline(this.strikeMarch);
+    this.strikes.forEach(({ march, group }, level) => {
+      this.packMarch(this.windows[level], from, level, 0);
+      this.device.queue.writeBuffer(march, 0, this.marchFloats);
+      pass.setBindGroup(0, group);
+      pass.dispatchWorkgroups(SIDE / 8, SIDE / 8);
+    });
+    pass.end();
+  }
+
+  /** `March` of march.wgsl. */
+  private packMarch(target: Window, light: Vec3, level: number, row: number): void {
+    const floats = this.marchFloats, words = this.marchWords;
+    this.windows.forEach((w, k) => packWindow(floats, words, k * WINDOW, w));
+    packWindow(floats, words, LEVELS * WINDOW, target);
+    floats.set(light, (LEVELS + 1) * WINDOW);
+    words[(LEVELS + 1) * WINDOW + 3] = level;
+    words[(LEVELS + 1) * WINDOW + 4] = row;
   }
 
   private nextJob(view: ViewState, light: Vec3): Job | null {
@@ -254,13 +292,8 @@ export class Relief implements ReliefMap {
       pipeline = this.heights;
       group = this.heightGroup;
     } else {
-      const floats = this.marchFloats, words = this.marchWords;
-      this.windows.forEach((w, k) => packWindow(floats, words, k * WINDOW, w));
-      packWindow(floats, words, LEVELS * WINDOW, target);
-      floats.set(this.sun, (LEVELS + 1) * WINDOW);
-      words[(LEVELS + 1) * WINDOW + 3] = job.level;
-      words[(LEVELS + 1) * WINDOW + 4] = row;
-      this.device.queue.writeBuffer(this.march, 0, floats);
+      this.packMarch(target, this.sun, job.level, row);
+      this.device.queue.writeBuffer(this.march, 0, this.marchFloats);
       [pipeline, group] = stage === Stage.Openness ? [this.openness, this.openGroup] : [this.sunMarch, this.sunGroup];
     }
     const pass = encoder.beginComputePass({ label: "relief" });

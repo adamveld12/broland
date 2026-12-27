@@ -17,6 +17,7 @@ Two systems shade the ground. Cascaded shadow maps give the shadows of trees nea
 | Terrain on skylight | same | Valleys and gullies are darker than open ground | Relief |
 | Terrain on the air | same | Light shafts | Relief, see [light shafts](sky-and-atmosphere.md#light-shafts) |
 | Clouds | planet-wide | Moving shade | [cloud shadows](clouds.md#cloud-shadows) |
+| Trees and terrain on a lightning strike's light | trees within 440 m, terrain within 18 km of the camera | Shadows away from the bolt while it is lit | [Strikes](#lightning-strikes) |
 | Canopy on itself | every tree | Darker inside a stand | `sky_standOpenness` |
 
 ![Cloud shadows lying across a landscape](../images/clouds-shadows.webp)
@@ -93,6 +94,13 @@ Only one job runs at a time. New windows are offset from old ones by whole texel
 
 `p` is in metres from the planet's centre. The effect fades out between 60 and 200 km altitude; above that both shares are 1 and no passes run.
 
+## Lightning strikes
+
+A ground strike within 12 km casts shadows, one strike at a time ([lightning](lightning.md#light)). Both systems make them once, in the frame in which the strike begins, and again only if something under them changes.
+
+- **Trees:** two more cascades, 70 m and 450 m, in layers 3 and 4 of the same depth array, drawn from the direction of the bolt's middle. `shadow_strike` reads them. They fade between 330 and 440 m.
+- **Terrain:** the `strike` pass of `march.wgsl` marches from each texel of the two finest windows to the bolt's middle, into two more layers of the light map. `relief_strike` reads them. Past those windows the light is unshaded.
+
 ## Canopy openness
 
 `sky_standOpenness(density, depth)` in `src/sky/lighting.wgsl` gives the share of sky seen `depth` metres below the top of a stand with `density` trees per m²: 1 / (1 + 0.25 × depth² × density). It models the gap between neighbouring trees as a cylindrical hole (Bruneton and Neyret 2012, equations 9 and 12).
@@ -101,10 +109,10 @@ Only one job runs at a time. New windows are offset from old ones by whole texel
 
 | Name | File | Meaning |
 |---|---|---|
-| `TreeShadows` (implements `TreeShadowMap`) | `src/shadows/index.ts` | `map`, `params`, `casterLayout`, `wgsl`, `update(view, encoder, caster)` |
+| `TreeShadows` (implements `TreeShadowMap`) | `src/shadows/index.ts` | `map`, `params`, `casterLayout`, `wgsl`, `update(view, light, encoder, caster, strike)` |
 | `setBasis(x, y, z, sx, sy, sz)` | `src/shadows/index.ts` | Light-space axes for a direction |
 | `shadow_trees(map, samp, params, offset)` | `src/shadows/shadow.wgsl` | Share of sunlight passing the trees, `offset` in metres from the camera |
-| `Relief` (implements `ReliefMap`) | `src/relief/index.ts` | `map`, `params`, `wgsl`, `update(view, encoder)`, `invalidate(regions)` |
+| `Relief` (implements `ReliefMap`) | `src/relief/index.ts` | `map`, `params`, `wgsl`, `update(view, light, encoder, strike)`, `invalidate(regions)` |
 | `Relief.settled` | | Every window is filled, or none is needed |
 
 ## Constants that matter
@@ -121,7 +129,7 @@ Only one job runs at a time. New windows are offset from old ones by whole texel
 
 ## Cost
 
-Not measured. Relief does at most one band of work per frame, except when it fills a whole window after a jump. Both systems report their GPU memory as `gpuBytes`.
+A lightning strike's shadows take about 1 to 3 ms of GPU time in the frame in which it begins, in a dense rainforest on a busy machine, and 36 MB of memory. The rest is not measured. Relief does at most one band of work per frame, except when it fills a whole window after a jump. Both systems report their GPU memory as `gpuBytes`.
 
 ## Limits
 

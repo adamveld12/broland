@@ -256,7 +256,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   yield;
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
-  const lightning = new Lightning(device, body, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
+  const lightning = new Lightning(device, body, uniforms.layout, lighting, precipitation, (dir) => heightField.heightAt(dir));
   const ruts = new TrackStore(body.radius);
   const tracks = new TrackWindow(device, ruts, (dir) => heightField.heightAt(dir));
   yield;
@@ -484,21 +484,22 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       const here = precipitation.here;
       tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
       terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
-      shadows.update(view, light.offset, encoder, casters);
+      // Before the shadows, which a strike casts too.
+      lightning.update(view, cloudField.weather.time, sky.flashes);
+      clouds.lit = lightning.lit;
+      shadows.update(view, light.offset, encoder, casters, lightning.strike);
       cloudField.present = air.settings.clouds;
       cloudField.update(view, light.offset, encoder);
       wind.update(view.surfacePos);
       precipitation.update(view, encoder, cloudField.present, airHere.temperature);
       fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, plants);
-      relief.update(view, light.offset, encoder);
+      relief.update(view, light.offset, encoder, lightning.strike);
       // The air on the ground, for the haze and fog. Wind stirs fog away.
       const under = normalize(view.surfacePos);
       const { humidity } = localAir.at(under, airPlace.ground, airPlace);
       const breeze = wind.at(under, airPlace.ground + 10, { gusts: false });
       const fog = localAir.fog(under, airPlace) * (1 - smoothstep(3, 8, Math.hypot(...breeze)));
       const groundAir = { humidity, fog, height: airPlace.ground, low: airPlace.low, cover: precipitation.here?.cover ?? 0.3 };
-      lightning.update(view, cloudField.weather.time, sky.flashes);
-      clouds.lit = lightning.lit;
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },
     draw(encoder, view) {
@@ -519,6 +520,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     },
     finish(frame, view) {
       const { encoder } = frame;
+      lightning.shine(frame);
       if (cloudField.present) clouds.render(frame, view);
       const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, cloudField.present ? clouds : undefined,
         (pass) => {

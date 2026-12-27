@@ -51,6 +51,10 @@ struct sky_Uniforms {
   flashY: vec4f,
   flashZ: vec4f,
   flashLight: vec4f,
+  // The brightness below the clouds: less for the strike, whose bolt gives the rest.
+  flashBelow: vec4f,
+  // The bolt of a ground strike that casts shadows: the same for the middle of it.
+  strike: vec4f,
   // Fog on the ground: extinction per metre at its foot, the foot's altitude and
   // the metres in which it thins out, and the share of the sun on it.
   fog: vec4f,

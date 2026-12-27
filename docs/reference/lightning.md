@@ -54,11 +54,16 @@ The first pulse has full strength, later ones 0.4 to 1. Each pulse decays with a
 
 ### Light
 
-The flashes are written to the sky uniforms as positions and brightnesses (0 to 1), and their light adds up. The colour is (0.75, 0.82, 1.0). They cast no shadows.
+The flashes are written to the sky uniforms as positions and brightnesses (0 to 1), and their light adds up. The colour is (0.75, 0.82, 1.0).
+
+The light of a flash in a cloud is scattered, and casts no shadows. A ground strike within 12 km also lights the land from the middle of its bolt, and trees and hills cast [shadows](shadows-and-relief.md#lightning-strikes) in that light. In return only 0.4 of its light in the cloud reaches the ground. One strike at a time does this, until it is over.
+
+The bolt's light is a full-screen pass over the drawn scene, before the clouds, and only while such a strike is lit. It takes a surface's slope from the depth. It does not know the surface's colour, so it brightens what is there by the bolt's light over the light already on it.
 
 | Lit | How | File |
 |---|---|---|
 | Surfaces | 0.6 × flash irradiance from its direction; irradiance is 2.5 × brightness / (1 + d² / 16 km²) | `src/sky/lighting.wgsl` |
+| The drawn scene, from a strike's bolt | 6 × brightness / (1 + d² / 16 km²), times the shadows | `src/lightning/strike.wgsl` |
 | Surfaces and rain particles | extra diffuse light from all round, more from above | `src/sky/lighting.wgsl` |
 | Water | a small added reflection | `src/sky/lighting.wgsl` |
 | Clouds | a point source in the cloud, 1.6 × brightness / (1 + r² / 2 km²), dimmed by exp(−r (1/5000 + 0.05 × extinction)) with r in metres | `flashGlow` in `src/clouds/render/march.wgsl` |
@@ -82,8 +87,10 @@ For a ground strike a channel is built from the flash's seed:
 
 | Name | Meaning |
 |---|---|
-| `Lightning.update(view, weatherTime, light)` | Once a frame. Writes the lit flashes into `light`: all x, y and z in metres from the camera, then all brightnesses |
+| `Lightning.update(view, weatherTime, light)` | Once a frame. Writes the lit flashes into `light`: all x, y and z in metres from the camera, all brightnesses, all brightnesses below the clouds, then x, y, z and brightness of the strike that casts shadows |
+| `Lightning.shine(frame)` | Lights the drawn scene with that strike |
 | `Lightning.draw(encoder, frameBindGroup, color, depth, clouds)` | Draws the bolts |
+| `Lightning.strike` | Where that strike shines from, metres from the planet's centre, or null |
 | `Lightning.lit` | A flash lights the scene this frame |
 | `Lightning.heard(from, to, at)` | Flashes between two weather times, as heard at `at` |
 
@@ -120,5 +127,5 @@ A bolt is one draw of 72 instanced quads, only while a ground strike is lit. The
 ## Limits
 
 - The bolt starts at a fixed altitude, whatever the height of the cloud base.
-- Flashes cast no shadows.
+- Only the nearest trees and hills cast shadows from a strike, and only one strike at a time. A game's own vehicles are lit, but cast none.
 - No thunder audio.

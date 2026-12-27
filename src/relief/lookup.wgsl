@@ -44,3 +44,20 @@ fn relief_light(map: texture_2d_array<f32>, samp: sampler, params: relief_Params
 fn relief_air(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f, altitude: f32) -> f32 {
   return relief_sample(map, samp, params, p, altitude).z;
 }
+
+// Share of a lightning strike's light that passes the terrain at `p`: all of it past the finest windows.
+fn relief_strike(map: texture_2d_array<f32>, samp: sampler, params: relief_Params, p: vec3f) -> f32 {
+  var sum = 0.0;
+  var rest = params.strength;
+  for (var k = 0; k < ${STRIKES} && rest > 0.0; k++) {
+    let w = params.windows[k];
+    let z = dot(p, w.centre);
+    if (w.spacing <= 0.0 || z <= 0.0) { continue; }
+    let uv = vec2f(dot(p, w.axisU), dot(p, w.axisV)) * (body_RADIUS / (z * w.spacing * ${SIDE}.0));
+    let share = rest * saturate((0.49 - max(abs(uv.x), abs(uv.y))) * 16.0);
+    if (share <= 0.0) { continue; }
+    sum += share * textureSampleLevel(map, samp, uv + 0.5, ${SLOTS} + k, 0.0).x;
+    rest -= share;
+  }
+  return sum + (1.0 - params.strength + rest);
+}
