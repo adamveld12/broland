@@ -18,6 +18,7 @@ import { FELT_BYTES, WAVES_MADE, type HullShape, type SplashShape, type WakeHull
 import type { CpuHeightField } from "../planet/terrain.ts";
 import type { Tree } from "../plants/index.ts";
 import type { Precipitation } from "../precipitation/index.ts";
+import type { Rail } from "../roads/rails.ts";
 import { MAX_SINK, TrackStore } from "../tracks/tiles.ts";
 import { iceCover } from "../rivers/ice.ts";
 import type { Air } from "../sky/air.ts";
@@ -29,6 +30,7 @@ import { landAt, rutIn, surfaceAt, type Land, type Surface } from "./surface.ts"
 
 export type { HullShape, SplashShape } from "../ocean/wake.ts";
 export type { Tree } from "../plants/index.ts";
+export type { Rail } from "../roads/rails.ts";
 export type { GroundKind, Surface, SurfaceKind } from "./surface.ts";
 
 export interface ProbeOptions {
@@ -280,6 +282,7 @@ export class Simulators {
     private readonly iceAt: (dir: Vec3) => number,
     private readonly navigator: Pick<Navigator, "hold">,
     private readonly treesAt: (at: Vec3, radius: number) => Tree[],
+    private readonly railsAt: (at: Vec3, radius: number) => Rail[],
   ) {}
 
   /**
@@ -358,6 +361,14 @@ export class Simulators {
    */
   trees(at: Point, radius: number): Tree[] {
     return this.treesAt(position(at), radius);
+  }
+
+  /**
+   * The guardrails, as drawn, bridges' included, that come within `radius` metres
+   * of `at` along the ground; none where no rail is built, which is far from the camera.
+   */
+  rails(at: Point, radius: number): Rail[] {
+    return this.railsAt(position(at), radius);
   }
 
   /**

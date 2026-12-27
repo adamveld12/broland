@@ -13,6 +13,15 @@ export const RAIL_REACH = 500;
 /** Rank of a rail mesh: drawn after every road, whose surface its shadows lie on. */
 export const RAIL_RANK = 4;
 
+/** A straight stretch of guardrail. */
+export interface Rail {
+  /** Its ends at the foot of the rail, on the face towards the road, surface axes, metres. */
+  readonly a: Vec3;
+  readonly b: Vec3;
+  /** Metres from the foot to the top of the beam. */
+  readonly height: number;
+}
+
 const R = PLANET.radius;
 const KIND_RAIL = 3;
 /** Parts, as in roads.wgsl. */
@@ -48,6 +57,10 @@ const W: readonly (readonly [number, number])[] = [
 ];
 /** Half the steel's thickness, a little over true so that its edges show. */
 const SHEET = 0.003;
+/** Metres the beam stands out from its valley towards the road, and half its height. */
+const [DEPTH, HALF_HEIGHT] = [W[2][0], W[0][1]];
+/** A rail turned down to less than this stops nothing. */
+const LOWEST = 0.25;
 
 /** Of each point of the section, the normal of its front face: towards the road. */
 const W_NORMALS = W.map((_, i): [number, number] => {
@@ -138,9 +151,10 @@ export function* railMesh(
   const station = (s: number): number => Math.max(0, Math.min(count, Math.ceil((s - low) / step)));
   const first = from === -Infinity ? 0 : station(from), last = to === Infinity ? count : station(to);
   const vertices: number[] = [], solid: number[] = [], soft: number[] = [];
+  const rails: Rail[] = [];
   const origin: MVec3 = [0, 0, 0];
   let radius = 0;
-  const done = () => ({ origin, radius, vertices: new Float32Array(vertices), indices: new Uint32Array(solid.concat(soft)) });
+  const done = () => ({ origin, radius, vertices: new Float32Array(vertices), indices: new Uint32Array(solid.concat(soft)), rails });
   if ((mode === "none" && !deck) || high - low < STUB || first >= last) return done();
 
   const margin = Math.ceil(MARGIN / step);
@@ -330,6 +344,11 @@ export function* railMesh(
       // The last station of a mesh has its post from the next one.
       if (i < last || last === count) post(i);
       if (i === last || !has(i + 1)) continue;
+      const height = (centreAt(i) + centreAt(i + 1)) / 2;
+      if (height >= LOWEST) {
+        const [a, b] = [rib(i), rib(i + 1)].map((r) => addScaled(r.p, r.inward, DEPTH));
+        rails.push({ a, b, height: height + HALF_HEIGHT });
+      }
       // Ends curve down, which takes more ribs.
       const cuts = centreAt(i) < CENTRE || centreAt(i + 1) < CENTRE ? 2 : 1;
       let a: Cut = joint?.i === i ? joint : { i, beam: beam(i), shade: shade(i) };

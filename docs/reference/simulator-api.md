@@ -23,6 +23,7 @@ Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](
 | `sim.probe()` | A set of points. `probe.sample(points)` returns one `Sample` for each. `probe.close()` frees it. |
 | `sim.read(points?)` | Samples once, as a promise. Without points it samples at sea level under the camera. It waits at most 60 steps for the water to be read. |
 | `sim.trees(at, radius)` | The trees whose trunk comes within `radius` metres of `at`, measured along the ground: `{ point, trunk, height }` each, with `point` at the foot and `trunk` the radius in metres. These are the trees as drawn (see [plants](plants.md#asking-for-trees)). |
+| `sim.rails(at, radius)` | The guardrails within `radius` metres of `at`, measured along the ground, bridges' included: straight pieces of about 2 m as `{ a, b, height }`, with `a` and `b` at the foot on the face towards the road and `height` in metres to the top of the beam. These are the rails as drawn: they are built within about 500 m of the camera, a little after its roads, and not while a road is being edited. |
 | `sim.press(from, to, width, load)` | Presses a tyre or runner track into soft ground. See [ruts](#ruts). |
 | `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
 | `sim.look(pose)` | Takes the camera. `sim.look(null)` gives it back. |
@@ -298,8 +299,10 @@ interface Scene {
 
 interface Probe { sample(points: readonly Point[]): readonly Sample[]; close(): void }
 interface Tree { readonly point: Vec3; readonly trunk: number; readonly height: number }
+interface Rail { readonly a: Vec3; readonly b: Vec3; readonly height: number }
 /** Of `Simulators`. */
 trees(at: Point, radius: number): Tree[];
+rails(at: Point, radius: number): Rail[];
 press(from: Point, to: Point, width: number, load: number): void;
 interface LocalFrame {
   origin: Vec3; east: Vec3; north: Vec3; up: Vec3;
@@ -365,4 +368,4 @@ The drawn triangles differ from the smooth surface that is read by another 1 cm 
 - The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.
 - Fresh snow and wetness are the camera's, and so is rain.
 - No visibility distance and no cloud data.
-- Nothing blocks you. `sim.trees` says where the trunks are; shrubs, grass and guardrails are not reported.
+- Nothing blocks you. `sim.trees` says where the trunks are and `sim.rails` where the guardrails are; shrubs, grass, and bridges' supports and abutments are not reported.

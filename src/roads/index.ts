@@ -8,7 +8,7 @@ import type { FeatureId, ResolvedCurve, VectorFeatures, VectorRegion } from "../
 import { BRIDGE_FADE, deckMesh, decksOf, type Decks } from "./bridge.ts";
 import { buildPath, frameAt, planNode, type NodePlan, type Path } from "./plan.ts";
 import { nodeMesh, ribbonMesh, ribsOf, sectionAt, CHUNK_RIBS, VERTEX, type Build, type Heights, type MeshData } from "./mesh.ts";
-import { railMesh, RAIL_RANK, RAIL_REACH } from "./rails.ts";
+import { railMesh, RAIL_RANK, RAIL_REACH, type Rail } from "./rails.ts";
 import casterSource from "./caster.wgsl" with { type: "text" };
 import { halfOf, medianColour, PAINT_COLOUR, PATTERNS, SURFACE, SURFACES, totalWidth, type RoadProfile } from "./profile.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
@@ -69,6 +69,7 @@ interface Mesh {
   readonly count: number;
   /** How many of the first indices cast a shadow. */
   readonly cast: number;
+  readonly rails: readonly Rail[];
 }
 
 const fadeOf = (p: RoadProfile): number => Math.max(500, Math.min(MAX_FADE, 120 * totalWidth(p)));
@@ -229,6 +230,24 @@ export class Roads implements ShadowCaster {
       // An exact mesh takes too long to hold up what has just moved.
       if (this.job && !this.job.rough && this.job.piece.rough) this.job = null;
     });
+  }
+
+  /** The rails, as built to be drawn, that come within `radius` metres of `at`, measured along the ground. */
+  rails(at: Vec3, radius: number): Rail[] {
+    const found: Rail[] = [];
+    const up = Math.hypot(...at);
+    for (const mesh of this.meshes.values()) {
+      if (mesh.rails.length === 0 || Math.hypot(...sub(mesh.origin, at)) > mesh.radius + radius) continue;
+      for (const rail of mesh.rails) {
+        const { a, b } = rail;
+        const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2];
+        const t = Math.max(0, Math.min(1, ((at[0] - a[0]) * x + (at[1] - a[1]) * y + (at[2] - a[2]) * z) / (x * x + y * y + z * z || 1)));
+        const dx = at[0] - a[0] - t * x, dy = at[1] - a[1] - t * y, dz = at[2] - a[2] - t * z;
+        const rise = (dx * at[0] + dy * at[1] + dz * at[2]) / up;
+        if (dx * dx + dy * dy + dz * dz - rise * rise <= radius * radius) found.push(rail);
+      }
+    }
+    return found;
   }
 
   /** Call when the ground has changed in these places: the meshes over them are rebuilt. */
@@ -649,6 +668,7 @@ export class Roads implements ShadowCaster {
       indices: buffer(data.indices, GPUBufferUsage.INDEX),
       count: data.indices.length,
       cast: data.cast ?? 0,
+      rails: data.rails ?? [],
     });
   }
 

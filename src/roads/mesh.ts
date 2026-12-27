@@ -1,6 +1,7 @@
 /** Road meshes on the finest terrain: ribbons along paths, junction surfaces and gores. */
 import { PLANET, type Vec3 } from "../contracts.ts";
 import { halfOf, type Cross } from "./profile.ts";
+import type { Rail } from "./rails.ts";
 import { addScaled, cross, dot, normalize, sub, type MVec3 } from "../nav/math.ts";
 import { columnCount, columns, frameAt, rightOf, type End, type NodePlan, type Path } from "./plan.ts";
 
@@ -36,6 +37,8 @@ export interface MeshData {
   readonly indices: Uint32Array<ArrayBuffer>;
   /** How many of the first indices cast a shadow. */
   readonly cast?: number;
+  /** What of the mesh is solid rail. */
+  readonly rails?: readonly Rail[];
 }
 
 class Writer {
