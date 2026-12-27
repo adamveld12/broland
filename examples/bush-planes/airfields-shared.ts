@@ -15,6 +15,9 @@ export interface Airfield {
   readonly width: number;
 }
 
+/** Metres of runway from which the jet and the transports can fly. */
+export const LONG = 2000;
+
 /** The name of the game's world, by which it knows whether the stored world is its own. */
 export const WORLD_NAME = "Bush Planes airfields";
 
