@@ -8,7 +8,7 @@ The exact interface and constants are on the [wind reference page](../reference/
 
 ![World map of the mean wind 10 m above ground or sea](../images/map-wind.webp)
 
-The map is Terra in a fresh world (seed 0, default controls) at weather time 324600 s, with longitude -180° at the left edge. It shows the wind 10 m above the ground or sea, without gusts. Colour is speed in m/s (legend below the map). Arrows point where the air goes, and longer arrows are faster. White lines are coasts.
+The map is Terra in a fresh world (weather seed 0, default controls) at weather time 324600 s, with longitude -180° at the left edge. It shows the wind 10 m above the ground or sea, without gusts. Colour is speed in m/s (legend below the map). Arrows point where the air goes, and longer arrows are faster. White lines are coasts.
 
 How to read it:
 
@@ -17,7 +17,7 @@ How to read it:
 - **Red and orange patches in the middle latitudes.** Lows. On one side the low's rotation adds to the westerlies, on the other it cancels them and leaves a dark patch.
 - **Small spots in the tropics.** Tropical clusters, doing the same to the trades.
 - **Darker land.** Rougher ground slows the wind at 10 m.
-- **Speckles over high land.** See [height profile](#height-profile) and [terrain](#terrain-lift-and-shelter).
+- **Speckles over high land.** See [height profile](#3-height-profile) and [terrain](#4-terrain-lift-and-shelter).
 
 Mean speed by 10° of latitude, averaged over 24 times spread across a year (`docs/images/map-stats.json`; 360×180 samples, gusts off, terrain on):
 
@@ -72,7 +72,7 @@ velocity = speed * (cos(inflow) * around + sin(inflow) * inward)
 
 The speed peaks on a ring at 0.6 of the radius: 7.5 m/s for a full-strength low, times 0.65 for a tropical cluster. Rotation is anticlockwise north of the equator and clockwise south of it. The last term moves the air near the centre along with the system. `belt_wind` is subtracted at the system's own latitude, so the belt is not counted twice.
 
-With seed 0, the area around the start point gets no storm wind at first. This protection fades out over the first day of wind.
+With weather seed 0, the area around the start point gets no storm wind at first. This protection fades out over the first day of wind.
 
 ![A rough sea with whitecaps and slanting rain](../images/ocean-storm.webp)
 *A sea under a low's strong ring.*

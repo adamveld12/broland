@@ -59,5 +59,9 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Planet scale](explanation/planet-scale.md)
 - [How the weather fits together](explanation/how-the-weather-fits-together.md)
 - [Water levels](explanation/water-levels.md)
+- [Rain and storms in depth](explanation/rain-and-storms-in-depth.md)
+- [Lightning in depth](explanation/lightning-in-depth.md)
+- [Wind in depth](explanation/wind-in-depth.md)
+- [Terrain in depth](explanation/terrain-in-depth.md)
 
 Procedures for coding agents are in `.agents/skills/`.

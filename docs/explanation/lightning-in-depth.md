@@ -6,7 +6,7 @@ How Terra decides where and when lightning flashes, and how one flash is drawn. 
 
 ![World map of the lightning rate: small pale patches, mostly in a band near the equator](../images/map-lightning.webp)
 
-The colour is the flash rate in flashes a minute within 10 km, on a scale that is not linear. Plain ground or sea means no lightning. The map shows one moment (weather time 324 600 s) of a fresh world with seed 0 and default controls. It is equirectangular, with longitude -180 at the left edge and north at the top.
+The colour is the flash rate in flashes a minute within 10 km, on a scale that is not linear. Plain ground or sea means no lightning. The map shows one moment (weather time 324 600 s) of a fresh world with weather seed 0 and default controls. It is equirectangular, with longitude -180 at the left edge and north at the top.
 
 Most patches lie near the equator, the largest cluster close to the middle of the map. A few small ones lie at higher latitudes.
 

@@ -2,7 +2,7 @@
 
 Terra has no simulation of the atmosphere. Cloud, rain and storms are formulas of place, weather time, seed and the controls. This page follows them from the 32 moving storm systems to the drops in front of the camera.
 
-All maps are equirectangular, with longitude −180° at the left edge and north at the top. They show a fresh world (seed 0, default controls), at weather time 324 600 s for the maps of things that change. They were drawn with the engine's own code by `bun scripts/render-maps.ts`; the numbers are in [map-stats.json](../images/map-stats.json). Towards the poles the projection stretches everything sideways.
+All maps are equirectangular, with longitude −180° at the left edge and north at the top. They show a fresh world (weather seed 0, default controls), at weather time 324 600 s for the maps of things that change. They were drawn with the engine's own code by `bun scripts/render-maps.ts`; the numbers are in [map-stats.json](../images/map-stats.json). Towards the poles the projection stretches everything sideways.
 
 ## What you see
 
