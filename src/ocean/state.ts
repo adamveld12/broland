@@ -56,7 +56,11 @@ export const TRAINS = 3;
 const HOUR = 3600;
 /** Nondimensional fetch gF/U² at which a sea is fully grown: its inverse wave age is 0.84. */
 const FULL = 17_890;
+/** Above this wind at 10 m, m/s, a sea stops short of fully grown: strong winds seldom last long enough. */
+const FULL_WIND = 10;
 const FETCH_LIMIT = 1_000_000;
+/** Far ends of the stretches of the upwind ray, metres: short near the place, where the wind changes the sea most. */
+const STRETCHES = [20_000, 50_000, 100_000, 175_000, 275_000, 425_000, 650_000, FETCH_LIMIT];
 /** Hours between looks back at the local wind, and how many. */
 const STEP = 3;
 const STEPS = 16;
@@ -119,12 +123,29 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
     dir[2] * upwind[0] - dir[0] * upwind[2],
     dir[0] * upwind[1] - dir[1] * upwind[0],
   ];
-  let fetch = 0;
+  const open: number[] = [];
   for (const turn of [-0.35, 0, 0.35]) {
     const c = Math.cos(turn), s = Math.sin(turn);
-    fetch += openWater(R, field, dir, [upwind[0] * c + side[0] * s, upwind[1] * c + side[1] * s, upwind[2] * c + side[2] * s]) / 3;
+    open.push(openWater(R, field, dir, [upwind[0] * c + side[0] * s, upwind[1] * c + side[1] * s, upwind[2] * c + side[2] * s]));
     yield;
   }
+  // The fetch ends where the wind that raises this sea ends: each stretch of open water
+  // counts by how much its wind blows towards the place, compared with the wind here.
+  let fetch = 0;
+  let start = 0;
+  for (const end of STRETCHES) {
+    let water = 0;
+    for (const reach of open) water += Math.max(0, Math.min(reach, end) - start) / open.length;
+    if (water > 0) {
+      const point = along(R, dir, upwind, (start + end) / 2);
+      const look = windAt(point, 0);
+      const helps = (Math.max(0, dot(look.to, bearing(point, dir))) * look.speed) / Math.max(now.speed, 0.5);
+      fetch += water * Math.min(1, helps * helps);
+    }
+    start = end;
+  }
+  fetch = Math.max(500, fetch);
+  yield;
 
   // The local sea, hour by hour: it grows with the time the wind has blown, up to the fetch.
   let period = 0, speed = 0.5;
@@ -143,7 +164,7 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
       speed = u;
     }
     to = look.to;
-    const limit = Math.min((G * fetch) / (u * u), FULL);
+    const limit = Math.min((G * fetch) / (u * u), FULL * Math.min(1, FULL_WIND / u));
     const before = 68.8 * (u / G) * Math.pow(Math.pow((G * period) / (0.286 * u), 3), 2 / 3);
     const x = Math.min(grown(G, u, before + STEP * HOUR), limit);
     // A sea outlasts its wind for a while.
