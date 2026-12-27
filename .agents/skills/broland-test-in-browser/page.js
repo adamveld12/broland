@@ -1,5 +1,6 @@
-// Helpers for omp's JavaScript kernel, which provides `browser` and `Bun`.
-// Paste into a cell, or: (0, eval)(await Bun.file(".agents/skills/broland-test-in-browser/page.js").text())
+// Opens a build in Tern for omp's JavaScript kernel, which provides `browser` and `Bun`.
+// Load it with: (0, eval)(await Bun.file(".agents/skills/broland-test-in-browser/page.js").text())
+// What the page itself can do is `broland.test`: docs/reference/test-page.md.
 
 globalThis.zz = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -26,90 +27,72 @@ const takePlace = async (name, minutes = 20) => {
   throw new Error(`all ${BROWSERS} browsers are taken: see ${POOL}/*/holder`);
 };
 
+const tern = async (request) => {
+  const { ok, error } = JSON.parse(await Bun.$`tern browser ${JSON.stringify(request)} --timeout 20`.nothrow().quiet().text() || '{"error":{"message":"Tern gave no answer"}}');
+  if (error) throw new Error(error.message);
+  return ok;
+};
+/** With a short time limit, as a page can freeze: WebKit does after half a minute of GPU errors. */
+const ask = async (expression) => (await tern({ op: "eval", block, function: `() => (${expression})` })).value;
+
 /**
- * Serves a build and opens it in a new Tern browser block, with GPU errors collected.
+ * Serves a build, opens it with `?test` in a new Tern browser block, and waits until it is ready.
+ * `query` adds to the address, such as "at=Luna". A full address in place of the folder opens that.
+ * Fails with the errors of a page that starts with any.
+ * `tab` is omp's handle of it, for the interface: tab.screenshot({ selector }), tab.click(…).
  * Closes the one opened before, and waits while all of the machine's browsers are in use.
  */
-globalThis.openAt = async (dir, name, port = 8971) => {
+globalThis.openAt = async (from, name, query = "") => {
   if (globalThis.place) await shut();
   globalThis.place = await takePlace(name);
-  const index = `${dir}/index.html`, html = await Bun.file(index).text();
-  const hook = `<script>window.gpuErr=[];const rd=GPUAdapter.prototype.requestDevice;GPUAdapter.prototype.requestDevice=async function(...a){const d=await rd.apply(this,a);d.addEventListener("uncapturederror",e=>gpuErr.push(e.error.message.slice(0,500)));const cm=d.createShaderModule.bind(d);d.createShaderModule=(x)=>{const m=cm(x);m.getCompilationInfo().then(i=>i.messages.filter(q=>q.type==="error").forEach(q=>gpuErr.push((x.label||"")+" "+q.lineNum+": "+q.message)));return m;};return d;};</script>`;
-  if (!html.includes("gpuErr")) await Bun.write(index, html.replace("<script", `${hook}<script`));
-  globalThis.server?.stop(true);
-  globalThis.server = Bun.serve({ port, fetch: (r) => {
-    const path = new URL(r.url).pathname;
-    return new Response(Bun.file(dir + (path === "/" ? "/index.html" : path)));
-  } });
-  const request = { op: "open", owner: Number(process.env.TERN_PANE), url: `http://127.0.0.1:${port}/`, show: false, width: 1480, height: 832 };
-  globalThis.block = (await Bun.$`tern browser ${JSON.stringify(request)}`.text()).match(/\d{10,}/)[0];
+  let address = from;
+  if (!/^https?:/.test(from)) {
+    globalThis.server = Bun.serve({ port: 0, fetch: ({ url }) => {
+      const path = new URL(url).pathname;
+      return new Response(Bun.file(from + (path === "/" ? "/index.html" : path)));
+    } });
+    address = `http://127.0.0.1:${server.port}/`;
+  }
+  const request = { op: "open", owner: Number(process.env.TERN_PANE), url: `${address}?test&${query}`, show: false, width: 1480, height: 832 };
+  globalThis.block = Number(JSON.stringify(await tern(request)).match(/\d{10,}/)[0]);
   await Bun.write(`${place}/holder`, `${block} ${Date.now()} ${name}`);
-  globalThis.tab = await browser.open({ name, app: "tern", target: block });
-  // The page may take a minute to start when other copies are running.
-  for (let i = 0; i < 90 && !(await tab.evaluate(`!!document.querySelector(".places select") && !document.querySelector("#loading")`).catch(() => false)); i++) await zz(1000);
-  await zz(5000);
+  for (let i = 0; !(await ask("!!window.broland?.test").catch(() => false)); i++) {
+    if (i > 60) throw new Error(`the page did not start: ${await ask("document.body.innerText")}`);
+    await zz(500);
+  }
+  await page("ready(120)");
+  globalThis.tab = await browser.open({ name, app: "tern", target: String(block) });
 };
 
-globalThis.shut = async () => {
-  server.stop(true);
-  await browser.close({ name: tab.name });
-  await Bun.$`tern browser ${JSON.stringify({ op: "close", block: Number(block) })}`.text();
-  await Bun.$`rm -rf ${place}`;
-  globalThis.place = null;
+/** Runs a call of `broland.test` in the page and gives its result: page("go('Desert')"). */
+globalThis.page = async (call) => {
+  // Polled, as a browser may give up on one long call.
+  await ask(`void (async () => broland.test.${call})().then((value) => ({ value }), ({ message }) => ({ error: message })).then((result) => (window.testRun = JSON.stringify(result)), (window.testRun = ""))`);
+  for (let i = 0; i < 1200; i++) {
+    const text = await ask("window.testRun");
+    if (text) {
+      const { value, error } = JSON.parse(text);
+      if (error) throw new Error(error);
+      return value;
+    }
+    await zz(250);
+  }
+  throw new Error(`no answer after 5 minutes: ${call}`);
 };
 
-/** Goes to a place of the menu, by its exact name. */
-globalThis.go = async (place, ms = 5000) => {
-  await tab.evaluate(`(() => { const s = document.querySelector(".places select"); s.value = ${JSON.stringify(place)}; s.dispatchEvent(new Event("change")); document.activeElement?.blur(); })()`);
-  await zz(ms);
-};
-
-/**
- * Takes the camera to a place in degrees, `up` metres above the ground or water,
- * looking `down` degrees below level towards `heading`, clockwise from north.
- * `broland.sim.look(null)` gives it back, which the editor and the keys need.
- */
-globalThis.stand = async (lat, lon, up, down = 5, heading = 0, ms = 8000) => {
-  const at = (height) => tab.evaluate(`(() => {
-    const f = broland.sim.frame({ lat: ${lat}, lon: ${lon} }), h = ${heading} * Math.PI / 180, d = ${down} * Math.PI / 180;
-    const forward = f.north.map((n, i) => (n * Math.cos(h) + f.east[i] * Math.sin(h)) * Math.cos(d) - f.up[i] * Math.sin(d));
-    broland.sim.look({ position: f.point(0, 0, ${height}), forward });
-  })()`);
-  // Roads, rivers and painting load around the camera, so the ground is asked for there.
-  await at(5000);
-  await zz(3000);
-  const ground = await tab.evaluate(`broland.sim.read([{ lat: ${lat}, lon: ${lon} }]).then(([s]) => Math.max(s.ground, s.water?.height ?? 0, 0))`);
-  await at(ground + up);
-  await zz(ms);
-};
-
-const press = (label) => tab.evaluate(`[...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(label)}).click()`);
-
-/** Moves a slider of the studio's Sky page. */
-globalThis.slide = async (label, value) => {
-  if (!(await tab.count(".studio.open"))) await press("Edit world (V)");
-  await press("Sky");
-  await zz(200);
-  await tab.evaluate(`(() => { const row = [...document.querySelectorAll(".studio-page:not([hidden]) .h-slider")].find((n) => n.querySelector("label").textContent === ${JSON.stringify(label)}); const s = row.querySelector("input"); s.value = "${value}"; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); })()`);
-};
-
-globalThis.temp = (degrees) => slide("Temperature", degrees);
-globalThis.wx = async ({ wind, humid, stab }) => {
-  if (wind !== undefined) await slide("Wind strength", wind);
-  if (humid !== undefined) await slide("Humidity", humid);
-  if (stab !== undefined) await slide("Stability", stab);
-};
-
-/** Saves the canvas, without the interface. */
-globalThis.inside = async (path) => {
-  const url = await tab.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
-    const c = document.querySelector("canvas"), k = document.createElement("canvas");
-    k.width = c.width; k.height = c.height;
-    k.getContext("2d").drawImage(c, 0, 0);
-    done(k.toDataURL("image/png"));
-  }))));
+/** Saves the picture without the interface, and gives where and when it was taken. */
+globalThis.shoot = async (path) => {
+  const url = await page("picture()");
   await Bun.write(path, Buffer.from(url.split(",")[1], "base64"));
+  return page("state");
 };
 
-globalThis.gpuErrors = () => tab.evaluate("window.gpuErr.slice(0, 5).join(' || ') || 'none'");
-globalThis.lost = async () => (await tab.text("body")).match(/graphics device was lost.{0,120}/i)?.[0] ?? "ok";
+/** Closes the page, also one that is gone already, and frees its place. */
+globalThis.shut = async () => {
+  globalThis.server?.stop(true);
+  globalThis.server = null;
+  if (globalThis.tab) await browser.close({ name: tab.name }).catch(() => {});
+  if (globalThis.block) await tern({ op: "close", block }).catch(() => {});
+  await Bun.$`rm -rf ${place}`;
+  globalThis.place = globalThis.tab = globalThis.block = null;
+};

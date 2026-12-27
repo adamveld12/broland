@@ -1,3 +1,5 @@
+import { requestTestFrame, TESTING } from "../testing.ts";
+
 /** Decides when the next frame starts. */
 const STORAGE_KEY = "save-memory";
 const INTERVAL = 1000 / 60;
@@ -52,7 +54,7 @@ export class FramePacer {
   }
 
   private request(frame: FrameRequestCallback): void {
-    requestAnimationFrame((now) => {
+    (TESTING ? requestTestFrame : requestAnimationFrame)((now) => {
       if (now < this.due - TOLERANCE && this.saving) this.request(frame);
       else if (this.full) this.waiting = frame;
       else this.run(frame, now);

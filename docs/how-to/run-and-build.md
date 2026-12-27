@@ -37,7 +37,7 @@ Get the engine running on your machine and make a build you can host.
 
 5. Open the address it prints, on `localhost`.
 
-To start elsewhere, add `?at=Luna`, `?at=Mars`, `?at=Phobos` or `?at=Deimos` to the address.
+To start elsewhere, add `?at=Luna`, `?at=Mars`, `?at=Phobos` or `?at=Deimos` to the address. `?test` adds [calls for scripts](../reference/test-page.md) that go to places and take pictures.
 
 There is no watch mode: after a change, build again and reload.
 

@@ -10,9 +10,9 @@ Limits: 7 ms of GPU time a frame and 2.5 GB of GPU memory. Aim for 1.5 GB: the s
 ## GPU
 
 1. One copy of the engine on the machine. Ask the user to close theirs, and stop other agents' pages. With two copies the numbers mean nothing: times double, and the device may be lost.
-2. Open the page with the `broland-test-in-browser` helpers and press `G`. The debug view shows the GPU time.
-3. Take 12 readings about 350 ms apart, and give the smallest and the median.
-4. Compare old and new at the same place, time, weather and window size, in the order old, new, old, new. The quality adapts to the load (`src/shell/adaptive.ts`), so note the render scale with each number.
+2. Open the page with the `broland-test-in-browser` helpers.
+3. `page("measure()")` follows the frames for 5 seconds and gives the least and the median GPU time, the longest frame, memory and render scale. Check that `hidden` is false.
+4. Compare old and new at the same place, time, weather and window size, in the order old, new, old, new. The quality adapts to the load (`src/shell/adaptive.ts`), so keep the render scale with each number.
 5. Measure the worst places, not only the changed one: `Storm at sea`, a rainforest at eye level, and a forest seen from a hill.
 
 ## CPU

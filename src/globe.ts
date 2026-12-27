@@ -47,6 +47,7 @@ import { TrackStore } from "./tracks/tiles.ts";
 import { TrackWindow } from "./tracks/window.ts";
 import { Vectors } from "./vector/index.ts";
 import { featureSection } from "./vector/section.ts";
+import type { Weather } from "./weather/index.ts";
 import { LocalAir, newPlace } from "./weather/local.ts";
 import { Wind } from "./wind/index.ts";
 import { World } from "./world/index.ts";
@@ -87,6 +88,8 @@ export interface Readings {
 export interface Globe {
   readonly placed: Placed;
   readonly lightning: Lightning | null;
+  /** What the Sky tab sets; null where the weather is not to be set. */
+  readonly weather: Weather | null;
   readonly field: GroundField;
   /** Where the player may start. */
   readonly suitable: SpawnFilter;
@@ -358,7 +361,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   let places: PlacesMenu | null = null;
 
   return {
-    placed, lightning, light, world, made: balls.made,
+    placed, lightning, light, world, made: balls.made, weather: cloudField.weather,
     field: heightField,
     suitable: (dir, height) => {
       const { temperature, moisture } = climate(dir, height);
@@ -577,6 +580,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
     placed, field, readings, light,
     made: balls.made,
     lightning: null,
+    weather: null,
     // On a small moon, where its planet is in sight.
     suitable: body.axes ? ([x]) => x > 0.45 && x < 0.85 : () => true,
     world: null,

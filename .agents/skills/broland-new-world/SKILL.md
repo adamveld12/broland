@@ -85,7 +85,7 @@ A new air, sea or gravity may need these changed. Gravity in the sea's waves alr
 
 ## 6. Check
 
-Build and look with the `broland-test-in-browser` skill. `openAt` loads the bare address: then `tab.goto` the same address with `?at=<Name>`.
+Build and look with the `broland-test-in-browser` skill. Start in the new world with `openAt(folder, name, "at=<Name>")`.
 
 - Standing, 100 m, a few km, orbit, and as a ball from its parent or moon; each entry of **Go to**.
 - Day, night ground, the sunlit edge from over the night side, facing a low sun, and an eclipse.

@@ -30,7 +30,7 @@ Read first: AGENTS.md and .agents/skills/<the ones that fit>/SKILL.md in the wor
 Tools: the read, grep, glob, edit and write tools. cat, head, tail, grep, sed -i, find and echo > are blocked in the shell.
 Time: <20> minutes. Then stop and report what you have and what is missing.
 Checks: `mise exec -- bun run check`, then one look before and one after at <place>. No further rounds of pictures or timings unless the picture is wrong.
-Browser: only openAt and shut of broland-test-in-browser. Shut it before you report.
+Browser: only page.js of broland-test-in-browser (openAt, page, shoot, shut). No tools of your own. Shut it before you report.
 Waiting: call wait only for a job you started and that ends by itself. Nobody answers unless you asked something. A server never ends.
 Every loop and every probe in the page has a time limit.
 Limits: 7 ms of GPU time a frame, 2.5 GB of GPU memory. Slow frames can come from other copies running.

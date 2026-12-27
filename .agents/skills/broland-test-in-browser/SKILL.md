@@ -17,34 +17,32 @@ mise exec -- bun scripts/build.ts /tmp/broland/new
 - Build to a folder outside the repository. Never build and load the page at the same time: the page then gets half a build.
 - Make the old build too, from `main`, and compare the two at the same place, time and weather.
 
-## Helpers for omp's JavaScript kernel
+## Helpers
 
-`page.js` beside this file holds them. Load it into the kernel, then:
+The page does the work: with `?test` in its address it has `broland.test`, which goes to places, waits until all has loaded, takes pictures and keeps errors (`docs/reference/test-page.md`). `page.js` beside this file opens it from omp's JavaScript kernel:
 
 ```js
+(0, eval)(await Bun.file(".agents/skills/broland-test-in-browser/page.js").text());
 await openAt("/tmp/broland/new", "new");
-await wx({ wind: 1, humid: 0, stab: 0 });
-await temp(0);
-await go("Storm at sea", 6000);
-await inside("/tmp/broland/storm.png");
-print(await gpuErrors(), await lost());
+await page("go('Storm at sea')");
+await page("set({ hour: 17, weather: { wind: 2 } })");
+print(await shoot("/tmp/broland/storm.png"));
 await shut();
 ```
 
-- Set wind 1, humidity 0, stability 0 and temperature 0 first. The page saves its world, so the last test's weather is still there.
-- `go` takes the exact names in `src/shell/places.ts`.
-- `inside` saves the canvas alone. For the interface use `tab.screenshot({ selector })`.
-- `stand(lat, lon, up, down, heading)` takes the camera anywhere. Give it back with `broland.sim.look(null)` before using the editor or the keys.
-
-- Tern takes the focus from the page about 45 ms after an injected key press. The window's `blur` then releases held keys, so a key cannot be held down. Leave out the `blur` listener in the test build only.
+- `openAt(folder, name, query)` serves the build and opens it, with a query such as `"at=Luna"`. In place of the folder it takes an address, such as that of the published site. It fails with the shader and line if the page has errors.
+- `page(call)` runs any call of `broland.test`: `go`, `stand`, `set`, `hold`, `measure`, `state`, `errors`. They wait by themselves: add no sleeps.
+- `shoot(file)` saves the picture and gives the place, clock, weather and window it was taken in. Report these with it.
+- For the interface use `tab.screenshot({ selector })` and `tab.click`.
 - An example game is built with `mise exec -- bun run example <name> <folder>`, and opened the same way.
 - At most three browsers run on the machine at once, for all agents together. `openAt` waits for a free place and `shut` gives it back, so open late, look at everything in one go, and shut at once. Never open the page in another way.
 - `openAt` can wait for minutes: give the cell a timeout of 1500 s.
 
+**Do not write a tool of your own** for any of this, and add no hooks to `src/main.ts`. If `broland.test` lacks something that others will need too, add it to `src/testing.ts` and its page in the docs. For a look into one system, put what you need on `window` in a copy of the source, never in a commit.
+
 ## Before believing a picture
 
-- Wait until terrain and plants have loaded and the exposure is still: 5 to 10 seconds after a jump.
-- A shader that fails to compile often leaves a picture that looks nearly right. Read `gpuErrors()` each time.
+- A shader that fails to compile often leaves a picture that looks nearly right. Every call of `page` fails on it; after your own calls read `page("errors")`.
 - One look before and one after, at one place, is enough for most changes. Do not repeat captures to study their noise: clouds move and tiles load in another order.
 - For land, plants and clouds look from three distances: standing, 100 m up, and a few kilometres up. Many faults show at only one of them.
 - For anything that can shimmer or pop, look while moving, or take two pictures a moment apart.

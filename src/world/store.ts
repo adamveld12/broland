@@ -5,6 +5,7 @@
  * whether another page of this site has saved it since.
  */
 import type { CameraState } from "../nav/index.ts";
+import { TESTING } from "../testing.ts";
 
 const DATABASE = "planet-world";
 const STORE = "world";
@@ -42,8 +43,12 @@ interface Saved {
   readonly camera?: SavedCamera;
 }
 
+/** What a test page saves, which ends with it. */
+let kept: Saved = {};
+
 /** The page waits for this before it shows anything, so it fails rather than hang. */
 export function readSaved(): Promise<Saved> {
+  if (TESTING) return Promise.resolve(kept);
   return Promise.race([
     read(),
     new Promise<never>((_, reject) => setTimeout(() => reject(new Error("The browser's storage does not answer.")), PATIENCE)),
@@ -64,6 +69,11 @@ async function read(): Promise<Saved> {
  * while the stored revision is still `revision`. Returns whether it wrote.
  */
 export async function writeSaved(revision: number, camera: CameraState, world?: Omit<SavedWorld, "revision">): Promise<boolean> {
+  if (TESTING) {
+    const next = world ? revision + 1 : revision;
+    kept = { world: world ? { ...world, revision: next } : kept.world, camera: { revision: next, camera } };
+    return true;
+  }
   const transaction = (await open()).transaction(STORE, "readwrite");
   const objects = transaction.objectStore(STORE);
   return new Promise((resolve, reject) => {

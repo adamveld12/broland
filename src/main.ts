@@ -18,6 +18,7 @@ import { Video } from "./shell/video.ts";
 import { Simulators } from "./sim/index.ts";
 import { Studio } from "./studio/index.ts";
 import { SettingsTab } from "./studio/settings.ts";
+import { TESTING, TestPage } from "./testing.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
   // Set once the world exists, which is before the first frame asks.
@@ -25,6 +26,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   // Before the first await and the other key listeners.
   let loading: ((elapsed: number) => boolean) | null = holdLoading(() => progress());
   const { device, context, format } = await createDevice(canvas);
+  const test = TESTING ? new TestPage(device) : null;
   let running = true;
   const fail = (message: string): void => {
     running = false;
@@ -104,6 +106,10 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   // Before the world's own places, which come and go with it.
   const travel = new TravelControls(ui, hud.controls, HOME, navigator.travel);
   open(first);
+  if (test) {
+    test.begin({ canvas, navigator, sim, globe: () => crossing.globe });
+    Object.assign(broland, { test });
+  }
   Object.assign(window, { broland });
   await first.world?.restore(true);
   first.world?.start();
@@ -206,6 +212,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     hud.update(view, body, stats, timeControl.timeScale, cursor.distance, hour, wind, waves, air, falling);
     travel.update(view);
     if (loading?.(elapsed)) loading = null;
+    test?.frame({ stats, elapsed });
     pacer.next(frame);
   };
   requestAnimationFrame(frame);
