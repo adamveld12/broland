@@ -23,8 +23,9 @@ export interface Pose {
 /** "released" hands the camera back where it is, "walking" puts it down on the ground. */
 export type Outcome = "travelling" | "released" | "walking";
 
-/** Real seconds. */
+/** Real seconds: the least a flight takes, and for each time its height grows or shrinks e-fold. */
 const FLIGHT_TIME = 25;
+const FOLD_TIME = 0.95;
 const LANDING_TIME = 25;
 const ORBIT_EASE = 2;
 const SAMPLES = 400;
@@ -32,6 +33,9 @@ const SAMPLES = 400;
 const PACE_FLOOR = 3000;
 /** Angle from the straight way out within which a flight leaves and arrives. */
 const CLEAR = Math.acos(0.2);
+/** Radii from the centre of the star, or of another body, that a flight past it keeps at least. */
+const STAR_BERTH = 32;
+const BODY_BERTH = 3;
 /** Angle from the sun towards where one comes from, so that the arrival shows a terminator. */
 const PHASE = 0.6;
 /** Angle from the sun within which the ground counts as sunlit enough to land on. */
@@ -58,6 +62,11 @@ const smooth = (from: number, to: number, x: number): number => {
 };
 /** Starts and ends with neither speed nor acceleration. */
 const ease = (t: number): number => t * t * t * (t * (6 * t - 15) + 10);
+/** The share of a way flown at `t`: from one end each step is as many times longer, to the other as many times shorter, `folds` e-folds each. */
+const sweep = (t: number, folds: number): number => {
+  const at = (x: number): number => 1 / (1 + Math.exp(-folds * x));
+  return (at(2 * smooth(0, 1, t) - 1) - at(-1)) / (at(1) - at(-1));
+};
 
 const turnAxis: MVec3 = [0, 0, 0];
 const turnBy: MQuat = [0, 0, 0, 1];
@@ -102,6 +111,8 @@ export class Travel {
   private readonly exit0: MVec3 = [0, 0, 0];
   private readonly entry0: MVec3 = [0, 0, 0];
   private readonly arrival0: MVec3 = [0, 0, 0];
+  /** What it may have to go round, undefined for the star, and to which side. */
+  private readonly passed: { readonly placed: Placed | undefined; readonly berth: number; readonly side: MVec3 }[] = [];
   /** How long the flight is up to each sample, in the pace it is flown at. */
   private readonly pace = new Float64Array(SAMPLES + 1);
 
@@ -125,6 +136,7 @@ export class Travel {
   private readonly b: MVec3 = [0, 0, 0];
   private readonly c: MVec3 = [0, 0, 0];
   private readonly other: MVec3 = [0, 0, 0];
+  private readonly bow: MVec3 = [0, 0, 0];
   private readonly q: MQuat = [0, 0, 0, 1];
   private readonly lineTurn: MQuat = [0, 0, 0, 1];
   private readonly sunTurn: MQuat = [0, 0, 0, 1];
@@ -272,16 +284,41 @@ export class Travel {
       turnToward(this.sun0, back, PHASE, this.arrival0);
       within(this.arrival0, back, CLEAR, this.entry0);
       within(this.u0, this.line0, CLEAR, this.exit0);
+      this.passed.length = 0;
+      for (const placed of [undefined, ...this.system.bodies]) {
+        if (placed === from || placed === to) continue;
+        const berth = placed ? BODY_BERTH * placed.body.radius : STAR_BERTH * this.system.star.radius;
+        const side: MVec3 = [0, 0, 0];
+        const north = Math.abs(this.line0[2]) < 0.9 ? Z : X;
+        normalize(addScaled(north, this.line0, -dot(north, this.line0), side), side);
+        this.nearestOnLine(this.a, this.b, placed, time);
+        // Over it or under it, whichever is nearer.
+        if (dot(this.other, side) < 0) scale(side, -1, side);
+        this.passed.push({ placed, berth, side });
+      }
     }
 
     const { pace } = this;
     const last = this.pathAt(0, time, this.goal);
     for (let i = 1; i <= SAMPLES; i++) {
       const point = this.pathAt(i / SAMPLES, time, this.target);
-      const height = Math.min(this.height(from, point, time), this.height(to, point, time));
+      let height = length(point) - this.system.star.radius;
+      for (const placed of this.system.bodies) height = Math.min(height, this.height(placed, point, time));
       pace[i] = pace[i - 1]! + length(sub(point, last, this.c)) / (Math.max(0, height) + PACE_FLOOR);
       copy(point, last);
     }
+  }
+
+  /** Where on the line between two centres it comes nearest to a body or the star, as a share of the line; `other` is then from that to there. */
+  private nearestOnLine(start: Vec3, end: Vec3, placed: Placed | undefined, time: number): number {
+    const { c, other } = this;
+    if (placed) this.centreOf(placed, time, other);
+    else other.fill(0);
+    sub(start, other, other);
+    sub(end, start, c);
+    const share = clamp(-dot(other, c) / dot(c, c));
+    addScaled(other, c, share, other);
+    return share;
   }
 
   /** The point at `s` in [0, 1] along the flight, with the bodies where they are at `time`. */
@@ -298,6 +335,16 @@ export class Travel {
       return addScaled(end, c, this.r0 + (near - this.r0) * rise, out);
     }
     quatFromUnitVectors(this.line0, normalize(sub(end, start, c), c), this.lineTurn);
+    // Where the line from one to the other runs through something, a bow past it.
+    const apart = length(sub(end, start, c));
+    const share = sweep((s - 0.4) / 0.35, Math.log(apart / to.body.radius));
+    const { bow } = this;
+    bow.fill(0);
+    for (const { placed, berth, side } of this.passed) {
+      const nearest = this.nearestOnLine(start, end, placed, time);
+      const off = 2 * berth * (1 - smooth(berth, 2 * berth, length(this.other)));
+      if (off > 0 && nearest > 0 && nearest < 1) addScaled(bow, side, off * smooth(share < nearest ? 0 : 1, nearest, share), bow);
+    }
     // Around the body left: out, and no further round than it takes to see past it.
     const high = Math.max(this.r0, 3 * from.body.radius);
     slerp(this.u0, rotate(this.lineTurn, this.exit0, c), smooth(0.15, 0.4, s), c);
@@ -305,12 +352,12 @@ export class Travel {
     // Around the one arrived at: in from this side, then round to the sunlit one.
     slerp(rotate(this.lineTurn, this.entry0, c), arrival, smooth(0.75, 1, s), c);
     addScaled(end, c, near + near * clamp((1 - s) / 0.4) ** 4, b);
-    return addScaled(a, sub(b, a, c), smooth(0.4, 0.75, s), out);
+    return add(addScaled(a, sub(b, a, c), share, out), bow, out);
   }
 
   private flyOn(pose: Pose, t0: number, t1: number, dt: number): void {
     const { from, body: to, pace, u0, a, b, n, goal } = this;
-    const x = Math.min(1, this.age / FLIGHT_TIME);
+    const x = Math.min(1, this.age / Math.max(FLIGHT_TIME, FOLD_TIME * pace[SAMPLES]!));
     const wanted = ease(x) * pace[SAMPLES]!;
     let low = 0, high = SAMPLES;
     while (high - low > 1) {
