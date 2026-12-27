@@ -1,6 +1,6 @@
 # Planet: height, climate, biomes and landforms
 
-The planet is a sphere of radius 6,360 km whose ground height, climate and biome are functions of a direction. The code is in `src/planet/`, `src/cube.ts` and the constants in `src/contracts.ts`; nothing is stored per point except what you [paint](painting.md).
+This is Terra; for the Moon see [Airless worlds](airless-worlds.md). The planet is a sphere of radius 6,360 km whose ground height, climate and biome are functions of a direction. The code is in `src/planet/`, `src/cube.ts` and the constants in `src/contracts.ts`; nothing is stored per point except what you [paint](painting.md).
 
 ![The planet seen from orbit, with oceans, continents and biome colours.](../images/planet-orbit.webp)
 *The whole planet comes from the same functions as the ground underfoot.*
@@ -226,12 +226,12 @@ Exports of `src/planet/index.ts`: `PlanetProducer`, `CpuHeightField`, `BIOMES`, 
 
 | Name | Input | Result |
 | --- | --- | --- |
-| `new CpuHeightField(seed, features?, paint?)` | | CPU ground |
+| `new CpuHeightField(body, features?, paint?)` | | CPU ground |
 | `.heightAt(dir)` | unit direction | height above sea level, m |
 | `.baseHeightAt(dir)` | unit direction | height without biomes or features, m |
 | `.waterAt(dir)` | unit direction | river or lake surface, m, or −Infinity |
 | `.pond`, `.sand`, `.wash` | after `heightAt` | 0 to 1 at that point |
-| `climateAt(dir, height, paint?)` | height in m | `{ temperature (°C), moisture (0–1) }` |
+| `climateAt(radius, dir, height, paint?)` | height in m | `{ temperature (°C), moisture (0–1) }` |
 | `biomeAt(dir, height, slope?, out?, paint?)` | slope as rise over run | `Float32Array` in `BIOMES` order; meaningful on land |
 | `PlanetProducer.produce(encoder, tile, slot, textures)` | `TileId` | records the passes for one tile |
 

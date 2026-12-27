@@ -37,6 +37,8 @@ Get the engine running on your machine and make a build you can host.
 
 5. Open the address it prints, on `localhost`.
 
+To start on the Moon, add `?at=Luna` to the address.
+
 There is no watch mode: after a change, build again and reload.
 
 ## Host it
