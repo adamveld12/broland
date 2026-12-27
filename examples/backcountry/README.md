@@ -58,7 +58,7 @@ The values are the design estimates of the vehicle kit, not those of real vehicl
 |---|---|
 | `index.html`, `style.css` | The page: the engine's script, then the game. |
 | `main.ts` | The game: loading the world, choosing, keys, readouts, each step and draw. |
-| `physics.ts` | The rigid body: suspension, tyres, water, hard points, trees and tyre tracks. |
+| `physics.ts` | The rigid body: suspension, tyres, water, hard points, trees, guardrails and tyre tracks. |
 | `powertrain.ts` | The kit's engine, gearbox and fuel tank. |
 | `camera.ts` | Chase and driver's views. |
 | `pose.ts` | Moves the wheels, steering wheel and needles, and lights the lamps. |
@@ -84,7 +84,7 @@ A visitor who has the earlier world of the same name keeps it until **Restore th
 
 ## Limits
 
-- Trees do not bend or break, and vehicles take no damage. Shrubs, rocks, guardrails and buildings do not block.
+- Trees do not bend or break, and vehicles take no damage. Guardrails, on bridges too, are walls; shrubs, rocks, bridge supports and buildings do not block.
 - Tyres are one grip number for each surface and a shared limit for driving and steering. There are no differentials; engine force is split evenly between the driven wheels.
 - Ground is read once a frame and carried on by its overall slope between readings, so a sharp step is felt late at speed.
 - Water drags on the wheels and, deep enough, stops the engine. Vehicles make no wake and do not float.

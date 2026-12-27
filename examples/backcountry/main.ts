@@ -27,6 +27,7 @@ async function start(broland: Broland): Promise<void> {
   const world: World = {
     probe: sim.probe(),
     trees: (at, radius) => sim.trees(at, radius),
+    rails: (at, radius) => sim.rails(at, radius),
     press: (from, to, width, load) => sim.press(from, to, width, load),
   };
 
@@ -67,7 +68,6 @@ async function start(broland: Broland): Promise<void> {
   });
   cards.root.hidden = true;
   cards.mode("auto");
-
   /** Upright again where it is, with the fuel and gearbox it has. */
   function recover(): void {
     if (!vehicle) return;
@@ -149,7 +149,7 @@ async function start(broland: Broland): Promise<void> {
         : rolledOver(v) ? "Rolled over"
         : v.flooded ? "Flooded"
         : fuelL <= 0 ? "Empty tank"
-        : v.blow.age < 2 ? `Tree, ${(v.blow.speed * 3.6).toFixed(0)} km/h`
+        : v.blow.age < 2 ? `${v.blow.from}, ${(v.blow.speed * 3.6).toFixed(0)} km/h`
         : "Driving",
     );
   }

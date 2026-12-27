@@ -4,7 +4,7 @@
  * and tree trunks as solid cylinders. Fixed substeps over ground read once a
  * frame and carried on by its slope.
  */
-import type { Point, Probe, Sample, SurfaceKind, Tree } from "../../src/sim/index.ts";
+import type { Point, Probe, Rail, Sample, SurfaceKind, Tree } from "../../src/sim/index.ts";
 import type { Spec, Vec3 } from "./fleet.ts";
 import { drive, powertrain, type Command, type Powertrain } from "./powertrain.ts";
 import { add, clamp, cross, dot, flat, length, map3, R, scale, sub, unit } from "./vec.ts";
@@ -37,6 +37,7 @@ export interface Input extends Command {
 export interface World {
   probe: Probe;
   trees(at: Vec3, radius: number): readonly Tree[];
+  rails(at: Vec3, radius: number): readonly Rail[];
   press(from: Point, to: Point, width: number, load: number): void;
 }
 
@@ -71,8 +72,8 @@ export interface Vehicle {
   /** Under the wheels. */
   surface: SurfaceKind;
   flooded: boolean;
-  /** Speed of the last blow from a tree, m/s, and seconds since. */
-  blow: { speed: number; age: number };
+  /** What gave the last blow, its speed, m/s, and seconds since. */
+  blow: { from: "Tree" | "Rail"; speed: number; age: number };
 }
 
 /** The height and fore-and-aft place of the centre of mass in the model. */
@@ -112,7 +113,7 @@ export function place(spec: Spec, world: World, at: Vec3, heading: number, gearb
     wheels: spec.wheels.map(() => ({ compression: 0, track: null, stuck: null })),
     surface: "grass",
     flooded: false,
-    blow: { speed: 0, age: Infinity },
+    blow: { from: "Tree", speed: 0, age: Infinity },
   };
   // Over every wheel, so that none starts under a bank.
   const points = spec.wheels.map((w) => placed(vehicle, [w.center[0], 2 * spec.radius, w.center[2]]));
@@ -150,7 +151,7 @@ function hardPoints(spec: Spec): { at: Vec3; wheel: number | null }[] {
   }))];
 }
 
-/** The boxes that trees meet: the body's, and one over the wheels. */
+/** The boxes that trees and rails meet: the body's, and one over the wheels. */
 function solids(spec: Spec): Spec["boxes"] {
   const x = Math.max(...spec.wheels.map((w) => Math.abs(w.center[0]))) * 2 + spec.width;
   const z = spec.wheels.map((w) => w.center[2]);
@@ -167,21 +168,22 @@ interface Ground {
   normal: Vec3;
 }
 
-function ground(points: readonly Vec3[], samples: readonly Sample[], vertical: Vec3): Ground {
+function ground(points: readonly Vec3[], samples: readonly Sample[], vertical: Vec3, wheels = points.length): Ground {
   const [east, north] = horizontalFrame(vertical);
   const xs = points.map((p) => dot(sub(p, points[0]), east));
   const ys = points.map((p) => dot(sub(p, points[0]), north));
-  const mean = (list: readonly number[]) => list.reduce((a, b) => a + b, 0) / list.length;
+  // The slope is the wheels' alone: the body's corners reach past a rail to the drop behind it.
+  const mean = (list: readonly number[]) => list.slice(0, wheels).reduce((a, b) => a + b, 0) / wheels;
   const [mx, my, mh] = [mean(xs), mean(ys), mean(samples.map((s) => s.ground))];
   let xx = 0, xy = 0, yy = 0, xh = 0, yh = 0;
-  samples.forEach((s, i) => {
-    const x = xs[i] - mx, y = ys[i] - my, h = s.ground - mh;
+  for (let i = 0; i < wheels; i++) {
+    const x = xs[i] - mx, y = ys[i] - my, h = samples[i].ground - mh;
     xx += x * x;
     xy += x * y;
     yy += y * y;
     xh += x * h;
     yh += y * h;
-  });
+  }
   const det = xx * yy - xy * xy;
   // A step or a deck's edge is no slope to lean on.
   const gx = det > 1e-6 ? clamp((xh * yy - yh * xy) / det, -1.5, 1.5) : 0;
@@ -223,6 +225,40 @@ function strike(v: Vehicle, moments: Vec3, tree: Tree, box: Spec["boxes"][number
   let normal = unit(flat(inside ? scale(v.velocity, -1) : apart, vertical));
   if (!length(normal)) normal = unit(flat(sub(v.position, tree.point), vertical));
   const depth = inside ? length(v.velocity) * h + 0.02 : tree.trunk - length(apart);
+  rebound(v, moments, contact, normal, depth, "Tree");
+}
+
+/**
+ * A blow from a rail, a wall with no far side: the body goes back to the side its
+ * centre of mass is on, which no substep is long enough to carry across.
+ */
+function scrape(v: Vehicle, moments: Vec3, rail: Rail, box: Spec["boxes"][number], h: number): void {
+  const vertical = unit(v.position);
+  const middle = placed(v, box.center);
+  const run = flat(sub(rail.b, rail.a), vertical);
+  const long = length(run);
+  const along = unit(run);
+  let normal = unit(cross(vertical, along));
+  if (dot(sub(v.position, rail.a), normal) < 0) normal = scale(normal, -1);
+  const axes = [v.right, v.up, v.back];
+  /** Half the box's size as seen along `d`. */
+  const half = (d: Vec3): number => axes.reduce((sum, axis, i) => sum + Math.abs(dot(axis, d)) * box.size[i] / 2, 0);
+  const from = sub(middle, rail.a);
+  const depth = half(normal) - dot(from, normal);
+  const at = dot(from, along);
+  const rise = altitude(middle) - altitude(rail.a);
+  if (depth <= 0 || at + half(along) < 0 || at - half(along) > long) return;
+  // A road that passes under a deck passes under its rails.
+  if (rise - half(vertical) > rail.height || rise + half(vertical) < -0.3) return;
+  // The side or corner nearest the rail; a side that lies along it touches at its middle.
+  const contact = axes.reduce((p, axis, i) => add(p, axis, -clamp(5 * dot(axis, normal), -1, 1) * box.size[i] / 2), middle);
+  // A rail's end struck from the side would otherwise move the body its whole width at once.
+  rebound(v, moments, contact, normal, Math.min(depth, length(v.velocity) * h + 0.02), "Rail");
+}
+
+/** Moves the body `depth` metres out along `normal`, and takes the speed with which it closed. */
+function rebound(v: Vehicle, moments: Vec3, contact: Vec3, normal: Vec3, depth: number, from: Vehicle["blow"]["from"]): void {
+  const vertical = unit(v.position);
   v.position = add(v.position, normal, depth);
   // Mostly level with the centre of mass: the whole frame takes the blow, and it does not throw the vehicle.
   const arm = add(sub(contact, v.position), vertical, 0.9 * dot(sub(v.position, contact), vertical));
@@ -232,12 +268,12 @@ function strike(v: Vehicle, moments: Vec3, tree: Tree, box: Spec["boxes"][number
   const turn = (impulse: Vec3): Vec3 => map3(inBody(v, cross(arm, impulse)), (c, i) => c / moments[i]);
   const give = 1 / v.spec.mass + dot(cross(inSurface(v, turn(normal)), arm), normal);
   const j = (1.15 * closing) / give;
-  // Bark drags along the side it meets.
+  // Bark and steel drag along the side they meet.
   const sliding = flat(velocity, normal);
   const impulse = add(scale(normal, j), sliding, -Math.min((0.25 * j) / (length(sliding) || 1), 0.3 * v.spec.mass));
   v.velocity = add(v.velocity, impulse, 1 / v.spec.mass);
   v.spin = add(v.spin, turn(impulse));
-  if (closing > 1) v.blow = { speed: Math.max(closing, v.blow.age < 1 ? v.blow.speed : 0), age: 0 };
+  if (closing > 1) v.blow = { from, speed: Math.max(closing, v.blow.age < 1 ? v.blow.speed : 0), age: 0 };
 }
 
 /** Moves the vehicle `dt` seconds. */
@@ -265,8 +301,9 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
   const corners = hard.filter((p) => p.wheel === null).map((p) => add(placed(v, p.at), lead));
   const points = [...feet, ...corners];
   const samples = world.probe.sample(points);
-  const land = ground(points, samples, unit(v.position));
+  const land = ground(points, samples, unit(v.position), n);
   const trees = world.trees(v.position, 12 + length(v.velocity) * dt);
+  const rails = world.rails(v.position, 12 + length(v.velocity) * dt);
   const rolling = spec.engine.rolling;
   const loads = new Array<number>(n).fill(0);
   let deepest = 0;
@@ -389,6 +426,9 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
     for (const tree of trees) {
       if (length(flat(sub(tree.point, v.position), vertical)) > reach + tree.trunk) continue;
       for (const solid of boxes) strike(v, moments, tree, solid, h);
+    }
+    for (const rail of rails) {
+      for (const solid of boxes) scrape(v, moments, rail, solid, h);
     }
   }
 
