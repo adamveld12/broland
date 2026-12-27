@@ -6,6 +6,7 @@
 import type { Vec3 } from "../../src/contracts.ts";
 import type { LocalFrame, Point, Sample, Simulators, Step } from "../../src/sim/index.ts";
 import { along, type Airfield } from "./airfields-shared.ts";
+import { treeStrikes } from "./trees.ts";
 
 export type PlaneId = "kestrel" | "osprey" | "lynx";
 
@@ -42,7 +43,7 @@ export interface PlaneState {
   wind: [number, number, number];
   /** The kit's plane: its points are forward, right and up from the model's origin. */
   p: {
-    points: { role: string; fru: [number, number, number] }[];
+    points: { name: string; role: string; fru: [number, number, number] }[];
     /** What moves on the model, by the name of its node. */
     rig: Record<string, { pivot: [number, number, number]; light?: string }>;
     area: number;
@@ -91,6 +92,7 @@ export function mount(
   const start = (): Point => along(home, START - home.length / 2).map((c) => c * 6_360_000) as unknown as Vec3;
   /** The kit takes one heading for good; this gives its new state that of the runway. */
   const turn = (state: PlaneState): void => void (state.yaw = (home.heading * Math.PI) / 180);
+  const trees = treeStrikes(sim);
   const flight = BushPlanes.mount({
     sim: {
       // The kit starts under the camera; here it starts on the runway.
@@ -121,13 +123,17 @@ export function mount(
     start: "surface",
     height: 0,
     controls: hooks.controls,
-    render: hooks.render,
+    render(pose) {
+      trees.check(pose);
+      hooks.render(pose);
+    },
   });
   turn(flight.state);
   return {
     restart(at) {
       home = at;
       flight.reset();
+      trees.clear();
       turn(flight.state);
     },
     refuel: () => flight.setFuel(flight.state.p.physics.tankL),

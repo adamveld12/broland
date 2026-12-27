@@ -19,6 +19,7 @@ mise exec -- bunx serve dist-examples/bush-planes
 | `pilot.ts` | From keys to the kit's stick: the assistance and the gentle descent. |
 | `rig.ts`, `airframe.d.ts` | Moves the surfaces, wheels, skis, stick and lever, and lights the lamps. |
 | `floats.ts` | The floats' wakes and splashes. |
+| `trees.ts` | Crashes a plane whose wing or fuselage strikes a trunk. |
 | `camera.ts` | Chase, tail, pilot and side views. |
 | `cockpit.ts`, `instruments.d.ts` | The gauges and the pilot's eye, read from the plane's model, and the types of the kit's painter. |
 | `markers.ts` | Cones, boards, buoys, windsocks and beacons. |
@@ -54,7 +55,7 @@ It prints each runway's grade. A visitor who has the earlier world keeps it unti
 ## Limits
 
 - The taxi and landing lights glow but light nothing: the engine has no lights of a game's own.
-- The planes pass through trees.
+- Only the wing and fuselage strike trees, and only their trunks, up to the tree's height: wheels, skis, floats, the fin and the leaves pass through, as do creeping plants and trees not yet built.
 - Fuel lasts for hours; coming to rest on an airfield fills the tank.
 
 ## Motion blur
