@@ -137,6 +137,7 @@ export class Travel {
   private readonly c: MVec3 = [0, 0, 0];
   private readonly other: MVec3 = [0, 0, 0];
   private readonly bow: MVec3 = [0, 0, 0];
+  private readonly gap: MVec3 = [0, 0, 0];
   private readonly q: MQuat = [0, 0, 0, 1];
   private readonly lineTurn: MQuat = [0, 0, 0, 1];
   private readonly sunTurn: MQuat = [0, 0, 0, 1];
@@ -293,7 +294,7 @@ export class Travel {
         normalize(addScaled(north, this.line0, -dot(north, this.line0), side), side);
         this.nearestOnLine(this.a, this.b, placed, time);
         // Over it or under it, whichever is nearer.
-        if (dot(this.other, side) < 0) scale(side, -1, side);
+        if (dot(this.gap, side) < 0) scale(side, -1, side);
         this.passed.push({ placed, berth, side });
       }
     }
@@ -309,15 +310,15 @@ export class Travel {
     }
   }
 
-  /** Where on the line between two centres it comes nearest to a body or the star, as a share of the line; `other` is then from that to there. */
+  /** Where on the line between two centres it comes nearest to a body or the star, as a share of the line; `gap` is then from that to there. */
   private nearestOnLine(start: Vec3, end: Vec3, placed: Placed | undefined, time: number): number {
-    const { c, other } = this;
-    if (placed) this.centreOf(placed, time, other);
-    else other.fill(0);
-    sub(start, other, other);
+    const { c, gap } = this;
+    if (placed) this.centreOf(placed, time, gap);
+    else gap.fill(0);
+    sub(start, gap, gap);
     sub(end, start, c);
-    const share = clamp(-dot(other, c) / dot(c, c));
-    addScaled(other, c, share, other);
+    const share = clamp(-dot(gap, c) / dot(c, c));
+    addScaled(gap, c, share, gap);
     return share;
   }
 
@@ -342,7 +343,7 @@ export class Travel {
     bow.fill(0);
     for (const { placed, berth, side } of this.passed) {
       const nearest = this.nearestOnLine(start, end, placed, time);
-      const off = 2 * berth * (1 - smooth(berth, 2 * berth, length(this.other)));
+      const off = 2 * berth * (1 - smooth(berth, 2 * berth, length(this.gap)));
       if (off > 0 && nearest > 0 && nearest < 1) addScaled(bow, side, off * smooth(share < nearest ? 0 : 1, nearest, share), bow);
     }
     // Around the body left: out, and no further round than it takes to see past it.
