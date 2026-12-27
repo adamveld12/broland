@@ -1,5 +1,6 @@
 /** Swept collision against the terrain (or water), the sun and other bodies. */
 import type { Body } from "../bodies/body.ts";
+import { upAt } from "../bodies/shape.ts";
 import { DECK_STEP, type HeightField, type Vec3 } from "../contracts";
 import { addScaled, copy, dot, length, normalize, scale, sub, type MVec3 } from "./math";
 
@@ -40,7 +41,8 @@ function lift(radius: number, field: HeightField, p: MVec3, sea: number): void {
  * Moves from `from` towards `to` (surface frame). Writes the reachable position
  * into `out` and returns true when the ground was in the way.
  */
-export function sweepPlanet({ radius, maxHeight }: Body, field: HeightField, from: Vec3, to: Vec3, out: MVec3, sea: number): boolean {
+export function sweepPlanet(body: Body, field: HeightField, from: Vec3, to: Vec3, out: MVec3, sea: number): boolean {
+  const { radius, maxHeight } = body;
   const shell = radius + maxHeight + CLEARANCE;
   copy(from, start);
   let hit = clearance(radius, field, start, sea) < -EPSILON;
@@ -89,7 +91,7 @@ export function sweepPlanet({ radius, maxHeight }: Body, field: HeightField, fro
 
   addScaled(start, delta, s, out);
   sub(to, out, rest);
-  normalize(out, up);
+  upAt(body, out, up);
   addScaled(rest, up, -dot(rest, up), rest);
   const slide = length(rest);
   addScaled(out, rest, slide > MAX_SLIDE ? MAX_SLIDE / slide : 1, out);

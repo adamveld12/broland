@@ -2,8 +2,9 @@
  * The bodies of a system at a time, in its axes: the star at the origin, x-y the plane, z north.
  * A body's surface axes turn with it: z its north pole, x its prime meridian.
  */
-import { add, addScaled, copy, cross, length, quatConjugate, quatFromAxisAngle, quatMul, rotate, set, sub, type MQuat, type MVec3 } from "../nav/math.ts";
+import { add, addScaled, copy, cross, length, normalize, quatConjugate, quatFromAxisAngle, quatMul, rotate, set, sub, type MQuat, type MVec3 } from "../nav/math.ts";
 import type { Vec3 } from "../contracts.ts";
+import { upAt } from "./shape.ts";
 import { GRAVITATION, type Placed, type System } from "./body.ts";
 import { meanAnomaly, orbitState, periodOf } from "./orbit.ts";
 
@@ -117,6 +118,16 @@ export function bodyAt(system: System, point: Vec3, time: number, current?: Plac
   return found;
 }
 
+const turned: MQuat = [0, 0, 0, 1];
+
+/** Up at `offset` from a body's centre, both in system axes. */
+export function upBeside(system: System, placed: Placed, offset: Vec3, time: number, out: MVec3 = [0, 0, 0]): MVec3 {
+  if (!placed.body.axes) return normalize(offset, out);
+  bodyRotation(system, placed, time, turned);
+  upAt(placed.body, rotate(quatConjugate(turned, turned), offset, out), out);
+  return rotate(quatConjugate(turned, turned), out, out);
+}
+
 /** Adds the pull of a mass at `from` to `out`. */
 function pull(point: Vec3, from: Vec3, mass: number, out: MVec3): void {
   sub(from, point, away);
@@ -126,14 +137,17 @@ function pull(point: Vec3, from: Vec3, mass: number, out: MVec3): void {
 const ORIGIN: Vec3 = [0, 0, 0];
 const at: MVec3 = [0, 0, 0];
 
-/** m/s² at a point in system axes, from the star and every body. */
+/** m/s² at a point in system axes, from the star and every body: as strong as from its centre, and straight down. */
 export function gravityAt(system: System, point: Vec3, time: number, out: MVec3 = [0, 0, 0]): MVec3 {
   copy(point, at);
   set(0, 0, 0, out);
   pull(at, ORIGIN, system.star.mass, out);
   for (const placed of system.bodies) {
     bodyState(system, placed, time, centre, drift);
-    pull(at, centre, placed.body.mass, out);
+    if (placed.body.axes) {
+      const far = length(sub(at, centre, away));
+      addScaled(out, upBeside(system, placed, away, time, away), (-GRAVITATION * placed.body.mass) / far ** 2, out);
+    } else pull(at, centre, placed.body.mass, out);
   }
   return out;
 }

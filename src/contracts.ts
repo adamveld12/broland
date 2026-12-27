@@ -41,7 +41,7 @@ export interface ViewState {
   readonly sunOffset: Vec3;
   /** Speed relative to `frame`, m/s. */
   readonly speed: number;
-  /** Null outside the sphere of influence. */
+  /** Above sea level, or without a sea above the body's smooth shape. Null outside the sphere of influence. */
   readonly altitudeSea: number | null;
   readonly altitudeGround: number | null;
   /** Shift is held, which makes flying, walking and swimming faster. */

@@ -11,6 +11,7 @@
  * or two late, and is carried forward to the present with its velocity.
  */
 import { bodyWgsl, type Body, type System } from "../bodies/body.ts";
+import { levelHeight, upAt } from "../bodies/shape.ts";
 import { Worlds, type BodyWorld, type State, type World } from "../bodies/worlds.ts";
 import { DECK_STEP, type Vec3, type ViewState } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
@@ -483,10 +484,10 @@ export class Simulators {
     this.at.tracks.stamp(a, b, width, Math.min(1, Math.max(0, load)) * rut.sink, rut.material);
   }
 
-  /** East, north and up at a place; without one, at sea level under the camera. */
+  /** East, north and up at a place; without one, at sea level or on the smooth shape under the camera. */
   frame(at?: Point): LocalFrame {
-    const origin: Vec3 = at ? this.position(at) : scaled(this.camera, this.current.radius);
-    const up = scaled(origin, 1);
+    const origin: Vec3 = at ? this.position(at) : scaled(this.camera, this.current.radius + levelHeight(this.current, scaled(this.camera, 1)));
+    const up = upAt(this.current, origin);
     const flat = Math.hypot(up[0], up[1]);
     const east: Vec3 = flat > 1e-9 ? [-up[1] / flat, up[0] / flat, 0] : [0, 1, 0];
     const north: Vec3 = [
@@ -647,12 +648,15 @@ export class Simulators {
     return geographic(this.current.radius, point);
   }
 
-  /** Slope of the ground at a direction where it is `height`, rise over run. */
+  /** Slope of the ground against level at a direction where it is `height`, rise over run. */
   private rise(dir: Vec3, height: number): number {
     const { east, north } = this.frame(scaled(dir, this.current.radius));
     const k = LAND_STEP / this.current.radius;
-    const beside = (v: Vec3): number =>
-      this.at.field.heightAt(scaled([dir[0] + k * v[0], dir[1] + k * v[1], dir[2] + k * v[2]], 1)) - height;
+    const above = height - levelHeight(this.current, dir);
+    const beside = (v: Vec3): number => {
+      const at = scaled([dir[0] + k * v[0], dir[1] + k * v[1], dir[2] + k * v[2]], 1);
+      return this.at.field.heightAt(at) - levelHeight(this.current, at) - above;
+    };
     return Math.hypot(beside(east), beside(north)) / LAND_STEP;
   }
 

@@ -4,6 +4,7 @@
  * most two exist at once.
  */
 import type { Placed } from "./bodies/body.ts";
+import { levelHeight } from "./bodies/shape.ts";
 import { bodyAt, bodyRotation, bodyState, takeoverRadius } from "./bodies/system.ts";
 import type { ViewState } from "./contracts.ts";
 import { makeAside, timed, type Globe, type Shared, type Tick } from "./globe.ts";
@@ -270,7 +271,8 @@ export class Crossing {
     rotate(turn, from.sunOffset, this.sunOffset);
     const altitude = length(this.surfacePos) - body.radius;
     const inside = altitude + body.radius < takeoverRadius(system, placed);
-    view.altitudeSea = inside ? altitude : null;
-    view.altitudeGround = inside ? altitude - Math.max(field.heightAt(normalize(this.surfacePos, there)), body.sea ? 0 : -Infinity) : null;
+    const dir = normalize(this.surfacePos, there);
+    view.altitudeSea = inside ? altitude - levelHeight(body, dir) : null;
+    view.altitudeGround = inside ? altitude - Math.max(field.heightAt(dir), body.sea ? 0 : -Infinity) : null;
   }
 }

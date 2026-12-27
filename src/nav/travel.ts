@@ -4,7 +4,8 @@
  * asked for, so their motion is followed and the navigator may change bodies.
  */
 import { GRAVITATION, type Body, type Placed, type System } from "../bodies/body.ts";
-import { bodyRotation, bodySpin, bodyState } from "../bodies/system.ts";
+import { upAt, whereUp } from "../bodies/shape.ts";
+import { bodyRotation, bodySpin, bodyState, upBeside } from "../bodies/system.ts";
 import type { Vec3 } from "../contracts.ts";
 import type { Input } from "./input.ts";
 import {
@@ -284,7 +285,9 @@ export class Travel {
       const back = scale(this.line0, -1, this.c);
       turnToward(this.sun0, back, PHASE, this.arrival0);
       within(this.arrival0, back, CLEAR, this.entry0);
-      within(this.u0, this.line0, CLEAR, this.exit0);
+      // A planet is as wide as the way there from its moons is long, so not towards its centre.
+      addScaled(this.b, this.entry0, this.arrivalHeight(length(sub(this.b, this.a, this.c))), this.c);
+      within(this.u0, normalize(sub(this.c, this.a, this.c), this.c), CLEAR, this.exit0);
       this.passed.length = 0;
       for (const placed of [undefined, ...this.system.bodies]) {
         if (placed === from || placed === to) continue;
@@ -322,6 +325,12 @@ export class Travel {
     return share;
   }
 
+  /** From the target's centre, where a flight from `apart` metres off starts to go round it. */
+  private arrivalHeight(apart: number): number {
+    const near = 2 * this.body.body.radius;
+    return Math.max(near, Math.min(2 * near, 0.8 * apart));
+  }
+
   /** The point at `s` in [0, 1] along the flight, with the bodies where they are at `time`. */
   private pathAt(s: number, time: number, out: MVec3): MVec3 {
     const { from, body: to, a, b, c } = this;
@@ -352,7 +361,7 @@ export class Travel {
     addScaled(start, c, this.r0 + (high - this.r0) * Math.min(1, s / 0.55) ** 4, a);
     // Around the one arrived at: in from this side, then round to the sunlit one.
     slerp(rotate(this.lineTurn, this.entry0, c), arrival, smooth(0.75, 1, s), c);
-    addScaled(end, c, near + near * clamp((1 - s) / 0.4) ** 4, b);
+    addScaled(end, c, near + (this.arrivalHeight(apart) - near) * clamp((1 - s) / 0.4) ** 4, b);
     return add(addScaled(a, sub(b, a, c), share, out), bow, out);
   }
 
@@ -378,6 +387,7 @@ export class Travel {
     normalize(sub(this.centreOf(to, t1, a), pose.position, a), goal);
     sub(pose.position, this.centreOf(from, t1, b), n);
     const distance = length(n);
+    const up = upBeside(this.system, from, n, t1, this.gap);
     normalize(n, n);
     const dip = Math.acos(Math.min(1, from.body.radius / distance)) - 0.15;
     const lowest = -(dip + (Math.PI / 2 - dip) * smooth(0.3, 0.8, s));
@@ -389,7 +399,7 @@ export class Travel {
     // Upright: the ground level when leaving, the target's north at the end.
     rotate(bodyRotation(this.system, to, t1, this.q), Z, b);
     const k = smooth(0.2, 0.7, s);
-    addScaled(scale(n, 1 - k, this.reference), b, k, this.reference);
+    addScaled(scale(up, 1 - k, this.reference), b, k, this.reference);
     this.steer(pose.orientation, goal, this.reference, 2.5 * smooth(0, 3, this.age), dt);
 
     if (x >= 1) {
@@ -444,7 +454,8 @@ export class Travel {
     const distance = length(d0);
     normalize(d0, d0);
     const sun = rotate(q, normalize(scale(centre, -1, b), b), b);
-    const below = within(d0, sun, DAYLIGHT, this.goal);
+    // Lit is where the sun stands high over level ground.
+    const below = whereUp(this.body.body, within(upAt(this.body.body, d0, this.goal), sun, DAYLIGHT, this.goal), this.goal);
     copy(below, d1);
     const { radius, sea } = this.body.body;
     // Out along a spiral until it is dry; at sea if nothing near is.
@@ -467,6 +478,7 @@ export class Travel {
     const distance = ground(d1) + EYE_HEIGHT * (this.h0 / EYE_HEIGHT) ** (1 - ease(x));
     rotate(q, dir, n);
     addScaled(this.centreOf(this.body, time, b), n, distance, pose.position);
+    upBeside(this.system, this.body, sub(pose.position, b, n), time, n);
 
     // Which way the view is headed: its forward when level, its up when looking down.
     add(rotate(pose.orientation, AHEAD, a), rotate(pose.orientation, Y, b), a);

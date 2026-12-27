@@ -1,5 +1,6 @@
 /** Camera movement: flying, walking, collision and reference-frame switching. */
 import { gravityOf, type Body, type Placed, type Star, type System } from "../bodies/body.ts";
+import { levelHeight, upAt } from "../bodies/shape.ts";
 import { bodyState, takeoverRadius } from "../bodies/system.ts";
 import { DECK_STEP, LIGHT_SPEED, type FrameId, type HeightField, type Quat, type Vec3, type ViewState } from "../contracts";
 import { iceCarries } from "../rivers/ice";
@@ -51,6 +52,8 @@ const FLOAT_BLEND = 0.2;
 const WAVE_BOUND_FROM = 10;
 const WAVE_BOUND_FULL = 50;
 const JUMP_SPEED = 4.5;
+/** Seconds that a jump lasts at most: from a small moon, a leap at full speed would take most of an hour. */
+const LONGEST_LEAP = 120;
 const WALK_TOGGLE_HEIGHT = 50;
 /** Below the first altitude the view levels fully; above the second not at all. */
 const LEVEL_FULL = 2_000;
@@ -244,9 +247,9 @@ export class Navigator {
   private get start(): Vec3 {
     let start = this.starts.get(this.body);
     if (!start) {
-      const { body: { radius }, field, water: { still } } = this;
-      const dir = findSpawn(radius, field, this.sunDirection(), still, this.suitable);
-      start = scale(dir, groundRadius(radius, field, dir, still), dir);
+      const { body, field, water: { still } } = this;
+      const dir = findSpawn(body, field, this.sunDirection(), still, this.suitable);
+      start = scale(dir, groundRadius(body.radius, field, dir, still), dir);
       this.starts.set(this.body, start);
     }
     return start;
@@ -358,7 +361,7 @@ export class Navigator {
       this.rest();
       return;
     }
-    const up = pose.up ?? normalize(pose.position);
+    const up = pose.up ?? upAt(this.body, pose.position);
     const forward = normalize(pose.forward);
     let right = cross(forward, up);
     // Looking straight along `up` leaves the roll open.
@@ -402,7 +405,7 @@ export class Navigator {
 
   /** Turns a standing player's view level, towards `heading` degrees clockwise from north. */
   faceHeading(heading: number): void {
-    const up = normalize(this.pos);
+    const up = upAt(this.body, this.pos);
     const east = normalize(cross([0, 0, 1], up)), north = cross(up, east);
     const angle = (heading * Math.PI) / 180;
     this.face(addScaled(scale(north, Math.cos(angle)), east, Math.sin(angle)));
@@ -463,7 +466,7 @@ export class Navigator {
 
   /** Turns the view to look along `forward`, surface axes, with the head upright. */
   face(forward: Vec3): void {
-    const right = normalize(cross(forward, this.pos));
+    const right = normalize(cross(forward, upAt(this.body, this.pos)));
     quatFromBasis(right, cross(right, forward), scale(forward, -1), this.orient);
     this.publish();
   }
@@ -533,13 +536,14 @@ export class Navigator {
   private stand(dir: Vec3): void {
     const sun = this.sunDirection();
     scale(dir, groundRadius(this.body.radius, this.field, dir, this.water.still) + EYE_HEIGHT, this.pos);
+    const up = upAt(this.body, this.pos);
 
     // Face the horizon, 60 degrees off the sun so the ground is side-lit.
-    const toSun = normalize(addScaled(sun, dir, -dot(sun, dir)));
-    if (length(toSun) === 0) normalize(cross(dir, [0, 0, 1]), toSun);
-    const forward = rotate(quatFromAxisAngle(dir, Math.PI / 3), toSun);
-    const right = cross(forward, dir);
-    quatFromBasis(right, dir, scale(forward, -1), this.orient);
+    const toSun = normalize(addScaled(sun, up, -dot(sun, up)));
+    if (length(toSun) === 0) normalize(cross(up, [0, 0, 1]), toSun);
+    const forward = rotate(quatFromAxisAngle(up, Math.PI / 3), toSun);
+    const right = cross(forward, up);
+    quatFromBasis(right, up, scale(forward, -1), this.orient);
   }
 
   /** Planet centre to camera, in the active frame's axes. */
@@ -568,7 +572,9 @@ export class Navigator {
   /** Mouse look and roll. `level` in [0, 1] is how strongly the planet's vertical rules. */
   private look(level: number, dt: number): void {
     const { up, input } = this;
-    normalize(this.fromPlanet(up), up);
+    // In the other frames it is so high that the shape of a small moon no longer counts.
+    if (this.frame === "surface") upAt(this.body, this.pos, up);
+    else normalize(this.fromPlanet(up), up);
     this.basis();
 
     const yawAxis = normalize(addScaled(scale(this.camUp, 1 - level, this.a), up, level, this.a), this.a);
@@ -705,7 +711,7 @@ export class Navigator {
     const fast = Math.max(0, Math.min(1, (length(this.vel) - WAVE_BOUND_FROM) / (WAVE_BOUND_FULL - WAVE_BOUND_FROM)));
     if (sweepPlanet(this.body, this.field, from, to, c, this.water.bound(fast))) {
       this.frames.convertPosition(c, "surface", frame, t1, pos);
-      normalize(c, c);
+      upAt(this.body, c, c);
       if (frame !== "surface") rotate(this.frames.surfaceRotation(t1, this.q), c, c);
       this.stopAgainst(c);
     }
@@ -756,6 +762,8 @@ export class Navigator {
     this.walking = true;
     this.grounded = false;
     this.followed = null;
+    // A small moon would take minutes to draw one down.
+    if (this.body.axes) addScaled(this.vel, upAt(this.body, this.pos, this.up), -WALK_SPEED, this.vel);
   }
 
   private walk(dt: number): void {
@@ -776,14 +784,16 @@ export class Navigator {
     addScaled(horizontal, sub(target, horizontal, this.b), 1 - Math.exp(-dt / WALK_ACCEL_TIME), horizontal);
 
     if (this.grounded && !this.swim && input.down("Space")) {
-      vertical = JUMP_SPEED;
+      vertical = Math.min(JUMP_SPEED, (this.gravity * LONGEST_LEAP) / 2);
       this.grounded = false;
     }
     if (this.grounded) vertical = 0;
     else vertical -= this.gravity * dt;
 
-    const radius = length(pos) + vertical * dt;
-    addScaled(pos, horizontal, dt, pos);
+    // On a slant to the way from the centre where the body is no ball.
+    const outward = normalize(pos, this.goal);
+    const radius = length(pos) + (vertical * dot(up, outward) + dot(horizontal, outward)) * dt;
+    addScaled(addScaled(pos, horizontal, dt, pos), up, vertical * dt, pos);
     const dir = normalize(pos, this.b);
     let terrain = this.field.heightAt(dir);
     // A river or lake replaces the sea's surface where it lies above it.
@@ -805,8 +815,8 @@ export class Navigator {
     const afloat = inland > this.water.mean ? inland + this.water.eye - this.water.level : this.water.eye;
     const overlap = Math.max(0, FLOAT_BLEND - Math.abs(standing - afloat));
     const floor = this.body.radius + Math.max(standing, afloat) + (overlap * overlap) / (4 * FLOAT_BLEND);
-    // Follow the ground downhill unless it drops away faster than a steep slope.
-    const reach = this.grounded ? length(horizontal) * dt * 1.5 + 0.2 : 0;
+    // Follow the ground downhill unless it drops away faster than a steep slope; on a small moon always, or each bump would be a leap.
+    const reach = !this.grounded ? 0 : this.body.axes ? Infinity : length(horizontal) * dt * 1.5 + 0.2;
     let r = radius;
     this.grounded = vertical <= 0 && (this.swim || radius - reach <= floor);
     if (this.grounded) {
@@ -819,10 +829,11 @@ export class Navigator {
     scale(dir, r, pos);
 
     // Carry the view and velocity around the planet's curve.
-    quatFromUnitVectors(up, dir, this.q);
+    const next = upAt(this.body, pos, this.b);
+    quatFromUnitVectors(up, next, this.q);
     quatNormalize(quatMul(this.q, this.orient, this.orient), this.orient);
-    addScaled(rotate(this.q, horizontal, horizontal), dir, vertical, vel);
-    copy(dir, up);
+    addScaled(rotate(this.q, horizontal, horizontal), next, vertical, vel);
+    copy(next, up);
   }
 
   private switchFrames(): void {
@@ -865,7 +876,7 @@ export class Navigator {
     state.weatherTime = this.weatherTime;
     state.frame = frame;
     state.speed = length(this.vel);
-    state.altitudeSea = inside ? radius - this.body.radius : null;
+    state.altitudeSea = inside ? radius - this.body.radius - levelHeight(this.body, normalize(this.surfacePos, this.a)) : null;
     state.altitudeGround = inside ? radius - groundRadius(this.body.radius, this.field, this.surfacePos, this.water.mean) : null;
     state.boost = this.input.boost && !this.held;
     state.walking = this.walking;
