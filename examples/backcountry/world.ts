@@ -7,8 +7,9 @@
  *
  *   bun examples/backcountry/world.ts
  */
-import { PLANET, type Vec3 } from "../../src/contracts.ts";
-import { convertPosition } from "../../src/nav/frames.ts";
+import { HOME, TERRA } from "../../src/bodies/home.ts";
+import type { Vec3 } from "../../src/contracts.ts";
+import { Frames } from "../../src/nav/frames.ts";
 import { quatFromBasis } from "../../src/nav/math.ts";
 import { paintSection } from "../../src/paint/section.ts";
 import { PaintStore } from "../../src/paint/store.ts";
@@ -50,7 +51,7 @@ function axes({ lat, lon }: Anchor): { east: Vec3; north: Vec3; up: Vec3 } {
 
 function place(anchor: Anchor, [e, n]: Point): Vec3 {
   const { east, north, up } = axes(anchor);
-  return unit(up.map((u, i) => u + (east[i] * e + north[i] * n) / PLANET.radius) as unknown as Vec3);
+  return unit(up.map((u, i) => u + (east[i] * e + north[i] * n) / TERRA.radius) as unknown as Vec3);
 }
 
 const LAKE: Anchor = { lat: -34.8656, lon: -166.0236 };
@@ -61,8 +62,8 @@ const WINTER: Anchor = { lat: -54.5, lon: -160 };
 const JUNGLE: Anchor = { lat: -20.2005, lon: 175.5318 };
 
 const paint = new PaintStore();
-const vectors = new Vectors(PLANET.seed, paint);
-const natural = new CpuHeightField(PLANET.seed);
+const vectors = new Vectors(TERRA, paint);
+const natural = new CpuHeightField(TERRA);
 
 // Roads are solved against the rivers and lakes around them.
 const loader = vectors as unknown as { insert(basin: Basin): void };
@@ -70,10 +71,10 @@ for (const anchor of [LAKE, DUNES, MESAS, WASH, WINTER]) {
   const dir = place(anchor, [0, 0]);
   const face = faceOf(...dir), { u, v } = project(face, dir);
   const x = Math.floor(((u + 1) / 2) * BASINS), y = Math.floor(((v + 1) / 2) * BASINS);
-  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) loader.insert(generateBasin(PLANET.seed, face, x + i, y + j));
+  for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) loader.insert(generateBasin(TERRA, face, x + i, y + j));
 }
 
-const stroke = new Stroke(paint, (dir) => natural.heightAt(dir));
+const stroke = new Stroke(TERRA, paint, (dir) => natural.heightAt(dir));
 const stamp = (brush: Brush, anchor: Anchor, at: Point, radius: number, strength = 1, softness = 0.35): void => {
   stroke.stamp(brush, place(anchor, at), radius, strength, softness);
 };
@@ -194,7 +195,7 @@ road("Mesa track", MESAS, track, [[-1600, -300], [-1100, -100], [-800, 300], [-8
 road("Wash track", WASH, track, [[-500, -900], [-450, -300], [-500, 200], [-200, 600], [-300, 1100]]);
 
 // The finished grade, on the ground as the world now shapes it.
-const shaped = new CpuHeightField(PLANET.seed, vectors, paint);
+const shaped = new CpuHeightField(TERRA, vectors, paint);
 for (const { name, id } of roads) {
   const record = vectors.edits().curves.find((c) => c.curve.id === id)!;
   const { u, z, deck } = record;
@@ -220,11 +221,12 @@ for (const { name, lat, lon } of locations) {
 
 // Late afternoon at the start of the game.
 const home = locations[0];
-const DAY = PLANET.dayLength;
+const DAY = TERRA.day;
 const spot = place(home, [0, 0]);
+const frames = new Frames(HOME, HOME.bodies[0]!);
 let time = 0;
 for (let i = 0; i < 4; i++) {
-  const sun = convertPosition([0, 0, 0], "system", "surface", time);
+  const sun = frames.convertPosition([0, 0, 0], "system", "surface", time);
   const hours = 12 + ((Math.atan2(spot[1], spot[0]) - Math.atan2(sun[1], sun[0])) * 12) / Math.PI;
   time += ((((15.5 - hours) % 24) + 36) % 24 - 12) * (DAY / 24);
 }
@@ -232,7 +234,7 @@ const { east, north, up } = axes(home);
 const heading = home.heading * radians;
 const forward = east.map((e, i) => e * Math.sin(heading) + north[i] * Math.cos(heading)) as unknown as Vec3;
 const right = east.map((e, i) => e * Math.cos(heading) - north[i] * Math.sin(heading)) as unknown as Vec3;
-const radius = PLANET.radius + shaped.heightAt(spot) + 3;
+const radius = TERRA.radius + shaped.heightAt(spot) + 3;
 
 const file = await encode({
   name: WORLD_NAME,
@@ -245,10 +247,10 @@ const file = await encode({
     weatherTime: 0,
   },
   planets: [{
-    seed: PLANET.seed,
+    seed: TERRA.seed,
     sections: new Map([
       ["features", await featureSection(vectors).save()],
-      ["paint", await paintSection(paint).save()],
+      ["paint", await paintSection(TERRA.radius, paint).save()],
       // Light wind and fair weather.
       ["weather", { json: { seed: 0, humidity: -0.2, temperature: 0, stability: 0.3, wind: 0.35, speed: 1, paused: false, offset: 0, windShift: 0 } }],
     ]),

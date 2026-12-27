@@ -457,7 +457,7 @@ export class Simulators {
     const here = this.precipitation.here;
     const surface = surfaceAt(land, {
       // Thaw ponds in a snow field are frozen under the snow.
-      road, water, flooded: ground < 0 || inland > ground || (pond > 0.5 && !land.snowfield),
+      road, water, flooded: ground < this.still || inland > ground || (pond > 0.5 && !land.snowfield),
       ice: inland > Math.max(ground, 0) ? this.iceAt(dir) : -Infinity,
       snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
     }, { kind: "grass", under: "grass", snow: 0, wetness: 0 });
