@@ -30,7 +30,7 @@ const INSTANCE = 12;
 /** Drift of the ripples on still water, m/s. */
 const DRIFT = 0.1;
 /** Milliseconds of mesh building per frame. */
-const BUILD_BUDGET = 2;
+const BUILD_BUDGET = 4;
 /** Water narrower than this share of the altitude is not drawn. */
 const MIN_WIDTH = 0.0004;
 /** Milliseconds between queries while features load or are edited. */
@@ -66,6 +66,11 @@ interface Mesh {
   stale: boolean;
 }
 
+/** A mesh being built over some frames. */
+interface Work extends Pick<Mesh, "feature" | "detail" | "stale"> {
+  readonly steps: Generator<void, MeshData>;
+}
+
 export class Rivers {
   /**
    * Depth first, then colour where it matches: one surface per pixel where meshes
@@ -97,11 +102,13 @@ export class Rivers {
   private shaping: readonly Feature[] = [];
   private chosenAt: Vec3 | null = null;
   private readonly bounds = new WeakMap<Feature, Bounds>();
-  /** Centre lines of rivers and single lakes, for `iceAt`. */
+  /** Centre lines of rivers and outlines of lakes. */
   private readonly lines = new WeakMap<Feature, Segments>();
+  /** Single lakes, for `iceAt`. */
   private readonly pools = new WeakMap<Feature, Flow>();
   private queried: { version: number; position: Vec3; radius: number; time: number } | null = null;
   private pending = true;
+  private work: Work | null = null;
   private flow: Flow;
   /** The next flow, while its boundary values are being computed. */
   private next: { flow: Flow; focus: Vec3 } | null = null;
@@ -346,13 +353,7 @@ export class Rivers {
     let best = lakeDepth, level = lakeLevel, speed = 0, foam = 0;
     for (const feature of this.shaping) {
       if (!("curve" in feature) || !this.near(feature, x, y, z)) continue;
-      let line = this.lines.get(feature);
-      if (!line) {
-        line = new Segments();
-        const points = feature.points.map((p) => toMetres(this.body.radius, p));
-        for (let i = 1; i < points.length; i++) line.add(points[i - 1], points[i]);
-        this.lines.set(feature, line);
-      }
+      const line = this.lineOf(feature);
       const r = feature.curve.width / 2;
       const d = line.distance(x, y, z, r);
       if (d >= r) continue;
@@ -372,6 +373,17 @@ export class Rivers {
     return iceExcess(this.body.radius, iceFrost(this.precipitation.temperatureAt(dir, level), speed, foam), best, dir);
   }
 
+  private lineOf(feature: Feature): Segments {
+    let line = this.lines.get(feature);
+    if (!line) {
+      line = new Segments();
+      const points = feature.points.map((p) => toMetres(this.body.radius, p));
+      for (let i = 1; i < points.length; i++) line.add(points[i - 1], points[i]);
+      this.lines.set(feature, line);
+    }
+    return line;
+  }
+
   private near(feature: Feature, x: number, y: number, z: number): boolean {
     const { centre, reach } = this.boundsOf(feature);
     return Math.hypot(centre[0] - x, centre[1] - y, centre[2] - z) < reach;
@@ -381,7 +393,7 @@ export class Rivers {
   private release(): void {
     for (const [id, mesh] of this.meshes) this.destroy(id, mesh);
     this.found = this.wanted = this.shaping = [];
-    this.queried = this.chosenAt = this.flowAt = this.next = null;
+    this.queried = this.chosenAt = this.flowAt = this.next = this.work = null;
     this.flow = new Flow(this.body, [], []);
     this.flowCurves = [];
     this.flowAreas = [];
@@ -475,11 +487,10 @@ export class Rivers {
     return { curves, areas };
   }
 
-  /** Builds missing and changed meshes, nearest first, a few per frame. */
+  /** Builds missing and changed meshes, nearest first, for a while each frame. */
   private build(camera: Vec3): void {
-    const began = performance.now();
-    let built = 0;
-    let again = false;
+    const until = performance.now() + BUILD_BUDGET;
+    if (this.work && !this.carryOn(this.work, until)) return;
     for (const feature of this.wanted) {
       const id = idOf(feature);
       const mesh = this.meshes.get(id);
@@ -489,22 +500,37 @@ export class Rivers {
       const detail = Math.max(0.25, "curve" in feature ? 0.02 * feature.curve.width : 0, 0.0007 * distance);
       // Only what changed, or is now seen from much closer, is rebuilt.
       if (mesh?.feature === feature && !mesh.stale && mesh.detail <= 3 * detail) continue;
-      if (built > 0 && performance.now() - began > BUILD_BUDGET) return;
+      if (performance.now() > until) return;
       // The water around it, for depths where surfaces overlap.
       const near = this.touching(centre, reach);
       const flow = new Flow(this.body, near.curves.filter((c) => c !== feature), near.areas.filter((a) => a !== feature));
-      const data = "curve" in feature ? riverMesh(feature, flow, detail) : lakeMesh(feature, flow, detail);
-      if (mesh) this.destroy(id, mesh);
-      this.meshes.set(id, this.upload(feature, data, detail));
-      built++;
-      // Depths are shared where surfaces overlap, so an edit reaches its neighbours.
-      if (mesh ? mesh.feature !== feature : id >= FIRST_USER_ID) {
-        if (mesh) this.staleAround(mesh.feature);
-        this.staleAround(feature);
-        again = true;
-      }
+      this.work = { feature, detail, stale: false, steps: "curve" in feature ? riverMesh(feature, flow, detail) : lakeMesh(feature, flow, detail) };
+      if (!this.carryOn(this.work, until)) return;
     }
-    this.pending = again;
+    this.pending = [...this.meshes.values()].some((mesh) => mesh.stale);
+  }
+
+  /** Goes on with a mesh until the time given; true once it is there. */
+  private carryOn(work: Work, until: number): boolean {
+    let step = work.steps.next();
+    while (!step.done) {
+      if (performance.now() > until) return false;
+      step = work.steps.next();
+    }
+    this.work = null;
+    const { feature, detail, stale } = work;
+    // Gone, or replaced, since it was begun.
+    if (!this.wanted.includes(feature)) return true;
+    const id = idOf(feature);
+    const mesh = this.meshes.get(id);
+    if (mesh) this.destroy(id, mesh);
+    this.meshes.set(id, this.upload(feature, step.value, detail, stale));
+    // Depths are shared where surfaces overlap, so an edit reaches its neighbours.
+    if (mesh ? mesh.feature !== feature : id >= FIRST_USER_ID) {
+      if (mesh) this.staleAround(mesh.feature);
+      this.staleAround(feature);
+    }
+    return true;
   }
 
   /** Marks the other meshes that share water with a feature. */
@@ -513,19 +539,17 @@ export class Rivers {
     const id = idOf(feature);
     // Point by point: the sphere about a long river would take in everything near it.
     const points = feature.points.map((p) => toMetres(this.body.radius, p));
-    for (const [other, mesh] of this.meshes) {
-      if (other === id) continue;
+    for (const mesh of this.work ? [...this.meshes.values(), this.work] : this.meshes.values()) {
+      if (mesh.stale || idOf(mesh.feature) === id) continue;
       const bounds = this.boundsOf(mesh.feature);
       if (Math.hypot(bounds.centre[0] - centre[0], bounds.centre[1] - centre[1], bounds.centre[2] - centre[2]) > bounds.reach + reach) continue;
-      const theirs = mesh.feature.points;
+      const theirs = this.lineOf(mesh.feature);
       const margin = widthOf(feature) + widthOf(mesh.feature);
-      if (points.some((p) => theirs.some((q) => Math.hypot(q[0] * this.body.radius - p[0], q[1] * this.body.radius - p[1], q[2] * this.body.radius - p[2]) < margin))) {
-        mesh.stale = true;
-      }
+      mesh.stale = points.some((p) => theirs.distance(p[0], p[1], p[2], margin) < margin);
     }
   }
 
-  private upload(feature: Feature, data: MeshData, detail: number): Mesh {
+  private upload(feature: Feature, data: MeshData, detail: number, stale: boolean): Mesh {
     const buffer = (array: Float32Array | Uint32Array, usage: GPUBufferUsageFlags): GPUBuffer => {
       // Not mappedAtCreation: WebKit loses data written that way.
       const out = this.device.createBuffer({ size: array.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
@@ -549,7 +573,7 @@ export class Rivers {
       indices: buffer(data.indices, GPUBufferUsage.INDEX),
       count: data.indices.length,
       detail,
-      stale: false,
+      stale,
     };
   }
 

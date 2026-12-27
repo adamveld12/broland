@@ -108,6 +108,8 @@ export interface Globe {
   close(): Promise<void>;
   /** Frees all of it. Call between frames, once closed. */
   destroy(): void;
+  /** Makes the pipelines that otherwise wait for their first use. Only for a rehearsal. */
+  rehearse?(): void;
 
   /** Before the camera moves: a game's vehicle and its camera are then of the same frame. */
   simulate(tick: Tick): void;
@@ -127,24 +129,23 @@ export type Making = Generator<undefined, Globe, undefined>;
 export const makeGlobe = (shared: Shared, placed: Placed): Making =>
   placed.body.airHeight > 0 ? makeLiving(shared, placed) : makeAirless(shared, placed);
 
-/**
- * Makes a world while another is shown: its shaders first, then a system a frame.
- * Only what a world makes when it first needs it, as the plants' pipelines, is left out.
- */
+/** Makes a world while another is shown: its shaders first, then a system a frame. */
 export async function makeAside(shared: Shared, placed: Placed): Promise<Globe> {
+  const nextFrame = (): Promise<unknown> => new Promise(requestAnimationFrame);
   const spread = async (making: Making): Promise<Globe> => {
     for (;;) {
-      await new Promise(requestAnimationFrame);
+      await nextFrame();
       const step = making.next();
       if (step.done) return step.value;
     }
   };
   const rehearsal = new Rehearsal(shared.device);
-  (await spread(makeGlobe({ ...shared, device: rehearsal.device }, placed))).destroy();
-  const pipelines = await rehearsal.compile();
-  const globe = await spread(makeGlobe(shared, placed));
-  // Kept until here: the world's own are found by them.
-  pipelines.length = 0;
+  const rehearsed = await spread(makeGlobe({ ...shared, device: rehearsal.device }, placed));
+  await nextFrame();
+  rehearsed.rehearse?.();
+  rehearsed.destroy();
+  const device = await rehearsal.compile(nextFrame);
+  const globe = await spread(makeGlobe({ ...shared, device }, placed));
   await globe.made;
   return globe;
 }
@@ -402,6 +403,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       plants.destroy();
       owned.destroy();
     },
+    rehearse: () => plants.rehearse(),
 
     simulate({ waveStep }) {
       ocean.wake.advance(waveStep);

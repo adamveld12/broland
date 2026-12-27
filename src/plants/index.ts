@@ -160,6 +160,14 @@ export class Plants implements ShadowCaster {
     this.scene = { body, frameLayout, groupLayout, casterLayout, lighting };
   }
 
+  /** For a rehearsal: makes what waits for the flora, without any. */
+  rehearse(): void {
+    const { library, device } = this;
+    const atlas = device.createTexture({ size: [1, 1], format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING });
+    library.loaded = { species: [], vertices: library.table, indices: library.table, atlas };
+    this.start();
+  }
+
   /** Ends the workers; the buffers and textures go with the device's owner. */
   destroy(): void {
     this.worker.terminate();

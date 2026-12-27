@@ -62,7 +62,7 @@ export class Views {
   private readonly viewBuffer: GPUBuffer;
   private readonly boundsBuffer: GPUBuffer;
   private readonly rowBuffers: GPUBuffer[];
-  private baker: {
+  private baker!: {
     near: GPURenderPipeline;
     far: GPURenderPipeline;
     groups: GPUBindGroup[];
@@ -70,7 +70,7 @@ export class Views {
     treeColor: GPUComputePipeline;
     shrubColor: GPUComputePipeline;
     mip: GPUComputePipeline;
-  } | null = null;
+  };
 
   constructor(private readonly device: GPUDevice, private readonly library: Library) {
     this.treeDepth = this.atlas("tree depth views", DEPTH_SIZE, TREE_SLOTS);
@@ -122,6 +122,7 @@ export class Views {
     });
     this.shrubColor.texture.destroy();
     this.shrubColor = this.atlas("shrub views", SHRUB_COLOR_SIZE, shrubs);
+    this.baker = this.createBaker();
   }
 
   /** A species of trees or shrubs is around, `distance` metres away. */
@@ -255,7 +256,7 @@ export class Views {
     return { texture, size };
   }
 
-  private createBaker(): NonNullable<Views["baker"]> {
+  private createBaker(): Views["baker"] {
     const { device } = this;
     const { atlas } = this.library.loaded!;
     const module = device.createShaderModule({ label: "plant bake", code: `${VIEW_WGSL}\n${bakeWgsl}` });
@@ -306,7 +307,7 @@ export class Views {
   private bakeRow(encoder: GPUCommandEncoder, model: SpeciesModel, layer: number, row: number): void {
     const { device } = this;
     const loaded = this.library.loaded!;
-    const baker = this.baker ??= this.createBaker();
+    const { baker } = this;
     const tree = model.layer === LAYER_TREE;
     const size = tree ? TARGET : SHRUB_COLOR_SIZE * SUPERSAMPLE;
     const [near, nearColor, far, depth] = this.targets;
@@ -353,8 +354,7 @@ export class Views {
   }
 
   private mipmap(encoder: GPUCommandEncoder, layer: number, tree: boolean): void {
-    const { device } = this;
-    const baker = this.baker!;
+    const { device, baker } = this;
     const pass = encoder.beginComputePass();
     pass.setPipeline(baker.mip);
     pass.setBindGroup(0, device.createBindGroup({ layout: baker.mip.getBindGroupLayout(0), entries: [] }));

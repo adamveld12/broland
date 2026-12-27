@@ -29,9 +29,9 @@ export interface MeshData {
 
 /**
  * `others` is the water around, without this curve: depths are the union where
- * they overlap. The outline may be `error` metres off.
+ * they overlap. The outline may be `error` metres off. Yields often, as does `lakeMesh`.
  */
-export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): MeshData {
+export function* riverMesh(curve: ResolvedCurve, others: Flow, error: number): Generator<void, MeshData> {
   const r = curve.curve.width / 2;
   const reach = Math.max(0, 0.3 * (curve.curve.footprintWidth / 2 - r));
   // Ribs: the resolved points, without those a straight piece stands in for,
@@ -97,6 +97,7 @@ export function riverMesh(curve: ResolvedCurve, others: Flow, error: number): Me
     o += VERTEX;
   };
   for (let i = 0; i < ribs.length; i++) {
+    if (i % 16 === 15) yield;
     const { p, z } = ribs[i];
     const before = ribs[Math.max(i - 1, 0)], after = ribs[Math.min(i + 1, ribs.length - 1)];
     const t = [after.p[0] - before.p[0], after.p[1] - before.p[1], after.p[2] - before.p[2]];
@@ -188,7 +189,7 @@ function simplify(points: number[][], z: ArrayLike<number>, error: number, burie
   return kept;
 }
 
-export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshData {
+export function* lakeMesh(area: ResolvedArea, others: Flow, error: number): Generator<void, MeshData> {
   const closed = area.points.map((p) => toMetres(others.body.radius, p));
   closed.push(closed[0]);
   const kept = simplify(closed, new Float64Array(closed.length), error);
@@ -197,7 +198,11 @@ export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshD
   // further, but not where a river's surface hands over to the lake's.
   const every = Math.ceil(kept.length / 192);
   const meets = (p: number[]): boolean => error < 2 && others.touches(p[0], p[1], p[2], 20);
-  const near = closed.slice(0, -1).map(meets);
+  const near: boolean[] = [];
+  for (let i = 0; i + 1 < closed.length; i++) {
+    if (i % 64 === 63) yield;
+    near.push(meets(closed[i]));
+  }
   const chosen = new Set(kept.filter((i, k) => k % every === 0 && !near[i]));
   near.forEach((at, i) => { if (at) chosen.add(i); });
   const points = [...chosen].sort((a, b) => a - b).map((i) => closed[i]);
@@ -266,20 +271,26 @@ export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshD
     split(a, m, c, level + 1);
     split(m, b, c, level + 1);
   };
-  for (const [a, b, c] of earClip(grown)) split(a, b, c, 0);
+  yield;
+  for (const [a, b, c] of earClip(grown)) {
+    yield;
+    split(a, b, c, 0);
+  }
 
   // Depth by distance to the shore has sharp ridges, which the water's colour
   // would show as lines running out from the corners of the outline, so it is
   // averaged over the ground around each wet vertex.
   const own = new Float32Array(coords.length);
-  coords.forEach(([x, y], i) => {
+  for (let i = 0; i < coords.length; i++) {
+    if (i % 16 === 15) yield;
+    const [x, y] = coords[i];
     // Outside the outline is the margin under the bank.
-    if (!inside(flat, x, y)) return;
+    if (!inside(flat, x, y)) continue;
     const p = world(x, y);
     // No shore within reach of any point around it: all are as deep as the lake gets.
     if (shore.distance(p[0], p[1], p[2], 50) >= 50) {
       own[i] = lakeDepth(40);
-      return;
+      continue;
     }
     for (const [dx, dy] of AROUND) {
       if (!inside(flat, x + dx, y + dy)) continue;
@@ -288,7 +299,7 @@ export function lakeMesh(area: ResolvedArea, others: Flow, error: number): MeshD
     }
     // Near a river, never shallower than the bed there: a thin layer shows it.
     if (others.touches(p[0], p[1], p[2], 20)) own[i] = Math.max(own[i], lakeDepth(shore.distance(p[0], p[1], p[2], 40)));
-  });
+  }
 
   const origin = surfacePoint(others.body.radius, centre, 0);
   const vertices = new Float32Array(coords.length * VERTEX);

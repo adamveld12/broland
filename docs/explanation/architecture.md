@@ -82,7 +82,7 @@ A `Globe` (`src/globe.ts`) is everything that belongs to one body. The device, t
 
 Far from its body a globe fades into the ball that other worlds show of it (`src/bodies/balls.ts`), so both sides of a change draw the same.
 
-- `makeGlobe` yields between systems. `makeAside` uses that to make a world while another is shown: it first runs the making against a device that only notes the pipelines (`src/rehearsal.ts`), compiles those in the background, then makes one system a frame.
+- `makeGlobe` yields between systems. `makeAside` uses that to make a world while another is shown: it first runs the making against a device that only notes the pipelines (`src/rehearsal.ts`), compiles those one a frame, then makes one system a frame with them.
 - `src/owned.ts` counts the GPU memory made through a globe's device and frees all of it in `destroy()`. A system needs a `destroy` of its own only for workers.
 - A body without air has no sea, weather or plants. `src/absent.ts` stands in for what the ground's shaders and the simulators read of them.
 - No module keeps anything of a world in a constant or variable of its own, as two can exist at once.

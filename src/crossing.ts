@@ -142,6 +142,8 @@ export class Crossing {
       const { world, placed: { body: { name } } } = last;
       if (world?.status.dirty) this.unsaved.set(name, await world.export());
       else this.unsaved.delete(name);
+      // Not in the frame that already has the change to bear.
+      await new Promise(requestAnimationFrame);
       last.destroy();
       this.leaving = null;
     };
