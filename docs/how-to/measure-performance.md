@@ -1,6 +1,6 @@
 # Measure performance
 
-Find out what a change costs in GPU time and memory, against the budget of 7 ms of GPU time a frame and 2.5 GB of GPU memory.
+Find out what a change costs in GPU time and memory, against the budget of 7 ms of GPU time a frame and 2.5 GB of GPU memory. Aim for 1.5 GB of memory; the rest is for short peaks.
 
 ## Read the numbers
 

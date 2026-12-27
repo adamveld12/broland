@@ -5,7 +5,7 @@ description: "Measure BROLAND's GPU and CPU time fairly and compare two builds. 
 
 # Measure frame time
 
-Limits: 7 ms of GPU time a frame and 2.5 GB of GPU memory.
+Limits: 7 ms of GPU time a frame and 2.5 GB of GPU memory. Aim for 1.5 GB: the space above it is for short peaks, not for a feature to fill.
 
 ## GPU
 

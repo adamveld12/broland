@@ -38,7 +38,8 @@ await shut();
 
 - Tern takes the focus from the page about 45 ms after an injected key press. The window's `blur` then releases held keys, so a key cannot be held down. Leave out the `blur` listener in the test build only.
 - An example game is built with `mise exec -- bun run example <name> <folder>`, and opened the same way.
-- One browser for each agent. Close it when done: each one runs a whole planet and slows the others.
+- At most three browsers run on the machine at once, for all agents together. `openAt` waits for a free place and `shut` gives it back, so open late, look at everything in one go, and shut at once. Never open the page in another way.
+- `openAt` can wait for minutes: give the cell a timeout of 1500 s.
 
 ## Before believing a picture
 
