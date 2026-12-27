@@ -59,3 +59,7 @@ export interface System {
 
 /** m/s² at its surface. */
 export const gravityOf = ({ mass, radius }: Body): number => (GRAVITATION * mass) / radius ** 2;
+
+/** For shaders: put before the code that uses them, once a module. */
+export const bodyWgsl = (body: Body): string =>
+  `const body_RADIUS = ${body.radius.toFixed(1)};\nconst body_GRAVITY = ${gravityOf(body).toFixed(4)};\n`;

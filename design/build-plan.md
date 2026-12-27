@@ -12,7 +12,12 @@ The shaders keep the planet's size as a constant, filled in from the `Body` when
 
 ## Fixed before anyone starts
 
-Written by the main agent, in one commit: `src/bodies/body.ts` with the types `Body`, `Orbit` and `System`, the data of Terra, and the signature that every system's constructor takes. Nobody changes that file afterwards without asking.
+`src/bodies/body.ts` has the types `Body`, `Orbit` and `System`, and `home.ts` the data of Terra and Luna. Nobody changes them afterwards without asking. How a system gets its world:
+
+- A class takes `body: Body` right after `device`, or first if it has no device, and keeps it. It replaces a `seed` parameter.
+- A function that needs only the radius takes `radius: number`, one that needs more takes `body: Body`, as the first parameter. No module keeps a world, its radius or anything worked out from it in a constant of its own: two worlds exist at once during a flight.
+- A shader that needs the radius or gravity has `bodyWgsl(body)` put before it once, and uses `body_RADIUS` and `body_GRAVITY`. No shader has them as numbers.
+- `PLANET` in `contracts.ts` stays until all parts are combined, then goes.
 
 ## Waves
 
