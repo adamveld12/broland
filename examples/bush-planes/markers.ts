@@ -71,7 +71,9 @@ function layout({ surface, length, width }: Airfield): [Shape, number, number][]
   const out: [Shape, number, number][] = [];
   const side = width / 2 + 1.5, half = length / 2;
   const water = surface === "water";
-  for (let a = -half; a <= half; a += length / 8) for (const s of [-side, side]) out.push([water ? "buoy" : "cone", a, s]);
+  // About every 100 m on a long runway, which stays well within the points that all probes share.
+  const spans = Math.max(8, Math.round(length / 100));
+  for (let i = 0; i <= spans; i++) for (const s of [-side, side]) out.push([water ? "buoy" : "cone", (i / spans - 0.5) * length, s]);
   if (!water) for (const a of [-half - 6, half + 6]) for (const s of [-side - 2, side + 2]) out.push(["board", a, s]);
   // Well clear of the wings.
   out.push(["pole", 0, side + 18], ["sock", 0, side + 18], ["beacon", -half * 0.4, side + 45]);

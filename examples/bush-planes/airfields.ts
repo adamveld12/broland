@@ -9,8 +9,10 @@ import { HOME as SYSTEM, TERRA } from "../../src/bodies/home.ts";
 import type { Vec3 } from "../../src/contracts.ts";
 import { Frames } from "../../src/nav/frames.ts";
 import { quatFromBasis } from "../../src/nav/math.ts";
+import { cubeDirection } from "../../src/cube.ts";
+import { CALM, HEIGHT } from "../../src/paint/channels.ts";
 import { paintSection } from "../../src/paint/section.ts";
-import { PaintStore } from "../../src/paint/store.ts";
+import { decode, PaintStore, QUADS, SAMPLES, SIDE } from "../../src/paint/store.ts";
 import { Stroke } from "../../src/paint/stroke.ts";
 import { HOME } from "../../src/planet/biomes.ts";
 import { CpuHeightField } from "../../src/planet/terrain.ts";
@@ -21,7 +23,7 @@ import { featureSection } from "../../src/vector/section.ts";
 import { FIRST_USER_ID } from "../../src/vector/types.ts";
 import { encode } from "../../src/world/file.ts";
 import airfields from "./airfields.json";
-import { along, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
+import { along, LONG, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 
 // The vector features load rivers in a worker, which the build names in a global. It
 // starts as one of the page's own: files have the origin "null".
@@ -55,21 +57,59 @@ const profileOf = (field: Airfield): RoadProfile => {
     : { ...PRESETS.Track, laneWidth: field.width };
 };
 
+/** Levels the land under a runway to a straight grade. */
+const level = (field: Airfield): void => {
+  const reach = field.length / 2 + 80, step = 10;
+  const places = Array.from({ length: (2 * reach) / step + 1 }, (_, i) => i * step - reach);
+  const heights = places.map((a) => natural.heightAt(along(TERRA.radius, field, a)));
+  const middle = heights.reduce((sum, h) => sum + h, 0) / heights.length;
+  const grade = places.reduce((sum, a, i) => sum + a * (heights[i] - middle), 0) / places.reduce((sum, a) => sum + a * a, 0);
+  const target = (a: number): number => middle + Math.max(-GRADE, Math.min(GRADE, grade)) * a;
+  const stroke = new Stroke(TERRA, paint, (dir) => natural.heightAt(dir));
+  for (const a of places) stroke.stamp({ kind: "flatten", height: target(a) }, along(TERRA.radius, field, a), 1.5 * field.width, 1, 0.5);
+  stroke.end();
+
+  // The brush levels by taking the land's own shape out, which only undoes cleanly where
+  // it takes out all of it: its soft edge raises walls where the shape is far from the
+  // height that it starts from. Keep the brush's weights, and add the difference to the
+  // land instead.
+  paint.flush();
+  const middleDir = along(TERRA.radius, field, 0), ahead = along(TERRA.radius, field, 100);
+  const step3 = ahead.map((c, i) => c - middleDir[i]);
+  const forward = step3.map((c) => c / Math.hypot(...step3));
+  const point: [number, number, number] = [0, 0, 0];
+  for (const tile of paint.all) {
+    const calm = tile.own[CALM], height = tile.own[HEIGHT]?.slice();
+    if (!calm || !height) continue;
+    const { face, x, y } = tile, n = 2 ** tile.level;
+    const taken = calm.slice();
+    let changed = false;
+    for (let at = 0; at < SAMPLES; at++) {
+      const i = at % SIDE, j = (at - i) / SIDE;
+      cubeDirection(face, ((x * QUADS + i) * 2) / (n * QUADS) - 1, ((y * QUADS + j) * 2) / (n * QUADS) - 1, point);
+      const off = point.map((c, k) => (c - middleDir[k]) * TERRA.radius);
+      if (Math.hypot(...off) > reach + 2 * field.width) continue;
+      const rise = target(off[0] * forward[0] + off[1] * forward[1] + off[2] * forward[2]) - natural.heightAt(point);
+      // To 3 cm, which keeps the file small.
+      height[at] = Math.round(32 * decode(CALM, calm[at]) * rise) / 32;
+      taken[at] = 0;
+      changed = true;
+    }
+    if (!changed) continue;
+    paint.write(tile, HEIGHT, height);
+    paint.write(tile, CALM, taken);
+    paint.note(face, tile.level, x * QUADS, y * QUADS, (x + 1) * QUADS, (y + 1) * QUADS);
+  }
+  paint.settle([{ centre: middleDir, radius: reach + 2 * field.width, reshapes: true }], false);
+};
+
 for (const field of airfields as Airfield[]) {
   // Water lanes are the land as it is.
   if (field.surface === "water") continue;
-  if (field.surface === "snow") {
-    // A road would not read as snow: the snow field itself is levelled to a straight grade.
-    const reach = field.length / 2 + 80, step = 10;
-    const places = Array.from({ length: (2 * reach) / step + 1 }, (_, i) => i * step - reach);
-    const heights = places.map((a) => natural.heightAt(along(TERRA.radius, field, a)));
-    const middle = heights.reduce((sum, h) => sum + h, 0) / heights.length;
-    const grade = places.reduce((sum, a, i) => sum + a * (heights[i] - middle), 0) / places.reduce((sum, a) => sum + a * a, 0);
-    const stroke = new Stroke(TERRA, paint, (dir) => natural.heightAt(dir));
-    for (const a of places) stroke.stamp({ kind: "flatten", height: middle + Math.max(-GRADE, Math.min(GRADE, grade)) * a }, along(TERRA.radius, field, a), 1.5 * field.width, 1, 0.5);
-    stroke.end();
-    continue;
-  }
+  // A road would not read as snow: the snow field itself is levelled. A long road is solved
+  // again in the game and follows the land, so its land is levelled too.
+  if (field.surface === "snow" || field.length >= LONG) level(field);
+  if (field.surface === "snow") continue;
   const ends = [-1, 1].map((end) => along(TERRA.radius, field, (end * field.length) / 2));
   const [from, to] = ends.map((position) => ({ id: id++, position, z: NaN, natural: NaN }));
   for (const node of [from, to]) network.nodes.set(node.id, node);
