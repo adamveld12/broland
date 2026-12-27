@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 738" width="720" height="738" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13">
+<title>The passes of one frame on a world with air</title>
+<defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#c1b6a9"/></marker></defs>
+<rect width="720" height="738" fill="#27231f"/>
+<rect x="130" y="16" width="460" height="76" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="360.0" y="41.0" fill="#f5ede0" text-anchor="middle" font-size="14">Compute and shadow maps</text>
+<text x="360.0" y="59.0" fill="#c1b6a9" text-anchor="middle" font-size="12">waves, plant selection, new tiles, clouds, sky tables</text>
+<text x="360.0" y="77.0" fill="#c1b6a9" text-anchor="middle" font-size="12">tree shadow cascades that are due</text>
+<path d="M360 92V114" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<text x="146" y="124" fill="#96d6b6" text-anchor="start" font-size="13">Scene pass, HDR colour + depth</text>
+<rect x="130" y="134" width="460" height="58" rx="4" fill="#38322b" stroke="#96d6b6"/>
+<text x="360.0" y="159.0" fill="#f5ede0" text-anchor="middle" font-size="14">One sample: ground and sea</text>
+<text x="360.0" y="177.0" fill="#c1b6a9" text-anchor="middle" font-size="12">then roads on the ground, rivers and lakes</text>
+<path d="M360 192V214" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="130" y="214" width="460" height="76" rx="4" fill="#38322b" stroke="#96d6b6"/>
+<text x="360.0" y="239.0" fill="#f5ede0" text-anchor="middle" font-size="14">4 samples: thin things</text>
+<text x="360.0" y="257.0" fill="#c1b6a9" text-anchor="middle" font-size="12">near meshes, tree quads, shrub quads, rails,</text>
+<text x="360.0" y="275.0" fill="#c1b6a9" text-anchor="middle" font-size="12">bridges, games’ draws</text>
+<rect x="116" y="104" width="488" height="200" rx="6" fill="none" stroke="#96d6b6" stroke-dasharray="4 4"/>
+<path d="M360 304V326" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="130" y="326" width="460" height="58" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="360.0" y="351.0" fill="#f5ede0" text-anchor="middle" font-size="14">Ambient occlusion</text>
+<text x="360.0" y="369.0" fill="#c1b6a9" text-anchor="middle" font-size="12">if on; from depth, at half size</text>
+<path d="M360 384V406" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="130" y="406" width="460" height="58" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="360.0" y="431.0" fill="#f5ede0" text-anchor="middle" font-size="14">Clouds</text>
+<text x="360.0" y="449.0" fill="#c1b6a9" text-anchor="middle" font-size="12">marched at half size, then temporal resolve</text>
+<path d="M360 464V486" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="130" y="486" width="460" height="76" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="360.0" y="511.0" fill="#f5ede0" text-anchor="middle" font-size="14">Composite</text>
+<text x="360.0" y="529.0" fill="#c1b6a9" text-anchor="middle" font-size="12">aerial perspective, cloud haze, light shafts,</text>
+<text x="360.0" y="547.0" fill="#c1b6a9" text-anchor="middle" font-size="12">rain and snow, lightning</text>
+<path d="M360 562V584" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="130" y="584" width="460" height="58" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="360.0" y="609.0" fill="#f5ede0" text-anchor="middle" font-size="14">Post-processing</text>
+<text x="360.0" y="627.0" fill="#c1b6a9" text-anchor="middle" font-size="12">motion blur, bloom, tone mapping, FXAA</text>
+<path d="M360 642V664" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="130" y="664" width="460" height="58" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="360.0" y="689.0" fill="#f5ede0" text-anchor="middle" font-size="14">Canvas</text>
+<text x="360.0" y="707.0" fill="#c1b6a9" text-anchor="middle" font-size="12">the editor overlay is drawn on top</text>
+</svg>

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 676" width="720" height="676" font-family="ui-monospace, Menlo, Consolas, monospace" font-size="13">
+<title>Steps of the terrain fragment shader</title>
+<defs><marker id="a" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#c1b6a9"/></marker></defs>
+<rect width="720" height="676" fill="#27231f"/>
+<rect x="40" y="16" width="430" height="36" rx="4" fill="#38322b" stroke="#96d6b6"/>
+<text x="255.0" y="39.0" fill="#f5ede0" text-anchor="middle" font-size="14">Ground pixel</text>
+<path d="M255 52V74" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="74" width="430" height="54" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="255.0" y="97.0" fill="#f5ede0" text-anchor="middle" font-size="14">Read the tile: colour, normal, cover</text>
+<text x="255.0" y="115.0" fill="#c1b6a9" text-anchor="middle" font-size="12">own, parent or both; 1 to 4 taps</text>
+<path d="M255 128V150" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="150" width="430" height="54" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="255.0" y="173.0" fill="#f5ede0" text-anchor="middle" font-size="14">Close-up detail</text>
+<text x="255.0" y="191.0" fill="#c1b6a9" text-anchor="middle" font-size="12">noise or grain texture; ripples, cracks, litter</text>
+<path d="M255 204V226" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="226" width="430" height="54" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="255.0" y="249.0" fill="#f5ede0" text-anchor="middle" font-size="14">Weather and ruts</text>
+<text x="255.0" y="267.0" fill="#c1b6a9" text-anchor="middle" font-size="12">wet sand, wetness, ice, snow, puddles, tracks</text>
+<path d="M255 280V302" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="302" width="430" height="54" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="255.0" y="325.0" fill="#f5ede0" text-anchor="middle" font-size="14">Light at the point</text>
+<text x="255.0" y="343.0" fill="#c1b6a9" text-anchor="middle" font-size="12">cloud, terrain shadow, sun, sky</text>
+<path d="M255 356V378" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="378" width="430" height="54" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="255.0" y="401.0" fill="#f5ede0" text-anchor="middle" font-size="14">Shade the ground</text>
+<text x="255.0" y="419.0" fill="#c1b6a9" text-anchor="middle" font-size="12">skipped where far forest hides all of it</text>
+<path d="M255 432V454" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="454" width="430" height="54" rx="4" fill="#38322b" stroke="#efbb83"/>
+<text x="255.0" y="477.0" fill="#f5ede0" text-anchor="middle" font-size="14">Far forest (forest_shade)</text>
+<text x="255.0" y="495.0" fill="#c1b6a9" text-anchor="middle" font-size="12">returns at once where there is none to show</text>
+<path d="M255 508V530" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="530" width="430" height="72" rx="4" fill="#38322b" stroke="#c1b6a9"/>
+<text x="255.0" y="553.0" fill="#f5ede0" text-anchor="middle" font-size="14">Water, if the point is under the sea</text>
+<text x="255.0" y="571.0" fill="#c1b6a9" text-anchor="middle" font-size="12">waves, reflection, own light; the above is the bed,</text>
+<text x="255.0" y="589.0" fill="#c1b6a9" text-anchor="middle" font-size="12">which is not shaded when deep</text>
+<path d="M255 602V624" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="40" y="624" width="430" height="36" rx="4" fill="#38322b" stroke="#96d6b6"/>
+<text x="255.0" y="647.0" fill="#f5ede0" text-anchor="middle" font-size="14">Write the pixel</text>
+<rect x="520" y="300.0" width="184" height="58" rx="4" fill="#38322b" stroke="#efbb83"/>
+<text x="612.0" y="325.0" fill="#f5ede0" text-anchor="middle" font-size="14">Tree shadow lookup</text>
+<text x="612.0" y="343.0" fill="#c1b6a9" text-anchor="middle" font-size="12">only if ground shows</text>
+<path d="M520 329.0H470" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+<rect x="520" y="452.0" width="184" height="58" rx="4" fill="#38322b" stroke="#efbb83"/>
+<text x="612.0" y="477.0" fill="#f5ede0" text-anchor="middle" font-size="14">Reuses that light</text>
+<text x="612.0" y="495.0" fill="#c1b6a9" text-anchor="middle" font-size="12">no second lookup</text>
+<path d="M520 481.0H470" fill="none" stroke="#c1b6a9" marker-end="url(#a)"/>
+</svg>
