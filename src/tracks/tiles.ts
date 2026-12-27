@@ -130,10 +130,14 @@ export class TrackStore {
 
   /** Whether cells [i0, i1) by [j0, j1) of a face may hold a rut. */
   pressed(face: number, i0: number, j0: number, i1: number, j1: number): boolean {
-    for (let j = Math.floor(j0 / BLOCK); j * BLOCK < j1; j++) {
-      for (let i = Math.floor(i0 / BLOCK); i * BLOCK < i1; i++) {
-        const x = Math.floor(i / BLOCKS), y = Math.floor(j / BLOCKS);
-        if (this.tile(face, x, y)?.blocks[(j - y * BLOCKS) * BLOCKS + i - x * BLOCKS]) return true;
+    // Over the tiles there are, not the range: a coarse tile's quad spans millions of cells.
+    for (const tile of this.tiles.values()) {
+      if (tile.face !== face) continue;
+      const left = tile.x * SIDE, top = tile.y * SIDE;
+      const a = Math.max(0, Math.floor((i0 - left) / BLOCK)), b = Math.min(BLOCKS, Math.ceil((i1 - left) / BLOCK));
+      const c = Math.max(0, Math.floor((j0 - top) / BLOCK)), d = Math.min(BLOCKS, Math.ceil((j1 - top) / BLOCK));
+      for (let j = c; j < d; j++) {
+        for (let i = a; i < b; i++) if (tile.blocks[j * BLOCKS + i]) return true;
       }
     }
     return false;

@@ -147,7 +147,9 @@ export class TrackWindow {
     // Without room for all of them, the patch would leave holes: a smaller one has fewer.
     let radius = PATCH;
     let count = this.collect(drawn, tileOf, radius);
-    while (count > MAX_QUADS) count = this.collect(drawn, tileOf, (radius *= 0.7));
+    while (count > MAX_QUADS && radius > PATCH / 8) count = this.collect(drawn, tileOf, (radius *= 0.7));
+    // Still too many: no patch, and so no opening in the mesh.
+    if (count > MAX_QUADS) radius = count = 0;
     this.params[7] = radius;
     this.device.queue.writeBuffer(this.uniform, 0, this.params);
     this.device.queue.writeBuffer(this.quads, 0, this.list, 0, count);
