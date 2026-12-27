@@ -68,6 +68,24 @@ Screenshots at the switch and 2 s and 15 s after it (one run each, not kept in t
 - **200 km:** no visible difference between the three.
 - **3 km (1 km above the ground):** rivers and a road in the valley are missing at the switch and 2 s later, and there at 15 s. The clouds also differ at 15 s; some of that may be ordinary drift.
 
+## When each system settles on Terra
+
+Luna → Terra, ms. `after switch` is 0 for a system settled before it. These come from the second `[crossing]` line, which gives the last time each system went from loading to settled.
+
+| System | 200 km: after start | 200 km: after switch | 3 km: after start | 3 km: after switch |
+|---|---|---|---|---|
+| vectors | ≤474 | 0 | 25689 | 24289 |
+| rivers | ≤474 | 0 | 25699 | 24299 |
+| roads | ≤474 | 0 | ≤424 | 0 |
+| clouds | 8100 | 6783 | 8135 | 6735 |
+
+200 km is the median of 3 runs (switch at 1318 ms), 3 km one run (switch at 1400 ms). `≤` means already settled at the first check.
+
+- At 200 km only the clouds are still loading, and they account for the 7–8 s the switch used to wait. The camera is above the altitudes where vectors (100 km), rivers (100 km) and roads (5 km) load anything.
+- Rivers and roads are both built from vector data, so what they show cannot be complete before the vectors they need have loaded. Neither waits for `vectors.settled`: each counts as settled while it has nothing to build.
+- At 3 km roads never went back to loading, probably because no road is within their range there.
+- At 3 km `vectors` stays busy well after the rivers first appear (they are in the 15 s screenshot).
+
 ## Risks and limits
 
 - Vectors, rivers, roads and clouds now load while Terra is on screen. Where vectors reshape the ground, terrain can change after the switch, and a camera standing on it would be affected. This was not tested.

@@ -94,6 +94,8 @@ export interface Globe {
   readonly enterable: boolean;
   /** Everything that shows from afar has loaded. */
   readonly ready: boolean;
+  /** Whether each system that may load after the change to this world has settled, for the log. */
+  readonly systems: Readonly<Record<string, boolean>>;
   /** Share loaded, 1 only when the view is complete. */
   readonly progress: number;
   /** Resolves once the making has nothing more to do by itself. */
@@ -368,6 +370,9 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     get ready() {
       return this.enterable && vectors.settled && rivers.settled && roads.settled && cloudField.settled;
     },
+    get systems() {
+      return { vectors: vectors.settled, rivers: rivers.settled, roads: roads.settled, clouds: cloudField.settled };
+    },
     get progress() {
       if (this.ready && plants.settled) return 1;
       return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
@@ -558,6 +563,7 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
     get enterable() {
       return this.ready;
     },
+    systems: {},
     get ready() {
       return terrain.settled && relief.settled;
     },

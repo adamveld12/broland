@@ -19,6 +19,19 @@ const PATIENCE = 10_000;
 const QUIET_FRAMES = 10;
 /** Milliseconds after which it shows anyway, should something never settle. */
 const LIMIT = 20_000;
+/** Milliseconds that all systems must stay settled after a change before their times are logged. */
+const STEADY = 5_000;
+/** Milliseconds after a change at which the times are logged regardless. */
+const WATCH = 30_000;
+
+/** When each system of a new world last went from loading to settled. */
+interface Settling {
+  readonly globe: Globe;
+  readonly began: number;
+  /** 0 until it is shown. */
+  entered: number;
+  readonly since: Map<string, number>;
+}
 
 interface Aside {
   readonly placed: Placed;
@@ -56,6 +69,7 @@ export class Crossing {
   private leaving: Globe | null = null;
   /** Worlds that could not be saved, by body. */
   private readonly unsaved = new Map<string, Blob>();
+  private settling: Settling | null = null;
   private seen: Placed | undefined;
   private sure = 0;
   /** From the body the camera is at to the camera, in the system's axes, at the last frame. */
@@ -113,6 +127,7 @@ export class Crossing {
 
   /** Loads what the next world shows from here. Call after the shown globe's own `prepare`. */
   prepare(encoder: GPUCommandEncoder, tick: Tick): void {
+    this.watch();
     const { aside } = this;
     if (!aside?.globe) return;
     const { globe } = aside;
@@ -141,12 +156,38 @@ export class Crossing {
       await timed(aside.times, "restore", Promise.resolve(unsaved ? globe.world?.resume(unsaved) : globe.world?.restore(false)));
       aside.madeAt = performance.now();
       aside.globe = globe;
+      this.settling = { globe, began: aside.began, entered: 0, since: new Map() };
     };
     // One that cannot be made is not tried again: the camera is held outside of it.
     making().catch(console.error);
   }
 
+  /** Follows the systems of the world being made, then shown, and logs once when each settled. */
+  private watch(): void {
+    const { settling } = this;
+    if (!settling) return;
+    const { globe, began, entered, since } = settling;
+    const now = performance.now();
+    const systems = Object.entries(globe.systems);
+    // One that has nothing to do yet counts as settled, so only the last time counts.
+    for (const [name, settled] of systems) {
+      if (!settled) since.delete(name);
+      else if (!since.has(name)) since.set(name, now);
+    }
+    if (!entered) return;
+    const steady = since.size === systems.length && now - Math.max(entered, ...since.values()) > STEADY;
+    if (!steady && now - entered < WATCH) return;
+    this.settling = null;
+    if (systems.length === 0) return;
+    const times = systems.map(([name]) => {
+      const at = since.get(name);
+      return `${name}=${at === undefined ? "never" : (at - began).toFixed(0)}`;
+    });
+    console.info(`[crossing] ${globe.placed.body.name} settled ${times.join(" ")} entered=${(entered - began).toFixed(0)}`);
+  }
+
   private enter(next: Globe): void {
+    if (this.settling) this.settling.entered = performance.now();
     const last = this.globe;
     const { began, madeAt, readyAt, times } = this.aside!;
     console.info(
