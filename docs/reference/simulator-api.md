@@ -11,7 +11,7 @@ Try it in the browser console:
 await broland.sim.read()
 ```
 
-Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](../how-to/sample-the-ground.md), [float a boat](../how-to/float-a-boat.md). Lessons: [drive a car](../tutorials/drive-a-car.md), [fly an airplane](../tutorials/fly-an-airplane.md).
+Tasks: [look up the weather](../how-to/look-up-weather.md), [sample the ground](../how-to/sample-the-ground.md), [float a boat](../how-to/float-a-boat.md). Lessons: [drive a car](../tutorials/drive-a-car.md), [fly an airplane](../tutorials/fly-an-airplane.md), [build an offroad game](../tutorials/offroad-game.md).
 
 ## What it does
 
@@ -270,6 +270,8 @@ interface Sample {
   ready: boolean;
   water: Water | null;
   ground: number;
+  track: number;
+  soft: number;
   surface: Surface;
   depth: number;
   ice: number;
@@ -295,6 +297,10 @@ interface Scene {
 /** `ViewState` is in `src/contracts.ts`: among others `surfacePos`, `orientation`, `fovY`, `sunOffset`. */
 
 interface Probe { sample(points: readonly Point[]): readonly Sample[]; close(): void }
+interface Tree { readonly point: Vec3; readonly trunk: number; readonly height: number }
+/** Of `Simulators`. */
+trees(at: Point, radius: number): Tree[];
+press(from: Point, to: Point, width: number, load: number): void;
 interface LocalFrame {
   origin: Vec3; east: Vec3; north: Vec3; up: Vec3;
   point(east: number, north: number, up?: number): Vec3;
@@ -359,4 +365,4 @@ The drawn triangles differ from the smooth surface that is read by another 1 cm 
 - The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.
 - Fresh snow and wetness are the camera's, and so is rain.
 - No visibility distance and no cloud data.
-- Trees, plants and guardrails are not reported and do not block anything.
+- Nothing blocks you. `sim.trees` says where the trunks are; shrubs, grass and guardrails are not reported.
