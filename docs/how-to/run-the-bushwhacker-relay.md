@@ -1,0 +1,128 @@
+# Run the Bushwhacker relay
+
+Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), watch who is on it, and put it in a cluster. The server is built; the game that will connect to it is not. The source is in [relay/](../../relay/README.md).
+
+## Build and run the image
+
+In the repository root:
+
+```sh
+docker build -t bushwhacker-relay relay
+docker run --rm -e PUBLIC_IP=127.0.0.1 \
+  -p 8080:8080 -p 127.0.0.1:9090:9090 -p 50000:50000/udp \
+  bushwhacker-relay
+```
+
+`PUBLIC_IP` is the address browsers send UDP to. Inside a container the relay sees only the container's address, so set it: `127.0.0.1` for a browser on the same machine, otherwise the machine's address.
+
+To run it without a container, with the Go version named in `relay/mise.toml`:
+
+```sh
+cd relay
+mise install
+go run .
+```
+
+`curl localhost:8080/healthz` answers `ok`.
+
+## Settings
+
+All are environment variables.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PUBLIC_ADDR` | `:8080` | Players: `POST /offer` and `/healthz` |
+| `ADMIN_ADDR` | `:9090` | Operators: `/api/*`, `/metrics` and `/healthz` |
+| `UDP_PORT` | `50000` | The one UDP port for all players' data. Publish it under the same number |
+| `PUBLIC_IP` | none | IPv4 address to give browsers instead of the machine's own |
+| `ALLOWED_ORIGIN` | `*` | The web origin that may call `/offer`, such as `https://example.org` |
+| `MAX_PLAYERS` | `3000` | Joins beyond this are refused, up to 65535 |
+
+A connection that has not joined within 10 s is closed, as is a player silent for 60 s. At most 512 connections can be waiting to join. The relay speaks IPv4 only.
+
+## See who is playing
+
+The API is on the admin port. These replies are from a run with simulated players.
+
+`GET /api/stats`:
+
+```json
+{"startedAt":"2026-12-27T08:08:24.067062Z","uptimeSeconds":13.041298959,"players":4,"peakPlayers":4,"joinsTotal":4,"maxPlayers":3000}
+```
+
+`GET /api/players` (two of the four shown). The position fields are `null` until a player has sent a first state. `lat` and `lon` are degrees as in the engine, and `altitudeMeters` is above sea level:
+
+```json
+[
+  {"id":1,"name":"Ada","plane":"kestrel","joinedAt":"2026-12-27T08:08:25.939222Z","connectedSeconds":11.169378,"lastSeenAt":"2026-12-27T08:08:37.10769Z","lat":-34.89999997340704,"lon":-166.00000001881443,"altitudeMeters":299.98871896229684,"speedMps":42.3},
+  {"id":2,"name":"Bo","plane":"lynx","joinedAt":"2026-12-27T08:08:25.993697Z","connectedSeconds":11.114903,"lastSeenAt":"2026-12-27T08:08:37.107705Z","lat":-34.89999993968834,"lon":-165.98901574659004,"altitudeMeters":299.99408449977636,"speedMps":42.3}
+]
+```
+
+`GET /api/sessions`, the last 1000 that ended, oldest first:
+
+```json
+[
+  {"name":"Bo","plane":"lynx","joinedAt":"2026-12-27T08:08:25.993697Z","leftAt":"2026-12-27T08:08:41.11125Z","durationSeconds":15.117553,"reason":"left"},
+  {"name":"Cy","plane":"osprey","joinedAt":"2026-12-27T08:08:26.048687Z","leftAt":"2026-12-27T08:09:39.069986Z","durationSeconds":73.021299,"reason":"timeout"}
+]
+```
+
+| `reason` | The player |
+|---|---|
+| `left` | closed the connection |
+| `ice_failed` | stopped answering, as when a network drops; noticed after about 30 s |
+| `timeout` | sent nothing for 60 s |
+| `shutdown` | was on when the relay stopped |
+| `protocol` | broke the protocol |
+| `slow` | could not keep up with control messages |
+
+The list is in memory and is lost on a restart. The log is not: each join and leave is one JSON line on standard output.
+
+```json
+{"time":"2026-12-27T02:08:41.111272-06:00","level":"INFO","msg":"leave","id":2,"name":"Bo","plane":"lynx","reason":"left","joinedAt":"2026-12-27T08:08:25.993697Z","durationSeconds":15.117553,"players":3}
+```
+
+## Collect metrics
+
+Point Prometheus at the admin port:
+
+```yaml
+scrape_configs:
+  - job_name: bushwhacker
+    static_configs:
+      - targets: ["bushwhacker-relay:9090"]
+```
+
+| Metric | Meaning |
+|---|---|
+| `bushwhacker_players` | Connected now |
+| `bushwhacker_players_by_plane{plane}` | Connected now, by plane |
+| `bushwhacker_player_session_seconds{id,name,plane}` | One series for each connected player: how long they have been on. It ends when they leave |
+| `bushwhacker_joins_total`, `bushwhacker_leaves_total{reason}` | Joins and leaves |
+| `bushwhacker_session_duration_seconds` | Histogram of ended sessions |
+| `bushwhacker_packets_total{direction,channel}`, `bushwhacker_payload_bytes_total{direction,channel}` | Data channel messages and their bytes, without headers |
+| `bushwhacker_dropped_packets_total{reason}` | States refused (`length`, `rate`, `position`, `stale`, `not_joined`) or not sent (`backpressure`, `control_backpressure`, `send_error`) |
+| `bushwhacker_tick_duration_seconds` | Histogram of the time each tick takes; a tick is due every 0.1 s |
+
+The usual `go_*` and `process_*` metrics are there too.
+
+The per-player series let Prometheus answer who was on and for how long, after the relay has forgotten:
+
+```promql
+max by (name, plane, id) (max_over_time(bushwhacker_player_session_seconds[1d]))
+```
+
+Ids start again from 1 after a restart. Each player adds a series, so with many visitors this metric is what fills your storage; drop it with a relabelling rule if you do not want it.
+
+## Put it in Kubernetes
+
+- **One replica.** All state is in memory, and two copies would not see each other's players. Use the `Recreate` strategy. A restart disconnects everyone.
+- **UDP.** Expose `UDP_PORT` with a `LoadBalancer` service (`protocol: UDP`, `externalTrafficPolicy: Local`) or a `hostPort`, and set `PUBLIC_IP` to the load balancer's or node's external address. There is no TURN server, so browsers must be able to reach that port.
+- **HTTPS.** The game page is served over HTTPS, so a browser will only call `/offer` over HTTPS: put an ingress or a proxy with a certificate in front of port 8080, and set `ALLOWED_ORIGIN` to the page's origin. The UDP traffic is encrypted by WebRTC and does not pass through it.
+- **Keep 9090 private.** It has no authentication and shows players' names. Give it no ingress and no load balancer.
+- **Probes.** `GET /healthz` on either port. It answers 503 while the relay shuts down.
+
+## See also
+
+[Bushwhacker: flying together](../explanation/bushwhacker.md), [the protocol](../../design/bushwhacker.md)

@@ -41,6 +41,9 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Paint the land](how-to/paint-the-land.md)
 - [Save and share a world](how-to/save-and-share-a-world.md)
 
+**Multiplayer**
+- [Run the Bushwhacker relay](how-to/run-the-bushwhacker-relay.md): the server is built, the game is not yet
+
 **Working on the engine**
 - [Run and build](how-to/run-and-build.md)
 - [Measure performance](how-to/measure-performance.md)
@@ -67,5 +70,6 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Lightning in depth](explanation/lightning-in-depth.md)
 - [Wind in depth](explanation/wind-in-depth.md)
 - [Terrain in depth](explanation/terrain-in-depth.md)
+- [Bushwhacker: flying together](explanation/bushwhacker.md)
 
 Procedures for coding agents are in `.agents/skills/`.
