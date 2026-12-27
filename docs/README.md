@@ -83,5 +83,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Solar system](design/solar-system.md)
 - [Solar system: build plan](design/build-plan.md)
 - [Crossing preload: timing](design/crossing-preload-timing.md)
+- [Weather from causes](design/weather-causes.md): heat, pressure and wind
+- [Weather from causes: build plan](design/weather-causes-plan.md)
 
 Procedures for coding agents are in `.agents/skills/`.
