@@ -23,11 +23,14 @@ Also see Any game.
 
 Also see Sailing game (time and weather, mouse capture, shadows, jumps) and Any game.
 
-- [ ] Lights of a game's own that light the ground and things near them. The planes' taxi and landing lights only glow. [`examples/shared/model.ts`, `examples/bush-planes/rig.ts`]
+- [ ] Lights of a game's own that light the ground and things near them. The aircraft's taxi and landing lights only glow. [`examples/shared/model.ts`, `examples/bush-planes/rig.ts`]
 - [ ] Runway or road grade set by a game. The world script overwrites the road's height profile itself. [`examples/bush-planes/airfields.ts`]
 - [ ] Ground that matches the picture far from the camera. `ground` is that of the finest mesh while distant terrain is drawn coarser, and the markers are placed from `ground`. [`docs/reference/simulator-api.md`, `examples/bush-planes/markers.ts`]
 - [ ] Room for more than 128 sample points across all probes. The markers look up one airfield at a time. [`src/sim/index.ts`, `examples/bush-planes/markers.ts`]
 - [ ] A field of view a game can set. `sim.look` keeps 60°, the cockpit view included. [`docs/reference/simulator-api.md`, `examples/bush-planes/camera.ts`]
+- [ ] Help in flying and on the ground for the jet and the transports. Only the bush plane has it. [`examples/bush-planes/pilot.ts`]
+- [ ] Cargo to load through the transports' ramp. It only opens and closes. [`examples/bush-planes/main.ts`]
+- [ ] The multiplayer game. Its relay is built; the game is not. [`docs/design/bushwhacker.md`]
 
 ## Car
 

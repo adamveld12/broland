@@ -1,6 +1,6 @@
 # Build a bush plane game
 
-`examples/bush-planes/` is a game beside the engine: three planes, airfields in every biome and hops between them. [Play it](https://broland-docs.surge.sh/examples/bush-planes/). This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
+`examples/bush-planes/` is a game beside the engine: a bush plane on wheels, floats or skis, a jet and two transports, airfields in every biome and hops between them. [Play it](https://broland-docs.surge.sh/examples/bush-planes/); its keys and limits are in [its README](https://git.vdhsn.com/adam/planet-engine/src/branch/main/examples/bush-planes/README.md), and the [flight lab](https://broland-docs.surge.sh/examples/flight-lab/) shows the aircraft and their numbers. This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
 
 ![From the pilot's seat of a yellow bush plane: the gauges, and a runway in the forest ahead](../images/bush-planes.webp)
 
@@ -17,11 +17,13 @@ The build (`scripts/build-example.ts`) builds the engine, then your `main.ts`, a
 
 The kit (`assets/bush-planes.js`) is the flight model: forces on each wing, the tail, the engine and every wheel, ski and float, with fuel that burns ([its description](https://git.vdhsn.com/adam/planet-engine/src/branch/main/examples/bush-planes/assets/FLIGHT-MODEL.md)). Each step it samples the ground, water, wind and air under the plane's points, moves the plane and hands you its position and axes. `flight.ts` gives it a simulator of its own making: `frame` puts the plane on a runway instead of under the camera, and `onStep` never reports a jump, which would start the plane over. A lake exists only once the camera has been near it, so on water it looks at the place and tells the kit that nothing is ready until the water is.
 
-Keys are all or nothing, which is more than such a plane forgives. `pilot.ts` stands between them and the kit's controls, and `H` takes it away.
+Keys are all or nothing, which is more than such a plane forgives. `pilot.ts` stands between them and the bush plane's controls, and `H` takes it away. It also keeps what the switches were set to (gear, spoilers, engines, trims), for the keys and the switches in the cockpit alike.
+
+An air start is the kit's: `mount` with `start: "air"` and a height. The bush plane's three gears share one model, `tandem.glb`: the game hides the nodes of the other two, and a change of gear on an airfield mounts the new one where the plane stands, with the same fuel.
 
 ## 3. Draw it
 
-`examples/shared/model.ts` reads a GLB and draws it through `broland.scene`, lit by the engine's sun and sky. The propeller is a node turned with `model.move`. So are the flaps, ailerons, elevator, rudder, wheels, skis, stick and throttle lever: `rig.ts` asks the kit's `airframe.mjs` how each stands. Lamps are nodes too, lit with `model.glow`. Nodes without a mesh are passed over, and glass is left out, so that the pilot can see out.
+`examples/shared/model.ts` reads a GLB and draws it through `broland.scene`, lit by the engine's sun and sky. The propellers are nodes turned with `model.move`. So are the control surfaces, gear, ramp, stick and levers: `rig.ts` asks the kit's `airframe.mjs` how each stands. Lamps are nodes too, lit with `model.glow`. Nodes without a mesh are passed over, and glass is left out, so that the pilot can see out.
 
 ## 4. Take the camera
 
@@ -37,7 +39,7 @@ A screen gives its own light. The engine multiplies the scene by an exposure tha
 
 ## 6. Make the places
 
-Runways are made with the engine's own editor code, headless (`airfields.ts`): each is a road whose height profile is replaced by a straight grade, with the trees painted away around it. The script writes `airfields.planet`, a [world file](../reference/world-files.md). Snow strips are the snow field levelled with the editor's flatten brush; water lanes are the water as it is, on lakes and on sheltered coasts. The game loads the file with `broland.world.load`, only when the loaded world has another name, so that the player's edits stay.
+The jet and the transports need long airfields, of 2000 m or more (`LONG` in `airfields-shared.ts`), and the Polar has one of snow. Runways are made with the engine's own editor code, headless (`airfields.ts`): each is a road whose height profile is replaced by a straight grade, with the trees painted away around it. The script writes `airfields.planet`, a [world file](../reference/world-files.md). Snow strips are the snow field levelled with the editor's flatten brush; water lanes are the water as it is, on lakes and on sheltered coasts. The game loads the file with `broland.world.load`, only when the loaded world has another name, so that the player's edits stay. A new name therefore replaces every player's stored world with the new airfields.
 
 ## 7. Mark them
 

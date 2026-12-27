@@ -1,6 +1,6 @@
 # Bush planes
 
-A flying game beside the engine: three bush planes, airfields in every biome, and hops between them. It shows how to bring a saved world, fly a simulation on `broland.sim`, draw your own things through `broland.scene`, and step aside while the world editor is open. How it is built: [the tutorial](../../docs/tutorials/bush-planes.md).
+A flying game beside the engine: the kit's six aircraft, airfields in every biome, and hops between them. It shows how to bring a saved world, fly a simulation on `broland.sim`, draw your own things through `broland.scene`, and step aside while the world editor is open. How it is built: [the tutorial](../../docs/tutorials/bush-planes.md).
 
 ## Run
 
@@ -9,34 +9,73 @@ mise exec -- bun run example bush-planes
 mise exec -- bunx serve dist-examples/bush-planes
 ```
 
+## Aircraft
+
+| Aircraft | Where it flies from |
+|---|---|
+| Bush plane on wheels (Kestrel) | Land airfields |
+| Bush plane on floats (Osprey) | Water lanes |
+| Bush plane on skis (Lynx) | Land airfields; meant for snow |
+| Veyra S2, twin jet | Long airfields (2000 m or more) that are not snow |
+| Torren T4, four-engine transport | Long airfields that are not snow |
+| Torren T4 Polar, with skis and wheels | Long airfields, snow included |
+
+The start card picks the aircraft, the airfield and whether to start on the runway or in the air (150 m up for the bush plane, 500 m for the others). The bush plane's gear is chosen there too, and can be changed on the **Airfields** card while it stands still on an airfield that suits the new gear.
+
+## Keys
+
+| Key | What it does |
+|---|---|
+| Arrows, `A` `D` | Bank, nose up and down (`↓` pulls) |
+| `Q` `E` | Rudder, nose wheel |
+| `W` `S` | Power |
+| `F` | Flaps down a notch, up with Shift |
+| `T` `Y` `U` | Trim pitch, roll, rudder while held; the other way with Shift |
+| `B` | Brake; lets off the parking brake |
+| `I` | Engines on, off |
+| `1`–`4` | One engine off and on: `1` `2` for the jet, `1`–`4` for a transport |
+| `G` | Gear up, down (jet and transports; not up while on the ground) |
+| `K` | Skis or wheels (Polar) |
+| `P` | Arm the spoilers (jet and transports) |
+| `Z` | Autothrottle: holds the speed it was switched on at (jet) |
+| `O` | Cargo ramp (transports) |
+| `H` | Assistance on, off (bush plane) |
+| `X` | Gentle descent (bush plane) |
+| `L`, `N` | Taxi and landing lights; navigation lights and strobe |
+| `C`, drag, wheel | Next camera, look around, zoom |
+| `R` | Start over |
+| `V` | Edit the world |
+
+In the pilot's view, a click on a cockpit switch works it; Shift-click steps flaps and trim the other way. The camera has chase, tail, pilot and side views, and a cargo view in the Torren and Torren Polar; the outside distances fit the size of the aircraft.
+
 ## Files
 
 | File | What it does |
 |---|---|
 | `index.html`, `style.css` | The page: the engine's script, the kit, the game. |
 | `main.ts` | The game: loading the world, keys, score, readouts. |
-| `flight.ts` | Flies one plane with the kit: start on a runway or, once it is there, on water; no reset after jumps. |
-| `pilot.ts` | From keys to the kit's stick: the assistance and the gentle descent. |
-| `rig.ts`, `airframe.d.ts` | Moves the surfaces, wheels, skis, stick and lever, and lights the lamps. |
+| `flight.ts` | Flies one plane with the kit: start on a runway, in the air or, once it is there, on water; no reset after jumps. |
+| `pilot.ts` | The switches, and from keys to the kit's stick: the assistance and the gentle descent. |
+| `rig.ts`, `airframe.d.ts` | Moves the surfaces, gear, ramp, stick and levers, and lights the lamps. |
 | `floats.ts` | The floats' wakes and splashes. |
 | `trees.ts` | Crashes a plane whose wing or fuselage strikes a trunk. |
-| `camera.ts` | Chase, tail, pilot and side views. |
-| `cockpit.ts`, `instruments.d.ts` | The gauges and the pilot's eye, read from the plane's model, and the types of the kit's painter. |
+| `camera.ts` | The camera views. |
+| `cockpit.ts`, `instruments.d.ts` | The gauges, switches and pilot's eye, read from the plane's model, and the types of the kit's painter. |
 | `markers.ts` | Cones, boards, buoys, windsocks and beacons. |
 | `hud.ts` | The start card and the flight cards. |
 | `airfields.json` | Name, biome, surface, middle, heading, length and width of each airfield. |
 | `airfields-shared.ts` | What the game and the world script both use. |
 | `airfields.ts`, `airfields.planet` | The script that makes the world, and the world. |
 | `files.json` | What the build copies as it is. |
-| `assets/` | The planes' models and flight model, unchanged. |
+| `assets/` | The kit, unchanged: flight model, models and specifications. `models/tandem.glb` is the bush plane with all three gears; `veyra.glb`, `torren.glb` and `torrenpolar.glb` are the others. |
+
+The [flight lab](https://broland-docs.surge.sh/examples/flight-lab/) shows the aircraft and their numbers. Specifications (PDF): [Kestrel](https://broland-docs.surge.sh/examples/flight-lab/kestrel.pdf), [Osprey](https://broland-docs.surge.sh/examples/flight-lab/osprey.pdf), [Lynx](https://broland-docs.surge.sh/examples/flight-lab/lynx.pdf), [Veyra](https://broland-docs.surge.sh/examples/flight-lab/veyra.pdf), [Torren](https://broland-docs.surge.sh/examples/flight-lab/torren.pdf), [Torren Polar](https://broland-docs.surge.sh/examples/flight-lab/torrenpolar.pdf).
 
 `examples/shared/` draws the models (`model.ts`) and the gauges (`screen.ts`), says what the engine leaves on `window` (`broland.ts`) and hands the camera to the editor (`editing.ts`).
 
-The mouse wheel zooms the chase, tail and side cameras, out to 4 km. `G` opens the engine's debug view.
-
 ## Assistance
 
-The kit flies a plane as it would be: it stalls, noses over under hard brakes and drags a wing. Keys are all or nothing, so `pilot.ts` helps by default:
+The kit flies a plane as it would be: it stalls, noses over under hard brakes and drags a wing. Keys are all or nothing, so `pilot.ts` helps the bush plane by default. The jet and the transports get the keys as they are.
 
 - Pull eases off before the stall.
 - On the ground and up to 3 m above it the plane keeps its heading and its wings level while no key says otherwise; the arrows steer.
@@ -52,10 +91,13 @@ Edit `airfields.json`, then make the world again:
 mise exec -- bun examples/bush-planes/airfields.ts
 ```
 
-It prints each runway's grade. A visitor who has the earlier world keeps it until **Restore airfields**.
+It prints each runway's grade. The game replaces a stored world that has another name than `WORLD_NAME` (`airfields-shared.ts`) by its own, edits included. A visitor whose world has the same name keeps it until **Restore airfields**.
 
 ## Limits
 
+- The jet and the transports have no help in flying or on the ground.
+- There is no cargo to load: the ramp only opens and closes.
+- The multiplayer game is not built.
 - The taxi and landing lights glow but light nothing: the engine has no lights of a game's own.
 - Only the wing and fuselage strike trees, and only their trunks, up to the tree's height: wheels, skis, floats, the fin and the leaves pass through, as do creeping plants and trees not yet built.
 - Fuel lasts for hours; coming to rest on an airfield fills the tank.

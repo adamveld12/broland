@@ -4,7 +4,7 @@ BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws a
 
 ![The planet from orbit](images/planet-orbit.webp)
 
-**[Open the engine](https://broland-docs.surge.sh/engine/)** in a browser with WebGPU: a current Chrome, Edge or Safari. Or play a game built on it: **[Sailing](https://broland-docs.surge.sh/examples/sailing/)**, **[Bush planes](https://broland-docs.surge.sh/examples/bush-planes/)** or **[Backcountry](https://broland-docs.surge.sh/examples/backcountry/)**.
+**[Open the engine](https://broland-docs.surge.sh/engine/)** in a browser with WebGPU: a current Chrome, Edge or Safari. Or play a game built on it: **[Sailing](https://broland-docs.surge.sh/examples/sailing/)**, **[Bush planes](https://broland-docs.surge.sh/examples/bush-planes/)** or **[Backcountry](https://broland-docs.surge.sh/examples/backcountry/)**. The **[flight lab](https://broland-docs.surge.sh/examples/flight-lab/)** shows the bush plane game's aircraft and their numbers.
 
 To build on it, import it into [a page of your own](how-to/use-it-in-your-page.md):
 
@@ -19,7 +19,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Drive a car](tutorials/drive-a-car.md)
 - [Fly an airplane](tutorials/fly-an-airplane.md)
 - [Sail a boat](tutorials/sail-a-boat.md): a game beside the engine, which draws its own boat
-- [Build a bush plane game](tutorials/bush-planes.md): three planes with cockpits, airfields in a saved world, and an editor that pauses the flight
+- [Build a bush plane game](tutorials/bush-planes.md): six aircraft with cockpits, airfields in a saved world, and an editor that pauses the flight
 - [Build an offroad game](tutorials/offroad-game.md): suspension on probes, trees that stop you and ruts left behind
 
 ## Gallery: how it was built, and what to look at
