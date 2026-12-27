@@ -25,7 +25,8 @@ export const LUNA: Body = {
   mass: 7.342e22,
   // It keeps one side to Terra.
   day: 2_360_592,
-  tilt: 0.0269,
+  // Leaning against its orbit, so that it stands 1.5° from upright in the system.
+  tilt: -0.1167,
   minHeight: -9_000,
   maxHeight: 10_800,
   airHeight: 0,
