@@ -32,6 +32,9 @@ jobs:
       - name: Install Bun, as mise.toml names it
         run: npm install --global "bun@$(sed -n 's/^bun = "\(.*\)"/\1/p' mise.toml)"
 
+      - name: Install what the build needs
+        run: bun install --frozen-lockfile
+
       - name: Build
         env:
           DOCS_SOURCE: ${{ github.server_url }}/${{ github.repository }}/blob/${{ github.sha }}

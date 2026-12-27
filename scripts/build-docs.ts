@@ -12,6 +12,7 @@ import { cp, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { posix } from "node:path";
 import { $ } from "bun";
+import mermaid from "mermaid";
 
 const [out = "dist-docs"] = process.argv.slice(2);
 /** Links to the published site lead to the copy at hand, so that a preview opens its own engine. */
@@ -31,10 +32,23 @@ const versions = (await $`git tag -l "v*" --sort=-v:refname --format=${"%(refnam
   .filter(Boolean).map((line) => line.split(" ") as [tag: string, date: string]);
 const versionList = `<ul>${versions.map(([tag, date]) => `<li><code>${SITE}engine/${tag}/broland.js</code>, ${date}</li>`).join("")}</ul>`;
 
+mermaid.initialize({ deterministic: true });
+/** A diagram as SVG, to fit the column of text. docs.css has its colours. */
+async function draw(file: string, code: string, index: number): Promise<string> {
+  try {
+    return (await mermaid.render(`diagram-${index}`, code, { availableWidth: 760 })).svg;
+  } catch (error) {
+    problems.push(`${file}: diagram ${index + 1}: ${(error as Error).message}`);
+    return "";
+  }
+}
+
 const pages = new Map<string, Page>();
 for (const file of [...new Bun.Glob("**/*.md").scanSync("docs")].sort()) {
   const text = (await Bun.file(`docs/${file}`).text()).replaceAll("engine/VERSION/", versions.length ? `engine/${versions[0][0]}/` : "engine/");
-  const html = Bun.markdown.html(text, { headings: { ids: true } }).replace("<!-- versions -->", versionList);
+  const diagrams = await Promise.all([...text.matchAll(/^```mermaid\n(.*?)^```$/gms)].map(([, code], i) => draw(file, code, i)));
+  const html = Bun.markdown.html(text, { headings: { ids: true } }).replace("<!-- versions -->", versionList)
+    .replace(/<pre><code class="language-mermaid">.*?<\/code><\/pre>/gs, () => `<div class="diagram">${diagrams.shift()}</div>`);
   const sections = [...html.matchAll(/<h2 id="([^"]+)">(.*?)<\/h2>(?:\s*<p class="h-label"><time datetime="([^"]+)">)?/g)]
     .map(([, id, text, at]) => ({ id, text: text.replace(/<[^>]+>/g, ""), at }));
   pages.set(file, {

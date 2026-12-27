@@ -15,7 +15,8 @@ The price is that nothing accumulates. There is no water budget and no memory. W
 ## What feeds what
 
 ```mermaid
-flowchart LR
+flowchart TD
+  accTitle: What feeds what in the weather
   C[Controls and seed] --> S[Storm systems]
   K[Climate: temperature, moisture] --> M
   S --> M[Weather map: cover, type, cirrus, base]

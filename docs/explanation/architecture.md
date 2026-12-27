@@ -6,32 +6,15 @@ BROLAND is one page with no runtime dependencies. TypeScript decides what to do,
 
 ```mermaid
 flowchart TD
-  main["main.ts: device, camera and page, runs the frame"]
-  globe["globe.ts: all systems of one body"]
-  subgraph ui["Interface"]
-    shell["shell"]
-    studio["studio"]
-    editor["editor, paint tabs"]
-    world["world"]
-  end
-  subgraph view["Picture"]
-    sky["sky"]
-    clouds["clouds"]
-    terrain["terrain"]
-    plants["plants"]
-    water["ocean, rivers"]
-    extra["roads, fall, lightning, shadows, relief"]
-  end
-  subgraph model["Model of the planet"]
-    planet["planet"]
-    vector["vector"]
-    paint["paint store"]
-    air["weather, wind, precipitation"]
-    content["flora, forest"]
-  end
-  nav["nav"]
-  sim["sim"]
-  contracts["contracts.ts"]
+  accTitle: The modules of the engine and which of them use which
+  main["<b>main.ts</b><br/>device, camera and page, runs the frame"]
+  globe["<b>globe.ts</b><br/>all systems of one body"]
+  ui["<b>Interface</b><br/>shell, studio, editor, paint tabs, world"]
+  sim["<b>sim</b><br/>the world as a simulator sees it"]
+  view["<b>Picture</b><br/>sky, clouds, terrain, plants, ocean, rivers, roads, fall, lightning, shadows, relief"]
+  nav["<b>nav</b><br/>camera, walking, flying"]
+  model["<b>Model of the planet</b><br/>planet, vector, paint store, weather, wind, precipitation, flora, forest"]
+  contracts["<b>contracts.ts</b>"]
 
   main --> globe
   main --> nav
@@ -42,9 +25,8 @@ flowchart TD
   ui --> model
   ui --> nav
   view --> model
-  sim --> water
-  sim --> air
-  sim --> planet
+  sim --> view
+  sim --> model
   sim --> nav
   nav --> contracts
   view --> contracts

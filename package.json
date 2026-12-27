@@ -13,6 +13,7 @@
   "devDependencies": {
     "@types/bun": "^1.5.0",
     "@webgpu/types": "^0.1.74",
+    "mermaid": "13.0.0",
     "typescript": "^7.1.2"
   }
 }

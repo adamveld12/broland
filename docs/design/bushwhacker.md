@@ -20,6 +20,7 @@ A multiplayer version of the bush planes example. Status: the relay server (`rel
 
 ```mermaid
 flowchart LR
+  accTitle: The parts of Bushwhacker
   K[Flight kit, own plane only] --> E[bitECS entities]
   E <-->|state, control| R[Relay server]
   E --> D[Instanced models]
