@@ -1,0 +1,21 @@
+{
+  "bush-planes.js": "../bush-planes/assets/bush-planes.js",
+  "kestrel.glb": "../bush-planes/assets/models/kestrel.glb",
+  "kestrel.json": "../bush-planes/assets/models/kestrel.json",
+  "kestrel.pdf": "../bush-planes/assets/specs/kestrel.pdf",
+  "osprey.glb": "../bush-planes/assets/models/osprey.glb",
+  "osprey.json": "../bush-planes/assets/models/osprey.json",
+  "osprey.pdf": "../bush-planes/assets/specs/osprey.pdf",
+  "lynx.glb": "../bush-planes/assets/models/lynx.glb",
+  "lynx.json": "../bush-planes/assets/models/lynx.json",
+  "lynx.pdf": "../bush-planes/assets/specs/lynx.pdf",
+  "veyra.glb": "../bush-planes/assets/models/veyra.glb",
+  "veyra.json": "../bush-planes/assets/models/veyra.json",
+  "veyra.pdf": "../bush-planes/assets/specs/veyra.pdf",
+  "torren.glb": "../bush-planes/assets/models/torren.glb",
+  "torren.json": "../bush-planes/assets/models/torren.json",
+  "torren.pdf": "../bush-planes/assets/specs/torren.pdf",
+  "torrenpolar.glb": "../bush-planes/assets/models/torrenpolar.glb",
+  "torrenpolar.json": "../bush-planes/assets/models/torrenpolar.json",
+  "torrenpolar.pdf": "../bush-planes/assets/specs/torrenpolar.pdf"
+}

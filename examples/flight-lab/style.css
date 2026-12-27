@@ -1,0 +1,61 @@
+/* Where things go. The look is the design system's, in front of this in style.css. */
+
+/* A page that scrolls, unlike the engine's. */
+body {
+  overflow: auto;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.lab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  align-items: start;
+  gap: 16px;
+  padding: 16px;
+}
+
+@media (max-width: 800px) {
+  .lab {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.column, .h-card > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
+.links {
+  display: flex;
+  gap: 16px;
+}
+
+.links a {
+  color: inherit;
+}
+
+.viewport {
+  position: relative;
+  height: max(320px, 60vh);
+}
+
+.viewport canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.actions {
+  flex-wrap: wrap;
+}
+
+.chart {
+  width: 100%;
+  height: 130px;
+}
