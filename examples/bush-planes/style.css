@@ -73,6 +73,8 @@
 
 .cards dl {
   margin: 0;
+  /* A long value wraps, in place of widening the card. */
+  grid-template-columns: auto minmax(0, 1fr);
 }
 
 .cards dl > [hidden],

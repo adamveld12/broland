@@ -171,7 +171,7 @@ async function start(broland: Broland): Promise<void> {
     fresh = true;
     look = loaded;
     dress(look);
-    camera.eye = look.seat.eye;
+    camera.fit(look.seat);
     startOver();
   }
 
@@ -236,8 +236,18 @@ async function start(broland: Broland): Promise<void> {
   }, true);
   window.addEventListener("keyup", (event) => held.delete(event.code));
   window.addEventListener("blur", () => held.clear());
+  /** Whether the held button went down on a switch, so that it turns no view. */
+  let pressed = false;
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    const channel = !edit.away && flying && VIEWS[camera.view] === "Pilot"
+      ? look?.seat.pick(event.offsetX, event.offsetY, canvas.clientWidth, canvas.clientHeight)
+      : null;
+    pressed = !!channel;
+    if (channel) work(channel, event.shiftKey);
+  });
   canvas.addEventListener("pointermove", (event) => {
-    if (edit.away || !(event.buttons & 1)) return;
+    if (edit.away || pressed || !(event.buttons & 1)) return;
     camera.drag(event.movementX, event.movementY);
   });
   camera.zoom.listen(canvas, () => !edit.away);

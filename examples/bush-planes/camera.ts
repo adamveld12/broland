@@ -1,11 +1,14 @@
-/** The four views of the plane, taken with `sim.look`: chase, tail, pilot and side. */
-import type { Eye } from "./cockpit.ts";
+/** The views of the plane, taken with `sim.look`: chase, tail, pilot, side and, of a transport, its cargo ramp. */
+import type { Cockpit, Eye } from "./cockpit.ts";
 import type { Vec3 } from "../../src/contracts.ts";
 import type { Probe, Simulators } from "../../src/sim/index.ts";
 import type { Pose } from "./flight.ts";
 import { Zoom } from "../shared/zoom.ts";
 
-export const VIEWS = ["Chase", "Tail", "Pilot", "Side"] as const;
+export const VIEWS = ["Chase", "Tail", "Pilot", "Side", "Cargo"] as const;
+
+/** Metres: the span the distances of the outside views are for. */
+const SPAN = 11;
 
 /** Least metres of the eye above the ground or water. */
 const CLEAR = 1.5;
@@ -22,8 +25,10 @@ export class Camera {
   /** How far a drag has turned the view, radians. */
   yaw = 0;
   pitch = 0;
-  /** The pilot's seat, of the plane being flown. */
-  eye: Eye = { at: [0, 0.7, 0.3], tilt: 0 };
+  /** The pilot's seat, size and cargo ramp of the plane being flown. */
+  private eye: Eye = { at: [0, 0.7, 0.3], tilt: 0 };
+  private size = 1;
+  private ramp: Vec3 | null = null;
   private readonly ground: Probe;
   /** The eye from the plane, smoothed; null to jump there. */
   private offset: Vec3 | null = null;
@@ -32,8 +37,20 @@ export class Camera {
     this.ground = sim.probe();
   }
 
+  /** Takes up another plane. */
+  fit({ eye, span, ramp }: Cockpit): void {
+    if (this.eye === eye) return;
+    this.eye = eye;
+    this.size = Math.max(1, span / SPAN);
+    this.ramp = ramp;
+    this.zoom.reset();
+    this.yaw = this.pitch = 0;
+    if (!ramp && VIEWS[this.view] === "Cargo") this.view = 0;
+  }
+
   next(): void {
     this.view = (this.view + 1) % VIEWS.length;
+    if (!this.ramp && VIEWS[this.view] === "Cargo") this.view = 0;
     this.yaw = this.pitch = 0;
   }
 
@@ -67,16 +84,28 @@ export class Camera {
       roll = up;
       this.offset = null;
     } else {
-      const wanted: Vec3 = view === "Tail"
+      const size = this.size;
+      /** What the view looks at, from the plane. */
+      let target: Vec3, wanted: Vec3;
+      if (view === "Cargo") {
+        const [x, y, z] = this.ramp!;
+        target = add(add(add([0, 0, 0], right, x), up, y + 0.8), forward, -z);
+        wanted = add(target, towards(forward, right, up, Math.PI + 0.35 + this.yaw, 0.12 + this.pitch), this.zoom.distance(16));
+      } else if (view === "Tail") {
         // Fixed behind the tail, banking with the plane.
-        ? add(add([0, 0, 0], towards(forward, right, up, Math.PI + this.yaw, this.pitch), this.zoom.distance(11)), up, 2.8)
-        : add(add([0, 0, 0], towards(nose, east, vertical, (view === "Side" ? Math.PI / 2 : Math.PI) + this.yaw, (view === "Side" ? 0.08 : 0.16) + this.pitch), this.zoom.distance(view === "Side" ? 20 : 19)), vertical, 1);
-      const share = this.offset ? 1 - Math.exp(-dt * (view === "Tail" ? 10 : 4)) : 1;
+        target = add([0, 0, 0], up, 1.5 * size);
+        wanted = add(add([0, 0, 0], towards(forward, right, up, Math.PI + this.yaw, this.pitch), this.zoom.distance(11 * size)), up, 2.8 * size);
+      } else {
+        const side = view === "Side";
+        target = add([0, 0, 0], vertical, side ? 0 : size);
+        wanted = add(add([0, 0, 0], towards(nose, east, vertical, (side ? Math.PI / 2 : Math.PI) + this.yaw, (side ? 0.08 : 0.16) + this.pitch), this.zoom.distance((side ? 20 : 19) * size)), vertical, size);
+      }
+      const fixed = view === "Tail" || view === "Cargo";
+      const share = this.offset ? 1 - Math.exp(-dt * (fixed ? 10 : 4)) : 1;
       this.offset = add(this.offset ?? wanted, add(wanted, this.offset ?? wanted, -1), share);
       eye = add(position, this.offset, 1);
-      const target = add(position, view === "Side" ? [0, 0, 0] : view === "Tail" ? up : vertical, view === "Tail" ? 1.5 : 1);
-      look = add(target, eye, -1);
-      if (view === "Tail") roll = up;
+      look = add(add(position, target, 1), eye, -1);
+      if (fixed) roll = up;
     }
     // Never under the ground or water; the pilot's eye stays in its seat.
     const [below] = this.ground.sample([eye]);

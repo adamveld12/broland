@@ -20,6 +20,11 @@ export class Zoom {
     }, { capture: true, passive: false });
   }
 
+  reset(): void {
+    this.factor = 1;
+    this.lift = 0;
+  }
+
   /** A camera `base` metres out, zoomed. */
   distance(base: number): number {
     this.factor = Math.min(FARTHEST / base, Math.max(NEAREST, this.factor));
