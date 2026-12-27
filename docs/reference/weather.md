@@ -72,7 +72,7 @@ The Places menu (`src/globe.ts`) has three weather destinations.
 
 | Entry | Where it goes | If none |
 |---|---|---|
-| Storm at sea | 10 m above deep open sea on the windy side of a deep low (`Wind.stormAtSea`) | "There is no storm at sea just now." |
+| Storm at sea | About 3 m above the waves of deep open sea, facing the wind, on the windy side of a deep low (`Wind.stormAtSea`) | "There is no storm at sea just now." |
 | Rain | The land point with the heaviest rain, by day if possible (`Precipitation.rainyPlace`) | "It rains nowhere on land just now." |
 | Thunderstorm | 15 km from the tower with the most flashes, looking at it, 60 m above land or 30 m above sea (`Precipitation.stormyPlace`) | "There is no thunderstorm anywhere just now." |
 

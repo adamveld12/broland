@@ -11,6 +11,7 @@ import { normalize } from "../nav/math.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import { setBasis } from "../shadows/index.ts";
 import type { Wind } from "../wind/index.ts";
+import dropsSource from "./drops.wgsl" with { type: "text" };
 import source from "./fall.wgsl" with { type: "text" };
 
 /** Metres a second that the four kinds of drop and of flake fall at. */
@@ -96,7 +97,7 @@ export class Fall {
       viewProj: new Float32Array(16),
       bindGroup: device.createBindGroup({ layout: casterLayout, entries: [{ binding: 0, resource: { buffer: this.coverBuffer } }] }),
     };
-    const module = device.createShaderModule({ label: "fall", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${source}` });
+    const module = device.createShaderModule({ label: "fall", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${dropsSource}\n${source}` });
     const over: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const pipeline = (kind: string): GPURenderPipeline => device.createRenderPipeline({
       label: `fall ${kind}`,

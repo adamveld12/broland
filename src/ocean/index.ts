@@ -66,6 +66,10 @@ export class Ocean implements OceanSurface {
   get state(): SeaState | null {
     return this.sea?.state ?? null;
   }
+  /** m/s of the wind under which a fully grown sea would break as much as the one at the camera; 0 without waves. */
+  get breaking(): number {
+    return this.sea ? this.eased.breaking : 0;
+  }
   /** No wave rises or falls further than this from sea level, metres. */
   get maxHeight(): number {
     return this.params[24];

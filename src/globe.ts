@@ -9,6 +9,7 @@ import { CloudRenderer } from "./clouds/render/index.ts";
 import { SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
 import { Editor } from "./editor/index.ts";
 import { Fall } from "./fall/index.ts";
+import { Spray } from "./fall/spray.ts";
 import type { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Lightning } from "./lightning/index.ts";
 import { normalize, type Navigator } from "./nav/index.ts";
@@ -251,6 +252,8 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   yield;
   const ocean = new Ocean(device, body, heightField, wind, cloudField.weather);
   yield;
+  const spray = new Spray(device, body, uniforms.layout, lighting, wind, ocean, heightField);
+  yield;
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
   const lightning = new Lightning(device, body, uniforms.layout, precipitation, (dir) => heightField.heightAt(dir));
@@ -353,11 +356,13 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
     });
   };
-  /** Flies 10 m above the sea in the strong winds of the strongest low. */
+  /** Rides the waves in the strong winds of the deepest low, looking to where they come from. */
   const goToStorm = (): void => {
     const dir = wind.stormAtSea();
     if (!dir) return say("There is no storm at sea just now.");
-    hover(dir, 10);
+    hover(dir, 3);
+    const blowing = wind.at(dir, 10, { gusts: false, terrain: false });
+    navigator.face(normalize(addScaled(scale(blowing, -1), dir, dot(blowing, dir))));
   };
   const windHere: [number, number, number] = [0, 0, 0];
   let airHere = localAir.at([1, 0, 0], Infinity, airPlace);
@@ -468,6 +473,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       localAir.update(view.sunOffset);
       airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
       ocean.update(view, waveStep, encoder);
+      spray.update(view, waveStep);
       sim.dispatch(encoder);
       // After the simulators' steps, which move their hulls.
       ocean.wake.update(view, encoder);
@@ -517,6 +523,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, cloudField.present ? clouds : undefined,
         (pass) => {
           balls.draw(pass, cloudField.present);
+          spray.draw(pass, targets.depth, uniforms.bindGroup);
           fall.draw(pass, targets.depth, uniforms.bindGroup);
         },
         cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);

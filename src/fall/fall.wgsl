@@ -1,5 +1,5 @@
-// Drops, flakes and splashes of src/fall/index.ts. Frame and the lighting are
-// prepended.
+// Drops, flakes and splashes of src/fall/index.ts. Frame, the lighting and
+// drops.wgsl are prepended.
 
 struct fall_Params {
   // Where each kind's lattice is from the camera, metres, wrapped.
@@ -31,13 +31,6 @@ struct fall_Varyings {
   @location(4) @interpolate(flat) base: vec3f,
 }
 
-fn fall_random(n: u32) -> vec4f {
-  var v = n * vec4u(1664525u, 2654435761u, 3266489917u, 668265263u) + vec4u(1013904223u, 374761393u, 1274126177u, 2246822519u);
-  v = (v ^ (v >> vec4u(15u))) * 0x2c1b3c6du;
-  v = (v ^ (v >> vec4u(13u))) * 0x297a2d39u;
-  return vec4f(v >> vec4u(16u)) / 65535.0;
-}
-
 // Whether a crown keeps off what falls to camera + p. `luck`, 0 to 1, lets some
 // drip through.
 fn fall_sheltered(p: vec3f, luck: f32) -> bool {
@@ -48,21 +41,9 @@ fn fall_sheltered(p: vec3f, luck: f32) -> bool {
   return textureLoad(fall_cover, vec2u(at), 0) > clip.z + 0.001;
 }
 
-// What a drop or a flake at camera + offset sends to the camera.
-fn fall_light(offset: vec3f, snow: bool) -> vec3f {
-  let light = sky_lightAt(offset);
-  let c = dot(normalize(offset), sky_u.sunDir);
-  if (snow) {
-    return 1.3 * (light.diffuse + 0.5 * light.sun + sky_u.night) / sky_PI;
-  }
-  // A drop passes on a wide view of the sky, and much of the sun behind it.
-  let forward = 0.36 / (4.0 * sky_PI * pow(1.64 - 1.6 * c, 1.5));
-  return 1.3 * (light.diffuse + sky_u.night) / sky_PI + light.sun * forward * 0.4;
-}
-
 @vertex
 fn fall_drop(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> fall_Varyings {
-  let r = fall_random(instance);
+  let r = drops_random(instance);
   let snow = r.w < fall_u.snow;
   let kind = (instance & 3u) + select(0u, 4u, snow);
   // Half fill a small box, so that there are enough close by.
@@ -105,7 +86,7 @@ fn fall_hidden(position: vec4f) -> bool {
 fn fall_dropColour(in: fall_Varyings) -> @location(0) vec4f {
   if (fall_hidden(in.position)) { discard; }
   let alpha = in.alpha * (1.0 - in.uv.x * in.uv.x) * (1.0 - in.uv.y * in.uv.y);
-  return vec4f(fall_light(in.offset, in.snow == 1u) * alpha, alpha);
+  return vec4f(drops_light(in.offset, in.snow == 1u) * alpha, alpha);
 }
 
 // The scene's surface seen in the direction of camera + p; zero for sky.
@@ -124,10 +105,10 @@ fn fall_surface(p: vec3f) -> vec3f {
 @vertex
 fn fall_splash(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> fall_Varyings {
   // Four a second, each at a new place.
-  let own = fall_random(instance).x;
+  let own = drops_random(instance).x;
   let turn = fall_u.clock * 4.0 + own;
   let age = fract(turn);
-  let r = fall_random(instance + 7919u * (1u + u32(turn) % 2400u));
+  let r = drops_random(instance + 7919u * (1u + u32(turn) % 2400u));
   let at = (fract(r.xyz + fall_u.ground / 18.0 + 0.5) - 0.5) * 18.0;
   let up = fall_u.up;
   let flat = at - up * dot(at, up);
@@ -153,5 +134,5 @@ fn fall_splashColour(in: fall_Varyings) -> @location(0) vec4f {
   let d = length(in.uv);
   // Broken into droplets.
   let alpha = in.alpha * smoothstep(0.35, 0.7, d) * (1.0 - smoothstep(0.75, 1.0, d)) * (0.55 + 0.45 * cos(in.uv.x * 11.0));
-  return vec4f(fall_light(in.offset, false) * alpha, alpha);
+  return vec4f(drops_light(in.offset, false) * alpha, alpha);
 }

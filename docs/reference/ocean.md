@@ -21,6 +21,7 @@ Water lies wherever the terrain is below 0 m. There is one sea level.
 | Swell | Up to three longer wave trains from distant storms, or left by a wind that turned | Storms of the last four days; land in the way |
 | Shallow water | Long waves shrink in shallows and are flat at the shoreline | Water depth |
 | Whitecaps | Breaking crests from about 4 m/s of wind, with lace-like foam that fades; lines of old foam along the wind above 11 m/s | Wind speed and wave period |
+| Spray | Puffs torn off breaking crests and blown downwind, within 80 m of the camera | Wind from 13 m/s, full at 22; less in young seas, none in water under 8 m deep |
 | Shore wash | A foam front running up and back in water under 1.2 m deep | Depth; repeats out of step along the shore |
 | Colour | Dark blue deep water, green shallows, visible sea bed down to 80 m depth | Depth, sun, sky, cloud |
 | Reflections | Sky, clouds and sun glitter; wider and duller where waves are smaller than a pixel | Wind speed, view distance |
@@ -31,7 +32,7 @@ Controls:
 
 - **Wind strength** (Sky tab), 0× to 3×, default 1×. It scales the winds, and so the waves. At 0 there is no storm swell. See [wind](wind.md).
 - The time controls. Waves run on real time, at most 0.1 s per frame, and stop when the planet's clock is stopped. A faster clock changes the weather, not the speed of the waves.
-- **Storm at sea** in the places menu flies the camera 10 m above the sea near a deep low.
+- **Storm at sea** in the places menu puts the camera about 3 m above the waves near a deep low, facing them. It [rides them](navigation.md).
 - The on-screen readout shows the significant wave height (m) and peak period (s) while the camera is over the sea and below 1000 m.
 
 The sea is computed once, for the camera's place. Waves far away use the same wave field, with the roughness of the local wind.
@@ -87,6 +88,8 @@ Waves in shallow water are reduced per grid: by tanh(2πd/λ) for depth d and a 
 `ocean_surface` (`surface.wgsl`) returns a normal, the wind axis, the unresolved slope variance along and across the wind, and foam. Within 5 km it uses the camera's sea; beyond 60 km only the wind of each place; between, a blend.
 
 Whitecap coverage follows Monahan and O'Muircheartaigh 1980: 3.84·10⁻⁶ U^3.41, faded in between 3.5 and 5.5 m/s. It levels off at about a tenth above 20 m/s. Near the camera U is lessened for young seas, by (0.84 / wave age)^0.32, as short waves break less (after Zhao and Toba 2001): close to a coast that the wind blows off there is little foam. Near the camera the foam is drawn where crests break; where it is smaller than a pixel the mean coverage is used. Foam drifts at 2 % of the wind speed and fades to 1/e in 3.5 s.
+
+Spray (`src/fall/spray.ts`, `spray.wgsl`) keeps nothing for its 16,000 puffs. They sit on a lattice on the water around the camera, and each shows only while the foam under it is fresh and on the upper half of a wave. It lasts 1.5 s, is thrown up and carried at 0.35 to 0.85 of the wind.
 
 `shade_water` (`src/sky/lighting.wgsl`) mixes the water's own light and the reflected sky by a mean Fresnel term, adds sun glitter with Smith shadowing for Gaussian slopes, and lays foam on top. Reflections come from a sky map near the ground and from a sky table and cloud cover otherwise.
 
