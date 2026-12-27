@@ -121,6 +121,11 @@ export interface Globe {
   draw(encoder: GPUCommandEncoder, view: ViewState): void;
   /** Adds the air and what is in it to the scene, which `frame.hdr` holds; returns the finished image. */
   finish(frame: FrameTargets, view: ViewState): GPUTextureView;
+  /**
+   * After the submit, reads back what the frame asked of the GPU. Not in `prepare`: WebKit
+   * sends the uploads so far whenever a buffer is mapped, and needs a further command buffer for the rest.
+   */
+  collect(): void;
 }
 
 /** Yields between systems, so that the making can be spread over frames. */
@@ -474,6 +479,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       scene.drawTransparent(encoder, image, targets.depth, view);
       return image;
     },
+    collect() {
+      ocean.collect();
+      terrain.collect();
+      precipitation.collect();
+    },
   };
 }
 
@@ -569,5 +579,6 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
       scene.drawTransparent(frame.encoder, image, targets.depth, view);
       return image;
     },
+    collect: () => terrain.collect(),
   };
 }

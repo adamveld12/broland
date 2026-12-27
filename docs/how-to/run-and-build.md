@@ -78,6 +78,7 @@ Each git tag such as `v0.1.0` becomes a version at `engine/<tag>/`, which pages 
 | … allows N texture array layers and 512 are needed | Use another browser or a newer computer |
 | The graphics device was lost | Reload |
 | The page reloads by itself after a while | Turn on **Save memory (60 fps)** in the Settings tab (V) |
+| Frames get slower the longer the page is open, as in Tern's browser | Turn on **Save memory (60 fps)**, which at least halves how fast it builds up; to be rid of it, close the page and open a new one |
 
 Timestamp queries are optional. Without them the debug view shows no GPU time.
 

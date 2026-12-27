@@ -118,6 +118,11 @@ export class Crossing {
     aside.ready ||= aside.quiet >= QUIET_FRAMES || aside.waited > LIMIT;
   }
 
+  /** After the submit, as the shown globe's own. */
+  collect(): void {
+    this.aside?.globe?.collect();
+  }
+
   private make(placed: Placed): void {
     const aside: Aside = { placed, globe: null, ready: false, quiet: 0, waited: 0, idle: 0 };
     this.aside = aside;

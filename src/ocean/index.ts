@@ -362,7 +362,6 @@ export class Ocean implements OceanSurface {
   }
 
   update(view: ViewState, dt: number, encoder: GPUCommandEncoder): void {
-    this.collect();
     const up = this.follow(view.surfacePos);
     this.washTime = (this.washTime + dt) % WASH_PERIOD;
     this.elapsed += dt;
@@ -476,8 +475,8 @@ export class Ocean implements OceanSurface {
     }
   }
 
-  /** Maps the last frame's copy, which has been submitted by now. */
-  private collect(): void {
+  /** Maps the last update's copy. Call once its encoder has been submitted. */
+  collect(): void {
     const buffer = this.copied;
     if (!buffer) return;
     this.copied = null;

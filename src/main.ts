@@ -185,6 +185,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     studio.draw(encoder, output, targets.depth, uniforms.bindGroup);
     timer.resolve(encoder);
     device.queue.submit([encoder.finish()]);
+    globe.collect();
+    crossing.collect();
     sim.collect();
     timer.collect();
     cursor.collect();

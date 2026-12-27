@@ -205,7 +205,6 @@ export class Precipitation {
    */
   update(view: ViewState, encoder: GPUCommandEncoder, clouds: boolean, temperature: number): void {
     this.temperature = temperature;
-    this.collect();
     const weather = this.weather;
     if (weather.systems.version !== this.version) {
       this.version = weather.systems.version;
@@ -413,8 +412,8 @@ export class Precipitation {
     this.copied = { probe, cells, high: altitude > AIR };
   }
 
-  /** Maps the last frame's copy, which has been submitted by now. */
-  private collect(): void {
+  /** Maps the last update's copy. Call once its encoder has been submitted. */
+  collect(): void {
     const copied = this.copied;
     if (!copied) return;
     this.copied = null;

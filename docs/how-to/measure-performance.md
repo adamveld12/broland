@@ -14,7 +14,7 @@ Find out what a change costs in GPU time and memory, against the budget of 7 ms 
 | GPU | GPU time of a frame, a few frames old. Compare with 7 ms |
 | GPU memory | All buffers and textures of the world, in MiB. 2.5 GB is about 2380 MiB |
 | Render scale | GPU times compare only at the same scale |
-| CPU | JavaScript time of a frame |
+| CPU | JavaScript time of a frame. Tern's browser never frees a command buffer and looks through all of them for each new one, so there it grows with the frames drawn: compare builds in newly opened pages of the same age |
 | FPS, 1% low | Smoothness, capped by the display |
 
 What the GPU time leaves out: the editor overlay and uploads made outside passes. It needs `timestamp-query`; otherwise it reads `n/a`.

@@ -330,7 +330,6 @@ export class Terrain {
    * encoder must be submitted before the next update. `aspect` is width / height.
    */
   update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number): void {
-    this.bounds.collect();
     this.frame++;
     this.drawn = 0;
     this.requestCount = 0;
@@ -368,6 +367,11 @@ export class Terrain {
     this.stats.tilesCached = this.cache.size;
     this.stats.tilesPending = pending;
     this.stats.gpuBytes = this.fixedBytes + this.bounds.gpuBytes + (this.producer.gpuBytes ?? 0);
+  }
+
+  /** Call once the encoder of the last update has been submitted. */
+  collect(): void {
+    this.bounds.collect();
   }
 
   /** The caller binds the Frame uniform to group 0 first. */
