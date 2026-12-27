@@ -743,9 +743,10 @@ fn surface(k: Climate, at: Point, slope: f32, lie: f32, aspect: f32, shares: arr
     * (1.0 - floor_);
   color = mix(color, snow, snowy);
   var roughness = mix(0.92, 0.55, snowy);
-  // Ponds in hollows: still, dark water.
-  color = mix(color, vec3f(0.018, 0.035, 0.035), at.mark.w);
-  roughness = mix(roughness, 0.08, at.mark.w);
+  // Ponds in hollows: still, dark water. Where snow lies they are frozen under it.
+  let pond = at.mark.w * (1.0 - snowy);
+  color = mix(color, vec3f(0.018, 0.035, 0.035), pond);
+  roughness = mix(roughness, 0.08, pond);
   if (height < 0.0) {
     color = mix(beach * 0.7, vec3f(0.09, 0.085, 0.07), smoothstep(5.0, 200.0, -height));
     color = mix(color, vec3f(0.05, 0.036, 0.018), wetland);

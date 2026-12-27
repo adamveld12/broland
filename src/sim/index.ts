@@ -381,7 +381,8 @@ export class Simulators {
       { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 });
     const here = this.precipitation.here;
     const surface = surfaceAt(land, {
-      road, water, flooded: ground < 0 || inland > ground || pond > 0.5,
+      // Thaw ponds in a snow field are frozen under the snow.
+      road, water, flooded: ground < 0 || inland > ground || (pond > 0.5 && !land.snowfield),
       ice: inland > Math.max(ground, 0) ? this.iceAt(dir) : -Infinity,
       snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
     }, { kind: "grass", under: "grass", snow: 0, wetness: 0 });
@@ -519,7 +520,7 @@ export class Simulators {
       sample.ice = iceCover(ice);
       surfaceAt(slot.land, {
         road: onDeck ? -1 : slot.road, water: onDeck ? Infinity : slot.shore,
-        flooded: !onDeck && (sample.depth > 0 || slot.pond > 0.5), ice,
+        flooded: !onDeck && (sample.depth > 0 || (slot.pond > 0.5 && !slot.land.snowfield)), ice,
         snow: here?.depth ?? 0, wetness: here?.wetness ?? 0,
       }, sample.surface);
       sample.soft = rutIn(slot.land, sample.surface).sink / MAX_SINK;
