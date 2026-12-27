@@ -135,6 +135,7 @@ fn detail(@builtin(global_invocation_id) id: vec3u) {
         let at = vertices[(first.y + j) * GRID + first.x + i].state;
         state.a += wx[i] * wy[j] * at.a;
         state.b += wx[i] * wy[j] * at.b;
+        state.c += wx[i] * wy[j] * at.c;
       }
     }
     bare_state = state;
