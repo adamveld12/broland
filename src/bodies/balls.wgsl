@@ -138,10 +138,12 @@ fn balls_look(dir: vec3f, pixel: f32) -> vec4f {
     let phase = acos(clamp(-dot(balls_ball.sun.xyz, c), -1.0, 1.0));
     let mean = balls_mean(phase) * balls_sunlight(vec3f(0.0));
     result = vec4f(mean * spread, min(spread, 1.0)) * (1.0 - whole);
-    // Too far to be seen for its size it is seen as a star is, by a power of its light: 1 for Mars at its nearest to Terra.
+    // Too far to be seen for its size it is seen as a star is, a little larger, by a power of its light: 1 for Mars at its nearest to Terra.
     let light = dot(mean, vec3f(0.2126, 0.7152, 0.0722));
-    let shown = 0.8 * min(pow(balls_ball.sunlight * light * s * s / 3e-10, 0.4), 1.5) * (1.0 - smoothstep(0.4, 2.0, size));
-    sky_planet = mean / max(light, 1e-9) * shown * pow(max(sky_u.exposure, 0.3), -0.7) * exp(-off * off);
+    let shown = 1.3 * min(pow(balls_ball.sunlight * light * s * s / 3e-10, 0.4), 1.5) * (1.0 - smoothstep(0.4, 2.0, size));
+    // Deeper than its colour is, of which the night takes most away.
+    let hue = pow(mean, vec3f(1.7));
+    sky_planet = hue / max(dot(hue, vec3f(0.2126, 0.7152, 0.0722)), 1e-12) * shown * pow(max(sky_u.exposure, 0.3), -0.7) * exp(-0.5 * off * off);
   }
   if (whole > 0.0) {
     // The nearest point of the sphere to this ray; at and beyond the edge, the limb.
