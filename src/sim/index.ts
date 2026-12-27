@@ -432,7 +432,7 @@ export class Simulators {
    * of `at` along the ground; none where no rail is built, which is far from the camera.
    */
   rails(at: Point, radius: number): Rail[] {
-    return this.railsAt(position(at), radius);
+    return this.railsAt(this.position(at), radius);
   }
 
   /**
