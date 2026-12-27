@@ -1,14 +1,16 @@
 /**
  * One wind for everything that moves with the air, in metres a second in surface
- * axes: the trades, westerlies and polar easterlies, the turning of the weather's
- * systems, the rise to a jet aloft, gusts, and on the CPU the lift and shelter
- * of the ground. It is a function of place, height, weather time, seed and the
- * controls alone. Heights are metres above the sea.
+ * axes: the slope of the air's pressure (weather/pressure.ts) balanced against
+ * the planet's turning and the ground's friction, the thermal wind that grows
+ * into a jet aloft, gusts, and on the CPU the lift and shelter of the ground.
+ * It is a function of place, height, weather time, season, seed and the controls
+ * alone. Heights are metres above the sea.
  *
  * CPU: `at` and `local`. A look back with `secondsAgo` (weather seconds) takes
  * the controls as they are now.
  *
- * GPU: `wgsl` declares `struct wind_Params` and the functions below, but no
+ * GPU: `wgsl` declares `struct wind_Params` and the functions below, with the
+ * pressure's, and needs `bodyWgsl` before it, once a module. It declares no
  * binding: the user declares `var<uniform> wind_params: wind_Params` in a group
  * of its own and binds `buffer`, which `update` writes each frame. `d` is the
  * unit direction of a point in surface axes, `offset` the point minus the camera
@@ -21,13 +23,14 @@
  * fn wind_gust(d: vec3f, altitude: f32, offset: vec3f, ground: f32) -> vec3f
  * fn wind_at(d: vec3f, altitude: f32, offset: vec3f, ground: f32) -> vec3f
  */
-import type { Body } from "../bodies/body.ts";
+import { gravityOf, type Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Air } from "../sky/air.ts";
-import { EQUINOX } from "../weather/heat.ts";
+import { contrastAt, SWING_LAND } from "../weather/heat.ts";
 import { START, type Weather } from "../weather/index.ts";
-import { BELT_EDGES, BELT_SPEEDS, LOWS, STATE, SYSTEMS, withBelts } from "../weather/systems.ts";
+import { CENTRE, DENSITY, newSlope, NORMAL, Pressure, spinAt, withPressure } from "../weather/pressure.ts";
+import { LOWS, SYSTEMS } from "../weather/systems.ts";
 import source from "./wind.wgsl" with { type: "text" };
 
 export interface WindOptions {
@@ -41,12 +44,14 @@ export interface WindOptions {
 
 type Out = [number, number, number];
 
-/** Metres a second at 10 m that a system of full strength turns at. */
-const SWIRL = 7.5;
-/** Tropical clusters turn more gently. */
-const TROPICAL = 0.65;
 /** The wind at 1 km over that at 10 m above the sea: the log profile's. */
 const GRADIENT = Math.log(1000 / 0.0002) / Math.log(10 / 0.0002);
+/** 1/s: how fast friction takes the wind, at the ground of sea and land, and above it. */
+const SEA_RUB = 2.5e-5;
+const LAND_RUB = 6e-5;
+const FREE_RUB = 1.5e-5;
+/** Temperature of the middle of the air, for the thermal wind. */
+const AIR_KELVIN = 260;
 /** Lattice spacings of the gusts, metres and seconds, and their shares. */
 const CELLS = [2000, 500, 150] as const;
 const PERIODS = [90, 30, 10] as const;
@@ -61,10 +66,9 @@ const REACH = 750;
 const LIFTED = 1500;
 /** Wind at sea that counts as a storm's. */
 const STORMY = 15;
-const DEG = Math.PI / 180;
 
-/** Words of wind_Params: the systems, two rows of numbers, the salts and three octaves. */
-const ROWS = SYSTEMS * 8;
+/** Words of wind_Params: the centres, two rows of numbers, the salts and three octaves. */
+const ROWS = SYSTEMS * CENTRE;
 const SALTS = ROWS + 8;
 const OCTAVES = ROWS + 12;
 const WORDS = OCTAVES + 3 * 8;
@@ -104,14 +108,8 @@ export class Wind {
   private readonly floats = new Float32Array(this.data);
   private readonly ints = new Int32Array(this.data);
 
-  /** The systems at `drift`, as `storms` reads them: centre, 1/radius, travel, signed strength. */
-  private readonly table = new Float64Array(SYSTEMS * 8);
-  private readonly states = new Float64Array(SYSTEMS * STATE);
-  private drift = NaN;
-  private seed = NaN;
-  private warmth = NaN;
-  private version = NaN;
-  private season = EQUINOX;
+  private readonly pressure: Pressure;
+  private readonly slope = newSlope();
 
   private readonly mean = new Float64Array(3);
   private readonly carry = new Float64Array(3);
@@ -128,14 +126,20 @@ export class Wind {
     private readonly air: Pick<Air, "settings">,
     private readonly heightAt: (dir: Vec3) => number,
   ) {
-    this.wgsl = withBelts(source)
+    this.pressure = new Pressure(body, weather);
+    this.wgsl = withPressure(body, source
       .replaceAll("${SYSTEMS}", String(SYSTEMS))
       .replace("${START}", START.join(", "))
+      .replace("${SWING_LAND}", SWING_LAND.toFixed(1))
+      .replaceAll("${DENSITY}", DENSITY.toFixed(3))
+      .replaceAll("${SEA_RUB}", String(SEA_RUB))
+      .replace("${LAND_RUB}", String(LAND_RUB))
+      .replaceAll("${FREE_RUB}", String(FREE_RUB))
+      .replace("${AIR_KELVIN}", AIR_KELVIN.toFixed(1))
       .replace("${GRADIENT}", GRADIENT.toFixed(6))
-      .replace("${SWIRL}", SWIRL.toFixed(3))
       .replace("${NORM}", NORM.toFixed(3))
       .replace("${CELLS}", CELLS.map((c) => c.toFixed(1)).join(", "))
-      .replace("${AMPLITUDES}", AMPLITUDES.map((a) => a.toFixed(3)).join(", "));
+      .replace("${AMPLITUDES}", AMPLITUDES.map((a) => a.toFixed(3)).join(", ")));
     this.buffer = device.createBuffer({ size: WORDS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   }
 
@@ -153,7 +157,7 @@ export class Wind {
   at(dir: Vec3, altitude: number, options?: WindOptions, out: Out = [0, 0, 0]): Out {
     const time = this.weather.time - (options?.secondsAgo ?? 0);
     const drift = this.weather.driftAt(time);
-    this.prepare(drift);
+    this.pressure.prepare(drift);
     const terrain = options?.terrain !== false;
     const ground = terrain ? this.heightAt(dir) : 0;
     this.flow(dir, altitude, ground, this.weather.fairAt(drift));
@@ -196,12 +200,14 @@ export class Wind {
   update(camera: Vec3): void {
     const time = this.weather.time;
     const drift = this.weather.driftAt(time);
-    this.prepare(drift);
+    this.pressure.prepare(drift);
     const f = this.floats, i = this.ints;
-    f.set(this.table, 0);
+    f.set(this.pressure.table, 0);
     f[ROWS] = this.scale;
     f[ROWS + 1] = this.top;
     f[ROWS + 2] = this.weather.fairAt(drift);
+    f[ROWS + 3] = this.pressure.shift;
+    f[ROWS + 10] = this.weather.season.land;
     for (let k = 0; k < 2; k++) {
       const turns = time / CARRY + 0.5 * k;
       const part = turns - Math.floor(turns);
@@ -223,24 +229,32 @@ export class Wind {
     this.device.queue.writeBuffer(this.buffer, 0, this.data);
   }
 
+  /** hPa at sea level there now. */
+  pressureAt(dir: Vec3): number {
+    const drift = this.weather.driftAt(this.weather.time);
+    this.pressure.prepare(drift);
+    return NORMAL + this.pressure.at(dir, this.weight(dir, this.weather.fairAt(drift)));
+  }
+
   /**
-   * A unit direction over deep open water in the strong ring of the strongest
+   * A unit direction over deep open water in the strong ring of the deepest
    * low with a storm's wind there, on its windiest side; failing that, the
    * windiest such place of any low, or null in a calm.
    */
   stormAtSea(): Vec3 | null {
-    this.prepare(this.weather.driftAt(this.weather.time));
-    const s = this.states;
-    const lows = Array.from({ length: LOWS }, (_, i) => i * STATE).sort((a, b) => s[b + 4] - s[a + 4]);
+    this.pressure.prepare(this.weather.driftAt(this.weather.time));
+    const table = this.pressure.table;
+    const lows = Array.from({ length: LOWS }, (_, i) => i * CENTRE).sort((a, b) => table[a + 4] - table[b + 4]);
     let best: Vec3 | null = null, windiest = 0;
     for (const low of lows) {
-      // Copied, as `at` may move the states to another time.
-      const [x, y, z, radius] = s.subarray(low, low + 4);
+      const [x, y, z, inverseReach] = table.subarray(low, low + 4);
+      // The wind is strongest at 0.3 of the reach.
+      const ring = 0.3 / inverseReach;
       const flat = Math.hypot(x, y);
       const ex = -y / flat, ey = x / flat;
       for (let k = 0; k < 16; k++) {
         const angle = (k * Math.PI) / 8;
-        const e = 0.6 * radius * Math.cos(angle), n = 0.6 * radius * Math.sin(angle);
+        const e = ring * Math.cos(angle), n = ring * Math.sin(angle);
         const px = x + e * ex - n * z * ey, py = y + e * ey + n * z * ex, pz = z + n * flat;
         const l = Math.hypot(px, py, pz);
         const dir: Vec3 = [px / l, py / l, pz / l];
@@ -274,102 +288,53 @@ export class Wind {
     return Math.max(0, this.heightAt(p));
   }
 
-  private prepare(drift: number): void {
-    const { seed, temperature } = this.weather.settings;
-    const { systems, season } = this.weather;
-    if (drift === this.drift && seed === this.seed && temperature === this.warmth && systems.version === this.version && season === this.season) return;
-    this.drift = drift;
-    this.seed = seed;
-    this.warmth = temperature;
-    this.version = systems.version;
-    this.season = season;
-    const s = this.states, table = this.table;
-    systems.state(s, seed, drift, temperature, season);
-    for (let i = 0; i < SYSTEMS; i++) {
-      const from = i * STATE, at = i * 8;
-      const x = s[from], y = s[from + 1], z = s[from + 2], kind = s[from + 7];
-      const flat = Math.hypot(x, y);
-      const lat = Math.atan2(z, flat) / DEG;
-      const a = Math.abs(lat);
-      // Its travel less the wind that its own latitude has anyway.
-      const u = s[from + 8] - eastward(a);
-      const n = s[from + 9] - northward(z, a);
-      const ex = -y / flat, ey = x / flat;
-      table[at] = x;
-      table[at + 1] = y;
-      table[at + 2] = z;
-      table[at + 3] = 1 / s[from + 3];
-      table[at + 4] = u * ex - n * z * ey;
-      table[at + 5] = u * ey + n * z * ex;
-      table[at + 6] = n * flat;
-      table[at + 7] = Math.sign(kind) * s[from + 4] * (Math.abs(kind) > 1.5 ? TROPICAL : 1);
-    }
+  /** How much of the centres' depth the point feels: the player's start is spared them for a while. */
+  private weight([x, y, z]: Vec3, fair: number): number {
+    return fair > 0 ? 1 - fair * (1 - smoothstep(0.08, 0.16, Math.hypot(x - START[0], y - START[1], z - START[2]))) : 1;
+  }
+
+  /** As wind_thermal. */
+  private thermal(z: number, altitude: number): number {
+    const f = Math.abs(spinAt(this.body, z));
+    const gradient = (contrastAt(z, 0.4, this.weather.season) * 180) / Math.PI / this.body.radius;
+    const height = Math.min(11_000, Math.max(1000, altitude)) - 1000;
+    // Friction stands in where the turning is too weak, and it dies out towards the equator.
+    return (((gravityOf(this.body) / AIR_KELVIN) * gradient * f) / (f * f + FREE_RUB * FREE_RUB)) * height
+      * smoothstep(0, 0.26, Math.abs(z));
   }
 
   /** As wind_flow: fills `mean`, `carry` and `gust`. */
   private flow(dir: Vec3, altitude: number, ground: number, fair: number): void {
     const [x, y, z] = dir;
-    const flat = Math.hypot(x, y);
-    const lat = Math.atan2(z, flat) / DEG;
-    const a = Math.abs(lat);
-    const u = eastward(a), n = northward(z, a);
-    const ex = -y / Math.max(flat, 1e-6), ey = x / Math.max(flat, 1e-6);
-
     const land = smoothstep(0, 100, ground);
     const above = altitude - Math.max(ground, 0);
     const z0 = Math.exp(Math.log(0.0002) + (Math.log(0.1) - Math.log(0.0002)) * land);
-    const surface = (GRADIENT * Math.log(Math.min(1000, Math.max(1, above)) / z0)) / Math.log(1000 / z0);
+    // The log profile, 1 at 1 km above the ground.
+    const surface = Math.log(Math.min(1000, Math.max(1, above)) / z0) / Math.log(1000 / z0);
     const top = this.top;
     const fade = 1 - smoothstep(0.24 * top, top, altitude);
-    const jet = 1.5 + smoothstep(BELT_EDGES[0], BELT_EDGES[1], a) * (1 - smoothstep(BELT_EDGES[2], BELT_EDGES[3], a));
-    const belts = surface + (jet - surface) * smoothstep(1000, 10000, altitude);
-    const stormy = surface * (1 - smoothstep(6000, 16000, altitude));
-    const inflow = 20 * DEG * (1 - smoothstep(200, 2000, above));
-    const c = Math.cos(inflow), i = Math.sin(inflow);
-    const c0 = Math.cos(20 * DEG), i0 = Math.sin(20 * DEG);
-    const weight = fair > 0
-      ? 1 - fair * (1 - smoothstep(0.08, 0.16, Math.hypot(x - START[0], y - START[1], z - START[2])))
-      : 1;
+    const { rise, turn, storm } = this.pressure.slope(dir, this.weight(dir, fair), this.slope);
+    const groundRub = SEA_RUB + (LAND_RUB - SEA_RUB) * land;
+    const rub = groundRub + (FREE_RUB - groundRub) * smoothstep(200, 2000, above);
+    // The wind of the slope at the ground weakens aloft, where the thermal wind takes over.
+    const low = 1 - 0.5 * smoothstep(1000, 10000, altitude);
+    const flat = Math.max(Math.hypot(x, y), 1e-6);
+    const u = this.thermal(z, altitude);
 
-    let sx = 0, sy = 0, sz = 0, tx = 0, ty = 0, tz = 0, stormness = 0;
-    const table = this.table;
-    for (let at = 0; at < table.length; at += 8) {
-      const px = table[at], py = table[at + 1], pz = table[at + 2], inverse = table[at + 3];
-      const dx = x - px, dy = y - py, dz = z - pz;
-      const away = Math.sqrt(dx * dx + dy * dy + dz * dz) * inverse;
-      const strength = table[at + 7] * weight;
-      if (away >= 2 || strength === 0) continue;
-      const q = away / 0.6;
-      const k = (SWIRL * Math.exp(0.5 * (1 - q * q)) * (1 - smoothstep(1.4, 2, away)) * inverse) / 0.6;
-      const size = Math.abs(strength);
-      const reach = Math.min(size, 1) * (1 - smoothstep(0.6, 2, away));
-      const gx = table[at + 4], gy = table[at + 5], gz = table[at + 6];
-      const radial = gx * x + gy * y + gz * z;
-      const mx = reach * (gx - x * radial), my = reach * (gy - y * radial), mz = reach * (gz - z * radial);
-      // Around the centre, and in towards it.
-      const ax = py * z - pz * y, ay = pz * x - px * z, az = px * y - py * x;
-      const towards = px * x + py * y + pz * z;
-      const ix = px - x * towards, iy = py - y * towards, iz = pz - z * towards;
-      sx += k * (strength * c * ax + size * i * ix) + mx;
-      sy += k * (strength * c * ay + size * i * iy) + my;
-      sz += k * (strength * c * az + size * i * iz) + mz;
-      tx += k * (strength * c0 * ax + size * i0 * ix) + mx;
-      ty += k * (strength * c0 * ay + size * i0 * iy) + my;
-      tz += k * (strength * c0 * az + size * i0 * iz) + mz;
-      stormness += reach;
-    }
-
-    const scale = this.scale;
-    const trade = 1 - smoothstep(1000, 5000, altitude);
-    const northX = -z * ey, northY = z * ex, northZ = flat;
+    // wind_balance: across the slope as the planet turns it, and down it as friction lets it.
+    const [rx, ry, rz] = rise;
+    const ax = y * rz - z * ry, ay = z * rx - x * rz, az = x * ry - y * rx;
+    const k = low / DENSITY / (turn * turn + rub * rub);
+    const scale = this.scale, over = surface * fade * scale;
     const mean = this.mean, carry = this.carry;
-    mean[0] = ((ex * u + northX * n * trade) * belts + sx * stormy) * fade * scale;
-    mean[1] = ((ey * u + northY * n * trade) * belts + sy * stormy) * fade * scale;
-    mean[2] = (northZ * n * trade * belts + sz * stormy) * fade * scale;
-    carry[0] = (ex * u + northX * n + tx) * scale;
-    carry[1] = (ey * u + northY * n + ty) * scale;
-    carry[2] = (northZ * n + tz) * scale;
-    const intensity = (0.12 + 0.06 * land + 0.05 * Math.min(stormness, 1)) * (1 - 0.75 * smoothstep(500, 3000, above));
+    mean[0] = ((turn * ax - rub * rx) * k - (y / flat) * u) * over;
+    mean[1] = ((turn * ay - rub * ry) * k + (x / flat) * u) * over;
+    mean[2] = (turn * az - rub * rz) * k * over;
+    const c = scale / GRADIENT / DENSITY / (turn * turn + SEA_RUB * SEA_RUB);
+    carry[0] = (turn * ax - SEA_RUB * rx) * c;
+    carry[1] = (turn * ay - SEA_RUB * ry) * c;
+    carry[2] = (turn * az - SEA_RUB * rz) * c;
+    const intensity = (0.12 + 0.06 * land + 0.05 * storm) * (1 - 0.75 * smoothstep(500, 3000, above));
     this.gust = intensity * Math.hypot(mean[0], mean[1], mean[2]) * NORM;
   }
 
@@ -405,16 +370,4 @@ export class Wind {
     out[1] += gy - radial * dir[1];
     out[2] += gz - radial * dir[2];
   }
-}
-
-/** Trades, westerlies, polar easterlies, still at the poles. */
-function eastward(a: number): number {
-  const [trades, west, polar] = BELT_SPEEDS;
-  const [from, to, polarFrom, polarTo] = BELT_EDGES;
-  return (trades + west * smoothstep(from, to, a) + polar * smoothstep(polarFrom, polarTo, a)) * (1 - smoothstep(75, 90, a));
-}
-
-/** The trades' blow towards the equator. */
-function northward(z: number, a: number): number {
-  return -2.5 * Math.tanh(z / 0.1) * (1 - smoothstep(20, 35, a));
 }

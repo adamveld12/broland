@@ -5,7 +5,7 @@
  * of its middle, so its motion is steady, and has its own place in the noise.
  * Next to its ends it cross-fades into its neighbour.
  */
-import type { Body } from "../../bodies/body.ts";
+import { bodyWgsl, type Body } from "../../bodies/body.ts";
 import type { Vec3 } from "../../contracts.ts";
 import type { Air } from "../../sky/air.ts";
 import noiseSource from "../../weather/noise.wgsl" with { type: "text" };
@@ -95,7 +95,7 @@ export class CloudDrift {
       pipeline ??= device.createComputePipeline({
         label: "cloud drift",
         layout: "auto",
-        compute: { module: device.createShaderModule({ label: "cloud drift", code: wind.wgsl + noiseSource + driftSource }), entryPoint: "drift" },
+        compute: { module: device.createShaderModule({ label: "cloud drift", code: bodyWgsl(body) + wind.wgsl + noiseSource + driftSource }), entryPoint: "drift" },
       });
       const jobs = kind.heights.map((height) => {
         const buffer = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });

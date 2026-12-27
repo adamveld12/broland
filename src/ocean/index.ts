@@ -193,7 +193,7 @@ export class Ocean implements OceanSurface {
       waves.createView({ dimension: "2d-array", baseArrayLayer, arrayLayerCount: 2, baseMipLevel: 0, mipLevelCount: 1 });
     this.foam = compute("ocean foam", foamSource.replaceAll("${N}", `${N}`).replaceAll("${TRAINS}", `${TRAINS}`),
       [{ buffer: this.paramsBuffer }, layers(3), { buffer: foam }, layers(LAYERS)]);
-    this.windMap = compute("ocean wind map", wind.wgsl + windMapSource.replaceAll("${MAP}", `${MAP}`),
+    this.windMap = compute("ocean wind map", bodyWgsl(body) + wind.wgsl + windMapSource.replaceAll("${MAP}", `${MAP}`),
       [{ buffer: wind.buffer }, { buffer: windMap }]);
 
     const simulateModule = device.createShaderModule({

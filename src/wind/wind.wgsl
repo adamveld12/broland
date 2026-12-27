@@ -1,13 +1,8 @@
 // The wind of src/wind/index.ts on the GPU, which documents the interface. The
-// user declares `var<uniform> wind_params: wind_Params` in a group of its own.
-// The smooth wind here and in index.ts must stay the same arithmetic.
+// user declares `var<uniform> wind_params: wind_Params` in a group of its own
+// and puts `bodyWgsl` before this; the pressure code comes with it. The smooth
+// wind here and in index.ts must stay the same arithmetic.
 
-struct wind_System {
-  centre: vec3f,
-  inverse_radius: f32,
-  travel: vec3f,        // m/s on top of its latitude's wind
-  strength: f32,        // negative south of the equator
-}
 // One scale of the gusts: the lattice cell the camera is in, and where in it.
 struct wind_Octave {
   cell: vec3i,
@@ -16,13 +11,15 @@ struct wind_Octave {
   time_part: f32,
 }
 struct wind_Params {
-  systems: array<wind_System, ${SYSTEMS}>,
+  centres: array<pressure_Centre, ${SYSTEMS}>,
   scale: f32,           // the wind setting, 0 without air
   top: f32,             // metres above the sea where the wind ends
   fair: f32,            // how much the player's start is still spared the systems
+  shift: f32,           // degrees north that the pressure's belts lie of their mean
   ages: vec2f,          // seconds the gusts of each phase have been carried
   weights: vec2f,
   salts: vec2u,
+  season: f32,          // the season as the land feels it, -1 to 1
   octaves: array<wind_Octave, 3>,
 }
 
@@ -34,57 +31,47 @@ struct wind_Flow {
 
 const wind_START = vec3f(${START});
 
-fn wind_flow(d: vec3f, altitude: f32, ground: f32) -> wind_Flow {
-  let flat = length(d.xy);
-  let lat = degrees(atan2(d.z, flat));
-  let a = abs(lat);
-  let west = smoothstep(${WEST}, a);
-  let polar = smoothstep(${POLAR}, a);
-  let u = dot(vec3f(1.0, west, polar), vec3f(${BELTS})) * (1.0 - smoothstep(75.0, 90.0, a));
-  let n = -2.5 * tanh(d.z / 0.1) * (1.0 - smoothstep(20.0, 35.0, a));
-  let east = vec3f(-d.y, d.x, 0.0) / max(flat, 1e-6);
-  let north = vec3f(-d.z * east.y, d.z * east.x, flat);
+// contrastAt of weather/heat.ts: degrees colder for each degree towards the pole.
+fn heat_contrast(z: f32, land: f32, season_land: f32) -> f32 {
+  let flat = sqrt(max(0.0, 1.0 - z * z));
+  let mean = 92.0 * abs(z);
+  let summer = 2.0 * ${SWING_LAND} * abs(z) * land * season_land * sign(z);
+  return max(0.0, mean - summer) * flat * radians(1.0);
+}
 
+// The balance of the slope's push, the turning and friction: free air over ground that rubs at `rub` 1/s.
+fn wind_balance(slope: pressure_Slope, d: vec3f, rub: f32) -> vec3f {
+  let push = slope.rise / ${DENSITY};
+  return (slope.turn * cross(d, push) - rub * push) / (slope.turn * slope.turn + rub * rub);
+}
+
+// Eastward m/s that the contrast of heat adds with height, the thermal wind.
+fn wind_thermal(d: vec3f, altitude: f32) -> f32 {
+  let f = abs(pressure_spin(d.z));
+  let gradient = heat_contrast(d.z, 0.4, wind_params.season) * degrees(1.0) / body_RADIUS;
+  let height = clamp(altitude, 1000.0, 11000.0) - 1000.0;
+  // Friction stands in where the turning is too weak, and it dies out towards the equator.
+  return body_GRAVITY / ${AIR_KELVIN} * gradient * f / (f * f + ${FREE_RUB} * ${FREE_RUB}) * height
+    * smoothstep(0.0, 0.26, abs(d.z));
+}
+
+fn wind_flow(d: vec3f, altitude: f32, ground: f32) -> wind_Flow {
   let land = smoothstep(0.0, 100.0, ground);
   let above = altitude - max(ground, 0.0);
   let z0 = exp(mix(log(0.0002), log(0.1), land));
-  let surface = ${GRADIENT} * log(clamp(above, 1.0, 1000.0) / z0) / log(1000.0 / z0);
+  // The log profile, 1 at 1 km above the ground.
+  let surface = log(clamp(above, 1.0, 1000.0) / z0) / log(1000.0 / z0);
   let fade = 1.0 - smoothstep(0.24 * wind_params.top, wind_params.top, altitude);
-  let jet = mix(1.5, 2.5, west * (1.0 - polar));
-  let belts = mix(surface, jet, smoothstep(1000.0, 10000.0, altitude));
-  let stormy = surface * (1.0 - smoothstep(6000.0, 16000.0, altitude));
-  let inflow = radians(20.0) * (1.0 - smoothstep(200.0, 2000.0, above));
-  let turn = vec2f(cos(inflow), sin(inflow));
-  let turn0 = vec2f(cos(radians(20.0)), sin(radians(20.0)));
   let weight = 1.0 - wind_params.fair * (1.0 - smoothstep(0.08, 0.16, distance(d, wind_START)));
+  let slope = pressure_slope(d, weight);
+  let rub = mix(mix(${SEA_RUB}, ${LAND_RUB}, land), ${FREE_RUB}, smoothstep(200.0, 2000.0, above));
+  // The wind of the slope at the ground weakens aloft, where the thermal wind takes over.
+  let low = 1.0 - 0.5 * smoothstep(1000.0, 10000.0, altitude);
+  let east = vec3f(-d.y, d.x, 0.0) / max(length(d.xy), 1e-6);
 
-  var storm = vec3f(0.0);
-  var storm0 = vec3f(0.0);
-  var stormness = 0.0;
-  for (var i = 0; i < ${SYSTEMS}; i++) {
-    let c = wind_params.systems[i].centre;
-    let inverse_radius = wind_params.systems[i].inverse_radius;
-    let away = distance(d, c) * inverse_radius;
-    let strength = wind_params.systems[i].strength * weight;
-    if (away >= 2.0 || strength == 0.0) { continue; }
-    let x = away / 0.6;
-    let ring = exp(0.5 * (1.0 - x * x)) * (1.0 - smoothstep(1.4, 2.0, away));
-    let around = cross(c, d);
-    let inward = c - d * dot(c, d);
-    // The turning speed over the sine of the angle from the centre, which the two vectors carry.
-    let k = ${SWIRL} * ring * inverse_radius / 0.6;
-    let reach = min(abs(strength), 1.0) * (1.0 - smoothstep(0.6, 2.0, away));
-    let travel = wind_params.systems[i].travel;
-    let carried = reach * (travel - d * dot(travel, d));
-    storm += k * (strength * turn.x * around + abs(strength) * turn.y * inward) + carried;
-    storm0 += k * (strength * turn0.x * around + abs(strength) * turn0.y * inward) + carried;
-    stormness += reach;
-  }
-
-  let trade = 1.0 - smoothstep(1000.0, 5000.0, altitude);
-  let mean = ((east * u + north * (n * trade)) * belts + storm * stormy) * fade * wind_params.scale;
-  let carry = (east * u + north * n + storm0) * wind_params.scale;
-  let intensity = (mix(0.12, 0.18, land) + 0.05 * min(stormness, 1.0)) * (1.0 - 0.75 * smoothstep(500.0, 3000.0, above));
+  let mean = (wind_balance(slope, d, rub) * low + east * wind_thermal(d, altitude)) * surface * fade * wind_params.scale;
+  let carry = wind_balance(slope, d, ${SEA_RUB}) * (wind_params.scale / ${GRADIENT});
+  let intensity = (mix(0.12, 0.18, land) + 0.05 * slope.storm) * (1.0 - 0.75 * smoothstep(500.0, 3000.0, above));
   return wind_Flow(mean, carry, intensity * length(mean) * ${NORM});
 }
 
