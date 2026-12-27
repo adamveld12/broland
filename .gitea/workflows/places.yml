@@ -39,8 +39,9 @@ jobs:
         # Short of the job's time, so that what was taken is still shown.
         timeout-minutes: 30
         env:
-          # The runner has no GPU: WebGPU runs on SwiftShader, on the processor.
-          CHROME_FLAGS: --use-webgpu-adapter=swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader
+          # The runner has no GPU: WebGPU runs on SwiftShader, on the processor. Chrome rounds its
+          # 2048 texture array layers down to 256 unless told not to, and the engine needs 512.
+          CHROME_FLAGS: --use-webgpu-adapter=swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader --disable-dawn-features=tiered_adapter_limits
           PLACE_TIMEOUT: "300"
         run: bun scripts/screenshot-places.ts
 
@@ -83,11 +84,14 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
           PR: ${{ github.event.number }}
           RUN: ${{ github.run_number }}
+          RUN_ID: ${{ github.run_id }}
         # Pull requests from forks get a token that cannot comment.
         run: |
           if [ -z "$TOKEN" ] || [ "$FORK" = true ]; then echo "No token to comment with here"; exit 0; fi
           bun run - <<'EOF'
-          const { TOKEN, SHA, PR, RUN, GITHUB_SERVER_URL, GITHUB_REPOSITORY } = process.env;
+          const { TOKEN, SHA, PR, RUN, RUN_ID, GITHUB_SERVER_URL, GITHUB_REPOSITORY } = process.env;
+          // Links without a server: the runner knows it by a name of the home network only.
+          const run = `/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}`;
           const repo = `${GITHUB_SERVER_URL}/api/v1/repos/${GITHUB_REPOSITORY}`;
           async function api(path, method = "GET", body) {
             const form = body instanceof FormData;
@@ -113,7 +117,8 @@ jobs:
               const form = new FormData();
               form.set("attachment", Bun.file(`dist-places/${file}`), file);
               const { browser_download_url } = await api(assets, "POST", form);
-              image = `<a href="${browser_download_url}"><img src="${browser_download_url}" width="480" alt="${name}"></a>`;
+              const path = new URL(browser_download_url).pathname;
+              image = `<a href="${path}"><img src="${path}" width="480" alt="${name}"></a>`;
             }
             // One line each, as a table's cell has to be.
             const status = errors.length ? errors.join("; ").replace(/\s+/g, " ").replace(/[|<>]/g, " ").slice(0, 300) : "ok";
@@ -122,6 +127,6 @@ jobs:
           const failed = results.filter((result) => result.errors.length).length;
           const summary = results.length ? `${results.length} places, ${failed} failed.` : "No screenshots were taken: see the run's log.";
           await api(`/issues/comments/${comment.id}`, "PATCH", {
-            body: `${marker}\n**Places** at ${SHA}, [run ${RUN}](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${RUN}). ${summary}\n\n| Place | Status | Screenshot |\n|---|---|---|\n${rows.join("\n")}`,
+            body: `${marker}\n**Places** at ${SHA}, [run ${RUN}](${run}), [all of them in one zip](${run}/artifacts/places). ${summary}\n\n| Place | Status | Screenshot |\n|---|---|---|\n${rows.join("\n")}`,
           });
           EOF
