@@ -90,6 +90,8 @@ export interface Globe {
   /** What is saved and edited; null on a body that cannot be edited. */
   readonly world: World | null;
   readonly stats: Omit<EngineStats, "cpuMs" | "gpuMs" | "renderScale">;
+  /** The ground is complete, so the world can be changed to; the rest of what shows from afar may still be coming. */
+  readonly enterable: boolean;
   /** Everything that shows from afar has loaded. */
   readonly ready: boolean;
   /** Share loaded, 1 only when the view is complete. */
@@ -354,8 +356,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     get stats() {
       return { ...terrain.stats, gpuBytes: owned.bytes };
     },
+    get enterable() {
+      return terrain.settled && relief.settled;
+    },
     get ready() {
-      return terrain.settled && vectors.settled && rivers.settled && roads.settled && cloudField.settled && relief.settled;
+      return this.enterable && vectors.settled && rivers.settled && roads.settled && cloudField.settled;
     },
     get progress() {
       if (this.ready && plants.settled) return 1;
@@ -543,6 +548,9 @@ function* makeAirless(shared: Shared, placed: Placed): Making {
     world: null,
     get stats() {
       return { ...terrain.stats, gpuBytes: owned.bytes };
+    },
+    get enterable() {
+      return this.ready;
     },
     get ready() {
       return terrain.settled && relief.settled;

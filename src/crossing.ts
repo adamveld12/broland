@@ -15,7 +15,7 @@ const HORIZON = 30;
 const SURE_FRAMES = 5;
 /** Milliseconds that the way may lead elsewhere before the globe made for it is given up. */
 const PATIENCE = 10_000;
-/** Frames in a row it must be complete, as one step's result can start another. */
+/** Frames in a row its ground must be complete, as one step's result can start another. */
 const QUIET_FRAMES = 10;
 /** Milliseconds after which it shows anyway, should something never settle. */
 const LIMIT = 20_000;
@@ -119,7 +119,7 @@ export class Crossing {
     this.look(globe);
     globe.follow(this.view);
     globe.prepare(encoder, this.view, tick);
-    aside.quiet = globe.ready ? aside.quiet + 1 : 0;
+    aside.quiet = globe.enterable ? aside.quiet + 1 : 0;
     aside.waited += tick.elapsed;
     if (!aside.ready && (aside.quiet >= QUIET_FRAMES || aside.waited > LIMIT)) {
       aside.ready = true;
