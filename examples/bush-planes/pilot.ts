@@ -9,10 +9,73 @@ import type { Controls, PlaneState } from "./flight.ts";
 /** What the keys ask for, each -1 to 1. */
 export interface Keys { roll: number; pitch: number; yaw: number; throttle: number; brake: boolean }
 
-/** What stays as it was last set. */
-export interface Settings { flaps: number; trim: number; ignition: boolean; assist: boolean }
+/**
+ * The controls that stay as they were last set. Those that have a switch in the
+ * cockpit are named as the model names them, in `extras.switch`.
+ */
+export interface Switches {
+  nav: boolean; strobe: boolean; taxi: boolean; landing: boolean;
+  /** The master switch, the engines of one side, and each of the transports' four. */
+  ignition: boolean; ignitionL: boolean; ignitionR: boolean;
+  ignition1: boolean; ignition2: boolean; ignition3: boolean; ignition4: boolean;
+  /** The parking brake. */
+  brake: boolean;
+  /** 0 to 1, and -1 to 1. */
+  flaps: number; trim: number; rollTrim: number; rudderTrim: number;
+  /** True to have the gear down, and the skis on it. */
+  gear: boolean; skisDown: boolean;
+  spoilersArmed: boolean; rampOpen: boolean;
+  /** The speed it holds is the one it was switched on at, m/s. */
+  autoThrottle: boolean; targetMps: number;
+}
+
+export type Channel = Exclude<keyof Switches, "targetMps">;
+
+/** As a plane is found at a start. */
+export const switches = (): Switches => ({
+  nav: true, strobe: true, taxi: false, landing: false,
+  ignition: true, ignitionL: true, ignitionR: true, ignition1: true, ignition2: true, ignition3: true, ignition4: true,
+  brake: false, flaps: 0, trim: 0, rollTrim: 0, rudderTrim: 0,
+  gear: true, skisDown: false, spoilersArmed: true, rampOpen: false, autoThrottle: false, targetMps: 0,
+});
 
 const clamp = (x: number, low: number, high: number): number => Math.min(high, Math.max(low, x));
+
+/** Of the flaps and the pitch trim, a click of their switches. */
+const FLAP_STEP = 0.125, TRIM_STEP = 0.05;
+
+/** Whether the plane has what a switch works. */
+export function fitted(channel: Channel, { p: { physics: { jet, transport, skiGear } } }: PlaneState): boolean {
+  switch (channel) {
+    case "gear": case "spoilersArmed": case "ignitionL": case "ignitionR": return !!(jet || transport);
+    case "autoThrottle": return !!jet;
+    case "rampOpen": case "ignition1": case "ignition2": case "ignition3": case "ignition4": return !!transport;
+    case "skisDown": return !!skiGear;
+    default: return true;
+  }
+}
+
+/**
+ * A click on the switch of `channel`; `reverse` steps flaps and trim the other way.
+ * Returns why nothing happened, or "".
+ */
+export function flip(set: Switches, channel: Channel, reverse: boolean, state: PlaneState): string {
+  if (!fitted(channel, state)) return "";
+  if (channel === "flaps") {
+    set.flaps = reverse ? (set.flaps <= 0 ? 1 : clamp(set.flaps - FLAP_STEP, 0, 1)) : set.flaps >= 1 ? 0 : clamp(set.flaps + FLAP_STEP, 0, 1);
+  } else if (channel === "trim" || channel === "rollTrim" || channel === "rudderTrim") {
+    set[channel] = clamp(set[channel] + (reverse ? -TRIM_STEP : TRIM_STEP), -1, 1);
+  } else {
+    // The kit would keep the command, and fold the gear up as the plane left the ground.
+    if (channel === "gear" && set.gear && state.contact) return "The gear stays down on the ground.";
+    set[channel] = !set[channel];
+    if (channel === "autoThrottle") set.targetMps = clamp(state.v, 65, 217);
+  }
+  return "";
+}
+
+/** What the softening of the keys needs of the switches. */
+export interface Settings { flaps: number; trim: number; ignition: boolean; assist: boolean }
 
 /** Flaps of the descent, of 1. */
 const FLAPS = 0.5;

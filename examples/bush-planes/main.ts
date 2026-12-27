@@ -6,18 +6,18 @@
 import type { Vec3 } from "../../src/contracts.ts";
 import type { Broland } from "../shared/broland.ts";
 import { editing } from "../shared/editing.ts";
-import { loadGlb, painter, type Model, type Part } from "../shared/model.ts";
+import { loadGlb, painter, type Model } from "../shared/model.ts";
 import { discs, type Disc } from "../shared/spin.ts";
 import airfieldList from "./airfields.json";
 import { along, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 import { Camera, VIEWS } from "./camera.ts";
 import { cockpits, type Cockpit } from "./cockpit.ts";
-import { mount, type PlaneId, type PlaneState, type Pose } from "./flight.ts";
+import { isBush, modelFile, mount, otherGear, threshold, type Controls, type Flight, type Gear, type Place, type PlaneId, type PlaneState, type Pose } from "./flight.ts";
 import { Floats } from "./floats.ts";
 import { describe, flightCards, startCard, suits } from "./hud.ts";
 import { Markers } from "./markers.ts";
-import { Pilot, type Settings } from "./pilot.ts";
-import { rig, type Lamps } from "./rig.ts";
+import { fitted, flip, Pilot, switches, type Channel } from "./pilot.ts";
+import { rig, type Rig } from "./rig.ts";
 
 const AIRFIELDS = airfieldList as Airfield[];
 const DEG = Math.PI / 180;
@@ -26,7 +26,11 @@ const degrees = (radians: number): string => `${String(Math.round((radians / DEG
 const kilometres = (m: number): string => (m < 1000 ? `${m.toFixed(0)} m` : `${(m / 1000).toFixed(1)} km`);
 const duration = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 /** The keys of the game, which the engine's own shortcuts must not see. */
-const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE", "KeyF", "KeyT", "KeyH", "KeyI", "KeyL", "KeyN", "KeyB", "KeyX", "KeyC", "KeyR"];
+const KEYS = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "KeyW", "KeyS", "KeyA", "KeyD", "KeyQ", "KeyE", "KeyF", "KeyT", "KeyY", "KeyU", "KeyH", "KeyI", "KeyL", "KeyN", "KeyB", "KeyX", "KeyC", "KeyR", "KeyG", "KeyK", "KeyO", "KeyP", "KeyZ", "Digit1", "Digit2", "Digit3", "Digit4"];
+/** The keys that work one switch. */
+const SWITCHED: Record<string, Channel> = { KeyG: "gear", KeyK: "skisDown", KeyO: "rampOpen", KeyP: "spoilersArmed", KeyZ: "autoThrottle", KeyI: "ignition" };
+/** The keys that turn a trim while held. */
+const TRIMS = [["KeyT", "trim"], ["KeyY", "rollTrim"], ["KeyU", "rudderTrim"]] as const;
 /** Where the browser keeps whether the game helps to fly. */
 const ASSIST = "bush-planes-assist";
 /** Of the flaps, a press of the key. */
@@ -50,10 +54,10 @@ async function start(broland: Broland): Promise<void> {
   const canvas = document.querySelector<HTMLCanvasElement>("#view")!;
   const paint = painter(scene);
   const disc = discs(scene);
-  /** The propeller's disc, and how far it has taken over from the blades. */
-  let spun: Disc | null = null, spin = 0;
-  const parts = new Map<PlaneId, Part[]>();
   const cockpit = cockpits(scene);
+  /** A plane's model, its cockpit and the discs of its propellers, each with how far it has taken over from the blades. */
+  interface Look { model: Model; seat: Cockpit; spinners: { name: string; engine: number; disc: Disc; fade: number }[] }
+  const looks = new Map<string, Promise<Look>>();
   const camera = new Camera(sim);
   const floats = new Floats(sim);
   const markers = new Markers(sim, scene, AIRFIELDS);
@@ -62,22 +66,24 @@ async function start(broland: Broland): Promise<void> {
   /** Where "start over" goes: the runway last chosen or landed on. */
   let home = AIRFIELDS[0];
   let goal: Airfield | null = null;
-  let plane: ReturnType<typeof mount> | null = null;
-  let model: Model | null = null;
-  let seat: Cockpit | null = null;
+  let plane: Flight | null = null;
+  let look: Look | null = null;
   let pose: Pose | null = null;
   let pilot = new Pilot();
-  const set: Settings = { flaps: 0, trim: 0, ignition: true, assist: localStorage.getItem(ASSIST) !== "off" };
-  const lamps: Lamps = { nav: true, strobe: true, taxi: false, landing: false };
-  let animate: ReturnType<typeof rig> | null = null;
+  const set = switches();
+  let assist = localStorage.getItem(ASSIST) !== "off";
+  let animate: Rig | null = null;
   let flying = false;
+  /** Whether "start over" puts the plane in the air, and whether it has not been flown since it was chosen. */
+  let inAir = false, fresh = true;
+  /** Counts the choices, so that a model that loads late is not put over a newer one. */
+  let choosing = 0;
   /** The gentle descent, until the nose is moved by hand or the plane is at rest. */
   let descending = false;
   /** Seconds since takeoff, 0 on the ground; the sink of the last moment in the air and at touchdown. */
   let airborne = 0, sink = 0, touchdown = 0;
   let message = "";
   let last = performance.now();
-  const propeller = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   // Before the plane's own step listener: the editor gets the camera and the game stands still.
   const edit = editing(broland, {
     subject: () => pose?.position ?? (along(R, home, 0).map((c) => c * R) as unknown as Vec3),
@@ -85,12 +91,15 @@ async function start(broland: Broland): Promise<void> {
   });
 
   const menu = startCard(ui, AIRFIELDS, {
-    choose: (chosen, field) => void choose(chosen, field),
+    choose: (chosen, field, air) => void choose(chosen, field, air),
     fly() {
       flying = true;
       cards.root.hidden = false;
+      // A plane in the air has flown on by itself under the card.
+      if (fresh) startOver();
+      fresh = false;
     },
-    restore: () => void load(),
+    restore: () => void restore(),
   });
   const cards = flightCards(ui, {
     menu() {
@@ -99,42 +108,95 @@ async function start(broland: Broland): Promise<void> {
       cards.root.hidden = true;
     },
     goal: (name) => void (goal = AIRFIELDS.find((f) => f.name === name) ?? null),
+    gear: changeGear,
   }, AIRFIELDS);
   cards.root.hidden = true;
 
-  function startOver(): void {
-    plane?.restart(home);
+  /** Puts the plane at a place, in place of the one that was flying. */
+  function put(place: Place, air: boolean): void {
+    plane?.close();
     floats.close();
+    pose = animate = null;
     pilot = new Pilot();
-    Object.assign(set, { flaps: 0, trim: 0, ignition: true });
     airborne = sink = touchdown = 0;
     descending = false;
     message = "";
+    plane = mount(sim, id, place, air, { away: () => edit.away, controls, render });
+    // The kit starts with the skis down.
+    plane.state.skisDown = set.skisDown;
+    plane.state.skiLift = set.skisDown ? 0 : 0.38;
     camera.jump();
   }
 
-  async function choose(chosen: PlaneId, field: Airfield): Promise<void> {
+  function startOver(): void {
+    if (!look) return;
+    const { nav, strobe, taxi, landing } = set;
+    // Nothing holds the jet or a transport on a slope, so it stands with its parking brake on.
+    Object.assign(set, switches(), { nav, strobe, taxi, landing, gear: !inAir, brake: !inAir && !isBush(id), skisDown: home.surface === "snow" });
+    put(threshold(R, home), inAir);
+  }
+
+  function load(chosen: PlaneId): Promise<Look> {
+    const file = modelFile(chosen);
+    let loading = looks.get(file);
+    if (!loading) {
+      looks.set(file, (loading = (async () => {
+        // The panel is not painted like the rest: the cockpit draws it, with its gauges.
+        const [meshes, seat] = await Promise.all([loadGlb(`${file}.glb`), cockpit(chosen)]);
+        const model = paint(meshes.filter((part) => part.name !== "InstrumentPanel"));
+        model.ridesCamera = true;
+        const blades = chosen === "torren" ? 6 : chosen === "torrenpolar" ? 8 : 2;
+        const spinners = meshes.filter((part) => /^Prop(eller|\d)$/.test(part.name))
+          // -1 is the bush plane's one propeller.
+          .map((part) => ({ name: part.name, engine: part.name === "Propeller" ? -1 : Number(part.name.slice(4)) - 1, disc: disc(part, "z", blades), fade: 0 }));
+        return { model, seat, spinners };
+      })()));
+    }
+    return loading;
+  }
+
+  /** Shows the gear the bush plane is on, and no other. */
+  function dress({ model }: Look): void {
+    model.hidden.clear();
+    if (isBush(id)) for (const name of otherGear(id)) model.hidden.add(name);
+  }
+
+  async function choose(chosen: PlaneId, field: Airfield, air: boolean): Promise<void> {
+    const turn = ++choosing;
+    const loaded = await load(chosen);
+    if (turn !== choosing) return;
     id = chosen;
     home = field;
-    let meshes = parts.get(chosen);
-    // The panel is not painted like the rest: the cockpit draws it, with its gauges.
-    if (!meshes) parts.set(chosen, (meshes = (await loadGlb(`${chosen}.glb`)).filter((part) => part.name !== "InstrumentPanel")));
-    const loaded = await cockpit(chosen);
-    if (chosen !== id || field !== home) return;
-    plane?.close();
-    model = paint(meshes);
-    model.ridesCamera = true;
-    animate = null;
-    spun = disc(meshes.find((part) => part.name === "Propeller")!, "z", 2);
-    seat = loaded;
-    camera.eye = loaded.eye;
-    pose = null;
-    plane = mount(sim, id, home, { away: () => edit.away, controls, render });
+    inAir = air;
+    fresh = true;
+    look = loaded;
+    dress(look);
+    camera.eye = look.seat.eye;
     startOver();
   }
 
+  /** Puts the bush plane on other gear where it stands, on an airfield. */
+  function changeGear(gear: Gear): void {
+    const field = pose && fieldAt(direction(pose.position));
+    if (!pose || !field || !still(pose) || !suits(gear, field)) return;
+    const { position, state } = pose;
+    const point = direction(position).map((c) => c * R) as unknown as Vec3;
+    id = gear;
+    home = field;
+    set.skisDown = field.surface === "snow";
+    dress(look!);
+    put({ point, heading: state.yaw, water: field.surface === "water" }, false);
+    plane!.setFuel(state.fuelL);
+    menu.show(gear, field);
+  }
+
+  /** A click on a switch, or its key. */
+  function work(channel: Channel, reverse = false): void {
+    if (plane) message = flip(set, channel, reverse, plane.state);
+  }
+
   /** Puts the game's world in place of the one in the browser. */
-  async function load(): Promise<void> {
+  async function restore(): Promise<void> {
     menu.say("Loading the airfields…");
     await broland.world!.load(await (await fetch("airfields.planet")).blob());
     menu.say("");
@@ -143,7 +205,7 @@ async function start(broland: Broland): Promise<void> {
 
   // Input
   const held = new Set<string>();
-  /** Which way the trim key turns: up, or down with Shift. */
+  /** Which way a trim key turns: up or right, or the other way with Shift. */
   let trimming = 1;
   const axis = (more: string[], less: string[]): number =>
     Number(more.some((k) => held.has(k))) - Number(less.some((k) => held.has(k)));
@@ -153,18 +215,24 @@ async function start(broland: Broland): Promise<void> {
     event.preventDefault();
     event.stopPropagation();
     held.add(event.code);
-    if (event.code === "KeyT") trimming = event.shiftKey ? -1 : 1;
+    if (TRIMS.some(([code]) => code === event.code)) trimming = event.shiftKey ? -1 : 1;
     if (event.repeat) return;
+    if (event.code === "KeyB") set.brake = false;
     if (event.code === "KeyC") camera.next();
     else if (event.code === "KeyR") startOver();
-    else if (event.code === "KeyX") descending = !descending;
+    else if (event.code === "KeyX") descending = isBush(id) && !descending;
     else if (event.code === "KeyF") set.flaps = clamp(set.flaps + (event.shiftKey ? -NOTCH : NOTCH), 0, 1);
     else if (event.code === "KeyH") {
-      set.assist = !set.assist;
-      localStorage.setItem(ASSIST, set.assist ? "on" : "off");
-    } else if (event.code === "KeyI") set.ignition = !set.ignition;
-    else if (event.code === "KeyL") lamps.taxi = lamps.landing = !lamps.landing;
-    else if (event.code === "KeyN") lamps.nav = lamps.strobe = !lamps.nav;
+      assist = !assist;
+      localStorage.setItem(ASSIST, assist ? "on" : "off");
+    } else if (event.code === "KeyL") set.taxi = set.landing = !set.landing;
+    else if (event.code === "KeyN") set.nav = set.strobe = !set.nav;
+    else if (event.code.startsWith("Digit") && plane) {
+      // Of the jet's two engines, 1 and 2; of a transport's four, 1 to 4.
+      const n = Number(event.code.slice(5));
+      if (plane.state.p.physics.transport) work(`ignition${n}` as Channel);
+      else if (n <= 2) work(n === 1 ? "ignitionL" : "ignitionR");
+    } else if (event.code in SWITCHED) work(SWITCHED[event.code]);
   }, true);
   window.addEventListener("keyup", (event) => held.delete(event.code));
   window.addEventListener("blur", () => held.clear());
@@ -178,7 +246,7 @@ async function start(broland: Broland): Promise<void> {
     if (event.target === canvas && !broland.editing) event.stopPropagation();
   }, true);
 
-  function controls(state: PlaneState) {
+  function controls(state: PlaneState): Controls {
     const keys = {
       roll: axis(["ArrowRight", "KeyD"], ["ArrowLeft", "KeyA"]),
       pitch: axis(["ArrowDown"], ["ArrowUp"]),
@@ -189,7 +257,15 @@ async function start(broland: Broland): Promise<void> {
     if (keys.pitch) descending = false;
     // Once the descent has touched, it stays down through any bounce.
     const landed = state.contact || (descending && touchdown > 0 && pose !== null && above(pose) < 3) || (pose !== null && down(pose));
-    return pilot.fly(state, keys, set, pose ? above(pose) : 0, pose ? slope(pose) : 0, landed, descending);
+    // Only the bush plane is helped: the others get the keys as they are.
+    const flown = pilot.fly(state, keys, { flaps: set.flaps, trim: set.trim, ignition: set.ignition, assist: assist && isBush(id) }, pose ? above(pose) : 0, pose ? slope(pose) : 0, landed, descending);
+    const { rollTrim, rudderTrim, ignitionL, ignitionR, ignition1, ignition2, ignition3, ignition4, skisDown, rampOpen, autoThrottle, targetMps } = set;
+    return Object.assign(flown, {
+      brake: flown.brake || set.brake,
+      rollTrim, rudderTrim, ignitionL, ignitionR, ignition1, ignition2, ignition3, ignition4, skisDown, rampOpen, autoThrottle, targetMps,
+      gearDown: set.gear,
+      spoilers: set.spoilersArmed,
+    });
   }
 
   /** Metres from the lowest point of the gear to the ground or water below the plane. */
@@ -250,8 +326,9 @@ async function start(broland: Broland): Promise<void> {
       sink = 0;
       const { kind } = samples[0].surface;
       const snowy = kind === "snow" || kind === "ice";
-      if (id === "lynx" && !snowy) message = `Wrong surface: skis on ${kind}, not snow.`;
-      else if (id === "kestrel" && snowy) message = `Wrong surface: tires on ${kind}.`;
+      const skis = id === "lynx" || (!!state.p.physics.skiGear && state.skiLift <= 0.16);
+      if (skis && !snowy) message = `Wrong surface: skis on ${kind}, not snow.`;
+      else if (!skis && snowy && id !== "osprey") message = `Wrong surface: tires on ${kind}.`;
     }
     if (!still(now)) return;
     descending = false;
@@ -262,7 +339,7 @@ async function start(broland: Broland): Promise<void> {
     else {
       const wrong = message.startsWith("Wrong") ? ` ${message}` : "";
       message = `${field === home ? "Back at" : "Hop delivered to"} ${field.name}: ${how}.${wrong} Tank filled.`;
-      plane?.refuel();
+      plane?.setFuel(state.p.physics.tankL);
       // Start over puts the plane where it started, not here, if this is no place for it.
       if (suits(id, field)) home = field;
       if (field === goal) {
@@ -281,12 +358,26 @@ async function start(broland: Broland): Promise<void> {
     cards.height(`${Math.max(0, above(now)).toFixed(0)} m`);
     cards.vertical(`${state.vz > 0.05 ? "+" : ""}${state.vz.toFixed(1)} m/s`);
     cards.heading(degrees(state.yaw));
-    cards.power(set.ignition ? `${(state.power * 100).toFixed(0)}%` : "Off");
+    const percent = (x: number): string => `${Math.abs(x * 100).toFixed(0)}%`;
+    const { jet, transport, skiGear } = state.p.physics;
+    const holding = state.autoThrottle ? `, holding ${(set.targetMps * 3.6).toFixed(0)} km/h` : set.autoThrottle ? ", autothrottle armed" : "";
+    cards.power(set.ignition ? `${(state.power * 100).toFixed(0)}%${holding}` : "Off");
     cards.fuel(`${state.fuelL.toFixed(0)} of ${state.p.physics.tankL} L`);
     cards.flaps(`${(state.stick.flaps * 40).toFixed(0)}°`);
-    cards.trim(set.trim ? `${Math.abs(set.trim * 100).toFixed(0)}% nose ${set.trim > 0 ? "up" : "down"}` : "Neutral");
-    cards.assist(set.assist ? "On" : "Off");
-    cards.lamps([lamps.landing && "landing", lamps.nav && "navigation"].filter(Boolean).join(", ") || "off");
+    cards.trim([
+      set.trim && `${percent(set.trim)} nose ${set.trim > 0 ? "up" : "down"}`,
+      set.rollTrim && `${percent(set.rollTrim)} roll ${set.rollTrim > 0 ? "right" : "left"}`,
+      set.rudderTrim && `${percent(set.rudderTrim)} rudder ${set.rudderTrim > 0 ? "right" : "left"}`,
+    ].filter(Boolean).join(", ") || "Neutral");
+    const engines = transport ? [set.ignition1 && set.ignitionL, set.ignition2 && set.ignitionL, set.ignition3 && set.ignitionR, set.ignition4 && set.ignitionR] : [set.ignitionL, set.ignitionR];
+    const stopped = engines.flatMap((on, i) => (on ? [] : [transport ? i + 1 : i ? "right" : "left"]));
+    cards.engines(jet || transport ? (stopped.length ? `Off: ${stopped.join(", ")}` : "All on") : null);
+    cards.gear(jet || transport ? `${state.gear > 0.99 ? "Down" : state.gear < 0.01 ? "Up" : "Moving"}${skiGear ? (state.skiLift > 0.16 ? ", wheels" : ", skis") : ""}` : null);
+    cards.spoilers(fitted("spoilersArmed", state) ? (state.spoilers > 0.05 ? "Out" : set.spoilersArmed ? "Armed" : "Off") : null);
+    cards.ramp(fitted("rampOpen", state) ? (state.ramp === 1 ? "Open" : state.door === 0 ? "Closed" : "Moving") : null);
+    cards.assist(isBush(id) ? (assist ? "On" : "Off") : null);
+    cards.lamps([set.landing && "landing", set.nav && "navigation", set.brake && "parking brake on"].filter(Boolean).join(", ") || "off");
+    cards.change(isBush(id) && !state.crashed && still(now) ? id : null, still(now) ? fieldAt(here) : null);
     const [e, n] = state.wind;
     cards.wind(`${Math.hypot(e, n).toFixed(0)} m/s from ${degrees(Math.atan2(-e, -n))}`);
     cards.under(samples[0].surface.kind);
@@ -305,16 +396,15 @@ async function start(broland: Broland): Promise<void> {
     const elapsed = Math.min((time - last) / 1000, 0.1);
     last = time;
     pose = now;
-    // Turns about the model's z.
-    const c = Math.cos(now.state.prop), s = Math.sin(now.state.prop);
-    propeller.set([c, s, 0, 0, -s, c]);
-    model?.move("Propeller", propeller);
-    // From an idle on, the blades would seem to stand or turn backwards.
-    spin = clamp((now.state.rpm - 250) / 300, 0, 1);
-    animate ??= rig(model!, now.state.p);
-    animate(now.state, lamps, now.step.dt);
-    if (held.has("KeyT")) set.trim = clamp(set.trim + 0.4 * trimming * now.step.dt, -1, 1);
-    model?.hidden[spin > 0.5 ? "add" : "delete"]("Propeller");
+    const { model, spinners } = look!;
+    animate ??= rig(model, now.state.p);
+    animate.step(now.state, set, now.step.dt);
+    for (const spinner of spinners) {
+      // From an idle on, the blades would seem to stand or turn backwards.
+      spinner.fade = clamp(((spinner.engine < 0 ? now.state.rpm : now.state.propRPM[spinner.engine]) - 250) / 300, 0, 1);
+      model.hidden[spinner.fade > 0.5 ? "add" : "delete"](spinner.name);
+    }
+    for (const [code, trim] of TRIMS) if (held.has(code)) set[trim] = clamp(set[trim] + 0.4 * trimming * now.step.dt, -1, 1);
     floats.follow(now);
     score(now);
     camera.follow(now, elapsed);
@@ -327,20 +417,22 @@ async function start(broland: Broland): Promise<void> {
     const time = performance.now();
     markers.update(view.surfacePos, Math.min((time - drawn) / 1000, 0.1));
     drawn = time;
-    if (!pose || !model) return;
+    if (!pose || !look) return;
     const axes = [pose.right, pose.up, pose.forward.map((c) => -c)];
-    model.draw(pass, view, pose.position, axes);
-    seat?.draw(pass, view, pose.position, axes, pose.state, VIEWS[camera.view] === "Pilot");
+    look.model.draw(pass, view, pose.position, axes);
+    look.seat.draw(pass, view, pose.position, axes, pose.state, VIEWS[camera.view] === "Pilot");
   }, {
     transparent(pass, view) {
-      if (pose) spun?.draw(pass, view, pose.position, [pose.right, pose.up, pose.forward.map((c) => -c)], propeller, spin);
+      if (!pose || !look || !animate) return;
+      const axes = [pose.right, pose.up, pose.forward.map((c) => -c)];
+      for (const { name, disc, fade } of look.spinners) disc.draw(pass, view, pose.position, axes, animate.placed.get(name)!, fade);
     },
   });
 
   // The engine says when the saved world is in; load the game's only if it is another.
   menu.say("Waiting for the world…");
   while (!broland.world) await new Promise((done) => setTimeout(done, 100));
-  if (broland.world.name !== WORLD_NAME) await load();
+  if (broland.world.name !== WORLD_NAME) await restore();
   menu.ready();
 }
 

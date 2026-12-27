@@ -23,6 +23,8 @@
   right: 0;
   width: 440px;
   margin: 0 auto;
+  max-height: calc(100% - 92px);
+  overflow-y: auto;
   pointer-events: auto;
 }
 
@@ -73,6 +75,9 @@
   margin: 0;
 }
 
+.cards dl > [hidden],
+.cards fieldset[hidden],
+.start fieldset[hidden],
 .cards p:empty,
 .cards.pilot .gauged {
   display: none;

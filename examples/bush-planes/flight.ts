@@ -8,19 +8,31 @@ import type { LocalFrame, Point, Sample, Simulators, Step } from "../../src/sim/
 import { along, type Airfield } from "./airfields-shared.ts";
 import { treeStrikes } from "./trees.ts";
 
-export type PlaneId = "kestrel" | "osprey" | "lynx";
+/** The bush plane, by the landing gear it is on: tires, floats, skis. */
+export type Gear = "kestrel" | "osprey" | "lynx";
+export type PlaneId = Gear | "veyra" | "torren" | "torrenpolar";
+
+export const isBush = (id: PlaneId): id is Gear => id === "kestrel" || id === "osprey" || id === "lynx";
+
+/** The name of the plane's GLB: the bush plane has one for all its gear. */
+export const modelFile = (id: PlaneId): string => (isBush(id) ? "tandem" : id);
 
 /** The stick and pedals, -1 to 1: right, back and right are positive. */
 export interface Controls {
   roll: number; pitch: number; yaw: number;
   /** How fast the engine's lever moves, -1 to 1. */
   throttle: number;
-  /** Nose up is positive, -1 to 1. */
-  trim: number;
+  /** Nose up, right and right are positive, -1 to 1. */
+  trim: number; rollTrim?: number; rudderTrim?: number;
   /** 0 to 1, for 40°. */
   flaps: number;
   brake: boolean;
   ignition: boolean;
+  /** What only the jet and the transports have. An engine or a pair of them runs unless told not to. */
+  ignitionL?: boolean; ignitionR?: boolean;
+  ignition1?: boolean; ignition2?: boolean; ignition3?: boolean; ignition4?: boolean;
+  gearDown?: boolean; skisDown?: boolean; spoilers?: boolean; rampOpen?: boolean;
+  autoThrottle?: boolean; targetMps?: number;
 }
 
 export interface PlaneState {
@@ -34,6 +46,13 @@ export interface PlaneState {
   /** Angle of the air to the wing, radians. */
   alpha: number;
   power: number; prop: number; rpm: number;
+  /** Of each of the transports' propellers. */
+  propRPM: number[];
+  /** How far out the landing gear, the spoilers, the cargo door and the ramp are, 0 to 1. */
+  gear: number; spoilers: number; door: number; ramp: number;
+  /** Which the skis are set to, and how far up they are now, metres. */
+  skisDown: boolean; skiLift: number;
+  autoThrottle?: boolean;
   /** Litres, and kilograms with what is left of them. */
   fuelL: number; mass: number;
   /** Where the controls are, which takes them a moment. */
@@ -47,7 +66,7 @@ export interface PlaneState {
     /** What moves on the model, by the name of its node. */
     rig: Record<string, { pivot: [number, number, number]; light?: string }>;
     area: number;
-    physics: { tankL: number; cl0: number; slope: number; stallDeg: number };
+    physics: { tankL: number; cl0: number; slope: number; stallDeg: number; jet?: boolean; transport?: boolean; skiGear?: boolean };
   };
 }
 
@@ -60,55 +79,70 @@ export interface Pose {
 
 /** What bush-planes.js, loaded before the game, offers; see assets/START-HERE.md. */
 declare const BushPlanes: {
+  fleet: readonly { id: PlaneId; gearNodes?: string[] }[];
   mount(options: {
     sim: Pick<Simulators, "frame" | "probe" | "onStep">;
     id: PlaneId;
     start: "air" | "surface";
     height: number;
+    heading: number;
     controls(state: PlaneState): Controls;
     render(pose: Pose): void;
-  }): { readonly state: PlaneState; setFuel(litres: number): void; reset(): void; close(): void };
+  }): { readonly state: PlaneState; setFuel(litres: number): void; close(): void };
   rigInputs(state: PlaneState): object;
 };
 
 /** What the kit's airframe needs to know of a state. */
 export const rigInputs = (state: PlaneState): object => BushPlanes.rigInputs(state);
 
+/** The nodes of the bush plane's model that belong to other gear than `id`'s. */
+export const otherGear = (id: Gear): string[] =>
+  BushPlanes.fleet.flatMap((plane) => (plane.id !== id && isBush(plane.id) ? plane.gearNodes! : []));
+
 /** East, north and up of a frame as a vector in surface axes. */
 const vector = ({ east, north, up }: LocalFrame, e: number, n: number, u: number): Vec3 =>
   [0, 1, 2].map((c) => east[c] * e + north[c] * n + up[c] * u) as unknown as Vec3;
 
+/** Where a plane is put down: on the planet's surface, with its heading in radians. */
+export interface Place { point: Point; heading: number; water: boolean }
+
 /** Metres in from the end of a runway where a plane stands before takeoff. */
 const START = 50;
 
-/** Puts plane `id` on `field`, standing with its engine idle. */
+/** Where a plane starts on `field`, on a planet of `radius`. */
+export const threshold = (radius: number, field: Airfield): Place => ({
+  point: along(radius, field, START - field.length / 2).map((c) => c * radius) as unknown as Vec3,
+  heading: (field.heading * Math.PI) / 180,
+  water: field.surface === "water",
+});
+
+/** The kit's flight of one plane; `close` ends it. */
+export interface Flight { readonly state: PlaneState; setFuel(litres: number): void; close(): void }
+
+/** Puts plane `id` at `place`: standing with its engines idle, or flying above it. */
 export function mount(
   sim: Simulators,
   id: PlaneId,
-  field: Airfield,
+  { point, heading, water }: Place,
+  air: boolean,
   hooks: { away(): boolean; controls(state: PlaneState): Controls; render(pose: Pose): void },
-): { restart(at: Airfield): void; refuel(): void; close(): void } {
-  let home = field;
-  const start = (): Point => along(sim.body.radius, home, START - home.length / 2).map((c) => c * sim.body.radius) as unknown as Vec3;
-  /** The kit takes one heading for good; this gives its new state that of the runway. */
-  const turn = (state: PlaneState): void => void (state.yaw = (home.heading * Math.PI) / 180);
+): Flight {
   const trees = treeStrikes(sim);
-  const flight = BushPlanes.mount({
+  return BushPlanes.mount({
     sim: {
-      // The kit starts under the camera; here it starts on the runway.
-      frame: () => sim.frame(start()),
+      // The kit starts under the camera; here it starts where it was put.
+      frame: () => sim.frame(point),
       // A lake is there only once the camera has been near for a moment: look at the place, and
       // keep the kit waiting, or it would put the floats on dry ground.
       probe() {
         const probe = sim.probe();
-        let there = home.surface !== "water";
+        let there = !water;
         return {
           sample(points) {
             const samples = probe.sample(points);
             if ((there ||= samples[0].water !== null)) return samples;
-            const from = sim.frame(start());
-            const turn = (home.heading * Math.PI) / 180;
-            sim.look({ position: from.point(-30 * Math.sin(turn), -30 * Math.cos(turn), samples[0].ground + 30), forward: vector(from, Math.sin(turn), Math.cos(turn), -0.4) });
+            const from = sim.frame(point);
+            sim.look({ position: from.point(-30 * Math.sin(heading), -30 * Math.cos(heading), samples[0].ground + 30), forward: vector(from, Math.sin(heading), Math.cos(heading), -0.4) });
             return samples.map((sample) => ({ ...sample, ready: false }));
           },
           close: () => probe.close(),
@@ -120,23 +154,13 @@ export function mount(
       }),
     },
     id,
-    start: "surface",
-    height: 0,
+    start: air ? "air" : "surface",
+    height: !air ? 0 : isBush(id) ? 150 : 500,
+    heading,
     controls: hooks.controls,
     render(pose) {
       trees.check(pose);
       hooks.render(pose);
     },
   });
-  turn(flight.state);
-  return {
-    restart(at) {
-      home = at;
-      flight.reset();
-      trees.clear();
-      turn(flight.state);
-    },
-    refuel: () => flight.setFuel(flight.state.p.physics.tankL),
-    close: () => flight.close(),
-  };
 }

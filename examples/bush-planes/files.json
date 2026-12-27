@@ -1,7 +1,8 @@
 {
   "bush-planes.js": "assets/bush-planes.js",
-  "kestrel.glb": "assets/models/kestrel.glb",
-  "osprey.glb": "assets/models/osprey.glb",
-  "lynx.glb": "assets/models/lynx.glb",
+  "tandem.glb": "assets/models/tandem.glb",
+  "veyra.glb": "assets/models/veyra.glb",
+  "torren.glb": "assets/models/torren.glb",
+  "torrenpolar.glb": "assets/models/torrenpolar.glb",
   "airfields.planet": "airfields.planet"
 }

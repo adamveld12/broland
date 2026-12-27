@@ -9,8 +9,8 @@ import type { PlaneState, Pose } from "./flight.ts";
 
 type Line = readonly [Vec3, Vec3];
 
-/** Half the thickness of the wing and of the fuselage, metres. */
-const THICKNESS = [0.15, 0.6];
+/** Half the thickness of the wing, and the least of the fuselage, metres. */
+const WING = 0.15, FUSELAGE = 0.6;
 /** The most a part moves between two tests, metres: less than the wing and the thinnest trunk are wide. */
 const STRIDE = 0.2;
 
@@ -23,8 +23,9 @@ function lines({ position, forward, right, up, state }: Pose): Line[] {
   const at = ([f, r, u]: PlaneState["p"]["points"][number]["fru"]): Vec3 =>
     [0, 1, 2].map((c) => position[c] + forward[c] * f + right[c] * r + up[c] * u) as unknown as Vec3;
   const point = (name: string) => state.p.points.find((p) => p.name === name)!.fru;
-  // The propeller's probe is at the foot of its disc; the nose is level with the origin.
-  return [[at(point("LTip")), at(point("RTip"))], [at(point("stabilizer")), at([point("prop")[0], 0, 0])]];
+  // The nose is as far ahead as the foremost probe, and level with the origin.
+  const nose = Math.max(...state.p.points.map((p) => p.fru[0]));
+  return [[at(point("LTip")), at(point("RTip"))], [at(point("stabilizer")), at([nose, 0, 0])]];
 }
 
 /** Whether a line comes within `radius` metres of the tree's axis, below its top. */
@@ -58,13 +59,16 @@ export function treeStrikes(sim: Pick<Simulators, "trees">): { check(pose: Pose)
       const from = last ?? { lines: now, position };
       last = { lines: now, position };
       const travel = Math.max(...now.flatMap((line, i) => line.map((end, j) => Math.hypot(...minus(end, from.lines[i][j])))));
-      // Half the widest span and the tail are within 8 m of the origin.
-      const trees = sim.trees(position, 8 + Math.hypot(...minus(position, from.position))).filter((tree) => tree.trunk > 0);
+      const reach = Math.max(...now.flatMap((line) => line.map((end) => Math.hypot(...minus(end, position)))));
+      // And some for the width of a trunk.
+      const trees = sim.trees(position, reach + 3 + Math.hypot(...minus(position, from.position))).filter((tree) => tree.trunk > 0);
       if (!trees.length) return;
+      // The belly is as far below the origin as the fuselage is thick.
+      const thickness = [WING, Math.max(FUSELAGE, -state.p.points.find((p) => p.name === "belly")!.fru[2])];
       const count = Math.max(1, Math.ceil(travel / STRIDE));
       for (let step = 1; step <= count; step++) {
         const swept = now.map(([a, b], i): Line => [between(from.lines[i][0], a, step / count), between(from.lines[i][1], b, step / count)]);
-        if (!trees.some((tree) => swept.some((line, i) => touches(line, tree, tree.trunk + THICKNESS[i])))) continue;
+        if (!trees.some((tree) => swept.some((line, i) => touches(line, tree, tree.trunk + thickness[i])))) continue;
         state.status = "Tree strike";
         state.crashed = true;
         state.rpm = 0;
