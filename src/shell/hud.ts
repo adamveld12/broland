@@ -129,6 +129,7 @@ export class Hud {
       hour: "Time of day",
       temperature: "Temperature",
       humidity: "Humidity",
+      pressure: "Pressure",
       fall: "Precipitation",
       wind: "Wind",
       waves: "Waves",
@@ -186,7 +187,8 @@ export class Hud {
    * `body` is the one the camera is at.
    * `cursor` is the distance to what is under the cursor, null for nothing.
    * `hour` is the local time, null in space. `wind` gives east, north and up at
-   * the camera, null without air, and `waves` the sea's, null away from it. `air`
+   * the camera, null without air, `pressure` hPa at sea level, null where none is
+   * known, and `waves` the sea's, null away from it. `air`
    * is in C and relative humidity 0 to 1, `falling` in mm of water an hour and the
    * share of it that is snow.
    */
@@ -198,6 +200,7 @@ export class Hud {
     cursor: number | null,
     hour: number | null,
     wind: () => Vec3 | null,
+    pressure: () => number | null,
     waves: () => { readonly significantHeight: number; readonly peakPeriod: number } | null,
     air: { readonly temperature: number; readonly humidity: number },
     falling: { readonly rate: number; readonly snow: number } | null,
@@ -236,6 +239,9 @@ export class Hud {
     const blowing = wind();
     showRow(r.wind, blowing !== null);
     if (blowing !== null) setText(r.wind.value, windText(blowing));
+    const weight = pressure();
+    showRow(r.pressure, weight !== null);
+    if (weight !== null) setText(r.pressure.value, `${weight.toFixed(0)} hPa`);
     const sea = waves();
     showRow(r.waves, sea !== null);
     if (sea !== null) setText(r.waves.value, `${sea.significantHeight.toFixed(1)} m, ${sea.peakPeriod.toFixed(0)} s`);

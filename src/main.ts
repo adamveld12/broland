@@ -208,8 +208,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     const { stats: shown } = globe;
     const stats: EngineStats = { ...shown, gpuBytes: shown.gpuBytes + crossing.bytes, cpuMs, gpuMs: timer.ms, renderScale };
     const hour = view.altitudeSea === null || view.altitudeSea > SPACE ? null : navigator.localTime;
-    const { wind, waves, air, falling } = globe.readings;
-    hud.update(view, body, stats, timeControl.timeScale, cursor.distance, hour, wind, waves, air, falling);
+    const { wind, pressure, waves, air, falling } = globe.readings;
+    hud.update(view, body, stats, timeControl.timeScale, cursor.distance, hour, wind, pressure, waves, air, falling);
     travel.update(view);
     if (loading?.(elapsed)) loading = null;
     test?.frame({ stats, elapsed });

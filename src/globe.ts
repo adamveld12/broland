@@ -79,6 +79,8 @@ export interface Tick {
 export interface Readings {
   /** East, north and up; null where there is no air to speak of. */
   wind(): Vec3 | null;
+  /** hPa at sea level; null where there is no air to speak of or its pressure is not known. */
+  pressure(): number | null;
   /** The sea's state while the camera is low over the sea. */
   waves(): { readonly significantHeight: number; readonly peakPeriod: number } | null;
   readonly air: { readonly temperature: number; readonly humidity: number };
@@ -397,6 +399,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
           if (air.settings.density === 0 || altitudeSea === null || altitudeSea > SPACE) return null;
           return wind.local(normalize(surfacePos), altitudeSea, undefined, windHere);
         },
+        pressure: () => {
+          const { altitudeSea, surfacePos } = navigator.view;
+          if (air.settings.density === 0 || altitudeSea === null || altitudeSea > SPACE) return null;
+          return wind.pressureAt(normalize(surfacePos));
+        },
         waves: () => {
           const { altitudeSea, surfacePos } = navigator.view;
           if (altitudeSea === null || altitudeSea > 1000 || heightField.heightAt(normalize(surfacePos)) >= 0) return null;
@@ -568,6 +575,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
         const { altitudeSea, surfacePos } = navigator.view;
         return altitudeSea === null || altitudeSea > SPACE ? null : sim.frame().local(weather.wind.at(normalize(surfacePos), altitudeSea));
       },
+      pressure: () => null,
       waves: () => null,
       get air() {
         const { altitudeSea, surfacePos } = navigator.view;
@@ -575,7 +583,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       },
       falling: { rate: 0, snow: 0 },
     }
-    : { wind: () => null, waves: () => null, air: noAir.at(), falling: null };
+    : { wind: () => null, pressure: () => null, waves: () => null, air: noAir.at(), falling: null };
   let places: PlacesMenu | null = null;
 
   return {
