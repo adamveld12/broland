@@ -15,7 +15,7 @@ import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
 import { Releveller } from "./relevel.ts";
 import { finestSpacing, pack, seaPoint, THINNEST } from "./shape.ts";
 import { FeatureCells, type FeatureData, type GroundEdges } from "./snapshot.ts";
-import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type ResolvedArea, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
+import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type PlacedCurve, type ResolvedArea, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
 import type { BasinRequest } from "./worker.ts";
 
 /** Basins load within three altitudes of the camera, between these distances. */
@@ -483,6 +483,21 @@ export class Vectors implements VectorFeatures {
     const id = this.nextId++;
     this.rebuild([{ ...curve, id }]);
     return id;
+  }
+
+  swapCurves(remove: readonly FeatureId[], add: readonly PlacedCurve[]): readonly VectorCurve[] {
+    // The slow way, one by one.
+    const made = new Map<number, FeatureId>();
+    for (const id of remove) this.remove(id);
+    const node = (id: number, at: Vec3): FeatureId => {
+      if (this.network.nodes.has(id)) return id;
+      if (!made.has(id)) made.set(id, this.addNode(at));
+      return made.get(id)!;
+    };
+    return add.map(({ curve: { id: _, ...curve }, start, end }) => {
+      const data = { ...curve, from: node(curve.from, start), to: node(curve.to, end) };
+      return { ...data, id: this.addCurve(data) };
+    });
   }
 
   updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">>): void {

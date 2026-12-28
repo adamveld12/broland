@@ -32,7 +32,35 @@ export interface VectorCurve {
   readonly footprintWidth: number;
   /** What a road is across; every road has one. */
   readonly profile?: RoadProfile;
+  /** The town whose street this is. */
+  readonly town?: number;
+  /** The town whose streets cut this piece from a longer road, which is not one of its streets. */
+  readonly cut?: number;
 }
+
+/** A curve with where it starts and ends, so that it can be put back when its nodes are gone. */
+export interface PlacedCurve {
+  readonly curve: VectorCurve;
+  readonly start: Vec3;
+  readonly end: Vec3;
+}
+
+/** What a town does to the ground around it: plants keep off its buildings, and trees thin out between them. */
+export interface TownGround {
+  /** On the sea-level sphere, metres, with the radius around all of it. */
+  readonly centre: Vec3;
+  readonly radius: number;
+  /** Tangent axes at the centre. */
+  readonly e1: Vec3;
+  readonly e2: Vec3;
+  /** The closed line around the buildings, flat xyz on the sea-level sphere, metres. */
+  readonly clearing: Float64Array;
+  /** Share of the trees kept inside it. */
+  readonly trees: number;
+  /** Buildings, FOOTPRINT numbers each: x and y along e1 and e2 from the centre, the cosine and sine of the yaw there, half the width, half the depth. */
+  readonly footprints: Float64Array;
+}
+export const FOOTPRINT = 6;
 
 /** A lake, or an island where `island` is set. The outline is a closed spline: 3 points per piece. */
 export interface VectorArea {
@@ -107,6 +135,13 @@ export interface VectorFeatures {
   updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">>): void;
   addArea(area: Omit<VectorArea, "id">): FeatureId;
   updateArea(id: FeatureId, change: Partial<Pick<VectorArea, "outline" | "bankWidth" | "height">>): void;
+  /**
+   * Removes curves and adds others as one change: solved once, reported once.
+   * A curve to add gets a new id. Its `from` and `to` are nodes that exist after
+   * the removal, or else any number: one node is made for each such number, at
+   * the `start` or `end` given with it. Returns what was added, with its ids.
+   */
+  swapCurves(remove: readonly FeatureId[], add: readonly PlacedCurve[]): readonly VectorCurve[];
   /** Removes a curve or area, and any node that no curve uses afterwards. */
   remove(id: FeatureId): void;
   /** Called after each edit, or when procedural features load, with what changed. Returns an unsubscribe function. */
