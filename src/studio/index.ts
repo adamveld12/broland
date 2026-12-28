@@ -200,6 +200,8 @@ export class Studio {
   }
 
   private key(e: KeyboardEvent): void {
+    // A dialog that a game has over the view gets its keys from the browser.
+    if (this.ui.querySelector(':scope > [aria-modal="true"]:not([hidden])')) return;
     const target = e.target as HTMLElement;
     if (isTyping(target)) {
       if (e.code === "Enter" || e.code === "Escape") target.blur();
