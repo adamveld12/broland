@@ -42,7 +42,7 @@ fn vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Varyings {
   let id = species_of(look);
   let species = flora.species[id];
   let axes = mat3x3f(plant.a, plant.up, plant.b);
-  let local = vertex.position.xyz * vec3f(plant.wide, plant.tall, plant.wide);
+  let local = vertex.position.xyz * vec3f(plant.wide, plant.size, plant.wide);
   let packed = u32(look.y * 255.0 + 0.5);
   let tint = f32(packed >> 4u) / 15.0 - 0.5;
   let density = f32(packed & 15u) / 15.0 * forest_MAX_DENSITY;

@@ -25,7 +25,7 @@ export const GRASSES: readonly PlantSpecies[] = [
   // Savanna.
   herb("Red oat grass", { savanna: 4 }, [0.6, 1.4], 0.5, 0.45, 0xb08c48,
     grass({ color: 0xa89448, dry: 0xc0a058, head: { tile: T.SPIKE, color: 0xb46c38, count: 9, size: 0.5, narrow: 0.55, nod: 0.25 } })),
-  herb("Elephant grass", { savanna: 1, wetland: 0.5 }, [2, 4], 1.1, 1.6, 0x7a9438,
+  herb("Elephant grass", { savanna: 1, wetland: 0.5 }, [1.5, 2.5], 0.75, 1.6, 0x7a9438,
     reeds({ color: 0x849c3c, tile: T.LEAFY, canes: 9, leaves: 3, leaf: 0.45, head: { tile: T.SPIKE, color: 0xc0a070, size: 0.16, share: 0.5 } })),
   herb("Guinea grass", { savanna: 2 }, [1, 2], 0.8, 0.9, 0x8c9c40,
     grass({ color: 0x8a9e3c, count: 13, droop: 0.5, head: { tile: T.PANICLE, color: 0xc0a468, count: 7, size: 0.6 } })),

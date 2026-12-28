@@ -243,12 +243,12 @@ fn shrub_vs(
   let axes = sway_tilt(plant, species);
   let radius = species.shape.y;
   let weather = sky_weather(plant.base);
-  let center = plant.base + axes[1] * (species.shape.x * plant.tall) - plant.up * snow_depth(weather.y);
+  let center = plant.base + axes[1] * (species.shape.x * plant.size) - plant.up * snow_depth(weather.y);
   let toEye = normalize(-center * axes);
   let seen = tree_blend(toEye);
   let right = select(vec3f(1.0, 0.0, 0.0), normalize(vec3f(toEye.z, 0.0, -toEye.x)), length(toEye.xz) > 1e-4);
   let plane = right * select(-1.0, 1.0, (corner & 1u) != 0u) + cross(toEye, right) * select(-1.0, 1.0, corner > 1u);
-  let world = center + axes * (plane * radius * vec3f(plant.wide, plant.tall, plant.wide));
+  let world = center + axes * (plane * radius * vec3f(plant.wide, plant.size, plant.wide));
 
   out.position = frame.viewProj * vec4f(world, 1.0);
   // The near side of the shrub's depth, so that the ground does not cut it.
@@ -263,7 +263,7 @@ fn shrub_vs(
   var n = normalize(v + up);
   let behind = max(-dot(n, frame.sunDir), 0.0);
   n = normalize(n + up * 0.5 + frame.sunDir * (0.1 + 0.7 * behind));
-  let depth = max(11.0 * plant.size - species.shape.x * plant.tall, 0.0);
+  let depth = max(11.0 * plant.size - species.shape.x * plant.size, 0.0);
   let open = mix(sky_standOpenness(tree.density, depth), 1.0, 0.5);
   out.light = shade_occluded(vec3f(1.0), 0.92, n, center, open, 0.0)
     + canopy_glow(dot(up, frame.sunDir), tree.density / forest_MAX_DENSITY);

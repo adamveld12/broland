@@ -81,6 +81,8 @@ const VERGE = 0.5;
 /** Between a building's wall and grass, and a crown, metres. */
 const WALL_GRASS = 0.2;
 const WALL_GAP = 0.5;
+/** The tallest shrub or grass between a town's houses, metres. */
+const TOWN_HEIGHT = 1.2;
 /** Wetland ground plants crowd to within this of open water, metres. */
 const REED_BANK = 10;
 /** These also stand this far out into water, metres. */
@@ -390,6 +392,7 @@ export class CellBuilder {
     floats[at + 1] = dir[1] * radius - this.oy;
     floats[at + 2] = dir[2] * radius - this.oz;
     const [low, high] = SPECIES[id].height;
+    if (!tree && kept < 1 && low + (high - low) * unit(mix(h0, 5)) > TOWN_HEIGHT) return;
     let scale = (low + (high - low) * unit(mix(h0, 5))) / (0.5 * (low + high));
     if (spec.id === LAYER_SHRUB) scale *= 1 - weights[TUNDRA] * (1 - Math.min(1, TUNDRA_HEIGHT / (0.5 * (low + high))));
     // Stunted towards the tree line.

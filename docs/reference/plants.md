@@ -27,7 +27,7 @@
 | shrub | 500 m | 80 m/s | all to 100 m, then 100/distance, at least 20 % | 64 m | 20 × 20 |
 | tree | up to 4,700 m | 600 m/s | by camera range only | 200 m | 28 × 28 |
 
-New cells are built only while the camera's height above ground is below the layer's distance. Thinned survivors are widened (up to 2.3 times) and made taller (up to 1.3 times), so the ground stays covered. At the start, and after you jump to a place, trees within 10 m and shrubs within 2 m of the camera are left out to keep the view clear (`Plants.exclude`).
+New cells are built only while the camera's height above ground is below the layer's distance. Thinned survivors are widened up to 1.3 times to cover more of the ground, and keep their height. Between a town's houses no shrub or grass is taller than 1.2 m. At the start, and after you jump to a place, trees within 10 m and shrubs within 2 m of the camera are left out to keep the view clear (`Plants.exclude`).
 
 Density per biome and painted density are described in [Forest](forest.md#growth-per-biome-densityts) and [Painting](painting.md).
 

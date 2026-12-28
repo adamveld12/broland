@@ -55,7 +55,7 @@ The discs use the same placement hash as the trees. The average uses the same de
 
 ### Single plants
 
-Plants do not morph geometry. A near plant is a full mesh, then a lighter mesh, then views baked from 64 directions. Neighbouring levels cross-fade by dithering pixels. Grass and shrubs thin out with distance and the survivors grow wider, which keeps the ground covered. Trees leave one by one over the last quarter of the tree range while the forest shading takes over. Details: [Plants](../reference/plants.md).
+Plants do not morph geometry. A near plant is a full mesh, then a lighter mesh, then views baked from 64 directions. Neighbouring levels cross-fade by dithering pixels. Grass and shrubs thin out with distance and the survivors grow a little wider, which covers more of the ground. Trees leave one by one over the last quarter of the tree range while the forest shading takes over. Details: [Plants](../reference/plants.md).
 
 ## One ground, computed twice
 

@@ -48,8 +48,8 @@ fn sort(@builtin(global_invocation_id) id: vec3u) {
   // Near trees cast shadows into view from outside it.
   if (TREES && plant.distance < cull.forward.w) { add(id3 + 2u, instance); }
 
-  let radius = (shape.x + shape.y) * max(plant.wide, plant.tall);
-  let p = plant.base + plant.up * (0.5 * shape.x * plant.tall);
+  let radius = (shape.x + shape.y) * plant.wide;
+  let p = plant.base + plant.up * (0.5 * shape.x * plant.size);
   let depth = dot(p, cull.forward.xyz);
   if (depth < -radius
     || abs(dot(p, cull.right.xyz)) > depth * cull.right.w + radius * (1.0 + cull.right.w)

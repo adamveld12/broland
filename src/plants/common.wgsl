@@ -68,7 +68,6 @@ struct Plant {
   grow: f32,
   size: f32,
   wide: f32,
-  tall: f32,
 }
 
 fn plant_at(instance: u32, place: vec4f, look: vec4f) -> Plant {
@@ -84,11 +83,10 @@ fn plant_at(instance: u32, place: vec4f, look: vec4f) -> Plant {
   let north = cross(up, east);
   let yaw = look.x * 6.28318531;
   let a = east * cos(yaw) + north * sin(yaw);
-  // Thinned survivors spread out to keep the ground covered.
+  // Thinned survivors spread out a little to cover the ground. More would show beside a house.
   let size = place.w * grow;
-  let wide = size * min(inverseSqrt(keep), 2.3);
-  let tall = size * min(pow(keep, -0.2), 1.3);
-  return Plant(base, distance, up, a, cross(a, up), grow, size, wide, tall);
+  let wide = size * min(inverseSqrt(keep), 1.3);
+  return Plant(base, distance, up, a, cross(a, up), grow, size, wide);
 }
 
 // Downwind along the ground of a plant.
