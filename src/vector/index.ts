@@ -5,17 +5,18 @@
  * sections 4 and 6).
  */
 import { startWorker } from "../shell/worker.ts";
-import { FACE_AXIS, FACE_U, FACE_V, type Vec3 } from "../contracts.ts";
+import { FACE_AXIS, FACE_U, FACE_V, TILE_QUADS, type Vec3 } from "../contracts.ts";
 import { faceOf, project } from "../cube.ts";
 import type { Body } from "../bodies/body.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { CpuHeightField } from "../planet/terrain.ts";
+import { Plane } from "../towns/plane.ts";
 import { buildArea, CHUNK, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
 import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
 import { Releveller } from "./relevel.ts";
-import { finestSpacing, pack, seaPoint, THINNEST } from "./shape.ts";
+import { finestSpacing, MAX_SEGMENTS, pack, seaPoint, SHAPE_WORDS, THINNEST } from "./shape.ts";
 import { FeatureCells, type FeatureData, type GroundEdges } from "./snapshot.ts";
-import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type PlacedCurve, type ResolvedArea, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
+import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type PlacedCurve, type ResolvedArea, type TownGround, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
 import type { BasinRequest } from "./worker.ts";
 
 /** Basins load within three altitudes of the camera, between these distances. */
@@ -37,6 +38,12 @@ const AREA_WIDTHS = 8;
 const BAND_HYSTERESIS = 1.3;
 /** Segments of a road per changed region: short, so that an edit redoes little around what it did not move. */
 const STRETCH = CHUNK / 4;
+/** How far around its centre a terrain tile packs features, in sample spacings, as in src/planet/producer.ts. */
+const TILE_REACH = (TILE_QUADS / 2 + 4) * 1.5;
+/** The segments of a tile that curves may fill, as in shape.ts. */
+const CURVE_ROOM = MAX_SEGMENTS - 256;
+/** Tile levels that `room` counts: from about 3 km across to the finest. */
+const ROOM_LEVELS = { from: 12, to: 18 } as const;
 
 /** Every change by hand, resolved: what `Vectors.edits` gives and `restore` takes. */
 export interface Edits {
@@ -89,6 +96,8 @@ export class Vectors implements VectorFeatures {
   private loadRadius = 0;
   /** Curves changed within `batch`, by id, still to be rebuilt. */
   private batched: Map<FeatureId, VectorCurve> | null = null;
+  /** What towns do to the ground; not a feature, and not saved with them. */
+  private towns: readonly TownGround[] = [];
 
   constructor(readonly body: Body, private readonly paint: PaintStore) {
     const finest = finestSpacing(body.radius);
@@ -422,11 +431,60 @@ export class Vectors implements VectorFeatures {
     this.near(centre, radius, curves, areas);
     const narrowest = Math.min(...spacings) / THINNEST;
     curves = curves.filter((c) => c.curve.width >= narrowest);
-    if (curves.length === 0 && areas.length === 0) return 0;
+    const towns = this.townsNear(centre, radius);
+    if (curves.length === 0 && areas.length === 0 && towns.length === 0) return 0;
     // The widest first, should a coarse tile hold more than fits.
     curves.sort((a, b) => b.curve.width - a.curve.width || a.curve.id - b.curve.id);
     areas.sort((a, b) => a.area.id - b.area.id);
-    return pack(curves, areas, centre, radius, spacings, out);
+    return pack(curves, areas, centre, radius, spacings, out, towns);
+  }
+
+  private townsNear([x, y, z]: Vec3, radius: number): readonly TownGround[] {
+    return this.towns.filter(({ centre: c, radius: r }) => Math.hypot(c[0] - x, c[1] - y, c[2] - z) <= r + radius);
+  }
+
+  /** Replaces what towns do to the ground, and reports `changed`. */
+  setTowns(towns: readonly TownGround[], changed: readonly ChangedRegion[]): void {
+    this.towns = towns;
+    this.changed(changed);
+  }
+
+  /**
+   * How full the fullest terrain tile within `radius` of `centre` would be with
+   * the curves of `add` and without those of `without`: the share of the curve
+   * segments it holds, 1 or more if something would be left out.
+   */
+  room(centre: Vec3, radius: number, add: readonly PlacedCurve[], without: ReadonlySet<FeatureId>): number {
+    const R = this.body.radius;
+    // Only where they run matters, so flat ground will do and nothing is solved.
+    const flat = new Network(this.body, () => 0);
+    for (const { curve, start, end } of add) {
+      flat.nodes.set(curve.from, { id: curve.from, position: start, z: NaN, natural: NaN });
+      flat.nodes.set(curve.to, { id: curve.to, position: end, z: NaN, natural: NaN });
+    }
+    const near: CurveRecord[] = [];
+    const coarsest = (2 * R) / 2 ** ROOM_LEVELS.from / TILE_QUADS;
+    this.near(seaPoint(R, centre), radius + TILE_REACH * coarsest, near, []);
+    const curves = near.filter((c) => !without.has(c.curve.id));
+    add.forEach(({ curve }, i) => curves.push(flat.build({ ...curve, id: -1 - i })));
+    const plane = new Plane(R, centre);
+    const out = new Float32Array(SHAPE_WORDS);
+    let most = 0;
+    for (let level = ROOM_LEVELS.from; level <= ROOM_LEVELS.to; level++) {
+      const spacing = (2 * R) / 2 ** level / TILE_QUADS;
+      const side = spacing * TILE_QUADS;
+      const wide = curves.filter((c) => c.curve.width >= spacing / THINNEST);
+      const steps = Math.max(0, Math.ceil((radius - side / 2) / side));
+      for (let j = -steps; j <= steps; j++) {
+        for (let i = -steps; i <= steps; i++) {
+          if ((i * i + j * j) * side * side > (radius + side / 2) ** 2) continue;
+          pack(wide, [], seaPoint(R, plane.from(i * side, j * side)), TILE_REACH * spacing, [spacing, 2 * spacing], out);
+          most = Math.max(most, out[0]!);
+          if (most >= CURVE_ROOM) return most / CURVE_ROOM;
+        }
+      }
+    }
+    return most / CURVE_ROOM;
   }
 
   /** Raw terrain height as shaped by the features, as the finest tiles have it. */
@@ -450,9 +508,12 @@ export class Vectors implements VectorFeatures {
   }
 
   /** A copy of the features around a region, for a worker: see snapshot.ts. */
-  snapshot(area: VectorRegion): FeatureData {
-    const curves: CurveRecord[] = [], areas: AreaRecord[] = [];
-    this.near(seaPoint(this.body.radius, area.centre), area.radius, curves, areas);
+  snapshot(area: VectorRegion, without?: ReadonlySet<FeatureId>): FeatureData {
+    let curves: CurveRecord[] = [];
+    const areas: AreaRecord[] = [];
+    const centre = seaPoint(this.body.radius, area.centre);
+    this.near(centre, area.radius, curves, areas);
+    if (without) curves = curves.filter((c) => !without.has(c.curve.id));
     curves.sort((a, b) => b.curve.width - a.curve.width || a.curve.id - b.curve.id);
     areas.sort((a, b) => a.area.id - b.area.id);
     // Without what packing does not read, which is most of a record.
@@ -462,6 +523,7 @@ export class Vectors implements VectorFeatures {
         ({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks, deck })),
       areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried }) =>
         ({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried })),
+      towns: this.townsNear(centre, area.radius),
     };
   }
 
@@ -486,18 +548,38 @@ export class Vectors implements VectorFeatures {
   }
 
   swapCurves(remove: readonly FeatureId[], add: readonly PlacedCurve[]): readonly VectorCurve[] {
-    // The slow way, one by one.
-    const made = new Map<number, FeatureId>();
-    for (const id of remove) this.remove(id);
-    const node = (id: number, at: Vec3): FeatureId => {
+    this.flush();
+    const before = new Map(this.network.curves);
+    const regions: ChangedRegion[] = [];
+    const ends = new Set<FeatureId>();
+    const rivers: CurveRecord[] = [];
+    for (const id of remove) {
+      const curve = this.network.curves.get(id);
+      if (!curve) continue;
+      this.forget(id)!.curves.delete(id);
+      this.network.drop(id);
+      ends.add(curve.curve.from).add(curve.curve.to);
+      if (curve.curve.kind === "river") rivers.push(curve);
+      regions.push(region(curve.bounds, curve.curve.width));
+    }
+    const made = new Map<FeatureId, FeatureId>();
+    const node = (id: FeatureId, at: Vec3): FeatureId => {
+      let now = made.get(id);
+      if (now !== undefined) return now;
       if (this.network.nodes.has(id)) return id;
-      if (!made.has(id)) made.set(id, this.addNode(at));
-      return made.get(id)!;
+      made.set(id, (now = this.addNode(at)));
+      return now;
     };
-    return add.map(({ curve: { id: _, ...curve }, start, end }) => {
-      const data = { ...curve, from: node(curve.from, start), to: node(curve.to, end) };
-      return { ...data, id: this.addCurve(data) };
-    });
+    const added = add.map(({ curve, start, end }): VectorCurve =>
+      ({ ...curve, id: this.nextId++, from: node(curve.from, start), to: node(curve.to, end) }));
+    if (regions.length === 0 && added.length === 0) return added;
+    for (const curve of added) this.network.put(this.network.build(curve));
+    const dirty = added.map((c) => c.id);
+    for (const end of ends) for (const c of this.network.curvesAt(end)) dirty.push(c.curve.id);
+    // Roads that forded a river no longer have to.
+    for (const river of rivers) dirty.push(...this.curveIdsNear(river.bounds));
+    this.publish(this.network.solve(dirty), regions, before);
+    return added;
   }
 
   updateCurve(id: FeatureId, change: Partial<Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">>): void {
@@ -605,16 +687,23 @@ export class Vectors implements VectorFeatures {
     return curves.map((c) => c.curve.id);
   }
 
-  remove(id: FeatureId): void {
-    this.flush();
+  /** The bookkeeping for a feature about to be removed; returns its bucket, if there is such a feature. */
+  private forget(id: FeatureId): Bucket | undefined {
     const key = this.home.get(id);
-    if (key === undefined) return;
+    if (key === undefined) return undefined;
     const bucket = this.buckets.get(key)!;
     bucket.edited = true;
     bucket.stale = true;
     this.home.delete(id);
     this.touched.delete(id);
     if (id < FIRST_USER_ID) this.removed.add(id);
+    return bucket;
+  }
+
+  remove(id: FeatureId): void {
+    this.flush();
+    const bucket = this.forget(id);
+    if (!bucket) return;
     const before = new Map(this.network.curves);
     const curve = this.network.curves.get(id);
     if (curve) {

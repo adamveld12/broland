@@ -5,6 +5,7 @@
  */
 import { type Vec3 } from "../contracts.ts";
 import type { GroundFeatures } from "../planet/terrain.ts";
+import { FOOTPRINT, type TownGround } from "./types.ts";
 import { deckHeight, filteredHeight, finestSpacing, nearestEdges, pack, SHAPE_WORDS, waterLevel, type PackedArea, type PackedCurve } from "./shape.ts";
 
 /** From `Vectors.snapshot`: plain data that can be posted to a worker. */
@@ -13,19 +14,97 @@ export interface FeatureData {
   readonly radius: number;
   readonly curves: readonly PackedCurve[];
   readonly areas: readonly PackedArea[];
+  readonly towns: readonly TownGround[];
 }
 
-/** Metres to the nearest water, roadway and low bridge deck, negative inside, Infinity if none is near. */
+/** Metres to the nearest water, roadway, low bridge deck and building wall, negative inside, Infinity if none is near. */
 export interface GroundEdges {
   readonly water: number;
   readonly road: number;
   readonly deck: number;
+  readonly building: number;
+  /** Share of the trees kept there: 1 outside any town's clearing. */
+  readonly trees: number;
 }
 
 /** Side of the cells whose clipped features are cached, metres. */
 const CELL = 128;
 const MAX_CELLS = 2048;
-const OPEN: GroundEdges = { water: Infinity, road: Infinity, deck: Infinity };
+const OPEN: GroundEdges = { water: Infinity, road: Infinity, deck: Infinity, building: Infinity, trees: 1 };
+/** Side of the buckets that footprints are found by, metres. */
+const BUCKET = 16;
+/** Walls further off than this are not told of, metres. */
+const WALL_REACH = 8;
+
+const bucketKey = (i: number, j: number): number => (i + 32768) * 65536 + j + 32768;
+
+/** A town's ground, made ready for lookups on its own plane. */
+interface TownIndex {
+  readonly ground: TownGround;
+  /** The clearing as x, y pairs along e1 and e2, and its bounds. */
+  readonly clearing: Float64Array;
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  /** For each bucket, where the footprints that may be near it start in `ground.footprints`. */
+  readonly buckets: ReadonlyMap<number, readonly number[]>;
+}
+
+function indexTown(ground: TownGround): TownIndex {
+  const { centre: c, e1, e2, footprints } = ground;
+  const clearing = new Float64Array((ground.clearing.length / 3) * 2);
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (let i = 0; i < clearing.length / 2; i++) {
+    const dx = ground.clearing[3 * i] - c[0], dy = ground.clearing[3 * i + 1] - c[1], dz = ground.clearing[3 * i + 2] - c[2];
+    const x = dx * e1[0] + dy * e1[1] + dz * e1[2], y = dx * e2[0] + dy * e2[1] + dz * e2[2];
+    clearing[2 * i] = x;
+    clearing[2 * i + 1] = y;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  const buckets = new Map<number, number[]>();
+  for (let at = 0; at < footprints.length; at += FOOTPRINT) {
+    const x = footprints[at], y = footprints[at + 1];
+    const reach = Math.hypot(footprints[at + 4], footprints[at + 5]) + WALL_REACH;
+    for (let i = Math.floor((x - reach) / BUCKET); i <= Math.floor((x + reach) / BUCKET); i++) {
+      for (let j = Math.floor((y - reach) / BUCKET); j <= Math.floor((y + reach) / BUCKET); j++) {
+        const key = bucketKey(i, j), list = buckets.get(key);
+        if (list) list.push(at);
+        else buckets.set(key, [at]);
+      }
+    }
+  }
+  return { ground, clearing, minX, minY, maxX, maxY, buckets };
+}
+
+/** Signed distance to the nearest wall from (x, y) on the town's plane. */
+function wallDistance(town: TownIndex, x: number, y: number): number {
+  const list = town.buckets.get(bucketKey(Math.floor(x / BUCKET), Math.floor(y / BUCKET)));
+  if (!list) return Infinity;
+  const f = town.ground.footprints;
+  let nearest = Infinity;
+  for (const at of list) {
+    const dx = x - f[at], dy = y - f[at + 1], cos = f[at + 2], sin = f[at + 3];
+    // The front looks along the yaw: depth lies that way, width across it.
+    const across = Math.abs(dy * cos - dx * sin) - f[at + 4], along = Math.abs(dx * cos + dy * sin) - f[at + 5];
+    const outside = Math.sqrt(Math.max(across, 0) ** 2 + Math.max(along, 0) ** 2);
+    nearest = Math.min(nearest, outside > 0 ? outside : Math.max(across, along));
+  }
+  return nearest > WALL_REACH ? Infinity : nearest;
+}
+
+function inClearing(town: TownIndex, x: number, y: number): boolean {
+  if (x < town.minX || x > town.maxX || y < town.minY || y > town.maxY) return false;
+  const p = town.clearing;
+  let inside = false;
+  for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) {
+    if ((p[i + 1] > y) !== (p[j + 1] > y) && x < p[i] + ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1])) inside = !inside;
+  }
+  return inside;
+}
 
 /** Writes the features near `centre` with `pack`; returns the words written. */
 export type Clip = (centre: Vec3, radius: number, out: Float64Array) => number;
@@ -92,15 +171,33 @@ export class FeatureCells implements GroundFeatures {
 /** The features of a posted snapshot. */
 export class FeatureSnapshot extends FeatureCells {
   private data: FeatureData;
+  private towns: readonly TownIndex[];
 
-  constructor(data: FeatureData = { radius: 0, curves: [], areas: [] }) {
+  constructor(data: FeatureData = { radius: 0, curves: [], areas: [], towns: [] }) {
     super(data.radius, (centre, reach, out) => pack(this.data.curves, this.data.areas, centre, reach, [finestSpacing(this.radius)], out));
     this.data = data;
+    this.towns = data.towns.map(indexTown);
   }
 
   load(data: FeatureData): void {
     this.data = data;
+    this.towns = data.towns.map(indexTown);
     this.radius = data.radius;
     this.clear();
+  }
+
+  override edges(dir: Vec3): GroundEdges {
+    const edges = super.edges(dir);
+    let building = Infinity, trees = 1;
+    for (const town of this.towns) {
+      const { centre: c, radius, e1, e2 } = town.ground;
+      const dx = dir[0] * this.radius - c[0], dy = dir[1] * this.radius - c[1], dz = dir[2] * this.radius - c[2];
+      if (dx * dx + dy * dy + dz * dz > (radius + WALL_REACH) ** 2) continue;
+      const x = dx * e1[0] + dy * e1[1] + dz * e1[2], y = dx * e2[0] + dy * e2[1] + dz * e2[2];
+      building = Math.min(building, wallDistance(town, x, y));
+      if (inClearing(town, x, y)) trees = Math.min(trees, town.ground.trees);
+    }
+    if (building === Infinity && trees === 1) return edges;
+    return { water: edges.water, road: edges.road, deck: edges.deck, building, trees };
   }
 }

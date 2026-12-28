@@ -6,6 +6,7 @@ import { type Vec3 } from "../contracts.ts";
 import { bezier, pieceCount, shifted, split } from "../editor/spline.ts";
 import type { Op } from "../editor/history.ts";
 import { normalize } from "../nav/math.ts";
+import type { TownId } from "../towns/types.ts";
 import type { FeatureId, VectorCurve, VectorFeatures } from "../vector/types.ts";
 
 /** One change, in the order made, in the form of the editor's history. */
@@ -21,13 +22,13 @@ interface Sample {
   readonly t: number;
 }
 
-const apart = (radius: number, a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * radius;
+export const apart = (radius: number, a: Vec3, b: Vec3): number => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) * radius;
 
 function controlsOf(features: VectorFeatures, c: VectorCurve): Vec3[] {
   return [features.node(c.from)!.position, ...c.controls, features.node(c.to)!.position];
 }
 
-function samples(radius: number, points: readonly Vec3[]): Sample[] {
+export function samples(radius: number, points: readonly Vec3[]): Sample[] {
   const out: Sample[] = [];
   for (let piece = 0; piece < pieceCount(points, false); piece++) {
     let length = 0;
@@ -44,7 +45,7 @@ function between(a: Sample, b: Sample, f: number): Sample {
   return { p: normalize([0, 1, 2].map((k) => a.p[k] + (b.p[k] - a.p[k]) * f) as [number, number, number]), piece: b.piece, t: from + (b.t - from) * f };
 }
 
-function closest(radius: number, line: readonly Sample[], p: Vec3): { at: Sample; distance: number } {
+export function closest(radius: number, line: readonly Sample[], p: Vec3): { at: Sample; distance: number } {
   let at = line[0], distance = apart(radius, p, at.p);
   for (let i = 1; i < line.length; i++) {
     const a = line[i - 1], b = line[i];
@@ -132,14 +133,16 @@ class Joiner {
   /** Curves that do not cross themselves. */
   private readonly simple = new Set<FeatureId>();
 
-  constructor(private readonly radius: number, private readonly features: VectorFeatures) {}
+  /** `mark` is the town whose streets are being joined, noted on the pieces of other roads. */
+  constructor(private readonly radius: number, private readonly features: VectorFeatures, private readonly mark?: TownId) {}
 
   private record(type: JoinStep["type"], curve: VectorCurve): void {
     this.steps.push({ type, curve, start: this.features.node(curve.from)!.position, end: this.features.node(curve.to)!.position });
   }
 
   private add(curve: Omit<VectorCurve, "id">): VectorCurve {
-    const added = { ...curve, id: this.features.addCurve(curve) };
+    const piece = this.mark === undefined || curve.town !== undefined ? curve : { ...curve, cut: this.mark };
+    const added = { ...piece, id: this.features.addCurve(piece) };
     this.record("addCurve", added);
     return added;
   }
@@ -294,10 +297,11 @@ class Joiner {
 /**
  * Call after roads are drawn or moved, with all of them at once: joining one may
  * replace the others. Returns what changed, empty if nothing meets them; curve
- * ids of split roads are replaced by those of their parts.
+ * ids of split roads are replaced by those of their parts. With `cut`, parts of
+ * roads that are no town's streets are marked as cut by that town.
  */
-export function joinRoads(radius: number, features: VectorFeatures, curves: readonly VectorCurve[]): JoinStep[] {
-  const joiner = new Joiner(radius, features);
+export function joinRoads(radius: number, features: VectorFeatures, curves: readonly VectorCurve[], cut?: TownId): JoinStep[] {
+  const joiner = new Joiner(radius, features, cut);
   const mine = curves.filter((c) => c.kind === "road");
   // Bounded, should the geometry never settle.
   for (let i = 0; i < 64 && joiner.join(mine); i++);

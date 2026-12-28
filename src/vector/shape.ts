@@ -9,7 +9,8 @@ import { cubeDirection, faceOf, project } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import { tintOf } from "../roads/profile.ts";
 import { CHUNK, type AreaRecord, type CurveRecord } from "./network.ts";
-import type { VectorArea, VectorCurve } from "./types.ts";
+import type { GroundEdges } from "./snapshot.ts";
+import type { TownGround, VectorArea, VectorCurve } from "./types.ts";
 
 /** The parts of a resolved curve or area that packing needs; records qualify. */
 export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried" | "banks" | "deck"> {
@@ -25,7 +26,9 @@ export const MAX_SEGMENTS = 2048;
 const AREA_ROOM = 256;
 /**
  * Layout, all numbers: segment count, area count, 2 unused; MAX_AREAS areas of
- * (e1, z, e2, bank, first, count, island height or 0 for a lake, set); then segments of (a, za, b, zb,
+ * (e1, z, e2, bank, first, count, island height or 0 for a lake, set); a town's
+ * clearing is such an area that shapes nothing, with -1 - its share of trees
+ * kept as the height. Then segments of (a, za, b, zb,
  * half width, half footprint, depth or a road's colour, road + 2 * set + 4 * curve), followed by area edges.
  * A curve's segments lie together, and its number tells them from another's.
  * Area outlines are clipped: far outside the neighbourhood they are cut short
@@ -34,6 +37,8 @@ const AREA_ROOM = 256;
 export const STRIDE = 12;
 /** How far beyond the water's edge plants still feel it, metres. */
 const PLANT_REACH = 24;
+/** The soft edge of a town's clearing in features.wgsl, metres. */
+const CLEARING_EDGE = 15;
 /** Features narrower than a sample spacing over this are left out altogether. */
 export const THINNEST = 8;
 export const SEGMENTS_AT = 4 + MAX_AREAS * STRIDE;
@@ -91,6 +96,7 @@ const endsOf = (flags: number): number => Math.floor(flags / 16) % 4;
 export function pack(
   curves: readonly PackedCurve[], areas: readonly PackedArea[],
   centre: Vec3, radius: number, spacings: readonly number[], out: Float32Array | Float64Array,
+  towns: readonly TownGround[] = [],
 ): number {
   const [ox, oy, oz] = centre;
   let segments = 0, areaCount = 0;
@@ -150,8 +156,9 @@ export function pack(
   }
   const curveSegments = segments;
 
+  type Outline = Pick<PackedArea, "m" | "z" | "e1" | "e2">;
   /** The sides of the square of half side `half` about the centre that a point of an outline lies beyond. */
-  const beyond = (a: PackedArea, i: number, half: number): number => {
+  const beyond = (a: Outline, i: number, half: number): number => {
     const x = a.m[3 * i] - ox, y = a.m[3 * i + 1] - oy, z = a.m[3 * i + 2] - oz;
     const u = x * a.e1[0] + y * a.e1[1] + z * a.e1[2];
     const v = x * a.e2[0] + y * a.e2[1] + z * a.e2[2];
@@ -161,7 +168,7 @@ export function pack(
    * Writes every `step`th point of an outline, a run beyond one side of the
    * square as one chord, which crosses nothing inside it. False if out of room.
    */
-  const clip = (a: PackedArea, step: number, half: number): boolean => {
+  const clip = (a: Outline, step: number, half: number): boolean => {
     const n = a.m.length / 3, count = Math.ceil(n / step);
     let from = 0, to = -1, sides = beyond(a, 0, half);
     for (let k = 1; k <= count; k++) {
@@ -187,6 +194,36 @@ export function pack(
     write(a.m, from, to, a.z, a.z);
     return true;
   };
+  /** An area entry and its clipped outline; `id` is missing for a town's clearing. */
+  const enclose = (a: Outline, stride: number, half: number, bank: number, height: number, set: number, id?: number): void => {
+    const n = a.m.length / 3, first = segments;
+    const name = (): string => (id === undefined ? "a town's clearing" : `area ${id}`);
+    // A coarser outline, should the tile be short of room.
+    let step = stride;
+    while (!clip(a, step, half)) {
+      segments = first;
+      step *= 2;
+      if (step * 3 > n) {
+        console.warn(`No room in a tile for the outline of ${name()}`);
+        break;
+      }
+    }
+    const count = segments - first;
+    // All of it to one side: the neighbourhood is outside.
+    if (count < 2) {
+      segments = first;
+      return;
+    }
+    if (areaCount === MAX_AREAS) {
+      segments = first;
+      console.warn(`No room in a tile for ${name()}`);
+      return;
+    }
+    const at = 4 + areaCount++ * STRIDE;
+    out[at] = a.e1[0]; out[at + 1] = a.e1[1]; out[at + 2] = a.e1[2]; out[at + 3] = a.z;
+    out[at + 4] = a.e2[0]; out[at + 5] = a.e2[1]; out[at + 6] = a.e2[2]; out[at + 7] = bank;
+    out[at + 8] = first; out[at + 9] = count; out[at + 10] = height; out[at + 11] = set;
+  };
 
   for (let set = 0; set < spacings.length; set++) {
     const spacing = spacings[set];
@@ -201,32 +238,20 @@ export function pack(
       const height = a.area.island ? Math.max(0.5, a.area.height ?? ISLAND_HEIGHT) : 0;
       // How far the outline is felt from either of its sides: a chord may only run further off.
       const felt = Math.max(a.area.bankWidth, LAKE_SHELF, PLANT_REACH, ISLAND_RUN * height) + (DIAGONAL + 1) * spacing;
-      const first = segments;
-      // A coarser outline, should the tile be short of room.
-      let step = stride;
-      while (!clip(a, step, radius + felt)) {
-        segments = first;
-        step *= 2;
-        if (step * 3 > n) {
-          console.warn(`No room in a tile for the outline of area ${a.area.id}`);
-          break;
-        }
-      }
-      const count = segments - first;
-      // All of it to one side: the neighbourhood is outside.
-      if (count < 2) {
-        segments = first;
-        continue;
-      }
-      if (areaCount === MAX_AREAS) {
-        segments = first;
-        console.warn(`No room in a tile for area ${a.area.id}`);
-        continue;
-      }
-      const at = 4 + areaCount++ * STRIDE;
-      out[at] = a.e1[0]; out[at + 1] = a.e1[1]; out[at + 2] = a.e1[2]; out[at + 3] = a.z;
-      out[at + 4] = a.e2[0]; out[at + 5] = a.e2[1]; out[at + 6] = a.e2[2]; out[at + 7] = a.area.bankWidth;
-      out[at + 8] = first; out[at + 9] = count; out[at + 10] = height; out[at + 11] = set;
+      enclose(a, stride, radius + felt, a.area.bankWidth, height, set, a.area.id);
+    }
+  }
+  // Last, so that no lake loses its room to a clearing.
+  for (let set = 0; set < spacings.length; set++) {
+    const spacing = spacings[set];
+    for (const town of towns) {
+      const m = town.clearing, n = m.length / 3, c = town.centre;
+      if (n < 3 || town.radius < spacing) continue;
+      if (Math.hypot(c[0] - ox, c[1] - oy, c[2] - oz) > town.radius + radius + (DIAGONAL + 1) * spacing) continue;
+      const length = Math.hypot(m[3] - m[0], m[4] - m[1], m[5] - m[2]);
+      const stride = Math.max(1, Math.min(n >> 4, Math.floor((1.5 * spacing) / Math.max(length, 24))));
+      const felt = CLEARING_EDGE + (DIAGONAL + 1) * spacing;
+      enclose({ m, z: 0, e1: town.e1, e2: town.e2 }, stride, radius + felt, 0, -1 - town.trees, set);
     }
   }
   out[0] = curveSegments;
@@ -336,8 +361,9 @@ export function shapeHeight(data: Float64Array, x: number, y: number, z: number,
   for (let i = 0; i < data[1]; i++) {
     const at = 4 + i * STRIDE;
     const surface = data[at + 3], bank = data[at + 7];
-    const sd = areaDistance(data, at, x, y, z);
     const height = data[at + 10];
+    if (height < 0) continue;
+    const sd = areaDistance(data, at, x, y, z);
     if (height > 0) {
       if (sd >= bank) continue;
       // A coast, then a rise that eases off towards the height.
@@ -441,7 +467,7 @@ export function deckHeight(data: Float64Array, x: number, y: number, z: number):
  * Signed distances in metres, negative inside: to the nearest water, the
  * nearest roadway on the ground and the nearest deck too low for trees beneath.
  */
-export function nearestEdges(data: Float64Array, x: number, y: number, z: number): { water: number; road: number; deck: number } {
+export function nearestEdges(data: Float64Array, x: number, y: number, z: number): GroundEdges {
   let water = Infinity, road = Infinity, island = Infinity, deck = Infinity;
   let closest = 0, corner = false;
   for (let i = 0; i < data[0]; i++) {
@@ -461,12 +487,13 @@ export function nearestEdges(data: Float64Array, x: number, y: number, z: number
   }
   for (let i = 0; i < data[1]; i++) {
     const at = 4 + i * STRIDE;
+    if (data[at + 10] < 0) continue;
     const sd = areaDistance(data, at, x, y, z);
     if (data[at + 10] > 0) island = Math.min(island, sd);
     else water = Math.min(water, sd);
   }
   // An island is a hole in the water around it.
-  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road, deck };
+  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road, deck, building: Infinity, trees: 1 };
 }
 
 /** |cosine| of the angle between two segments. */

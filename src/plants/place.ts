@@ -78,6 +78,9 @@ const SHRUB_CROWN = 1;
 const SHORE_GAP = 2;
 const SHORE_RAMP = 15;
 const VERGE = 0.5;
+/** Between a building's wall and grass, and a crown, metres. */
+const WALL_GRASS = 0.2;
+const WALL_GAP = 0.5;
 /** Wetland ground plants crowd to within this of open water, metres. */
 const REED_BANK = 10;
 /** These also stand this far out into water, metres. */
@@ -343,15 +346,18 @@ export class CellBuilder {
       const dx = dir[0] - e[0], dy = dir[1] - e[1], dz = dir[2] - e[2];
       if ((dx * dx + dy * dy + dz * dz) * this.body.radius ** 2 < radiusOut ** 2) return;
     }
-    // Nothing grows in water or on roads; trees and shrubs thin out towards the water.
-    const { water, road, deck } = this.features.edges(dir);
+    // Nothing grows in water, on roads or in buildings; trees and shrubs thin out towards the water.
+    const { water, road, deck, building, trees: kept } = this.features.edges(dir);
     const reed = bank === 1 && REEDS.has(id);
     // Blades of grass lean over the edge of a road.
     if (water < (reed ? -REED_WADE : 0) || road < (spec.id === LAYER_GRASS ? 0.3 : 0)) return;
+    if (spec.id === LAYER_GRASS && building < WALL_GRASS) return;
     if (spec.id !== LAYER_GRASS) {
       const crown = tree ? TREE_CROWN : SHRUB_CROWN;
       // A low deck leaves the ground to grass, but no room for a crown.
       if (Math.min(road, deck) < crown + VERGE || unit(mix(h0, 9)) >= smoothstep(crown + SHORE_GAP, crown + SHORE_GAP + SHORE_RAMP, water)) return;
+      // A town keeps its share of the trees, and more of its shrubs.
+      if (building < crown + WALL_GAP || (kept < 1 && unit(mix(h0, 12)) >= (tree ? kept : 0.5 + 0.5 * kept))) return;
     }
     const cold = weights[BOREAL] + weights[TUNDRA] > 0;
     // A height taken from the grid leaves the dunes, washes and ponds to be looked up.

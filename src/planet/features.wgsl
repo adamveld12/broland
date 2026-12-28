@@ -87,6 +87,8 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) ->
   // Trees thin out around 13 m from water, as src/plants places them, and keep
   // a verge of 4 m along roads; a texel loses the share of it so cleared.
   var cleared = 0.0;
+  // A town's clearing, apart, as an island under it keeps it.
+  var thinned = 0.0;
   let soft = max(texel, 15.0);
   let verge = max(texel, 2.0);
   // The roads' own blend: x their weight, y its weighted height, z the largest
@@ -193,6 +195,11 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) ->
     let bank = shape[at + 7u];
     let sd = shape_area(at, p);
     let height = shape[at + 10u];
+    // A town's clearing shapes nothing; its height is -1 - the share of trees kept.
+    if (height < 0.0) {
+      thinned = max(thinned, (2.0 + height) * shape_cover(sd, -1e9, 0.0, soft));
+      continue;
+    }
     if (height == 0.0) { cleared = max(cleared, shape_cover(sd, -1e9, 13.0, soft)); }
     if (height > 0.0) {
       if (sd < bank) {
@@ -245,5 +252,5 @@ fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) ->
   // Water hides whatever bank overlaps it.
   material.y *= 1.0 - material.x;
   // A road over water keeps its snow.
-  return Shaped(h, material, b, 1.0 - cleared, paving, water * (1.0 - material.z));
+  return Shaped(h, material, b, 1.0 - max(cleared, thinned), paving, water * (1.0 - material.z));
 }
