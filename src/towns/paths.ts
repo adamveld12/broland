@@ -420,8 +420,15 @@ function spline(joints: readonly Point[]): number[] {
   return out;
 }
 
-/** De Casteljau split at `u`, in pieces from the start. The shape is unchanged. */
+/**
+ * De Casteljau split at `u`, in pieces from the start. The shape is unchanged.
+ * At a joint it parts the pieces there, as one without length has no direction.
+ */
 function cut(curve: readonly number[], u: number): [number[], number[]] {
+  const joint = Math.round(u);
+  if (Math.abs(u - joint) < 0.01 && joint > 0 && 6 * joint < curve.length - 2) {
+    return [curve.slice(0, 6 * joint + 2), curve.slice(6 * joint)];
+  }
   const piece = Math.min((curve.length - 2) / 6 - 1, Math.floor(u));
   const t = u - piece, k = 6 * piece;
   const mix = (a: Point, b: Point): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
