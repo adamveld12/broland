@@ -376,7 +376,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
         head = 0.82 * wallHeight;
       } else if (kind == BARN) {
         // None on the long sides; the front has the great door.
-        let longSides = select(face < 2u, face >= 2u, (code & 16u) != 0u);
+        let longSides = (face < 2u) != ((code & 16u) != 0u);
         windows = face != 0u && !longSides;
         widest = 0.7;
         sill = 0.4 * wallHeight;
