@@ -48,3 +48,12 @@ jobs:
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
             --tag "$IMAGE:latest" --tag "$IMAGE:$GITHUB_SHA" \
             --output "type=image,push=$PUSH" games/bushwhacker/relay
+
+      # So that the package shows on the repository. It answers with an error once linked: that is fine.
+      - name: Link the package to the repository
+        if: github.event_name != 'pull_request'
+        env:
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          curl -sS -o /dev/null -w 'link: %{http_code}\n' -X POST -H "Authorization: token $TOKEN" \
+            "$GITHUB_SERVER_URL/api/v1/packages/adam/container/bushwhacker-relay/-/link/planet-engine"
