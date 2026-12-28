@@ -2,7 +2,9 @@
 //
 // Builds the engine, then in a headless Chrome chooses every place of Terra's
 // "Go to" menu and saves a picture of each to the out directory (dist-places),
-// with results.json saying how each went. Exits with 1 if any had page or GPU
+// with results.json saying how each went. It loads at half the pictures' size
+// and without screen effects, as a processor may be all there is to draw with.
+// Exits with 1 if any had page or GPU
 // errors or never finished loading. Set CHROME to its path if it is not in the
 // usual place, CHROME_FLAGS for more flags and PLACE_TIMEOUT for the seconds a
 // place may take.
@@ -16,9 +18,13 @@ const out = process.argv[2] ?? "dist-places";
 const chrome = process.env.CHROME ?? (mac ? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" : "google-chrome");
 const timeout = Number(process.env.PLACE_TIMEOUT ?? 120) * 1000;
 
-/** Frames in a row, and milliseconds, the view must stay complete. */
-const QUIET_FRAMES = 30;
+/** Frames in a row, and milliseconds, the view must stay complete. Few frames, as one may take seconds. */
+const QUIET_FRAMES = 5;
 const QUIET_MS = 2_000;
+/** Pixels of each picture; until one is taken the page draws `LOADING` of them per side. */
+const WIDTH = 640;
+const HEIGHT = 360;
+const LOADING = 0.5;
 
 const root = join(import.meta.dir, "..");
 const site = await mkdtemp(join(tmpdir(), "places-site-"));
@@ -95,6 +101,11 @@ async function evaluate<T>(expression: string, limit?: number): Promise<T> {
   return result.value;
 }
 
+/** The canvas has `scale` pixels for each pixel of the picture, per side. */
+async function resize(scale: number): Promise<void> {
+  await send("Emulation.setDeviceMetricsOverride", { width: WIDTH, height: HEIGHT, deviceScaleFactor: scale, mobile: false });
+}
+
 async function connect(): Promise<void> {
   const portFile = join(profile, "DevToolsActivePort");
   const deadline = Date.now() + 30_000;
@@ -132,10 +143,11 @@ async function connect(): Promise<void> {
   };
   await opened.promise;
   for (const domain of ["Runtime", "Page", "Log", "Inspector"]) await send(`${domain}.enable`);
-  await send("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 1, mobile: false });
+  await resize(LOADING);
   // GPU errors reach no console in a form that can be told apart, so they are collected on the device.
   await send("Page.addScriptToEvaluateOnNewDocument", {
-    source: `if (globalThis.GPUAdapter) {
+    source: `localStorage.setItem("video", JSON.stringify({ adaptive: false, fxaa: false, ssao: false, bloom: false }));
+    if (globalThis.GPUAdapter) {
       const request = GPUAdapter.prototype.requestDevice;
       GPUAdapter.prototype.requestDevice = async function (descriptor) {
         const device = await request.call(this, descriptor);
@@ -225,9 +237,11 @@ try {
     try {
       // Without the panels, which hide much of the view.
       if (settled) await press("H");
+      await resize(1);
       await evaluate("new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))", 30_000);
       const { data } = await send<{ data: string }>("Page.captureScreenshot", { format: "webp", quality: 80 });
       await Bun.write(join(out, file), Buffer.from(data, "base64"));
+      await resize(LOADING);
       if (settled) await press("H");
     } catch (error) {
       errors.push(`no picture: ${error}`);

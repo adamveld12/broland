@@ -4,6 +4,11 @@ name: places
 on:
   pull_request:
 
+# A new push makes the older run's pictures worthless.
+concurrency:
+  group: places-${{ github.event.number }}
+  cancel-in-progress: true
+
 jobs:
   screenshots:
     runs-on: ubuntu-latest
@@ -47,7 +52,7 @@ jobs:
 
       # Not actions/upload-artifact, which would have to be cloned: the same three requests, to Gitea's API.
       - name: Upload the screenshots as an artifact
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           bun run - <<'EOF'
           import { readdir } from "node:fs/promises";
@@ -77,7 +82,7 @@ jobs:
 
       # One comment, edited on each push, with the pictures attached to it.
       - name: Show the screenshots on the pull request
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}

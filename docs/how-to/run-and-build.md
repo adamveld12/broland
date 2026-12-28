@@ -76,7 +76,7 @@ On GitHub, `.github/workflows/pages.yml` publishes `main` to GitHub Pages, at <h
 bun scripts/screenshot-places.ts
 ```
 
-It builds the engine, chooses each place of Terra's **Go to** menu in a headless Chrome and saves the pictures to `dist-places/`, with `results.json` naming page and GPU errors and places that never finished loading. It needs Chrome: set `CHROME` to its path if it is not in the usual place. `.gitea/workflows/places.yml` does this on each pull request, uploads the pictures as an artifact and shows them in one comment, for you to look over; nothing compares them.
+It builds the engine, chooses each place of Terra's **Go to** menu in a headless Chrome and saves 640×360 pictures, without screen effects, to `dist-places/`, with `results.json` naming page and GPU errors and places that never finished loading. It needs Chrome: set `CHROME` to its path if it is not in the usual place. `.gitea/workflows/places.yml` does this on each pull request, uploads the pictures as an artifact and shows them in one comment, for you to look over; nothing compares them.
 
 ## If it does not start
 
