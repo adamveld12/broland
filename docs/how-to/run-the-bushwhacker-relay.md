@@ -1,6 +1,6 @@
 # Run the Bushwhacker relay
 
-Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), watch who is on it, and put it in a cluster. The server is built; the game that will connect to it is not. The source is in [games/bushwhacker/relay/](../../games/bushwhacker/relay/README.md).
+Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), watch who is on it, and put it in a cluster. The game's lobby connects to it; other players' planes are not drawn yet. The source is in [games/bushwhacker/relay/](../../games/bushwhacker/relay/README.md).
 
 ## Build and run the image
 
@@ -27,7 +27,9 @@ mise install
 go run .
 ```
 
-`curl localhost:8080/healthz` answers `ok`.
+`curl localhost:8080/healthz` answers `ok`, and `curl 'localhost:8080/lobby?x=0&y=0&z=0'` tells who is on.
+
+To play on it, build the game (`mise exec -- bun run example bushwhacker`), serve it and add `?relay=http://localhost:8080` to its address. Without that it uses `https://bushwhacker.vdhsn.com`, named in `games/bushwhacker/client/net.ts`.
 
 ## Settings
 
@@ -35,11 +37,11 @@ All are environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PUBLIC_ADDR` | `:8080` | Players: `POST /offer` and `/healthz` |
+| `PUBLIC_ADDR` | `:8080` | Players: `POST /offer`, `GET /lobby` and `/healthz` |
 | `ADMIN_ADDR` | `:9090` | Operators: `/api/*`, `/metrics` and `/healthz` |
 | `UDP_PORT` | `50000` | The one UDP port for all players' data. Publish it under the same number |
 | `PUBLIC_IP` | none | IPv4 address to give browsers instead of the machine's own |
-| `ALLOWED_ORIGIN` | `*` | The web origin that may call `/offer`, such as `https://example.org` |
+| `ALLOWED_ORIGIN` | `*` | The web origin that may call `/offer` and `/lobby`, such as `https://example.org` |
 | `MAX_PLAYERS` | `3000` | Joins beyond this are refused, up to 65535 |
 
 A connection that has not joined within 10 s is closed, as is a player silent for 60 s. At most 512 connections can be waiting to join. The relay speaks IPv4 only.
@@ -54,7 +56,7 @@ The API is on the admin port. These replies are from a run with simulated player
 {"startedAt":"2026-12-27T08:08:24.067062Z","uptimeSeconds":13.041298959,"players":4,"peakPlayers":4,"joinsTotal":4,"maxPlayers":3000}
 ```
 
-`GET /api/players` (two of the four shown). The position fields are `null` until a player has sent a first state. `lat` and `lon` are degrees as in the engine, and `altitudeMeters` is above sea level:
+`GET /api/players` (two of the four shown). `plane` is empty until the player has chosen one. The position fields are `null` until a player has sent a first state. `lat` and `lon` are degrees as in the engine, and `altitudeMeters` is above sea level:
 
 ```json
 [
@@ -106,7 +108,7 @@ scrape_configs:
 | `bushwhacker_joins_total`, `bushwhacker_leaves_total{reason}` | Joins and leaves |
 | `bushwhacker_session_duration_seconds` | Histogram of ended sessions |
 | `bushwhacker_packets_total{direction,channel}`, `bushwhacker_payload_bytes_total{direction,channel}` | Data channel messages and their bytes, without headers |
-| `bushwhacker_dropped_packets_total{reason}` | States refused (`length`, `rate`, `position`, `stale`, `not_joined`) or not sent (`backpressure`, `control_backpressure`, `send_error`) |
+| `bushwhacker_dropped_packets_total{reason}` | States refused (`length`, `rate`, `position`, `stale`, `not_joined`, `no_plane`) or not sent (`backpressure`, `control_backpressure`, `send_error`) |
 | `bushwhacker_tick_duration_seconds` | Histogram of the time each tick takes; a tick is due every 0.1 s |
 
 The usual `go_*` and `process_*` metrics are there too.

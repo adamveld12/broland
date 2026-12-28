@@ -93,7 +93,10 @@ func (m *metrics) observe(w *world) error {
 		o.ObserveInt64(players, int64(len(list)))
 		var counts [len(planes)]int64
 		for _, p := range list {
-			counts[planeIndex(p.Plane)]++
+			// A player who has not chosen yet has none.
+			if i := planeIndex(p.Plane); i >= 0 {
+				counts[i]++
+			}
 			o.ObserveFloat64(seconds, p.ConnectedSeconds, metric.WithAttributes(
 				attribute.String("id", strconv.Itoa(int(p.ID))),
 				attribute.String("name", p.Name),

@@ -62,6 +62,7 @@ type leaveMessage struct {
 // plane is a player as they were when the tick began.
 type plane struct {
 	player  *player
+	kind    string
 	pos     [3]float64
 	version uint64
 	record  [recordSize]byte
@@ -127,7 +128,7 @@ func (w *world) step(t *ticker) {
 			everyone = append(everyone, pl.peer)
 		}
 		if pl.version > 0 {
-			t.planes = append(t.planes, plane{player: pl, pos: pl.pos, version: pl.version, record: pl.record})
+			t.planes = append(t.planes, plane{player: pl, kind: pl.plane, pos: pl.pos, version: pl.version, record: pl.record})
 		}
 	}
 	w.mu.Unlock()
@@ -210,7 +211,11 @@ func (w *world) serve(t *ticker, s *scratch, self int) {
 		if seen == nil {
 			seen = &sighting{}
 			pl.seen[id] = seen
-			s.enter = append(s.enter, entrant{ID: id, Name: other.player.name, Plane: other.player.plane})
+		}
+		// Told again when the player changes planes.
+		if seen.plane != other.kind {
+			seen.plane = other.kind
+			s.enter = append(s.enter, entrant{ID: id, Name: other.player.name, Plane: other.kind})
 		}
 		seen.tick = t.tick
 		fast := n < maxFast && c.d2 <= nearRange*nearRange

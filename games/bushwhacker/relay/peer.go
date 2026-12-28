@@ -106,6 +106,7 @@ type peer struct {
 func (s *server) publicHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
+	mux.HandleFunc("GET /lobby", s.cors(s.lobby))
 	mux.HandleFunc("POST /offer", s.cors(s.offer))
 	mux.HandleFunc("OPTIONS /offer", s.cors(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
@@ -117,7 +118,7 @@ func (s *server) cors(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", s.cfg.allowedOrigin)
-		h.Set("Access-Control-Allow-Methods", "POST, OPTIONS")
+		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 		h.Set("Access-Control-Allow-Headers", "Content-Type")
 		h.Set("Access-Control-Max-Age", "86400")
 		next(w, r)
@@ -233,7 +234,9 @@ func (p *peer) accept(dc *webrtc.DataChannel) {
 	dc.OnClose(func() { p.close("left") })
 }
 
-type joinMessage struct {
+// clientMessage is what a browser sends on the control channel: "join" with a
+// name, once and first, then "plane" with a plane, as often as it likes.
+type clientMessage struct {
 	Type  string `json:"type"`
 	Name  string `json:"name"`
 	Plane string `json:"plane"`
@@ -245,18 +248,26 @@ func (p *peer) onControl(msg webrtc.DataChannelMessage) {
 	if p.rejected.Load() {
 		return
 	}
-	var join joinMessage
-	if json.Unmarshal(msg.Data, &join) != nil || join.Type != "join" {
-		p.reject("expected a join message", "protocol")
-		return
+	var message clientMessage
+	err := json.Unmarshal(msg.Data, &message)
+	switch {
+	case err == nil && message.Type == "join":
+		p.join(message.Name)
+	case err == nil && message.Type == "plane":
+		p.choose(message.Plane)
+	default:
+		p.reject("expected a join or plane message", "protocol")
 	}
-	name := strings.TrimSpace(join.Name)
+}
+
+func (p *peer) join(name string) {
+	name = strings.TrimSpace(name)
 	if n := utf8.RuneCountInString(name); n < 1 || n > maxNameLen || strings.ContainsFunc(name, unicode.IsControl) {
 		p.reject("name must be 1 to 24 characters, without control characters", "protocol")
 		return
 	}
-	if planeIndex(join.Plane) < 0 {
-		p.reject("plane must be one of "+strings.Join(planes[:], ", "), "protocol")
+	if offensive(name) {
+		p.reject("choose another name", "protocol")
 		return
 	}
 
@@ -270,7 +281,7 @@ func (p *peer) onControl(msg webrtc.DataChannelMessage) {
 		p.reject("already joined", "protocol")
 		return
 	}
-	p.player = p.server.world.join(p, name, join.Plane)
+	p.player = p.server.world.join(p, name)
 	joined := p.player != nil
 	if joined {
 		p.joinTimer.Stop()
@@ -282,6 +293,21 @@ func (p *peer) onControl(msg webrtc.DataChannelMessage) {
 		return
 	}
 	p.release()
+}
+
+func (p *peer) choose(plane string) {
+	if planeIndex(plane) < 0 {
+		p.reject("plane must be one of "+strings.Join(planes[:], ", "), "protocol")
+		return
+	}
+	p.mu.Lock()
+	pl := p.player
+	p.mu.Unlock()
+	if pl == nil {
+		p.reject("join first", "protocol")
+		return
+	}
+	p.server.world.choose(pl, plane)
 }
 
 func (p *peer) onState(msg webrtc.DataChannelMessage) {

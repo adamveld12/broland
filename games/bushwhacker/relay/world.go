@@ -30,11 +30,11 @@ func planeIndex(plane string) int { return slices.Index(planes[:], plane) }
 type player struct {
 	id       uint16
 	name     string
-	plane    string
 	joinedAt time.Time
 	peer     *peer
 
-	// Guarded by world.mu. version counts accepted states, 0 before the first.
+	// Guarded by world.mu. plane is "" until the player chooses one; version counts accepted states, 0 before the first.
+	plane   string
 	version uint64
 	record  [recordSize]byte // the id and the last state
 	pos     [3]float64       // metres, surface axes
@@ -45,8 +45,9 @@ type player struct {
 }
 
 type sighting struct {
-	sent uint64 // version last sent
-	tick uint64 // when last in range
+	plane string // as last told
+	sent  uint64 // version last sent
+	tick  uint64 // when last in range
 }
 
 type session struct {
@@ -77,7 +78,7 @@ func newWorld(max int, m *metrics) *world {
 }
 
 // join adds a player and welcomes them, or returns nil if there is no room.
-func (w *world) join(p *peer, name, plane string) *player {
+func (w *world) join(p *peer, name string) *player {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if len(w.players) >= w.max {
@@ -90,7 +91,7 @@ func (w *world) join(p *peer, name, plane string) *player {
 			break
 		}
 	}
-	pl := &player{id: w.lastID, name: name, plane: plane, joinedAt: time.Now().UTC(), peer: p,
+	pl := &player{id: w.lastID, name: name, joinedAt: time.Now().UTC(), peer: p,
 		seen: make(map[uint16]*sighting)}
 	binary.LittleEndian.PutUint16(pl.record[:], pl.id)
 	w.players[pl.id] = pl
@@ -99,8 +100,14 @@ func (w *world) join(p *peer, name, plane string) *player {
 	w.metrics.joined()
 	// Sent under the lock so that no tick can write to this player first.
 	p.send(welcomeMessage{Type: "welcome", ID: pl.id, Players: len(w.players)})
-	slog.Info("join", "id", pl.id, "name", name, "plane", plane, "players", len(w.players))
+	slog.Info("join", "id", pl.id, "name", name, "players", len(w.players))
 	return pl
+}
+
+func (w *world) choose(pl *player, plane string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	pl.plane = plane
 }
 
 func (w *world) leave(pl *player, reason string) {
@@ -120,7 +127,7 @@ func (w *world) leave(pl *player, reason string) {
 	w.mu.Unlock()
 
 	w.metrics.left(reason, duration)
-	slog.Info("leave", "id", pl.id, "name", pl.name, "plane", pl.plane, "reason", reason,
+	slog.Info("leave", "id", pl.id, "name", pl.name, "plane", s.Plane, "reason", reason,
 		"joinedAt", pl.joinedAt, "durationSeconds", duration, "players", count)
 }
 
@@ -139,6 +146,9 @@ func (w *world) update(pl *player, state []byte) string {
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if pl.plane == "" {
+		return "no_plane"
+	}
 	if pl.version > 0 && int16(sequence-binary.LittleEndian.Uint16(pl.record[2:])) <= 0 {
 		return "stale"
 	}

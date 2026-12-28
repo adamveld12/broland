@@ -1,6 +1,6 @@
 # Bushwhacker
 
-A multiplayer version of the bush plane game. Status: the relay server (`games/bushwhacker/relay/`) is built. The client (`games/bushwhacker/client/`) is still the single-player bush plane game, which the multiplayer game starts from.
+A multiplayer version of the bush plane game. Status: the relay server (`games/bushwhacker/relay/`) is built. The client (`games/bushwhacker/client/`) has the lobby, joins and sends its own plane's state; it does not draw other players' planes yet.
 
 ## Goals
 
@@ -70,10 +70,20 @@ Models are drawn out to about 1 km for the planes of about 10 m, and farther for
 
 ### Start
 
-1. The player gives a name (1 to 24 characters) and picks a plane.
-2. The game picks an airfield at random that suits the plane. For bush planes these are the ones within 150 km of Alder Field, so that a new player has company. `veyra` and the transports may use only long fields on land (at least `LONG`, from `airfields-shared.ts`), and `torrenpolar` also the long snow field.
+A lobby lies over the whole view, without a backdrop.
 
-Changing between wheels, skis and floats changes the plane's ID. A join is sent only once on a connection, so the game connects again with the new ID.
+1. It shows how many players are on, the visitor included, and the 10 closest to the chosen airfield (`GET /lobby`, every 3 s). The player gives a name and joins. If the relay cannot be reached or refuses, they can fly alone.
+2. The player picks a plane, which turns in a small picture, its landing gear, an airfield and a start on the runway or in the air. Airfields that do not suit are greyed out.
+
+| Plane | May start from |
+|---|---|
+| `kestrel` | any land, snow included |
+| `osprey` | water |
+| `lynx` | snow |
+| `veyra`, `torren` | long fields on land (at least `LONG`, from `airfields-shared.ts`) that are not snow |
+| `torrenpolar` | the long snow field with its skis down; on its wheels, as `torren` |
+
+Changing between wheels, skis and floats changes the plane's ID, which the client sends as a new choice of plane.
 
 ### Player list
 
@@ -96,14 +106,27 @@ The browser makes an offer with two data channels, waits for its ICE candidates 
 
 | From | Message |
 |---|---|
-| client | `{"type":"join","name":"Ada","plane":"kestrel"}`, once, first |
+| client | `{"type":"join","name":"Ada"}`, once, first |
+| client | `{"type":"plane","plane":"kestrel"}`, after `welcome`: at first, on each change, and every 20 s, as the relay drops who is silent for a minute |
 | server | `{"type":"welcome","id":17,"players":42}` |
 | server | `{"type":"error","reason":"…"}`, then it closes |
-| server | `{"type":"enter","players":[{"id":3,"name":"Bo","plane":"lynx"}]}`: now near you |
+| server | `{"type":"enter","players":[{"id":3,"name":"Bo","plane":"lynx"}]}`: now near you, or near you and now in another plane |
 | server | `{"type":"leave","ids":[3]}`: gone, or no longer near |
 | server | `{"type":"count","players":43}`, every 2 s |
 
-`plane` is `kestrel`, `osprey`, `lynx`, `veyra`, `torren` or `torrenpolar`.
+`plane` is `kestrel`, `osprey`, `lynx`, `veyra`, `torren` or `torrenpolar`. States sent before a plane is chosen are dropped.
+
+A name has 1 to 24 characters and no control characters. The relay refuses names with a blocked word (`names.go`), also with digits or signs for letters, letters repeated or set apart. It is a basic check, in the relay alone so that no browser can skip it.
+
+### Lobby
+
+`GET /lobby?x=…&y=…&z=…&except=17` answers without a connection. `x`, `y` and `z` are a place in surface axes, metres; `except` leaves out the player with that id.
+
+```json
+{"players":43,"nearest":[{"id":3,"name":"Bo","plane":"lynx","distance":1204.5},{"id":9,"name":"Di","plane":"","distance":null}]}
+```
+
+`nearest` has at most 10. Those who have not flown yet have no distance and come last; `plane` is empty until chosen. Anyone can read these names.
 
 ### State packet
 
@@ -117,7 +140,7 @@ Little-endian, 23 bytes, client to server at 10 Hz.
 | 20 | speed | u16 | 0.1 m/s |
 | 22 | lamps | u8 | bits: 0 navigation, 1 strobe, 2 taxi, 3 landing |
 
-The relay copies `lamps` as it is. For gear, skis and ramp the game is to use the free bits: 4 gear down, 5 skis down, 6 ramp open. The packet and the relay need nothing new for this.
+The relay copies `lamps` as it is. For gear, skis and ramp the game uses the free bits: 4 gear down, 5 skis down, 6 ramp open. The packet and the relay need nothing new for this.
 
 The fields are wide enough for every aircraft: the speed reaches 6,553 m/s (the Veyra cruises at about 217 m/s), and the relay accepts positions up to 200 km above sea level (the Veyra's ceiling is about 13 km).
 
@@ -155,5 +178,5 @@ Players use port 8080. A second port, 9090, holds the names of who is playing an
 
 1. Relay server and image. Done.
 2. Instancing in `examples/shared/model.ts` and the other players' planes.
-3. The game: entities, joining, sending and receiving, the list, random start, editor off.
+3. The game: entities, receiving, the list in flight, editor off. The lobby, joining and sending are done.
 4. A load test with simulated players, then more airfields.

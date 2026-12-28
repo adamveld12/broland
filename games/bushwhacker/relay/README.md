@@ -1,6 +1,6 @@
 # Bushwhacker relay
 
-The multiplayer server for Bushwhacker: browsers connect over WebRTC data channels, and it passes each player's state to the players near them. The game is not built yet.
+The multiplayer server for Bushwhacker: browsers connect over WebRTC data channels, and it passes each player's state to the players near them. It also tells the game's lobby who is on.
 
 ```sh
 mise install
