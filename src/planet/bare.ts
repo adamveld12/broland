@@ -332,7 +332,7 @@ export class BareField implements GroundField {
   }
 
   edges(): GroundEdges {
-    return { water: Infinity, road: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
+    return { water: Infinity, road: Infinity, roadway: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
   }
 
   pondAt(): number {

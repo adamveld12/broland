@@ -20,7 +20,7 @@ const FIRST_BUDGET = 4;
 
 export interface Ground {
   heightAt(dir: Vec3): number;
-  edges(dir: Vec3): { readonly road: number };
+  edges(dir: Vec3): { readonly road: number; readonly roadway: number };
 }
 
 export interface Tile {

@@ -623,7 +623,7 @@ export function nearestEdges(data: Float64Array, x: number, y: number, z: number
     else water = Math.min(water, sd);
   }
   // An island is a hole in the water around it.
-  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road, deck, building: Infinity, trees: 1, plot: -1 };
+  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road, roadway: road, deck, building: Infinity, trees: 1, plot: -1 };
 }
 
 /** |cosine| of the angle between two segments. */

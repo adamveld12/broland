@@ -255,8 +255,9 @@ export class Buildings extends Squares<Square, Mesh> {
       for (let k = 0; k < 9 && clear; k++) {
         const dz = ((k % 3) - 1) * (lot.depth / 2), dx = (Math.floor(k / 3) - 1) * (lot.width / 2);
         const dir = plane.from(lot.x + c * dz - s * dx, lot.y + s * dz + c * dx);
-        // An old town's houses front right on the street.
-        if (this.ground.edges(dir).road < (stepped ? 0 : 0.5)) {
+        // An old town's houses front right on the street, and stand in the corners of its junctions.
+        const { road, roadway } = this.ground.edges(dir);
+        if (stepped ? roadway < 0 : road < 0.5) {
           clear = false;
         } else {
           const h = this.ground.heightAt(dir);

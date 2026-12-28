@@ -208,7 +208,10 @@ export function planNode(radius: number, centre: MVec3, arms: readonly Arm[]): N
         if (score > best) { best = score; major = [i, j]; }
       }
     }
-    ends.forEach((end, i) => { end.stop = !major.includes(i) && !SURFACE[arms[i].path.profile.surface].loose; });
+    ends.forEach((end, i) => {
+      const { surface } = arms[i].path.profile;
+      end.stop = !major.includes(i) && !SURFACE[surface].loose && surface !== "cobbles";
+    });
   }
 
   const outline: Outline[] = [];

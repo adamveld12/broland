@@ -116,7 +116,7 @@ export class CpuHeightField implements HeightField {
 
   /** Metres to the nearest water and roadway, negative inside. */
   edges(dir: Vec3): GroundEdges {
-    return this.features?.edges(dir) ?? { water: Infinity, road: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
+    return this.features?.edges(dir) ?? { water: Infinity, road: Infinity, roadway: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
   }
 
   deckAt(dir: Vec3): number {

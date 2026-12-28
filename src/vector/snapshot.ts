@@ -20,7 +20,10 @@ export interface FeatureData {
 /** Metres to the nearest water, roadway, low bridge deck and building wall, negative inside, Infinity if none is near. */
 export interface GroundEdges {
   readonly water: number;
+  /** From the paving, which at a junction fills the corners between the roads. */
   readonly road: number;
+  /** From the roads themselves, whatever fills their corners. */
+  readonly roadway: number;
   readonly deck: number;
   readonly building: number;
   /** Share of the trees kept there: 1 outside any town's clearing. */
@@ -32,7 +35,7 @@ export interface GroundEdges {
 /** Side of the cells whose clipped features are cached, metres. */
 const CELL = 128;
 const MAX_CELLS = 2048;
-const OPEN: GroundEdges = { water: Infinity, road: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
+const OPEN: GroundEdges = { water: Infinity, road: Infinity, roadway: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
 /** Side of the buckets that footprints and plots are found by, metres. */
 const BUCKET = 16;
 /** Walls further off than this are not told of, metres. */
@@ -226,6 +229,6 @@ export class FeatureSnapshot extends FeatureCells {
       if (here >= 0) plot = here;
     }
     if (building === Infinity && trees === 1 && plot < 0) return edges;
-    return { water: edges.water, road: edges.road, deck: edges.deck, building, trees, plot };
+    return { water: edges.water, road: edges.road, roadway: edges.roadway, deck: edges.deck, building, trees, plot };
   }
 }

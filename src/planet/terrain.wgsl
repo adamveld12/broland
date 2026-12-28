@@ -846,7 +846,8 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let cracked = desert * here.mark.z + shares[biome_TUNDRA].x * 0.2 * here.mark.z;
   let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(stand * 2.0) + 0.6 * shares[biome_BOREAL].x
     + shares[biome_WETLAND].x;
-  let loose = sand - shares[biome_ALPINE].x * dry;
+  // Cobbles are round stones as gravel is; by their grey they would be creased as rock.
+  let loose = sand - shares[biome_ALPINE].x * dry - plot.paved;
   // The crown tint, four times over for precision: red with the normal, green
   // with the cover. Tiles too coarse for the detail close up hold its blue instead.
   let last = select(0.5 + 0.5 * (cracked - organic) * dry, 4.0 * cover.b, spacings.x > 0.7);

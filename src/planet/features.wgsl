@@ -74,6 +74,7 @@ fn shape_ramp(a: f32, b: f32, x: f32) -> f32 {
 struct Plotted {
   color: vec4f, // linear albedo times coverage, and coverage
   field: f32,   // share under fields or cobbles, where no trees stand
+  paved: f32,   // share under cobbles
 }
 
 // Lawn, garden (its green), meadow, wheat, barley, rapeseed, ploughed, cobbles,
@@ -90,13 +91,14 @@ const shape_COBBLES = 7u;
 fn shape_plots(p: vec3f, texel: f32, slow: f32, rough: f32) -> Plotted {
   var color = vec4f(0.0);
   var field = 0.0;
+  var paved = 0.0;
   let count = u32(shape[2]);
-  if (count == 0u) { return Plotted(color, field); }
+  if (count == 0u) { return Plotted(color, field, paved); }
   let first = u32(shape[3]);
   // Only the plots listed for the texel's bin.
   let index = first + count * shape_STRIDE;
   let bin = floor(vec2f(dot(p, shape_vec(index)), dot(p, shape_vec(index + 3u))) + 0.5 * f32(shape_BINS));
-  if (any(bin != clamp(bin, vec2f(0.0), vec2f(f32(shape_BINS - 1u))))) { return Plotted(color, field); }
+  if (any(bin != clamp(bin, vec2f(0.0), vec2f(f32(shape_BINS - 1u))))) { return Plotted(color, field, paved); }
   let cell = index + 6u + u32(bin.y) * shape_BINS + u32(bin.x);
   let lists = index + 7u + shape_BINS * shape_BINS;
   let last = u32(shape[cell + 1u]);
@@ -135,8 +137,9 @@ fn shape_plots(p: vec3f, texel: f32, slow: f32, rough: f32) -> Plotted {
     }
     color = vec4f(tinted, cover) + color * (1.0 - cover);
     field = select(0.0, cover, kind >= 2u) + field * (1.0 - cover);
+    paved = select(0.0, cover, kind == shape_COBBLES) + paved * (1.0 - cover);
   }
-  return Plotted(color, field);
+  return Plotted(color, field, paved);
 }
 
 // `spacing` is that of the mesh the features shape, `texel` that of the samples
