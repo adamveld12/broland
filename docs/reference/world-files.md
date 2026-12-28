@@ -27,7 +27,7 @@ Problems are shown below the status.
 | Saved | Not saved |
 |---|---|
 | Name | Undo history |
-| Hand changes to rivers, lakes, islands and roads | Generated terrain, rivers and lakes that were not changed |
+| Hand changes to rivers, lakes, islands and roads, and towns | Generated terrain, rivers and lakes that were not changed |
 | Painted data | Panel position and open tab |
 | Weather settings and time | Settings tab choices |
 | Air (atmosphere) settings | |
@@ -124,6 +124,8 @@ Hand-made ids start at 2^40; smaller ids are generated features that were edited
 | `flow` | m³/s, 0 for roads |
 | `natural` | level the curve would end at without constraints, or `null` |
 | `excess` | how far below that level a river starts |
+| `town` | id of the town whose street this is; optional |
+| `cut` | id of the town whose streets cut this piece from a longer road; optional |
 
 | Area field | Meaning |
 |---|---|
@@ -147,6 +149,35 @@ Hand-made ids start at 2^40; smaller ids are generated features that were edited
 | `rails` | `"none"`, `"auto"` or `"both"`; optional, missing means none |
 
 Binary part `z`: f64, two arrays end to end, both in curve order. The first holds the level at each point of every curve's refined polyline. The second, of the same length, holds the half width of each road point's graded side; it is 0 for rivers.
+
+### Section `towns` (`src/towns/section.ts`)
+
+`json` is an array with one entry for each town. Positions on a town's plane are metres east and north of its `origin`.
+
+| Town field | Content |
+|---|---|
+| `id` | id |
+| `origin` | unit direction, xyz |
+| `outline` | flat array of xyz: 3 points per piece of a closed spline |
+| `layout` | `"growth"` |
+| `seed` | integer |
+| `settings` | `houses`, `closeness`, `farms`, `steepest` (rise over run), `water`, `high`, `middle` (`"none"`, `"green"`, `"church"`), `yards`, `fields`, `borders` (`"none"`, `"fences"`, `"hedges"`, `"both"`); the last three are optional, missing means 0, 0 and none |
+| `looks` | `storeysFrom`, `storeysTo`, `storeyHeight`, `pitch`, `chimneys`, `wall` (`"boards"`, `"plaster"`, `"stone"`), `wallColour`, `roofColour`, `variety` |
+| `trees` | share of the trees kept |
+| `clearing` | flat array of x, y on the town's plane |
+| `cuts` | the roads its streets cut, as they were: `{ curve, start, end }`, the curve as above, `start` and `end` as xyz |
+| `problem` | why nothing was made, or `null` |
+| `lots`, `plots`, `borders` | how many of each in the binary parts are this town's |
+
+The binary parts are f64, the towns' records one after another in the order of `json`.
+
+| Part | Numbers each | Content |
+|---|---|---|
+| `lots` | 8 | x, y, yaw, width, depth, storeys, kind, seed. Kinds from 0: house, large, barn, shed, church |
+| `plots` | 7 | x, y, yaw, width, depth, kind, seed. Kinds from 0: lawn, garden, meadow, wheat, barley, rapeseed, ploughed |
+| `borders` | 5 | from x, y, to x, y, kind: 0 fence, 1 hedge |
+
+`plots` and `borders` are optional: a world without them has none. The yaw is in radians from east, counterclockwise. The streets are saved in `features`. See [Towns](towns.md).
 
 ### Section `paint` (`src/paint/section.ts`)
 

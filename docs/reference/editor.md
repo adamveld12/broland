@@ -1,6 +1,6 @@
 # Editor
 
-The editor changes the planet in the 3D view: rivers, lakes, islands, roads and paint. Picking and drawing of features is in `src/editor/`, the panel and undo in `src/studio/`.
+The editor changes the planet in the 3D view: rivers, lakes, islands, roads, towns and paint. Picking and drawing of features is in `src/editor/`, the panel and undo in `src/studio/`.
 
 ![The editor panel at the right of the view, with feature lines and points on the ground](../images/editor-overview.webp)
 
@@ -18,6 +18,7 @@ The panel is titled **World editor**. Its footer has **Undo**, **Redo** and **Ow
 |---|---|---|
 | Features | rivers, lakes, islands | this page |
 | Roads | roads | [Roads](roads.md) |
+| Towns | town outlines | [Towns](towns.md) |
 | Terrain | height and temperature brush | [Painting](painting.md) |
 | Biomes | biome and plant density brush | [Painting](painting.md) |
 | Sky, Air, World, Settings | none | [Weather](weather.md), [Sky and atmosphere](sky-and-atmosphere.md), [World files](world-files.md), [Interface](interface.md) |
@@ -27,9 +28,10 @@ The panel is titled **World editor**. Its footer has **Undo**, **Redo** and **Ow
 | Input | Where | Action |
 |---|---|---|
 | `V` | everywhere | Edit mode on or off. |
-| `Esc` | Features, Roads | With a draft or a drawing tool: back to Select. Otherwise: clear the selection. |
+| `Esc` | Features, Roads, Towns | With a draft or a drawing tool: back to Select. Otherwise: clear the selection. |
 | `R`, `L`, `I` | Features | River, Lake, Island tool. |
 | `T` | Roads | Road tool. |
+| `T` | Towns | Town tool. |
 | `[`, `]` | Terrain, Biomes | Brush radius smaller or larger. |
 | `Enter` | while drawing | Finish. |
 | `Delete`, `Backspace` | while drawing | Remove the last point. |
@@ -72,7 +74,7 @@ The tab also shows **Flow** in m³/s for a selected river, and **Delete point** 
 
 - Each click places a point on the ground or the sea surface. The curve passes through the points.
 - For rivers, clicking within 10 px of an end node of a river attaches to it; if it is not the first point, this finishes the river.
-- For lakes and islands, clicking within 10 px of the first point (with at least 3 points placed) closes the outline.
+- For lakes, islands and towns, clicking within 10 px of the first point (with at least 3 points placed) closes the outline.
 - A click within 1 m of the previous point is ignored.
 - A preview line follows the pointer.
 - After finishing, the tool returns to Select and the new feature is selected.
@@ -120,16 +122,16 @@ The tab also shows **Flow** in m³/s for a selected river, and **Delete point** 
 - Marks and lines are full size from 400 m away and shrink smoothly to half size at 5 m. The area that takes a click does not shrink.
 - A ring sits 16 px inside the edge of the view, or of the docked panel, which counts as an edge. It appears only while its joint is in view. Dragging it moves the handle by as much as you drag the ring.
 - A handle closer than 10 px to its joint on screen is hidden.
-- Line colours: river blue, road orange, lake pale blue, island sand. Lines are 1.5 px, 2.5 px when selected or hovered.
+- Line colours: river blue, road orange, lake pale blue, island sand, town pink. Lines are 1.5 px, 2.5 px when selected or hovered.
 - What the terrain hides is drawn at 35% opacity.
 
 ### What is shown
 
-Features within 1.5 km plus three times the height above ground are loaded into the editor, at most 400 km. A feature smaller than 8 px on screen shows no line, and smaller than 40 px no points. Joints and handles of features that are not selected or hovered show only when their pieces are at least 60 px long. River stretches and lakes that lie under the land are hidden unless selected. The Roads tab shows only roads; the Features tab shows everything else.
+Features within 1.5 km plus three times the height above ground are loaded into the editor, at most 400 km. A feature smaller than 8 px on screen shows no line, and smaller than 40 px no points. Joints and handles of features that are not selected or hovered show only when their pieces are at least 60 px long. River stretches and lakes that lie under the land are hidden unless selected. The Roads tab shows only roads and the Towns tab only town outlines; the Features tab shows rivers, lakes and islands.
 
 ### Undo
 
-One history covers features, roads, painting, sky and air settings. Undo first ends a gesture that is under way. Importing a world or starting a new one clears the history. Steps that hold paint data are dropped, oldest first, past 256 MiB. The history is not saved.
+One history covers features, roads, towns, painting, sky and air settings. Undo first ends a gesture that is under way. Importing a world or starting a new one clears the history. Steps that hold paint data are dropped, oldest first, past 256 MiB. The history is not saved.
 
 ## How it works
 

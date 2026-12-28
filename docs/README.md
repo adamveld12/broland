@@ -46,6 +46,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 
 **Making a world**
 - [Draw roads and rivers](how-to/draw-roads-and-rivers.md)
+- [Make a town](how-to/make-a-town.md)
 - [Paint the land](how-to/paint-the-land.md)
 - [Save and share a world](how-to/save-and-share-a-world.md)
 
@@ -65,7 +66,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 | Weather | [Weather](reference/weather.md), [rain and snow](reference/rain-and-snow.md), [lightning](reference/lightning.md), [wind](reference/wind.md) |
 | Water | [Ocean](reference/ocean.md), [rivers, lakes and ice](reference/rivers-and-lakes.md) |
 | Land | [Planet: landforms and biomes](reference/planet.md), [terrain](reference/terrain.md), [airless worlds](reference/airless-worlds.md), [Mars](reference/mars.md), [Phobos and Deimos](reference/phobos-and-deimos.md), [forest](reference/forest.md), [plants](reference/plants.md) |
-| Editing | [Editor](reference/editor.md), [roads and guardrails](reference/roads.md), [painting](reference/painting.md), [world files](reference/world-files.md) |
+| Editing | [Editor](reference/editor.md), [roads and guardrails](reference/roads.md), [towns](reference/towns.md), [painting](reference/painting.md), [world files](reference/world-files.md) |
 | Page | [Interface](reference/interface.md), [navigation](reference/navigation.md), [design system](reference/design-system.md), [frame](reference/frame.md), [rendering pipeline](reference/rendering-pipeline.md), [test page](reference/test-page.md) |
 
 ## Explanation: why it is built this way
