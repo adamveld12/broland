@@ -42,7 +42,7 @@ jobs:
           # The runner has no GPU: WebGPU runs on SwiftShader, on the processor. Chrome rounds its
           # 2048 texture array layers down to 256 unless told not to, and the engine needs 512.
           CHROME_FLAGS: --use-webgpu-adapter=swiftshader --use-angle=swiftshader --enable-unsafe-swiftshader --disable-dawn-features=tiered_adapter_limits
-          PLACE_TIMEOUT: "300"
+          PLACE_TIMEOUT: "1200"
         run: bun scripts/screenshot-places.ts
 
       # Not actions/upload-artifact, which would have to be cloned: the same three requests, to Gitea's API.
