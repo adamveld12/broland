@@ -30,6 +30,7 @@ Shared by all games, in `examples/shared/`: `model.ts` reads a GLB and draws it 
 ## The page
 
 - Wait for `window.broland`: it is there once the engine has a graphics device. `broland.world` and `broland.editing` come later, with the saved world.
+- Villages, farmland, old towns and single buildings for the game come from `broland.towns` (`docs/reference/simulator-api.md`).
 - Draw with `scene.add((pass, view) => model.draw(pass, view, position, axes))`. Positions are in 64 bits until the camera is subtracted.
 - Move a part with `Model.move(name, matrix)`. The matrix takes the place of the node's translation. Send it only when it changed.
 - A thing in the sea gets a `sim.hull`, moved every step, and closed when it starts over. What floats and should rock samples with `sim.probe({ wakes: true, except: hull })`.

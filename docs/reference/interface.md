@@ -152,8 +152,8 @@ See [Roads](roads.md).
 |---|---|---|
 | Tool: Select, Road | Esc, T | always |
 | Heading: New road, Selected road | | always |
-| Preset | Custom, Track, Gravel road, Two-lane, Two-lane with shoulders, Four-lane with median, Motorway | always |
-| Surface, Shoulder surface | Dirt, Gravel, Asphalt, Concrete | always |
+| Preset | Custom, Track, Gravel road, Two-lane, Two-lane with shoulders, Four-lane with median, Motorway, Cobbled street, Cobbled lane | always |
+| Surface, Shoulder surface | Dirt, Gravel, Asphalt, Concrete, Cobbles | always |
 | Lanes forward, Lanes back | 0 to 4; a road keeps at least one lane | always |
 | Lane width | 2 to 20 m | always |
 | Shoulder, Median | 0 to 20 m | always |

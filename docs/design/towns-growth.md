@@ -167,7 +167,7 @@ The same site, seed and settings always give the same plan.
 
 ### Drawing and editing
 
-- A **Towns** tab in the world editor, with the tools Select and Town. Outline, handles, double-click and Delete work as for a lake.
+- A **Structures** tab in the world editor, with the tools Select and Town. Outline, handles, double-click and Delete work as for a lake.
 - Rows: Layout, preset, seed with a **New seed** button, the layout's own rows, then the buildings' rows. They are built from `src/studio/controls.ts`. A layout that is not built yet is not listed.
 - While a point is dragged only the outline moves. The town is made again once nothing has changed for 200 ms, as roads do. An answer from the worker that is older than the last request is dropped.
 

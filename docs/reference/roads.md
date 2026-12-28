@@ -33,7 +33,7 @@ The heading above the fields reads **New road** or **Selected road**. With a roa
 | Field | Values | Meaning |
 |---|---|---|
 | Preset | Custom or a preset below | Sets all profile fields at once. Shows Custom when the fields match no preset; the guardrail choice is not compared. |
-| Surface | Dirt, Gravel, Asphalt, Concrete | Pavement. |
+| Surface | Dirt, Gravel, Asphalt, Concrete, Cobbles | Pavement. |
 | Lanes forward | 0 to 4 | Lanes running from the road's start to its end. |
 | Lanes back | 0 to 4 | Lanes running the other way. A road keeps at least one lane. |
 | Lane width | 2 to 20 m, step 0.25 | |
@@ -60,6 +60,8 @@ The default bank width is the larger of 6 m and a quarter of the road width. A r
 | Two-lane with shoulders | asphalt | (1 + 1) × 3.5 m | 1.5 m gravel | 0 | as Two-lane | 10 m | At drops |
 | Four-lane with median | asphalt | (2 + 2) × 3.5 m | 0.5 m asphalt | 3 m | solid yellow centre, dashed white lanes, solid white edges | 18 m | At drops |
 | Motorway | concrete | (3 + 3) × 3.75 m | 2.5 m asphalt | 4 m | solid yellow 0.2 m centre, dashed white 0.15 m lanes, solid white 0.2 m edges | 31.5 m | At drops |
+| Cobbled street | cobbles | (1 + 1) × 2.75 m | 0 | 0 | none | 5.5 m | None |
+| Cobbled lane | cobbles | (1 + 0) × 3.5 m | 0 | 0 | none | 3.5 m | None |
 
 The total width is `(forward + backward) × lane width + 2 × shoulder + median`.
 
@@ -81,14 +83,14 @@ Roads join when you finish drawing them and when you release a drag. Changing a 
 | Two arms meet at more than 150° | No junction surface. The wider road tapers into the narrower cross-section over 12 to 90 m, at most 60% of its length. |
 | Two arms meet at 150° or less | A junction surface, without stop lines. |
 | Three arms, two of them less than 25° apart | A fork: the arms overlap, the shared edge becomes a short-dashed merge line, and a painted wedge with chevrons fills the gap. |
-| Three or more arms otherwise | A junction surface with rounded corners (6 m radius). Arms outside the through road get a stop line if paved. |
+| Three or more arms otherwise | A junction surface with rounded corners (6 m radius). Arms outside the through road get a stop line if paved with asphalt or concrete. |
 
 The through road of a junction is the pair of arms with the most lanes and width, the straighter pair deciding close cases. After joining, a road is several sections. Each section is selected, restyled and deleted on its own. Deleting one arm does not merge the others back.
 
 ### Terrain under a road
 
 - The road's height follows the land, smoothed 30 m to each side.
-- Paved roads (asphalt, concrete) climb at most 10%, loose ones (dirt, gravel) 15%. Where that would need a cut or fill over 20 m, the limit is raised by 1.3× until it does not (at most 12 times).
+- Paved roads (asphalt, concrete, cobbles) climb at most 10%, loose ones (dirt, gravel) 15%, and the streets of an old town 18%. Where that would need a cut or fill over 20 m, the limit is raised by 1.3× until it does not (at most 12 times).
 - Where a road meets a river or lake it fords it, level, 0.2 m above the water.
 - The sides of cuts and fills reach out 2.5 m per metre of height difference, at least 6 m and at most 60 m, and never less than the bank width.
 - Arms of a junction share one height, and where three or more meet, each runs level from the node to where the paved corners end. A road too short for that and its climb stays level for less.
@@ -97,7 +99,7 @@ The through road of a junction is the pair of arms with the most lanes and width
 
 ### Surface and weather
 
-Each surface has its own grain. Lanes show two wheel tracks. Concrete has joints every 4.5 m. Dashes are 3 m every 9 m. Loose surfaces have ragged edges. Rain darkens the road, makes it glossy and leaves puddles on flat parts within 60 m of the camera. Snow covers it. See [Rain and snow](rain-and-snow.md).
+Each surface has its own grain; cobbles are rows of rounded setts. Lanes show two wheel tracks. Concrete has joints every 4.5 m. Dashes are 3 m every 9 m. Loose surfaces have ragged edges. Rain darkens the road, makes it glossy and leaves puddles on flat parts within 60 m of the camera. Snow covers it. See [Rain and snow](rain-and-snow.md).
 
 Nothing grows on a road. Grass comes to 0.3 m from the pavement; trees and shrubs keep their crown plus 0.5 m away.
 
@@ -130,7 +132,7 @@ A guardrail is a galvanised W-beam on posts, outside the shoulder.
 
 *Guardrails set to At drops stand only where the ground falls away or water lies below.*
 
-The default is At drops for the paved presets and None for Track and Gravel road. A saved road without the field has no rails.
+The default is At drops for the asphalt and concrete presets and None for Track, Gravel road and the cobbled ones. A saved road without the field has no rails.
 
 | Setting | Where rails stand |
 |---|---|

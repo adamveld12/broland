@@ -75,7 +75,7 @@ Vanegas and others 2012, [Procedural Generation of Parcels in Urban Modeling](ht
 
 They found halves to be more robust, and stable when a block is changed: only plots near the change move. The random numbers for both halves are drawn before either is cut, which keeps the rest as it was. All plots of their examples took under 3 seconds, and one block 1 to 10 ms.
 
-Halves are used here, with their rule that turns the cut where a plot would lose its street. For blocks of low houses, a strip along each side as in [cells](towns-cells.md#4-plots) is enough where the block is convex.
+Halves are used here, with their rule that turns the cut where a plot would lose its street. For blocks of low houses, a strip along each side as in [cells](towns-cells.md#4-rows) is enough where the block is convex.
 
 ### Buildings
 

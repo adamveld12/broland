@@ -125,6 +125,8 @@ Hand-made ids start at 2^40; smaller ids are generated features that were edited
 | `natural` | level the curve would end at without constraints, or `null` |
 | `excess` | how far below that level a river starts |
 | `town` | id of the town whose street this is; optional |
+| `step` | longest piece the curve is built in, m, for a straight street; optional |
+| `minor` | a side street, left out of distant tiles; optional |
 | `cut` | id of the town whose streets cut this piece from a longer road; optional |
 
 | Area field | Meaning |
@@ -140,7 +142,7 @@ Hand-made ids start at 2^40; smaller ids are generated features that were edited
 
 | `profile` field | Values |
 |---|---|
-| `surface`, `shoulderSurface` | `"dirt"`, `"gravel"`, `"asphalt"`, `"concrete"` |
+| `surface`, `shoulderSurface` | `"dirt"`, `"gravel"`, `"asphalt"`, `"concrete"`, `"cobbles"` |
 | `forward`, `backward` | whole numbers, at least 1 together |
 | `laneWidth` | above 0 |
 | `shoulder`, `median` | 0 or more |
@@ -159,10 +161,10 @@ Binary part `z`: f64, two arrays end to end, both in curve order. The first hold
 | `id` | id |
 | `origin` | unit direction, xyz |
 | `outline` | flat array of xyz: 3 points per piece of a closed spline |
-| `layout` | `"growth"` or `"farmland"` |
+| `layout` | `"growth"`, `"farmland"` or `"cells"` |
 | `seed` | integer |
-| `settings` | `houses`, `closeness`, `farms`, `steepest` (rise over run), `water`, `high`, `middle` (`"none"`, `"green"`, `"church"`), `yards`, `fields`, `borders` (`"none"`, `"fences"`, `"hedges"`, `"both"`); the last three are optional, missing means 0, 0 and none. For farmland: `fieldSize` (m), `farmed`, `pasture`, `steepest`, `borders`, `bordered`, `farmsteads`, `farmDensity` (per km²), `farmsByRoads`, `tracks`, `tracked`, `woods`, `wooded`, `woodSize` (m); `farmsteads`, `tracks` and `woods` are true or false |
-| `looks` | `storeysFrom`, `storeysTo`, `storeyHeight`, `pitch`, `chimneys`, `wall` (`"boards"`, `"plaster"`, `"stone"`), `wallColour`, `roofColour`, `variety` |
+| `settings` | `houses`, `closeness`, `farms`, `steepest` (rise over run), `water`, `high`, `middle` (`"none"`, `"green"`, `"church"`), `yards`, `fields`, `borders` (`"none"`, `"fences"`, `"hedges"`, `"both"`); the last three are optional, missing means 0, 0 and none. For farmland: `fieldSize` (m), `farmed`, `pasture`, `steepest`, `borders`, `bordered`, `farmsteads`, `farmDensity` (per km²), `farmsByRoads`, `tracks`, `tracked`, `woods`, `wooded`, `woodSize` (m); `farmsteads`, `tracks` and `woods` are true or false. For cells: `cellSize` (m), `disorder`, `square` (true or false), `gates`, `plotWidth` (m), `filledMiddle`, `filledEdge`, `steepest`, `gardens`, `fields`, `borders` |
+| `looks` | `storeysFrom`, `storeysTo`, `storeyHeight`, `pitch`, `chimneys`, `wall` (`"boards"`, `"plaster"`, `"stone"`, `"timber"`), `wallColour`, `roofColour`, `variety`, and optionally `palette`, up to 12 colours |
 | `trees` | share of the trees kept |
 | `clearing` | flat array of x, y on the town's plane |
 | `cuts` | the roads its streets cut, as they were: `{ curve, start, end }`, the curve as above, `start` and `end` as xyz |
@@ -173,8 +175,8 @@ The binary parts are f64, the towns' records one after another in the order of `
 
 | Part | Numbers each | Content |
 |---|---|---|
-| `lots` | 8 | x, y, yaw, width, depth, storeys, kind, seed. Kinds from 0: house, large, barn, shed, church |
-| `plots` | 7 | x, y, yaw, width, depth, kind, seed. Kinds from 0: lawn, garden, meadow, wheat, barley, rapeseed, ploughed |
+| `lots` | 8 | x, y, yaw, width, depth, storeys, kind, seed. Kinds from 0: house, large, barn, shed, church, row, back, inn |
+| `plots` | 7 | x, y, yaw, width, depth, kind, seed. Kinds from 0: lawn, garden, meadow, wheat, barley, rapeseed, ploughed, cobbles, yard |
 | `borders` | 5 | from x, y, to x, y, kind: 0 fence, 1 hedge |
 
 `plots` and `borders` are optional: a world without them has none. The yaw is in radians from east, counterclockwise. The streets are saved in `features`. See [Towns](towns.md).

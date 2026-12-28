@@ -1,6 +1,6 @@
 # Simulator API
 
-`window.broland.sim` gives the world at points you name (water, ground, surface, wind and air) and lets a simulator take the camera. `window.broland.scene` lets it [draw its own things](#drawing-into-the-scene). The engine has no vehicle, physics or controls; those are yours. The code is in `src/sim/index.ts`, `src/sim/surface.ts` and `src/scene.ts`.
+`window.broland.sim` gives the world at points you name (water, ground, surface, wind and air) and lets a simulator take the camera. `window.broland.scene` lets it [draw its own things](#drawing-into-the-scene), and `window.broland.towns` [makes towns](#towns). The engine has no vehicle, physics or controls; those are yours. The code is in `src/sim/index.ts`, `src/sim/surface.ts`, `src/scene.ts` and `src/towns/api.ts`.
 
 ![The result of await broland.sim.read() shown in a box over the view of the world](../images/sim-console.webp)
 *The result of `await broland.sim.read()`, shown over the view.*
@@ -276,6 +276,44 @@ if (broland.world.name !== "My airfields") {
 ```
 
 [Build a bush plane game](../tutorials/bush-planes.md) uses both.
+
+### Towns
+
+`broland.towns` makes [towns](towns.md) as the editor does, and stands single buildings, fences and hedges. It appears with `broland.world`, and only on Terra. Lengths are metres, headings degrees clockwise from north, and a `Point` is as [above](#units-and-axes).
+
+| Member | Result |
+|---|---|
+| `towns.kinds` | The kinds of town (`growth`, `farmland`, `cells`): `{ id, name, presets, settings }`. Each setting has its `type`, and `min` and `max` or `options`. |
+| `towns.make(request)` | A promise of `{ id, buildings, plots, problem }`, kept when the town is made. |
+| `towns.remove(id)` | Removes a town and its streets. |
+| `towns.list()` | The towns that are made: `{ id, kind, preset, lat, lon, buildings, problem }`. `preset` is `null` if the settings were changed. |
+| `towns.buildings(id)` | `{ kind, lat, lon, heading, width, depth, storeys }` for each building. |
+| `towns.place(placing)` | Stands buildings and borders that are no town. Returns `{ remove() }`. |
+
+`make` takes a `kind` and either `at` with a `radius` of 20 to 3,000 m, or an `outline` of three or more points within 5,000 m of its middle. The layout has [limits of its own](towns.md) on size. Optional: `preset` (the first if left out), `seed` (random if left out), `settings` (in place of the preset's), `looks` and `trees` (0 to 1). Settings are as stored: shares from 0 to 1, and `steepest` as rise over run.
+
+```js
+const town = await broland.towns.make({
+  kind: "cells", preset: "Stone", seed: 7, at: { lat: 46.5, lon: 8 }, radius: 200,
+  settings: { gates: 3 },
+});
+if (town.problem) console.warn(town.problem);
+```
+
+`place` takes `at` and `buildings`, and optionally `borders` and `looks`. A building has a `kind` (`house`, `large`, `barn`, `shed`, `church`, `row`, `back`, `inn`), and may have `east` and `north` of `at`, `heading` (the way its front looks), `width` and `depth` (1 to 100 m), `storeys` (1 to 7; barns, sheds and churches have a fixed height) and `seed`. A border is `{ from: [east, north], to: [east, north], kind: "fence" | "hedge" }`. Plants keep off the buildings, and a building that would stand on a road is not shown.
+
+```js
+const camp = broland.towns.place({
+  at: { lat: 46.5, lon: 8 },
+  buildings: [{ kind: "barn", heading: 90 }, { kind: "house", east: 25, north: 5 }],
+  borders: [{ from: [-20, -20], to: [35, -20], kind: "fence" }],
+});
+camp.remove();
+```
+
+**Saved.** A made town is part of the world, like a drawn one: it is saved, and can be edited and undone. What `place` stands is not saved and not undone. It stays when a world is loaded, until you remove it or leave the page.
+
+**Errors.** A wrong name or a number out of range throws, in `make` as a rejected promise, with a message that says what is allowed. So does an id with no town. `make` also rejects if the town is removed before it is made. A town that could not be laid out is not an error: it is kept with no buildings, and `problem` says why.
 
 ## How it works
 

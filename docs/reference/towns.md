@@ -1,6 +1,6 @@
 # Towns
 
-Towns are closed outlines that a layout fills with streets, buildings, yards, fields, fences and hedges. There are two layouts: growth, which makes villages that follow the land, and farmland, which fills a wider area with fields, lone farms, tracks and woods. The code is in `src/towns/`.
+Towns are closed outlines that a layout fills with streets, buildings, yards, fields, fences and hedges. There are three layouts: growth, which makes villages that follow the land, farmland, which fills a wider area with fields, lone farms, tracks and woods, and cells, which makes compact old towns. The code is in `src/towns/`.
 
 ![Houses in fenced and hedged yards along dirt tracks, with a church by the main road](../images/town-village.webp)
 
@@ -10,13 +10,13 @@ Towns are closed outlines that a layout fills with streets, buildings, yards, fi
 
 *Two farmlands side by side, from 260 m up. The land's own trees stay in the woods between the fields.*
 
-To make one, see [Make a town](../how-to/make-a-town.md). For picking and dragging points, see [Editor](editor.md). The planet has no generated towns: every outline is drawn by hand. Why it works this way is in [Towns: growth](../design/towns-growth.md).
+To make one, see [Make a town](../how-to/make-a-town.md). For picking and dragging points, see [Editor](editor.md). A game makes them with [`broland.towns`](simulator-api.md#towns). The planet has no generated towns: every outline is drawn by hand. Why it works this way is in [Towns: growth](../design/towns-growth.md) and [Towns: cells](../design/towns-cells.md).
 
 ## What it does
 
 ### Drawing and editing
 
-Open edit mode with `V` and choose the **Towns** tab.
+Open edit mode with `V` and choose the **Structures** tab.
 
 | Tool | Key | Action |
 |---|---|---|
@@ -30,14 +30,14 @@ Open edit mode with `V` and choose the **Towns** tab.
 
 ### The panel
 
-**Kind** is **Village** (the growth layout) or **Farmland**. Choosing a kind takes its first preset, Village or Mixed. The heading reads **New town** or **Selected town**. With a town selected, a change applies to that town. Otherwise it applies to towns drawn from then on.
+**Kind** is **Village** (the growth layout), **Farmland** or **Old town** (the cells layout). Choosing a kind takes its first preset: Village, Mixed or Timber. The heading reads **New town** or **Selected town**. With a town selected, a change applies to that town. Otherwise it applies to towns drawn from then on.
 
-Preset, Seed and the rows under Buildings are there for both kinds. The other rows below are a village's; farmland has [its own](#farmland).
+Preset, Seed and the rows under Buildings are there for all kinds. The other rows below are a village's; farmland and old towns have [their](#farmland) [own](#old-town).
 
 | Field | Values | Default | Meaning |
 |---|---|---|---|
-| Preset | Custom or a preset of the kind | Village, Mixed | Sets the rows of the kind, and for a village Trees kept. Shows Custom when they match no preset. |
-| Seed | 0 to 4294967295 | random | The same land, seed and settings give the same village. **New seed** draws another, below a million. |
+| Preset | Custom or a preset of the kind | Village, Mixed, Timber | Sets the rows of the kind, Trees kept, and for an old town the buildings. Shows Custom when they match no preset. |
+| Seed | 0 to 4294967295 | random | The same land, seed and settings give the same town. **New seed** draws another, below a million. |
 | Houses | 3 to 400 | 60 | Dwellings asked for. A farm counts as one. |
 | Closeness | 0 to 1 | 0.5 | How near to one another the houses stand. |
 | Farms | 0 to 1 | 0.2 | Share of the dwellings that are farms. |
@@ -54,17 +54,19 @@ Under **Buildings**:
 
 | Field | Values | Default |
 |---|---|---|
-| Storeys from, Storeys to | 1 to 4 | 1, 2 |
+| Storeys from, Storeys to | 1 to 5 | 1, 2 |
 | Storey height | 2.2 to 4 m | 2.8 |
 | Roof pitch | 15 to 60° | 38 |
 | Chimneys | on, off | on |
-| Walls | Boards, Plaster, Stone | Boards |
+| Walls | Boards, Plaster, Stone, Timber | Boards |
 | Wall colour, Roof colour | any colour | grey-brown, dark red-brown |
 | Variety | 0 to 1 | 0.5 |
 
-A change of the outline, the seed, the storeys or a setting makes the streets and everything else again, and discards changes made to the streets by hand. The panel warns of this when the selected town has such changes. A change of Trees kept or of another row under Buildings keeps the layout.
+The defaults under Buildings are those of a village and of farmland. An old town starts with those of its [presets](#old-town).
 
-Below the rows the panel shows **Growing…**, the reason why nothing was made, or the number of buildings and the share of the [room for streets](#the-limit-on-streets) that the town takes. For farmland it shows the numbers of fields and farms, and the share of the room if it has tracks.
+A change of the outline, the seed, the storeys or a setting makes the streets and everything else again, and discards changes made to the streets by hand. In an old town a change of **Walls** does too. The panel warns of this when the selected town has such changes. A change of Trees kept or of another row under Buildings keeps the layout.
+
+Below the rows the panel shows **Growing…**, the reason why nothing was made, or the number of buildings and the share of the [room for streets](#the-limit-on-streets) that the town takes. For farmland it shows the numbers of fields and farms, and the share of the room if it has tracks. For an old town it shows the numbers of houses and fields.
 
 ### Presets
 
@@ -122,6 +124,38 @@ All three presets have farms, tracks and woods on.
 
 Farmland is laid out in an outline up to about 3 km across: fields and pastures on ground no steeper than asked, borders along a share of their sides, lone farms drawn towards roads, dirt tracks from them to the nearest road or track, and woods left as they grow. No village, green or church is made, and no clearing: the trees stay. The buildings and plots of other towns are kept clear of, so the outline may go round a village.
 
+### Old town
+
+An old town is irregular closed blocks with narrow cobbled streets, unbroken rows of tall houses with steep roofs, a paved square with a church and inns, yards and gardens behind the houses, and fields around.
+
+| Field | Values | Default | Meaning |
+|---|---|---|---|
+| Block size | 50 to 120 m, step 5 | 70 | Usual width of a block. |
+| Disorder | 0 to 1 | 0.5 | How irregular the blocks are. |
+| Square | on, off | on | A paved square with the church. |
+| Gates | 0 to 6 | 0 | Main streets that lead in. At 0 they follow the roads that reach into the outline, or else there are two to four. |
+| House width | 4 to 14 m | 7.7 | Usual width of a house front. Each is a quarter narrower, this wide or a quarter wider, then fitted to the side of the block. |
+| Filled in the middle | 0 to 1 | 0.95 | Share of the places with a house, near the middle. |
+| Filled at the edge | 0 to 1 | 0.5 | The same at the edge. Sides on the square are always filled. |
+| Gardens | 0 to 1 | 0.6 | Share of the houses with a garden or lawn behind. |
+| Fields | 0 to 1 | 0.6 | Share of the free land round the town that is farmed. Above 0, a ring inside the outline is left for fields. |
+| Borders | None, Fences, Hedges, Both | Hedges | What runs round some gardens and along fields. |
+| Steepest ground | 5 to 30% | 15 | Steepest ground to build on. |
+
+| Preset | Timber | Plaster | Stone |
+|---|---|---|---|
+| Block size | 70 m | 80 m | 65 m |
+| Disorder | 0.5 | 0.4 | 0.65 |
+| House width | 7.7 m | 9 m | 7 m |
+| Filled at the edge | 0.5 | 0.5 | 0.65 |
+| Storeys | 2 to 4 | 3 to 4 | 2 to 3 |
+| Storey height | 2.7 m | 3.1 m | 2.8 m |
+| Roof pitch | 52° | 46° | 48° |
+| Walls | Timber frames | Plaster in many colours | Stone |
+| Variety | 0.7 | 0.9 | 0.4 |
+
+All three have a square, 0 gates, 0.95 filled in the middle, 0.6 gardens and fields, hedges, 15% steepest ground, chimneys and 0.1 trees kept. Each brings its own wall and roof colours and a set of colours for the walls to vary in. Choosing other **Walls** drops that set.
+
 ### How a village is laid out
 
 1. The land in the outline is sampled every 8 m: height, slope, water and roads. Each cell is one possible place for a house.
@@ -134,6 +168,19 @@ Farmland is laid out in an outline up to about 3 km across: fields and pastures 
 
 A building stands only where the ground falls by at most 2.5 m under it and is no steeper than asked, at least 8 m from water and 0.7 m above its level. Houses keep at least 5 m apart, more where Closeness is low, and the buildings of farms 8 m.
 
+### How an old town is laid out
+
+1. Points on a grid, shaken by Disorder, make irregular cells (a Voronoi diagram), evened out once or twice.
+2. Corners near a road are moved onto it. Corners under 8 m apart become one, sharp ones are drawn in, and cells that stay sharp are left out.
+3. A cell is town where it is inside the outline, dry and no steeper than asked. With Fields above 0 the cells near the outline are left out.
+4. The square is a cell near the middle that has room for the church. It is paved.
+5. Main streets run along the sides of cells from the square to the gates and on, to the road or the outline. The other sides are lanes. A side along a road gets no street.
+6. Each cell is shrunk to where the fronts stand, and cut in two where a road runs through it. A row of houses is built along each side, the square and the main streets first.
+7. Behind the houses come back buildings, gardens and yards.
+8. Fields fill the land round the town, and borders go along them.
+
+The outline must be 100 to 1,300 m across. A town needs at least three blocks. On a slope, houses in a row step down: each floor follows the ground at its door, and no more than 1.2 m below the highest ground under it. The ground is not levelled. A river through the town leaves its cells out, and the streets along the banks stay.
+
 ### Buildings
 
 | Kind | Footprint | Height in storeys | Roof |
@@ -143,16 +190,21 @@ A building stands only where the ground falls by at most 2.5 m under it and is n
 | Barn, on a farm | 16–26 × 10–14 m | 1.6 | gabled, 20–35° |
 | Shed, on some farms | 3–5 × 4–6 m | 0.85 | gabled or flat |
 | Church, with a tower | 9–12 × 20–28 m | 2.2 | gabled, 45–55° |
+| Row house, in an old town | about House width × 5–12 m | Storeys from to Storeys to, more in the middle | gabled, up to 60°; some with the gable to the street |
+| Back building, behind some row houses | 4–6 × 5–9 m | 1 or 2 | gabled, 35–45° |
+| Inn, at the square (one or two) | 12–16 × 10–14 m | 3 or 4 | hipped, up to 60° |
+| Church of an old town | 12 × 28, 14 × 33 or 16 × 38 m | 2.2 | gabled, 45–55° |
 
-- A house that does not fit is tried at three quarters of its size.
+- In a village, a house that does not fit is tried at three quarters of its size. In a row, it is made less deep.
 - Roof pitch is that of the houses, a few degrees either way.
-- The floor is at the highest ground under the building, and a plinth reaches below the lowest. The ground is not levelled.
+- The floor is at the highest ground under the building, and a plinth reaches below the lowest. Row houses, back buildings and inns step down slopes instead. The ground is not levelled.
+- Old houses have shop fronts in some ground floors, and dormers on many roofs. With timber walls some upper floors jut out over the street, and the church is of stone.
 - When the ground changes, buildings are stood on it again. One that a road then runs through is not drawn.
 - Windows are worked out for each pixel. Buildings are drawn to 6 km and cast shadows.
 
 ### Plots and borders
 
-A plot is a rectangle of worked ground: a yard or a field. A village has at most 124, yards first and then the largest fields; farmland has at most 2,000.
+A plot is a rectangle of worked ground: a yard, a field or paving. A village has at most 124, yards first and then the largest fields; farmland has at most 2,000, and an old town 3,000.
 
 | Plot | Looks | Grows |
 |---|---|---|
@@ -162,6 +214,10 @@ A plot is a rectangle of worked ground: a yard or a field. A village has at most
 | Wheat, barley | straw, muted | grain to 1 m |
 | Rapeseed | yellow | nothing |
 | Ploughed | brown, with furrows | nothing |
+| Cobbles | paving of the square | nothing |
+| Yard | trodden earth and short grass in patches, the same in every biome | grass to 0.35 m, and the trees that are kept |
+
+**Yards of an old town.** Strips of Yard, about 6 m wide, cover the inside of each block up to the fronts, under the gardens. A block has at most 10 and a town at most 1,000; in a larger town they are wider. The streets and the square have none. Gardens are the plots behind the houses: about 70% are gardens and the rest lawns, and about 40% of them may get a border. Fields round the town are about 80 m a side.
 
 **Yards.** A share of the houses, farmhouses included, get one. It grows from the walls until a building, another yard, a road, the green or water is in the way, aiming 4 to 8 m past each side, 10 to 18 m behind and out to the street. A yard under 1.5 times the footprint of its house is dropped. About 30% of the yards of houses are gardens, the rest lawns. A farm has a lawn of about 35 × 45 m round its house, barn and shed.
 
@@ -188,7 +244,9 @@ Fences are about 1.1 m high, of rails, or of pickets round some yards. Hedges ar
 
 ### The limit on streets
 
-A terrain tile holds a limited number of segments of rivers and roads, 1,792 for the two together. Before a village is used, its streets are counted with what is there already. If a tile would be full, no village is made and the panel says so. Otherwise the panel shows the share that the fullest tile takes.
+A terrain tile holds a limited number of segments of rivers and roads, 1,792 for the two together. Before a town is used, its streets are counted with what is there already. If a tile would be full, nothing is made and the panel says so. Otherwise the panel shows the share that the fullest tile takes.
+
+The streets of an old town are built in pieces of up to 30 m, and its lanes are left out of distant tiles of 776 m and more a side. Its streets may climb 18%.
 
 A tile also holds at most 4,096 plots, of all the towns in it together: enough for two of the fullest farmlands side by side. Where there are more, the narrowest are left off the ground.
 
@@ -208,21 +266,31 @@ Before the town is made again or deleted, its streets are removed and the road i
 ## How it works
 
 1. **Towns** (`src/towns/index.ts`): keeps each town as made and what has been asked of it since. When a change has rested, it sends the outline, the settings and the features around to a worker. An answer older than the last request is dropped.
-2. **Layout** (`src/towns/worker.ts`, `growth.ts`, `farmland.ts`, `paths.ts`): works in metres on the plane that touches the planet at the town's origin (`plane.ts`). Paths are found by an A* search, after Galin and others 2010. The growth follows Emilien and others 2012.
-3. **Plots** (`src/towns/plots.ts`): yards grow side by side, fields are cut from rectangles, and lines are laid once along shared sides.
+2. **Layouts** (`src/towns/worker.ts`, `layouts/`): work in metres on the plane that touches the planet at the town's origin (`plane.ts`). What they share is in `land/`: the grid of the land, paths, plots, street networks and shapes. Paths are found by an A* search, after Galin and others 2010. The growth follows Emilien and others 2012.
+3. **Plots** (`src/towns/land/plots.ts`): yards grow side by side, fields are cut from rectangles, and lines are laid once along shared sides.
 4. **Streets** (`src/towns/streets.ts`): adds them as roads and joins them, and takes them away again.
 5. **Buildings** (`src/towns/buildings.ts`, `buildings.wgsl`): a few boxes and a roof for each, stood on the ground over several frames.
-6. **Borders** (`src/towns/borders.ts`, `borders.wgsl`): short pieces along each line, stood on the ground the same way.
+6. **Borders** (`src/towns/borders.ts`, `borders.wgsl`): short pieces along each line, stood on the ground the same way. `squares.ts` has what they share with buildings.
 7. **Ground** (`src/vector/shape.ts`, `src/planet/features.wgsl`): colours the plots and thins distant forest. Plots do not change the height.
 8. **Saving** (`src/towns/section.ts`): buildings, plots and borders are stored, so a later change to a layout moves nothing in an old world. See [World files](world-files.md#section-towns-srctownssectionts).
+
+### Adding a layout
+
+1. Make a folder `src/towns/layouts/<id>/`.
+2. In its `index.ts`, export a `LayoutSpec` (`layouts/layout.ts`): `id` (saved with towns, so it never changes), `name`, `noun`, `looks`, `presets` (the first is what a new town starts with), `rows` (one for each setting; their ranges check calls and world files), `keepsTrees`, `avoidsPlots`, `summary` and `tooFull`. Where needed, `plansWalls`, and `missing` for settings that older files lack.
+3. In its `make.ts`, export a `Layout`: `(site, seed, settings, looks) => Plan`. The same input gives the same plan.
+4. Add the spec to `LAYOUTS` in `layouts/index.ts`, and the layout to `MAKERS` in `layouts/make.ts`. Only the worker loads `make.ts`.
+
+The panel, saving and `broland.towns` work from these.
 
 ## Interfaces
 
 | Name | File | Notes |
 |---|---|---|
-| `Town`, `TownDraft`, `GrowthSettings`, `FarmSettings`, `Looks`, `Lot`, `Plot`, `Border` | `src/towns/types.ts` | Positions are metres east and north of the town's origin. |
-| `Layout`, `Site`, `Plan` | `src/towns/types.ts` | A layout is a function of site, seed, settings and looks. |
-| `GROWTH_PRESETS`, `GROWTH_TREES`, `FARM_PRESETS`, `RURAL` | `src/towns/types.ts` | Presets and the default buildings. |
+| `Town`, `TownDraft`, `Looks`, `Lot`, `Plot`, `Border` | `src/towns/types.ts` | Positions are metres east and north of the town's origin. |
+| `Site`, `Plan`, `RURAL` | `src/towns/types.ts` | What a layout is given and makes, and the default buildings. |
+| `Layout`, `LayoutSpec`, `Row`, `Preset` | `src/towns/layouts/layout.ts` | See [Adding a layout](#adding-a-layout). |
+| `TownsApi` | `src/towns/api.ts` | [`broland.towns`](simulator-api.md#towns). |
 | `Towns.create`, `change`, `remove`, `get`, `near`, `status`, `update` | `src/towns/index.ts` | `update` once a frame. |
 | `townSection(towns)` | `src/towns/section.ts` | The world file section. |
 
@@ -231,18 +299,23 @@ Before the town is made again or deleted, its streets are removed and the road i
 | Value | Unit | Meaning | File |
 |---|---|---|---|
 | 200 | ms | rest after which a town is made | `src/towns/index.ts` |
-| 8 | m | grid cell | `src/towns/paths.ts` |
-| 60 | m | longest crossing of water | `src/towns/paths.ts` |
-| 400,000 | cells | largest area around an outline | `src/towns/growth.ts` |
-| 8, 0.7 | m | least distance from water, and height above it | `src/towns/growth.ts` |
-| 2.5 | m | most fall under a building | `src/towns/growth.ts` |
-| 25 | m | a house further from a road gets a track | `src/towns/growth.ts` |
-| 124 | plots | most in a town | `src/towns/plots.ts` |
-| 0.25 | rise per metre | steepest ground farmed | `src/towns/plots.ts` |
+| 8 | m | grid cell | `src/towns/land/grid.ts` |
+| 60 | m | longest crossing of water | `src/towns/land/grid.ts` |
+| 8, 0.7 | m | least distance from water, and height above it | `src/towns/land/grid.ts` |
+| 2.5 | m | most fall under a building | `src/towns/land/grid.ts` |
+| 400,000 | cells | largest area around a village's outline | `src/towns/layouts/growth/make.ts` |
+| 25 | m | a house further from a road gets a track | `src/towns/layouts/growth/make.ts` |
+| 124 | plots | most in a village | `src/towns/layouts/growth/make.ts` |
+| 2,000, 3,000 | plots | most in farmland, in an old town | `layouts/farmland/make.ts`, `layouts/cells/make.ts` |
+| 100, 1,300 | m | least and most an old town's outline is across | `src/towns/layouts/cells/make.ts` |
+| 8 | m | shortest side of a block | `src/towns/layouts/cells/make.ts` |
+| 30 | m | pieces of an old town's streets | `src/towns/layouts/cells/make.ts` |
+| 6, 10, 1,000 | m, strips | width of a yard strip, most in a block and in a town | `src/towns/layouts/cells/make.ts` |
+| 0.25 | rise per metre | steepest ground farmed | `src/towns/land/plots.ts` |
 | 6000 | m | building reach | `src/towns/buildings.ts` |
 | 5000, 1200 | m | hedge and fence reach | `src/towns/borders.ts` |
 | 1 | ms | standing per frame, for buildings and again for borders | `src/towns/buildings.ts`, `borders.ts` |
-| 128 | plots | most in a terrain tile | `src/vector/shape.ts` |
+| 4,096 | plots | most in a terrain tile | `src/vector/shape.ts` |
 
 ## Cost
 
@@ -251,8 +324,9 @@ The layout runs in a worker. Standing buildings and borders on the ground is lim
 ## Limits
 
 - Nothing collides with buildings, fences or hedges.
-- Two layouts, for villages and farmland, not cities.
+- Three layouts, for villages, farmland and old towns, not cities.
+- No town walls, gates, towers or castles.
 - Only on Terra.
 - No interiors, lit windows, smoke, people or traffic.
 - Buildings, plots and borders cannot be placed or changed one by one.
-- A small change can rearrange much of a village.
+- A small change can rearrange much of a town.

@@ -1,6 +1,6 @@
 # Towns: cells
 
-A plan for compact old towns made of cells. Status: planned, nothing is built.
+A plan for compact old towns made of cells. Status: built. [Towns](../reference/towns.md#old-town) says how it works now.
 
 This is the second of three town layouts. It needs the [shared parts](towns-growth.md#shared-parts) that come with the first, [growth](towns-growth.md): the outline, panel, worker, roads, buildings and saving. The third is [the street field](towns-street-field.md).
 
@@ -11,7 +11,7 @@ Towns made with the vector tools: a closed outline, drawn like a lake, that the 
 ## Why cells are one of them
 
 - **They look like old towns.** Streets of uneven width meet three at a time, and blocks are irregular but closed. A grid with noise does not give this, and growth gives scattered houses instead of closed streets.
-- **They need the least code**, about 500 lines for the layout. Cells never cross and leave no gaps, so there are no loose ends or slivers to mend.
+- **They are simple to build.** Cells never cross and leave no gaps, so there are no loose ends or slivers to mend.
 - **They are easy to steer.** Size of cell, market and gates each change one thing you can see.
 
 What speaks against them: the pattern does not know the land, and planned modern towns cannot be made with it. They also have the most street for their size, so they meet [the limit on streets](#size) first.
@@ -43,7 +43,7 @@ What is taken from it and what is not:
 | Merging close corners | The same, at 8 m |
 | If a street fails, the whole town is made again, without a limit | Never. A cell that fails is left out |
 | No terrain, and no water in the published source | Cells that cannot be built on are left out |
-| Blocks cut across their longest edge | Plots in rows along each street, see [plots](#4-plots) |
+| Blocks cut across their longest edge | Houses in rows along each street, see [rows](#4-rows) |
 | Walls, towers, citadel | Not in this version |
 
 **Licence.** That source is GPL-3 and this repository is Apache-2.0. Nothing may be copied or translated from it. The plan above uses the ideas, and the code is to be written from this page.
@@ -95,79 +95,63 @@ What matters to all layouts is in [growth](towns-growth.md#what-the-engine-has-t
 
 ### 1. Cells
 
-1. Lay points inside the outline: one near the middle, the rest around it with the chosen spacing and some disorder. Each point comes from the seed and its cell on a grid fixed to the town's origin, so a longer outline adds points and leaves the others where they were.
-2. Add points outside the outline too, so that cells at the edge are closed.
-3. Make the Voronoi cells and relax them, once or twice. Less relaxing gives a wilder town.
-4. Merge corners closer than 8 m.
+1. Points on a grid fixed to the town's origin, every other row shifted by half, each shaken by the disorder. A longer outline adds points and leaves the others where they were.
+2. Make the Voronoi cells and relax them once, or twice at disorder 0.5 and below.
+3. Move corners that are near a road onto it.
+4. Merge corners closer than 8 m, draw in sharp ones, and leave out cells that stay sharp.
 
 ### 2. Which cells are town
 
-A cell belongs to the town if its point and most of its corners are inside the outline, none of it is in water, and its ground falls by less than the steepest allowed. What is left may be in several parts, as on both sides of a river. The largest part gets the square.
+A cell belongs to the town if its middle and most of its corners are inside the outline, none of it is in water, and it is no steeper than allowed. With fields asked for, a ring inside the outline is left for them. The largest connected part gets the square.
 
 ### 3. Streets
 
 | Street | Where | Profile |
 |---|---|---|
-| Main | From each gate to the square, the shortest way along edges | Two lanes, no lines painted |
-| Lane | Every other edge between cells | Narrow, gravel |
-| Alley | Gaps between buildings inside a block | None: not a road |
+| Main | From the square to each gate, the shortest way along sides, and on to the road or the outline | Cobbled street |
+| Lane | Every other side between cells | Cobbled lane |
 
-Gates are where roads drawn by hand enter the outline. Without any, there are two to four on the outer edge, as far apart as they can be. The edge that leads out is a road end that you can draw on from.
+Gates are where roads enter the outline. Without any, there are two to four, far apart. A side that a road runs along gets no street, and a lane gives way where it would leave a node too sharply.
 
-Paving stones do not exist as a road surface. Until they do, main streets are asphalt without paint.
+### 4. Rows
 
-### 4. Plots
+Plots are not cut as such. Each cell is shrunk by half its street and a narrow verge, and cut in two where a road runs through it. A row is built along each side: the square first, then main streets, then the longer sides, so that they take the corners. Houses are about 0.75, 1 or 1.25 times the house width, and the church has its own place on the square. Some places stay empty, more at the edge.
 
-1. Shrink the cell by half the street on each side.
-2. Along each side, cut plots of 0.75, 1 or 1.25 units wide, square to the street. The depth is that of the front building and its yard, at most half the block.
-3. At a corner the plot goes to the main street, or else to the longer one.
-4. Join what is too small or has three sides to its neighbour.
-5. What is left in the middle is yard.
-
-### 5. Buildings on them
-
-Each plot gets a front building as wide as the plot, so that neighbours touch and form a row. Along a bend their boxes overlap a little inside the shared wall, which cannot be seen. Some plots stay empty, few in the middle and more at the edge. The church stands at the square on a plot of its own.
+Behind the rows are back buildings and gardens. Strips of **yard**, trodden earth and short grass, cover the inside of each block. Fields fill the land round the town.
 
 ### Settings
 
 | Row | Range | Start |
 |---|---|---|
-| Cell size | 50 to 120 m | 70 |
+| Block size | 50 to 120 m | 70 |
 | Disorder | 0 to 1 | 0.5 |
 | Square | on, off | on |
-| Gates | 1 to 6, or from roads | from roads |
-| Plot width | 4 to 14 m | 7.7 |
+| Gates | 0 to 6, 0 from the roads | 0 |
+| House width | 4 to 14 m | 7.7 |
 | Filled in the middle, at the edge | 0 to 1 | 0.95, 0.5 |
+| Gardens | 0 to 1 | 0.6 |
+| Fields | 0 to 1 | 0.6 |
+| Borders | None, Fences, Hedges, Both | Hedges |
 | Steepest ground | 5 to 30% | 15 |
-| Trees kept | 0 to 1 | 0.1 |
+
+Trees kept starts at 0.1. The presets are Timber, Plaster and Stone.
 
 ## Size
 
-[The limit on streets](towns-growth.md#the-limit-on-streets) decides. Measured with the engine's own code for a round town on empty, level land, with square blocks in the place of cells:
-
-| Cell size | Largest town | Its streets |
-|---|---|---|
-| 60 m | 520 m across | 6.2 km |
-| 80 m | 700 m | 8.3 km |
-| 100 m | 620 m | 4.4 km |
-| 120 m | 740 m | 5.3 km |
-
-The odd order is real: a street is halved until its pieces are at most 10 m, so 80 m gives 8 pieces and 100 m gives 16. Real cells have edges of all lengths, so their limit is likely to be less than for the best of these. As with growth, the panel counts segments, shows how full the fullest tile is, and makes nothing if the town does not fit.
-
-If 500 m turns out to be too small for an old town, the longer steps for town streets planned for [the street field](towns-street-field.md#distant-tiles) can move into this pull request.
+[The limit on streets](towns-growth.md#the-limit-on-streets) decides, and cells have the most street for their size. So their streets are built in pieces of up to 30 m, and lanes are left out of distant tiles. An outline may be up to 1.3 km across. The panel shows how full the fullest tile is, and makes nothing if the town does not fit.
 
 ## Old European buildings
 
 | Kind | Footprint | Storeys | Roof |
 |---|---|---|---|
-| Row house | plot width × 8–12 m | 2 to 4 | 45–55°, ridge along the street, some with the gable to it |
-| Back building | 4–6 × 5–10 m | 1 to 2 | 35–45° |
-| Inn or hall at the square | 2 plots × 12–16 m | 3 to 4 | 50°, hipped |
-| Church | 12–18 × 30–45 m, with a tower | 1 high one | 55° |
+| Row house | about house width × 5–12 m | from the buildings' rows, 2 to 4 in Timber | ridge along the street, some with the gable to it |
+| Back building | 4–6 × 5–9 m | 1 to 2 | 35–45° |
+| Inn at the square | 12–16 × 10–14 m | 3 to 4 | hipped |
+| Church | 12–16 × 28–38 m, with a tower | 1 high one | 45–55° |
 
-- Neighbours differ in height by up to a storey, in colour and in the height of their windows.
-- New in the shader: timber frames, plaster in a palette, dormers as part of the roof, and shop fronts at the square.
-- The walls between two houses are drawn like any other. They only show where one house is higher.
+- Neighbours differ in height, floor height, colour and roof.
+- In the shader: timber frames, plaster in a palette, dormers and shop fronts.
+- On a slope each house of a row has its floor near the ground at its door.
 
 ## Cases to handle
 
@@ -176,43 +160,25 @@ The cases in [growth](towns-growth.md#cases-to-handle) hold here too. In additio
 | Case | What happens |
 |---|---|
 | The outline holds fewer than three cells | No town. The panel says so |
-| A river cuts the town | The edges on its banks are streets. A main street crosses only if the two parts need it |
-| A road drawn by hand runs through it | It cuts the cells it crosses. Each part is a block if it is large enough |
-| No way along edges from a gate to the square | That gate is left out |
-| A very narrow outline | One row of cells, with one main street |
+| A river cuts the town | Cells in the water are left out. Main streets reach only the part with the square |
+| A road drawn by hand runs through it | It cuts the cells it crosses, and the houses front it |
+| No way along sides from a gate to the square | That gate is left out |
 
 ## Not in it
 
 - Town walls, towers, gates and castles. They fit cells well and could follow, but need meshes that follow the land.
-- Paving stones, bridges with houses, canals and harbours.
+- Bridges with houses, canals and harbours.
 - Everything that [growth](towns-growth.md#not-in-it) leaves out.
 
-## Work
+## Parts
 
-One pull request, `feat/towns-cells`, after growth is merged.
-
-| Commit | Files | Lines |
-|---|---|---|
-| `feat(towns): lay out an old town in cells` | `src/towns/cells.ts`, `polygon.ts` | 420 |
-| `feat(towns): old European buildings` | `src/towns/buildings.ts`, `buildings.wgsl` | 250 |
-| `feat(towns): choose cells in the panel` | `src/towns/layout.ts`, `tab.ts` | 40 |
-| `docs(towns): cells` | `docs/reference/`, `docs/how-to/` | 40 |
-
-About 750 lines and 0.6 to 1 million tokens.
-
-`polygon.ts` holds cutting by a line, shrinking and area for convex shapes. The street field uses it again.
-
-## Checks
-
-| What | How |
+| Part | Files |
 |---|---|
-| Every commit | `bun run check` |
-| Looks | One place before and after: from the square, and from 500 m up |
-| Shapes | 10 seeds in a script: no crossing streets, no plot outside its block, no corner sharper than 25° |
-| The limit | The fullest town allowed at cells of 50 m, seen from where one tile of about 400 m covers it. No street may be missing |
-| Land | An outline across a river, on a slope, and with a road through it |
-| Growth | The same villages as before, for the same seeds |
-| Cost | GPU time and memory in Chrome and Safari, with the town filling the view |
+| The layout | `src/towns/layouts/cells/index.ts` (settings, presets), `make.ts` |
+| Shapes, street network, plots, fields and borders, shared with the other layouts | `src/towns/land/` |
+| Old European buildings | `src/towns/buildings.ts`, `buildings.wgsl` |
+| Cobbles | `src/roads/profile.ts`, `roads.wgsl`, `src/planet/features.wgsl` |
+| The game's calls | `src/towns/api.ts` |
 
 ## Sources
 

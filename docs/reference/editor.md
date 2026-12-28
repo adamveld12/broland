@@ -18,7 +18,7 @@ The panel is titled **World editor**. Its footer has **Undo**, **Redo** and **Ow
 |---|---|---|
 | Features | rivers, lakes, islands | this page |
 | Roads | roads | [Roads](roads.md) |
-| Towns | outlines of villages and farmland | [Towns](towns.md) |
+| Structures | outlines of villages, farmland and old towns | [Towns](towns.md) |
 | Terrain | height and temperature brush | [Painting](painting.md) |
 | Biomes | biome and plant density brush | [Painting](painting.md) |
 | Sky, Air, World, Settings | none | [Weather](weather.md), [Sky and atmosphere](sky-and-atmosphere.md), [World files](world-files.md), [Interface](interface.md) |
@@ -28,10 +28,10 @@ The panel is titled **World editor**. Its footer has **Undo**, **Redo** and **Ow
 | Input | Where | Action |
 |---|---|---|
 | `V` | everywhere | Edit mode on or off. |
-| `Esc` | Features, Roads, Towns | With a draft or a drawing tool: back to Select. Otherwise: clear the selection. |
+| `Esc` | Features, Roads, Structures | With a draft or a drawing tool: back to Select. Otherwise: clear the selection. |
 | `R`, `L`, `I` | Features | River, Lake, Island tool. |
 | `T` | Roads | Road tool. |
-| `T` | Towns | Town tool. |
+| `T` | Structures | Town tool. |
 | `[`, `]` | Terrain, Biomes | Brush radius smaller or larger. |
 | `Enter` | while drawing | Finish. |
 | `Delete`, `Backspace` | while drawing | Remove the last point. |
@@ -127,7 +127,7 @@ The tab also shows **Flow** in m³/s for a selected river, and **Delete point** 
 
 ### What is shown
 
-Features within 1.5 km plus three times the height above ground are loaded into the editor, at most 400 km. A feature smaller than 8 px on screen shows no line, and smaller than 40 px no points. Joints and handles of features that are not selected or hovered show only when their pieces are at least 60 px long. River stretches and lakes that lie under the land are hidden unless selected. The Roads tab shows only roads and the Towns tab only town outlines; the Features tab shows rivers, lakes and islands.
+Features within 1.5 km plus three times the height above ground are loaded into the editor, at most 400 km. A feature smaller than 8 px on screen shows no line, and smaller than 40 px no points. Joints and handles of features that are not selected or hovered show only when their pieces are at least 60 px long. River stretches and lakes that lie under the land are hidden unless selected. The Roads tab shows only roads and the Structures tab only town outlines; the Features tab shows rivers, lakes and islands.
 
 ### Undo
 

@@ -26,6 +26,7 @@ Read `docs/reference/simulator-api.md` first, then the guide that fits:
 - Give the camera back with `sim.look(null)` when the simulator stops.
 - A point on or above a bridge, or up to 0.8 m below its road, stands on the deck: `ground` is the deck and `water` is null. Lower points get the ground or water beneath.
 - Trees, plants and guardrails are not reported, and nothing stops a vehicle at them.
+- `broland.towns` makes towns and stands buildings (see the reference); nothing stops a vehicle at those either.
 - While `broland.editing` is true the player has the editor open: stand still and leave the camera alone.
 
 The engine supplies the world. Physics, controls, sound and the picture of the vehicle are the simulator's own; `broland.scene` draws them with the engine's light. For a game with a page of its own see the `broland-example-game` skill. What the API cannot do yet is in `TODO.md`.
