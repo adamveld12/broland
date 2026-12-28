@@ -144,7 +144,7 @@ A building stands only where the ground falls by at most 2.5 m under it and is n
 
 ### Plots and borders
 
-A plot is a rectangle of worked ground: a yard or a field. A town has at most 124, yards first and then the largest fields.
+A plot is a rectangle of worked ground: a yard or a field. A village has at most 124, yards first and then the largest fields; farmland has at most 1,000.
 
 | Plot | Looks | Grows |
 |---|---|---|
@@ -182,7 +182,7 @@ Fences are about 1.1 m high, of rails, or of pickets round some yards. Hedges ar
 
 A terrain tile holds a limited number of segments of rivers and roads, 1,792 for the two together. Before a village is used, its streets are counted with what is there already. If a tile would be full, no village is made and the panel says so. Otherwise the panel shows the share that the fullest tile takes.
 
-A tile also holds at most 128 plots. Where there are more, the narrowest are left off the ground.
+A tile also holds at most 1,024 plots. Where there are more, the narrowest are left off the ground.
 
 ### Roads a town cuts
 
