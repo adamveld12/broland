@@ -25,7 +25,7 @@ The docs and `.agents/skills` go in the same commit as the change that makes the
 
 Saved worlds must still load. New fields are optional, and a missing one means the old behaviour. Do not write migrations unless asked.
 
-When something in `examples/` or `examples/shared/` changed, build each game that uses it: `mise exec -- bun run example <name> <folder>`.
+When something in `examples/`, `examples/shared/` or `games/` changed, build each game that uses it: `mise exec -- bun run example <name> <folder>`.
 
 ## After the merge
 

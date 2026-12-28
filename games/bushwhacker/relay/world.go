@@ -22,7 +22,7 @@ const (
 	sessionHistory = 1000
 )
 
-// The aircraft IDs of examples/bush-planes/assets.
+// The aircraft IDs of games/bushwhacker/client/assets.
 var planes = [...]string{"kestrel", "osprey", "lynx", "veyra", "torren", "torrenpolar"}
 
 func planeIndex(plane string) int { return slices.Index(planes[:], plane) }

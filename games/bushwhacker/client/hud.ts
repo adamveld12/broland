@@ -1,6 +1,6 @@
 /** The cards over the view, made with the design system's builders. */
-import { button, card, element, fold } from "../../src/shell/dom.ts";
-import { choiceRow, selectRow } from "../../src/studio/controls.ts";
+import { button, card, element, fold } from "../../../src/shell/dom.ts";
+import { choiceRow, selectRow } from "../../../src/studio/controls.ts";
 import { LONG, type Airfield } from "./airfields-shared.ts";
 import { isBush, type Gear, type PlaneId } from "./flight.ts";
 

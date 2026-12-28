@@ -1,6 +1,6 @@
 # Flight lab
 
-A test bench for the six aircraft of the [bush planes](../bush-planes/README.md) kit: its flight model in a synthetic world, its models with their moving parts, and every switch and reading beside them. It does not use the engine.
+A test bench for the six aircraft of the [bush planes](../../games/bushwhacker/client/README.md) kit: its flight model in a synthetic world, its models with their moving parts, and every switch and reading beside them. It does not use the engine.
 
 ```sh
 mise exec -- bun run example flight-lab dist-examples/flight-lab
@@ -33,6 +33,6 @@ The flight model (`bush-planes.js`), the moving parts (`airframe.mjs`) and the g
 
 The kit's own dashboard has these and this page does not:
 
-- **Connect Broland**, which samples a running engine instead of the synthetic world. Fly there in the [bush planes](../bush-planes/README.md) example.
+- **Connect Broland**, which samples a running engine instead of the synthetic world. Fly there in the [bush planes](../../games/bushwhacker/client/README.md) example.
 - Sliders that move single parts, and the `BushCockpit` and `BushAirframe` hooks that feed the gauges and parts from a script.
 - Landing and taxi lights only glow; they light nothing around them.

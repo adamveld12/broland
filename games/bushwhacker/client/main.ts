@@ -3,11 +3,11 @@
  * the game's world into it, lets the kit fly a plane, draws the plane and the
  * airfields, and keeps score.
  */
-import type { Vec3 } from "../../src/contracts.ts";
-import type { Broland } from "../shared/broland.ts";
-import { editing } from "../shared/editing.ts";
-import { loadGlb, painter, type Model } from "../shared/model.ts";
-import { discs, type Disc } from "../shared/spin.ts";
+import type { Vec3 } from "../../../src/contracts.ts";
+import type { Broland } from "../../../examples/shared/broland.ts";
+import { editing } from "../../../examples/shared/editing.ts";
+import { loadGlb, painter, type Model } from "../../../examples/shared/model.ts";
+import { discs, type Disc } from "../../../examples/shared/spin.ts";
 import airfieldList from "./airfields.json";
 import { along, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 import { Camera, VIEWS } from "./camera.ts";

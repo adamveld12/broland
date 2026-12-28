@@ -1,5 +1,5 @@
 /** Moves what moves on a plane: the kit says how each part stands, this puts it there. */
-import type { Model } from "../shared/model.ts";
+import type { Model } from "../../../examples/shared/model.ts";
 import { rigInputs, type PlaneState } from "./flight.ts";
 import { createAirframe } from "./assets/airframe.mjs";
 

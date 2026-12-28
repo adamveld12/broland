@@ -1,5 +1,5 @@
 /** What the game and the script that makes its world both know about airfields. */
-import type { Vec3 } from "../../src/contracts.ts";
+import type { Vec3 } from "../../../src/contracts.ts";
 
 export interface Airfield {
   readonly name: string;

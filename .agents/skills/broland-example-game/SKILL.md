@@ -5,7 +5,7 @@ description: "Make or change an example game on BROLAND in examples/: put in a m
 
 # An example game
 
-A game is a page of its own that loads the engine, unchanged, and then itself. It is read by developers to learn from, so keep it short and plain. Copy the shape of `examples/sailing/` (one vehicle, physics from a kit) or `examples/bush-planes/` (several vehicles, a world of its own, gauges); `docs/tutorials/sail-a-boat.md` and `bush-planes.md` explain them in the order they are built.
+A game is a page of its own that loads the engine, unchanged, and then itself. It is read by developers to learn from, so keep it short and plain. Copy the shape of `examples/sailing/` (one vehicle, physics from a kit) or `games/bushwhacker/client/` (several vehicles, a world of its own, gauges); `docs/tutorials/sail-a-boat.md` and `bush-planes.md` explain them in the order they are built.
 
 | File in `examples/<name>/` | What it is |
 |---|---|
@@ -51,5 +51,5 @@ Play it with real keys, as `broland-test-in-browser` says: the start, every key,
 ## With it
 
 - A tutorial in `docs/tutorials/`, listed in `docs/README.md`, with one picture (WebP, at most 1600 px wide and 250 KB).
-- The documentation site builds every game under `examples/` and links to it by the first heading of its README. Link to it from the tutorial and from `docs/README.md` as `https://broland-docs.surge.sh/examples/<name>/`.
+- The documentation site builds every game under `examples/`, and each `games/<name>/client/` to `games/<name>/`, and links to it by the first heading of its README. Link to it from the tutorial and from `docs/README.md` as `https://broland-docs.surge.sh/examples/<name>/`.
 - What the engine could not do goes in `TODO.md`, under the game, with the file that works round it.

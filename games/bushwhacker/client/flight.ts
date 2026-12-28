@@ -3,8 +3,8 @@
  * game needs otherwise (a start on a runway, no reset after a jump, standing
  * still while the editor has the camera) is done in the simulator it is handed.
  */
-import type { Vec3 } from "../../src/contracts.ts";
-import type { LocalFrame, Point, Sample, Simulators, Step } from "../../src/sim/index.ts";
+import type { Vec3 } from "../../../src/contracts.ts";
+import type { LocalFrame, Point, Sample, Simulators, Step } from "../../../src/sim/index.ts";
 import { along, type Airfield } from "./airfields-shared.ts";
 import { treeStrikes } from "./trees.ts";
 

@@ -1,12 +1,12 @@
 # Build a bush plane game
 
-`examples/bush-planes/` is a game beside the engine: a bush plane on wheels, floats or skis, a jet and two transports, airfields in every biome and hops between them. [Play it](https://broland-docs.surge.sh/examples/bush-planes/); its keys and limits are in [its README](https://git.vdhsn.com/adam/planet-engine/src/branch/main/examples/bush-planes/README.md), and the [flight lab](https://broland-docs.surge.sh/examples/flight-lab/) shows the aircraft and their numbers. This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
+`games/bushwhacker/client/` is a game beside the engine, and the start of [Bushwhacker](../explanation/bushwhacker.md): a bush plane on wheels, floats or skis, a jet and two transports, airfields in every biome and hops between them. [Play it](https://broland-docs.surge.sh/games/bushwhacker/); its keys and limits are in [its README](https://git.vdhsn.com/adam/planet-engine/src/branch/main/games/bushwhacker/client/README.md), and the [flight lab](https://broland-docs.surge.sh/examples/flight-lab/) shows the aircraft and their numbers. This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
 
 ![From the pilot's seat of a yellow bush plane: the gauges, and a runway in the forest ahead](../images/bush-planes.webp)
 
 ```sh
-mise exec -- bun run example bush-planes
-mise exec -- bunx serve dist-examples/bush-planes
+mise exec -- bun run example bushwhacker
+mise exec -- bunx serve dist-examples/bushwhacker
 ```
 
 ## 1. A page beside the engine
@@ -15,7 +15,7 @@ The build (`scripts/build-example.ts`) builds the engine, then your `main.ts`, a
 
 ## 2. Fly something
 
-The kit (`assets/bush-planes.js`) is the flight model: forces on each wing, the tail, the engine and every wheel, ski and float, with fuel that burns ([its description](https://git.vdhsn.com/adam/planet-engine/src/branch/main/examples/bush-planes/assets/FLIGHT-MODEL.md)). Each step it samples the ground, water, wind and air under the plane's points, moves the plane and hands you its position and axes. `flight.ts` gives it a simulator of its own making: `frame` puts the plane on a runway instead of under the camera, and `onStep` never reports a jump, which would start the plane over. A lake exists only once the camera has been near it, so on water it looks at the place and tells the kit that nothing is ready until the water is.
+The kit (`assets/bush-planes.js`) is the flight model: forces on each wing, the tail, the engine and every wheel, ski and float, with fuel that burns ([its description](https://git.vdhsn.com/adam/planet-engine/src/branch/main/games/bushwhacker/client/assets/FLIGHT-MODEL.md)). Each step it samples the ground, water, wind and air under the plane's points, moves the plane and hands you its position and axes. `flight.ts` gives it a simulator of its own making: `frame` puts the plane on a runway instead of under the camera, and `onStep` never reports a jump, which would start the plane over. A lake exists only once the camera has been near it, so on water it looks at the place and tells the kit that nothing is ready until the water is.
 
 Keys are all or nothing, which is more than such a plane forgives. `pilot.ts` stands between them and the bush plane's controls, and `H` takes it away. It also keeps what the switches were set to (gear, spoilers, engines, trims), for the keys and the switches in the cockpit alike.
 

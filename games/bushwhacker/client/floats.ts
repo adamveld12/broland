@@ -1,6 +1,6 @@
 /** The floats in the water: a wake behind each, the water kept out of them, and splashes. */
-import type { Vec3 } from "../../src/contracts.ts";
-import type { Simulators } from "../../src/sim/index.ts";
+import type { Vec3 } from "../../../src/contracts.ts";
+import type { Simulators } from "../../../src/sim/index.ts";
 import type { Pose } from "./flight.ts";
 
 /** Metres of a float below the water at rest, and across. */

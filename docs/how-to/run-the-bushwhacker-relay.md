@@ -1,13 +1,13 @@
 # Run the Bushwhacker relay
 
-Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), watch who is on it, and put it in a cluster. The server is built; the game that will connect to it is not. The source is in [relay/](../../relay/README.md).
+Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), watch who is on it, and put it in a cluster. The server is built; the game that will connect to it is not. The source is in [games/bushwhacker/relay/](../../games/bushwhacker/relay/README.md).
 
 ## Build and run the image
 
 In the repository root:
 
 ```sh
-docker build -t bushwhacker-relay relay
+docker build -t bushwhacker-relay games/bushwhacker/relay
 docker run --rm -e PUBLIC_IP=127.0.0.1 \
   -p 8080:8080 -p 127.0.0.1:9090:9090 -p 50000:50000/udp \
   bushwhacker-relay
@@ -17,10 +17,10 @@ docker run --rm -e PUBLIC_IP=127.0.0.1 \
 
 Colima 0.10.3 as installed by default forwards the TCP ports to the Mac but not the UDP one, so no browser can connect to the container. Use `go run` there, below.
 
-To run it without a container, with the Go version named in `relay/mise.toml`:
+To run it without a container, with the Go version named in `games/bushwhacker/relay/mise.toml`:
 
 ```sh
-cd relay
+cd games/bushwhacker/relay
 mise install
 go run .
 ```

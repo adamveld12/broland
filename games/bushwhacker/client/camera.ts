@@ -1,9 +1,9 @@
 /** The views of the plane, taken with `sim.look`: chase, tail, pilot, side and, of a transport, its cargo ramp. */
 import type { Cockpit, Eye } from "./cockpit.ts";
-import type { Vec3 } from "../../src/contracts.ts";
-import type { Probe, Simulators } from "../../src/sim/index.ts";
+import type { Vec3 } from "../../../src/contracts.ts";
+import type { Probe, Simulators } from "../../../src/sim/index.ts";
 import type { Pose } from "./flight.ts";
-import { Zoom } from "../shared/zoom.ts";
+import { Zoom } from "../../../examples/shared/zoom.ts";
 
 export const VIEWS = ["Chase", "Tail", "Pilot", "Side", "Cargo"] as const;
 

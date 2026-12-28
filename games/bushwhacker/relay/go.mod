@@ -1,4 +1,4 @@
-module git.vdhsn.com/adam/planet-engine/relay
+module git.vdhsn.com/adam/planet-engine/games/bushwhacker/relay
 
 go 1.27.3
 

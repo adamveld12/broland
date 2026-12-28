@@ -23,13 +23,13 @@ Also see Any game.
 
 Also see Sailing game (time and weather, mouse capture, shadows, jumps) and Any game.
 
-- [ ] Lights of a game's own that light the ground and things near them. The aircraft's taxi and landing lights only glow. [`examples/shared/model.ts`, `examples/bush-planes/rig.ts`]
-- [ ] Runway or road grade set by a game. The world script overwrites the road's height profile itself. [`examples/bush-planes/airfields.ts`]
-- [ ] Ground that matches the picture far from the camera. `ground` is that of the finest mesh while distant terrain is drawn coarser, and the markers are placed from `ground`. [`docs/reference/simulator-api.md`, `examples/bush-planes/markers.ts`]
-- [ ] Room for more than 128 sample points across all probes. The markers look up one airfield at a time. [`src/sim/index.ts`, `examples/bush-planes/markers.ts`]
-- [ ] A field of view a game can set. `sim.look` keeps 60°, the cockpit view included. [`docs/reference/simulator-api.md`, `examples/bush-planes/camera.ts`]
-- [ ] Help in flying and on the ground for the jet and the transports. Only the bush plane has it. [`examples/bush-planes/pilot.ts`]
-- [ ] Cargo to load through the transports' ramp. It only opens and closes. [`examples/bush-planes/main.ts`]
+- [ ] Lights of a game's own that light the ground and things near them. The aircraft's taxi and landing lights only glow. [`examples/shared/model.ts`, `games/bushwhacker/client/rig.ts`]
+- [ ] Runway or road grade set by a game. The world script overwrites the road's height profile itself. [`games/bushwhacker/client/airfields.ts`]
+- [ ] Ground that matches the picture far from the camera. `ground` is that of the finest mesh while distant terrain is drawn coarser, and the markers are placed from `ground`. [`docs/reference/simulator-api.md`, `games/bushwhacker/client/markers.ts`]
+- [ ] Room for more than 128 sample points across all probes. The markers look up one airfield at a time. [`src/sim/index.ts`, `games/bushwhacker/client/markers.ts`]
+- [ ] A field of view a game can set. `sim.look` keeps 60°, the cockpit view included. [`docs/reference/simulator-api.md`, `games/bushwhacker/client/camera.ts`]
+- [ ] Help in flying and on the ground for the jet and the transports. Only the bush plane has it. [`games/bushwhacker/client/pilot.ts`]
+- [ ] Cargo to load through the transports' ramp. It only opens and closes. [`games/bushwhacker/client/main.ts`]
 - [ ] The multiplayer game. Its relay is built; the game is not. [`docs/design/bushwhacker.md`]
 
 ## Car
@@ -57,13 +57,13 @@ Also see Any game.
 - [ ] Sound (all games). The engine and examples are silent; lightning only reports when thunder would arrive. [`src/lightning`, `docs/reference/simulator-api.md`]
 - [ ] Rain, fresh snow depth and wetness at a sampled point (car, bush planes, airplane). Every point gets the camera's values. [`src/sim/index.ts`]
 - [ ] Loading terrain, rivers and lakes away from the camera, and waiting for it (bush planes, any game with distant actors). Generated rivers and lakes exist only near the camera, so samples must be taken there. [`docs/reference/simulator-api.md`]
-- [ ] An event for when the world is ready (bush planes, sailing). The bush plane game polls for `broland.world`, and the sailing game polls only for `broland`. [`src/main.ts`, `examples/bush-planes/main.ts`, `examples/sailing/main.ts`]
+- [ ] An event for when the world is ready (bush planes, sailing). The bush plane game polls for `broland.world`, and the sailing game polls only for `broland`. [`src/main.ts`, `games/bushwhacker/client/main.ts`, `examples/sailing/main.ts`]
 - [ ] Loading of textured, animated or node-transformed models (sailing, bush planes, car, airplane). `broland.scene` gives a raw render pass, the example's loader reads plain-colour GLB meshes, and games build other shapes in code. [`src/scene.ts`, `examples/shared/model.ts`]
 - [ ] Moving water in rivers and lakes (bush planes, sailing, car). Samples read them flat and still, but for wakes and splashes. [`docs/reference/rivers-and-lakes.md`, `src/sim/index.ts`]
-- [ ] Queries for the nearest coast, lake or flat ground (sailing, bush planes, car, airplane). The games use hand-picked places or ask the player to fly to one. [`examples/sailing/main.ts`, `examples/bush-planes/main.ts`, `docs/tutorials/fly-an-airplane.md`]
-- [ ] Labels and markers in the world (bush planes, sailing). The games draw their own cones, beacons, buoys and flag. [`examples/bush-planes/markers.ts`, `examples/sailing/main.ts`]
-- [ ] Collision for a taken camera (all games). It passes through ground and water, so each game samples under it and lifts it. [`docs/reference/simulator-api.md`, `examples/bush-planes/camera.ts`]
-- [ ] The sun, local time and camera position readable directly (sailing, bush planes). Both games read them from the view inside a scene draw callback. [`examples/sailing/main.ts`, `examples/bush-planes/main.ts`]
+- [ ] Queries for the nearest coast, lake or flat ground (sailing, bush planes, car, airplane). The games use hand-picked places or ask the player to fly to one. [`examples/sailing/main.ts`, `games/bushwhacker/client/main.ts`, `docs/tutorials/fly-an-airplane.md`]
+- [ ] Labels and markers in the world (bush planes, sailing). The games draw their own cones, beacons, buoys and flag. [`games/bushwhacker/client/markers.ts`, `examples/sailing/main.ts`]
+- [ ] Collision for a taken camera (all games). It passes through ground and water, so each game samples under it and lifts it. [`docs/reference/simulator-api.md`, `games/bushwhacker/client/camera.ts`]
+- [ ] The sun, local time and camera position readable directly (sailing, bush planes). Both games read them from the view inside a scene draw callback. [`examples/sailing/main.ts`, `games/bushwhacker/client/main.ts`]
 
 ## Weather tuning
 
@@ -73,14 +73,14 @@ Also see Any game.
 ## World files and editing
 
 - [ ] Looking up roads from code (car, bush planes). `sim` only says whether a point is on a road. [`src/sim/index.ts`]
-- [ ] Placing roads, rivers, lakes and paint from code (bush planes). The runways were made by a build script that writes the editor's data with engine internals. [`examples/bush-planes/airfields.ts`]
-- [ ] Making a world file, with its weather, time and camera, from a supported API (bush planes). The script assembles and encodes it from internal modules. [`examples/bush-planes/airfields.ts`, `src/world/file.ts`]
+- [ ] Placing roads, rivers, lakes and paint from code (bush planes). The runways were made by a build script that writes the editor's data with engine internals. [`games/bushwhacker/client/airfields.ts`]
+- [ ] Making a world file, with its weather, time and camera, from a supported API (bush planes). The script assembles and encodes it from internal modules. [`games/bushwhacker/client/airfields.ts`, `src/world/file.ts`]
 - [ ] Loading a game's world without replacing the player's saved one. There is one world per browser and site, and `world.load` imports over it. [`docs/reference/world-files.md`, `src/main.ts`]
 - [ ] Worlds that survive engine changes. There is no format migration, and terrain changes can move the ground under saved features. [`docs/reference/world-files.md`]
 
 ## Interface
 
-- [ ] Input handling for games: claiming keys so that the engine's shortcuts do not also act. The bush plane game captures and stops key events, and the tutorials add their own listeners. [`examples/bush-planes/main.ts`, `docs/tutorials/drive-a-car.md`]
-- [ ] A way to hide or choose the engine's panels from code. The games hide them by CSS selectors. [`examples/sailing/style.css`, `examples/bush-planes/style.css`]
-- [ ] A public set of HUD parts (cards, rows, selectors). The games import the engine's internal interface modules. [`examples/sailing/main.ts`, `examples/bush-planes/hud.ts`]
-- [ ] Notice that the editor has opened or closed, with the game paused and the camera released. Both games check `broland.editing` every step and do this themselves. [`src/main.ts`, `examples/sailing/main.ts`, `examples/bush-planes/main.ts`]
+- [ ] Input handling for games: claiming keys so that the engine's shortcuts do not also act. The bush plane game captures and stops key events, and the tutorials add their own listeners. [`games/bushwhacker/client/main.ts`, `docs/tutorials/drive-a-car.md`]
+- [ ] A way to hide or choose the engine's panels from code. The games hide them by CSS selectors. [`examples/sailing/style.css`, `games/bushwhacker/client/style.css`]
+- [ ] A public set of HUD parts (cards, rows, selectors). The games import the engine's internal interface modules. [`examples/sailing/main.ts`, `games/bushwhacker/client/hud.ts`]
+- [ ] Notice that the editor has opened or closed, with the game paused and the camera released. Both games check `broland.editing` every step and do this themselves. [`src/main.ts`, `examples/sailing/main.ts`, `games/bushwhacker/client/main.ts`]

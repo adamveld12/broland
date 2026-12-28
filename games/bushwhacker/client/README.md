@@ -1,12 +1,12 @@
 # Bush planes
 
-A flying game beside the engine: the kit's six aircraft, airfields in every biome, and hops between them. It shows how to bring a saved world, fly a simulation on `broland.sim`, draw your own things through `broland.scene`, and step aside while the world editor is open. How it is built: [the tutorial](../../docs/tutorials/bush-planes.md).
+The start of [Bushwhacker](../../../docs/design/bushwhacker.md), still for one player. A flying game beside the engine: the kit's six aircraft, airfields in every biome, and hops between them. It shows how to bring a saved world, fly a simulation on `broland.sim`, draw your own things through `broland.scene`, and step aside while the world editor is open. How it is built: [the tutorial](../../../docs/tutorials/bush-planes.md).
 
 ## Run
 
 ```sh
-mise exec -- bun run example bush-planes
-mise exec -- bunx serve dist-examples/bush-planes
+mise exec -- bun run example bushwhacker
+mise exec -- bunx serve dist-examples/bushwhacker
 ```
 
 ## Aircraft
@@ -90,7 +90,7 @@ The kit flies a plane as it would be: it stalls, noses over under hard brakes an
 Edit `airfields.json`, then make the world again:
 
 ```sh
-mise exec -- bun examples/bush-planes/airfields.ts
+mise exec -- bun games/bushwhacker/client/airfields.ts
 ```
 
 It prints each runway's grade. The game replaces a stored world that has another name than `WORLD_NAME` (`airfields-shared.ts`) by its own, edits included. A visitor whose world has the same name keeps it until **Restore airfields**.
@@ -106,4 +106,4 @@ It prints each runway's grade. The game replaces a stored world that has another
 
 ## Motion blur
 
-The plane and its panel ride with the camera (`ridesCamera`), so motion blur leaves them sharp. Above idle the propeller's blades give way to a translucent disc (`../shared/spin.ts`). See the [Simulator API](../../docs/reference/simulator-api.md#what-rides-with-the-camera).
+The plane and its panel ride with the camera (`ridesCamera`), so motion blur leaves them sharp. Above idle the propeller's blades give way to a translucent disc (`examples/shared/spin.ts`). See the [Simulator API](../../../docs/reference/simulator-api.md#what-rides-with-the-camera).

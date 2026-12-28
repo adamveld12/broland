@@ -7,4 +7,4 @@ mise install
 go run .
 ```
 
-[Run the Bushwhacker relay](../docs/how-to/run-the-bushwhacker-relay.md) covers the image, settings, API, metrics and Kubernetes. The protocol is in [docs/design/bushwhacker.md](../docs/design/bushwhacker.md).
+[Run the Bushwhacker relay](../../../docs/how-to/run-the-bushwhacker-relay.md) covers the image, settings, API, metrics and Kubernetes. The protocol is in [docs/design/bushwhacker.md](../../../docs/design/bushwhacker.md).

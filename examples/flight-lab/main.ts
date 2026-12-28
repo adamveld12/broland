@@ -2,8 +2,8 @@
  * The flight lab: the kit's flight model in a synthetic world, its models with
  * their moving parts, and every switch and reading beside them. No engine.
  */
-import { createAirframe } from "../bush-planes/assets/airframe.mjs";
-import { fromFlight, paintPanel } from "../bush-planes/assets/instruments.mjs";
+import { createAirframe } from "../../games/bushwhacker/client/assets/airframe.mjs";
+import { fromFlight, paintPanel } from "../../games/bushwhacker/client/assets/instruments.mjs";
 import { button, card, element, fold, press } from "../../src/shell/dom.ts";
 import { choiceRow, selectRow, sliderRow, switchRow } from "../../src/studio/controls.ts";
 import { demo, weather } from "./demo.ts";

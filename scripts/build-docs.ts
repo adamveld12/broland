@@ -4,8 +4,9 @@
 // the first page, and its lists of links are the menu. A link that leads
 // nowhere, or a page that the menu leaves out, fails the build. The engine
 // itself goes to engine/, each version of it that has a tag (v1.2.3) to
-// engine/<tag>/, and each game in examples/ to examples/<name>/. The site is
-// replaced whole each time, so all versions are built again from their tags.
+// engine/<tag>/, each example in examples/ to examples/<name>/, and each game in
+// games/<name>/client/ to games/<name>/. The site is replaced whole each time,
+// so all versions are built again from their tags.
 //
 // DOCS_SOURCE: where links to files outside docs/ lead. DOCS_NOTE: shown at the top.
 import { cp, mkdtemp, rm } from "node:fs/promises";
@@ -61,10 +62,11 @@ const files = new Set(new Bun.Glob("images/**").scanSync("docs"));
 
 /** What can be opened and played. */
 const demos = [{ title: "Planet engine", url: "engine/index.html" }];
-const games = [...new Bun.Glob("*/index.html").scanSync("examples")].map((file) => posix.dirname(file)).sort();
-for (const name of games) {
-  const [, title] = (await Bun.file(`examples/${name}/README.md`).text()).match(/^# (.+)/)!;
-  demos.push({ title, url: `examples/${name}/index.html` });
+const games = ["examples/*/index.html", "games/*/client/index.html"].flatMap((pattern) => [...new Bun.Glob(pattern).scanSync()].sort()).map((file) => posix.dirname(file))
+  .map((source) => ({ source, folder: source.replace(/\/client$/, "") }));
+for (const { source, folder } of games) {
+  const [, title] = (await Bun.file(`${source}/README.md`).text()).match(/^# (.+)/)!;
+  demos.push({ title, url: `${folder}/index.html` });
 }
 
 /** Where a link of a page leads on the site. */
@@ -192,5 +194,5 @@ for (const [tag] of versions) {
 }
 // Surge then lets pages on other sites load the engine.
 await Bun.write(`${out}/CORS`, "*");
-for (const name of games) await $`bun scripts/build-example.ts ${name} ${out}/examples/${name}`.quiet();
+for (const { folder } of games) await $`bun scripts/build-example.ts ${posix.basename(folder)} ${out}/${folder}`.quiet();
 console.log(`${rendered.length} pages, the engine, ${versions.length} versions of it and ${games.length} games in ${out}`);

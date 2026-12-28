@@ -2,9 +2,9 @@
  * Trees are solid to the planes: the wing and fuselage against each trunk, taken
  * as a cylinder up to the tree's height.
  */
-import type { Vec3 } from "../../src/contracts.ts";
-import type { Tree } from "../../src/plants/index.ts";
-import type { Simulators } from "../../src/sim/index.ts";
+import type { Vec3 } from "../../../src/contracts.ts";
+import type { Tree } from "../../../src/plants/index.ts";
+import type { Simulators } from "../../../src/sim/index.ts";
 import type { PlaneState, Pose } from "./flight.ts";
 
 type Line = readonly [Vec3, Vec3];

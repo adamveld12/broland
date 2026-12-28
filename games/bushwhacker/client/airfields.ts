@@ -3,31 +3,31 @@
  * engine's own editor code: a road with a straight grade for each runway, the
  * snow strips levelled, the trees painted away along the approaches, and fair weather.
  *
- *   bun examples/bush-planes/airfields.ts
+ *   bun games/bushwhacker/client/airfields.ts
  */
-import { HOME as SYSTEM, TERRA } from "../../src/bodies/home.ts";
-import type { Vec3 } from "../../src/contracts.ts";
-import { Frames } from "../../src/nav/frames.ts";
-import { quatFromBasis } from "../../src/nav/math.ts";
-import { cubeDirection } from "../../src/cube.ts";
-import { CALM, HEIGHT } from "../../src/paint/channels.ts";
-import { paintSection } from "../../src/paint/section.ts";
-import { decode, PaintStore, QUADS, SAMPLES, SIDE } from "../../src/paint/store.ts";
-import { Stroke } from "../../src/paint/stroke.ts";
-import { HOME } from "../../src/planet/biomes.ts";
-import { CpuHeightField } from "../../src/planet/terrain.ts";
-import { PRESETS, type RoadProfile } from "../../src/roads/profile.ts";
-import { Vectors } from "../../src/vector/index.ts";
-import type { CurveRecord, NodeRecord } from "../../src/vector/network.ts";
-import { featureSection } from "../../src/vector/section.ts";
-import { FIRST_USER_ID } from "../../src/vector/types.ts";
-import { encode } from "../../src/world/file.ts";
+import { HOME as SYSTEM, TERRA } from "../../../src/bodies/home.ts";
+import type { Vec3 } from "../../../src/contracts.ts";
+import { Frames } from "../../../src/nav/frames.ts";
+import { quatFromBasis } from "../../../src/nav/math.ts";
+import { cubeDirection } from "../../../src/cube.ts";
+import { CALM, HEIGHT } from "../../../src/paint/channels.ts";
+import { paintSection } from "../../../src/paint/section.ts";
+import { decode, PaintStore, QUADS, SAMPLES, SIDE } from "../../../src/paint/store.ts";
+import { Stroke } from "../../../src/paint/stroke.ts";
+import { HOME } from "../../../src/planet/biomes.ts";
+import { CpuHeightField } from "../../../src/planet/terrain.ts";
+import { PRESETS, type RoadProfile } from "../../../src/roads/profile.ts";
+import { Vectors } from "../../../src/vector/index.ts";
+import type { CurveRecord, NodeRecord } from "../../../src/vector/network.ts";
+import { featureSection } from "../../../src/vector/section.ts";
+import { FIRST_USER_ID } from "../../../src/vector/types.ts";
+import { encode } from "../../../src/world/file.ts";
 import airfields from "./airfields.json";
 import { along, LONG, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 
 // The vector features load rivers in a worker, which the build names in a global. It
 // starts as one of the page's own: files have the origin "null".
-Object.assign(globalThis, { VECTOR_WORKER_URL: new URL("../../src/vector/worker.ts", import.meta.url).href, location: { origin: "null" } });
+Object.assign(globalThis, { VECTOR_WORKER_URL: new URL("../../../src/vector/worker.ts", import.meta.url).href, location: { origin: "null" } });
 
 /** Steepest grade given to a runway. */
 const GRADE = 0.015;

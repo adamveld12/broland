@@ -3,9 +3,9 @@
  * instruments.mjs paints the gauges on a canvas, which is drawn on the node
  * `InstrumentPanel`; the node `PilotEye` says where the pilot looks from.
  */
-import type { Vec3, ViewState } from "../../src/contracts.ts";
-import type { Scene } from "../../src/scene.ts";
-import { loadScreen, screens, type Screen } from "../shared/screen.ts";
+import type { Vec3, ViewState } from "../../../src/contracts.ts";
+import type { Scene } from "../../../src/scene.ts";
+import { loadScreen, screens, type Screen } from "../../../examples/shared/screen.ts";
 import { modelFile, type PlaneId, type PlaneState } from "./flight.ts";
 import { fromFlight, paintPanel } from "./assets/instruments.mjs";
 import type { Channel } from "./pilot.ts";

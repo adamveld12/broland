@@ -1,12 +1,12 @@
 # Bushwhacker
 
-A multiplayer version of the bush planes example. Status: the relay server (`relay/`) is built; the game (`examples/bushwhacker/`) is not.
+A multiplayer version of the bush plane game. Status: the relay server (`games/bushwhacker/relay/`) is built. The client (`games/bushwhacker/client/`) is still the single-player bush plane game, which the multiplayer game starts from.
 
 ## Goals
 
 - Hundreds to a few thousand players in one shared world.
 - A name at the start, then fly: no accounts and no rooms.
-- The six aircraft of the bush planes example: `kestrel`, `osprey`, `lynx`, `veyra`, `torren` and `torrenpolar`.
+- The six aircraft of the bush plane game: `kestrel`, `osprey`, `lynx`, `veyra`, `torren` and `torrenpolar`.
 - Positions, attitude, speed and lamps over UDP, as few bytes and packets as is practical.
 - A list at the bottom right: the number of players, and the 10 nearest within 150 km.
 
@@ -31,7 +31,7 @@ flowchart LR
 
 ### Game
 
-A new folder, `examples/bushwhacker/`, which imports the flight, camera, rigging and HUD modules of `examples/bush-planes/` rather than copying them. The engine does not change.
+It is built in `games/bushwhacker/client/`, on the flight, camera, rigging and HUD modules that are there. The engine does not change.
 
 Every plane is a [bitECS](https://github.com/NateTheGreatt/bitECS) entity. Positions are in `Float64Array`s: they are metres from the planet's centre, which 32 bits hold only to about half a metre.
 
@@ -60,7 +60,7 @@ To be built from the same GLB files when they load, with no new artwork. Cockpit
 | `torren` | body, landing gear, propellers (four instances a plane), ramp, cargo door, lamps | 6 | 10,400 |
 | `torrenpolar` | as `torren`, with eight-blade propellers, and skis | 7 | 10,960 |
 
-That is 22 draws at most, however many planes there are. The triangle counts are from [MESH-BUDGET.md](../../examples/bush-planes/assets/MESH-BUDGET.md) and include gear, propellers or fans, glass and lamps; 100 planes drawn at once are about a million triangles. A plane's instance holds its placement, propeller angle and lamp bits: under 100 bytes. `examples/shared/model.ts` has no instancing today; this adds it.
+That is 22 draws at most, however many planes there are. The triangle counts are from [MESH-BUDGET.md](../../games/bushwhacker/client/assets/MESH-BUDGET.md) and include gear, propellers or fans, glass and lamps; 100 planes drawn at once are about a million triangles. A plane's instance holds its placement, propeller angle and lamp bits: under 100 bytes. `examples/shared/model.ts` has no instancing today; this adds it.
 
 - **Propellers** spin at a rate guessed from airspeed. The Veyra's fans are not turned.
 - **Landing gear** of `veyra` and the transports is hidden when retracted, and so are the skis.
@@ -81,7 +81,7 @@ Bottom right: players on the server (from the relay), then up to 10 of the neare
 
 ## Relay
 
-A Go server on [Pion](https://github.com/pion/webrtc), in `relay/`. A browser connects to it, not to other players. A WebSocket relay would be simpler to host, but WebRTC data channels can drop a late update instead of holding back the ones behind it.
+A Go server on [Pion](https://github.com/pion/webrtc), in `games/bushwhacker/relay/`. A browser connects to it, not to other players. A WebSocket relay would be simpler to host, but WebRTC data channels can drop a late update instead of holding back the ones behind it.
 
 ### Connecting
 

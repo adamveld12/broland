@@ -3,10 +3,10 @@
  * ends, buoys on water, a windsock that turns with the wind and a tall beacon.
  * The shapes are made here and drawn through `broland.scene`.
  */
-import type { Vec3, ViewState } from "../../src/contracts.ts";
-import type { Scene } from "../../src/scene.ts";
-import type { Probe, Simulators } from "../../src/sim/index.ts";
-import { painter, type Model, type Part } from "../shared/model.ts";
+import type { Vec3, ViewState } from "../../../src/contracts.ts";
+import type { Scene } from "../../../src/scene.ts";
+import type { Probe, Simulators } from "../../../src/sim/index.ts";
+import { painter, type Model, type Part } from "../../../examples/shared/model.ts";
 import { along, type Airfield } from "./airfields-shared.ts";
 
 type Colour = readonly [number, number, number];

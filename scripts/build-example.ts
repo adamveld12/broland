@@ -1,15 +1,16 @@
 // Usage: bun scripts/build-example.ts <name> [out directory]
 //
-// Builds the engine, then the example in examples/<name> beside it: its main.ts,
-// style.css and index.html, whose script and style names this fills in, so that
-// the page loads the engine's own script and then the game. Its files.json names
-// what is copied as it is: {"name in the output": "path in the example"}.
+// Builds the engine, then the example in examples/<name>, or the game in
+// games/<name>/client, beside it: its main.ts, style.css and index.html, whose
+// script and style names this fills in, so that the page loads the engine's own
+// script and then the game. Its files.json names what is copied as it is:
+// {"name in the output": "path in the example"}.
 import { readdir, rm } from "node:fs/promises";
 import { $ } from "bun";
 
 const [name, out = `dist-examples/${name}`] = process.argv.slice(2);
-if (!name) throw new Error("Which example? bun run example <folder in examples/>");
-const source = `examples/${name}`;
+if (!name) throw new Error("Which example? bun run example <folder in examples/ or games/>");
+const source = (await Bun.file(`games/${name}/client/index.html`).exists()) ? `games/${name}/client` : `examples/${name}`;
 
 await $`bun scripts/build.ts ${out}`;
 const engine = await Bun.file(`${out}/index.html`).text();
