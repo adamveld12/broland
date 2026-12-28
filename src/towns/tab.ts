@@ -1,4 +1,4 @@
-/** The Towns tab: drawing and selecting towns, and the settings of the selected or the next one. */
+/** The Structures tab: drawing and selecting towns, and the settings of the selected or the next one. */
 import { button, element, fold } from "../shell/dom.ts";
 import { choiceRow, colourRow, numberRow, selectRow, sliderRow, switchRow, type Control } from "../studio/controls.ts";
 import type { Tab } from "../studio/types.ts";
@@ -73,7 +73,7 @@ function settingRow(parent: HTMLElement, row: Row<Settings>, onValue: (value: Se
 
 export class TownsTab implements Tab {
   readonly id = "towns";
-  readonly title = "Towns";
+  readonly title = "Structures";
   private show: ((state: TownState) => void) | null = null;
   /** As last shown; a change of one field is made from these. */
   private layout!: LayoutId;

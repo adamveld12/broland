@@ -1,5 +1,6 @@
-// The Terrain class prepends `Frame`, `frame`, shade_surface() and waves.wgsl,
-// which has water_displace(), water_shade() and WATER_BED_DEPTH.
+// The Terrain class prepends `Frame`, `frame`, shade_surface(), waves.wgsl,
+// which has water_displace(), water_shade() and WATER_BED_DEPTH, and
+// src/roads/setts.wgsl.
 
 struct Corner {
   // At sea level, surface axes: whole metres and the rest.
@@ -28,6 +29,15 @@ struct Detail {
   treeRange: f32,
   // Height of the ground under the camera.
   ground: f32,
+  // For paving_metres(), all of the camera: cos and sin of its longitude,
+  // metres from the axis, metres north of its band's south edge.
+  paveAxis: vec4f,
+  // cos and sin of its latitude, metres from the centre, metres north of the
+  // equator within a period.
+  paveNorth: vec4f,
+  // Of the band south of the camera's, its own and the one north: metres east
+  // within a period, and metres of a radian of longitude.
+  paveBands: array<vec4f, 3>,
   // Per level: morph start, morph end, skirt depth.
   levels: array<vec4f, ${LEVELS}>,
 }
@@ -51,6 +61,11 @@ const SEA = ${SEA};
 const FADE_FRAMES = 15.0;
 
 const R = body_RADIUS;
+// The stones' pattern repeats after this many metres: whole numbers of setts,
+// courses and noise cells.
+const PAVE_PERIOD = ${PAVE_PERIOD};
+// Metres of latitude over which courses share one length of a parallel.
+const PAVE_BAND = ${PAVE_BAND};
 // How strong the pebbles of bare gravel show: less where it is mostly dust.
 const LOOSE = ${LOOSE};
 const QUADS = ${QUADS};
@@ -241,7 +256,7 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
 // Lattice cells per metre of the three detail octaves.
 const PER_METRE = vec3i(1, 4, 20);
 
-fn hash(cell: vec3i) -> f32 {
+fn cell_hash(cell: vec3i) -> f32 {
   var n = bitcast<vec3u>(cell) * vec3u(0x8da6b343u, 0xd8163841u, 0xcb1ab31fu);
   var h = (n.x ^ n.y ^ n.z) * 0x2c1b3c6du;
   h ^= h >> 15u;
@@ -262,14 +277,14 @@ fn detail_noise(offset: vec3f, perMetre: i32) -> vec4f {
   let t = q - low;
   let u = t * t * (3.0 - 2.0 * t);
   let du = 6.0 * t * (1.0 - t);
-  let a = hash(c);
-  let b = hash(c + vec3i(1, 0, 0));
-  let d = hash(c + vec3i(0, 1, 0));
-  let e = hash(c + vec3i(1, 1, 0));
-  let f = hash(c + vec3i(0, 0, 1));
-  let g = hash(c + vec3i(1, 0, 1));
-  let h = hash(c + vec3i(0, 1, 1));
-  let i = hash(c + vec3i(1, 1, 1));
+  let a = cell_hash(c);
+  let b = cell_hash(c + vec3i(1, 0, 0));
+  let d = cell_hash(c + vec3i(0, 1, 0));
+  let e = cell_hash(c + vec3i(1, 1, 0));
+  let f = cell_hash(c + vec3i(0, 0, 1));
+  let g = cell_hash(c + vec3i(1, 0, 1));
+  let h = cell_hash(c + vec3i(0, 1, 1));
+  let i = cell_hash(c + vec3i(1, 1, 1));
   let k1 = b - a;
   let k2 = d - a;
   let k3 = f - a;
@@ -337,7 +352,7 @@ fn ground_material(g: Ground, sand: f32, crust: f32, slope: f32, height: f32, of
 
 // One octave of the grain, filtered along the pixel. It lies flat on the planes
 // of the surface axes, on those most nearly level here: `flat` are their shares.
-fn grain(offset: vec3f, dx: vec3f, dy: vec3f, flat: vec3f, perMetre: i32) -> Grain {
+fn octave_grain(offset: vec3f, dx: vec3f, dy: vec3f, flat: vec3f, perMetre: i32) -> Grain {
   // Whole metres wrap to the texture's period, which keeps the pattern on the ground.
   let q = (vec3f((detail.cell * perMetre) & vec3i(${GRAIN_CELLS} - 1)) + (detail.fraction + offset) * f32(perMetre)) / ${GRAIN_CELLS}.0;
   let s = f32(perMetre) / ${GRAIN_CELLS}.0;
@@ -400,7 +415,7 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, dune: f3
   flat /= flat.x + flat.y + flat.z;
   for (var octave = 0; octave < 2; octave++) {
     if (far[octave] <= 0.0) { continue; }
-    let n = grain(offset, dx, dy, flat, PER_METRE[octave]);
+    let n = octave_grain(offset, dx, dy, flat, PER_METRE[octave]);
     let value = mix(n.value, n.crease, rock);
     if (octave == 0) { coarse += n.value * far.x; }
     // Weaker than close by: over a whole hillside it would look like noise.
@@ -427,6 +442,35 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, dune: f3
   return Ground(color, normalize(normal - gradient));
 }
 
+// Metres east and north of a point of the ground, fixed to the planet: courses
+// follow the parallels. Each band of latitude counts east along its own middle
+// parallel, so that no course is sheared. The angles from the camera are small
+// enough to be their own tangents.
+fn paving_metres(offset: vec3f) -> vec2f {
+  let a = detail.paveAxis;
+  let n = detail.paveNorth;
+  let outward = a.x * offset.x + a.y * offset.y;
+  let aside = a.x * offset.y - a.y * offset.x;
+  let out = a.z + outward;
+  // How much further from the axis than the camera.
+  let further = outward + aside * aside / max(length(vec2f(out, aside)) + out, 1.0);
+  let north = R * (offset.z * n.x - further * n.y) / (n.z + offset.z * n.y + further * n.x);
+  let band = detail.paveBands[i32(clamp(floor((a.w + north) / PAVE_BAND), -1.0, 1.0)) + 1];
+  let p = vec2f(band.x + band.y * aside / max(out, 1.0), n.w + north);
+  return p - PAVE_PERIOD * floor(p / PAVE_PERIOD);
+}
+
+// The stones of src/roads on the ground.
+fn paving(albedo: vec3f, normal: vec3f, up: vec3f, offset: vec3f, dx: vec3f, dy: vec3f) -> Ground {
+  let east = normalize(vec3f(-up.y, up.x, 0.0));
+  let north = cross(up, east);
+  // As on roads, the finer of the two footprints, or the stones would vanish
+  // along grazing views.
+  let f = sqrt((abs(dot(dx, east)) + abs(dot(dy, east))) * (abs(dot(dx, north)) + abs(dot(dy, north))));
+  let texel = setts(paving_metres(offset), max(f, 1e-4));
+  return Ground(albedo * texel.tint, normalize(normal + east * texel.tilt.x + north * texel.tilt.y));
+}
+
 // Metres within which standing water is drawn.
 const PUDDLE_RANGE = 60.0;
 
@@ -441,7 +485,7 @@ fn broad_noise(offset: vec3f) -> f32 {
   for (var i = 0u; i < 8u; i++) {
     let step = vec3u(i, i >> 1u, i >> 2u) & vec3u(1u);
     let w = select(1.0 - u, u, step == vec3u(1u));
-    sum += w.x * w.y * w.z * hash(c + vec3i(step));
+    sum += w.x * w.y * w.z * cell_hash(c + vec3i(step));
   }
   return sum;
 }
@@ -467,10 +511,10 @@ fn rain_rings(offset: vec3f, up: vec3f, footprint: f32) -> vec3f {
   for (var layer = 0; layer < 2; layer++) {
     let q = (detail.fraction + offset) * 3.0 + 0.5 * f32(layer);
     let cell = detail.cell * 3 + vec3i(floor(q)) + layer * vec3i(17, 59, 101);
-    let turn = precip_params.ripple * 1.6 + hash(cell);
+    let turn = precip_params.ripple * 1.6 + cell_hash(cell);
     let c = cell + i32(turn) * vec3i(31, 7, 13);
-    if (hash(c) > rain / 8.0) { continue; }
-    var d = fract(q) - 0.35 - 0.3 * vec3f(hash(c + 1), hash(c + 2), hash(c + 3));
+    if (cell_hash(c) > rain / 8.0) { continue; }
+    var d = fract(q) - 0.35 - 0.3 * vec3f(cell_hash(c + 1), cell_hash(c + 2), cell_hash(c + 3));
     d -= up * dot(d, up);
     let r = length(d);
     let age = fract(turn);
@@ -528,11 +572,22 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   var ground = Ground(albedo.rgb, normal);
   // Ponds stay smooth.
   if (albedo.a > 0.2) {
-    // z: sand above one half, gravel below it.
+    // z: sand above one half, gravel below it. w: cracked ground above, litter below.
     let loose = 2.0 * cover.z - 1.0;
-    ground = ground_detail(albedo.rgb, normal, slope, max(-loose, 0.0), max(loose, 0.0) * (1.0 - f32(SEA)), normalize(in.vertical), in.offset, dx, dy, footprint);
-    if (length(in.offset) < 80.0) {
-      ground = ground_material(ground, max(loose, 0.0), 2.0 * cover.w - 1.0, slope, in.heightMorph.x, in.offset, footprint);
+    let crust = 2.0 * cover.w - 1.0;
+    // Cobbled ground is both full gravel and full cracked, see the end of the
+    // tile's shade pass; natural ground never sums above 1. Coarse tiles hold a
+    // tint in w, too low to pass.
+    let paved = smoothstep(1.05, 1.5, crust - loose);
+    if (paved < 1.0) {
+      ground = ground_detail(albedo.rgb, normal, slope, max(-loose, 0.0), max(loose, 0.0) * (1.0 - f32(SEA)), normalize(in.vertical), in.offset, dx, dy, footprint);
+      if (length(in.offset) < 80.0) {
+        ground = ground_material(ground, max(loose, 0.0), crust, slope, in.heightMorph.x, in.offset, footprint);
+      }
+    }
+    if (paved > 0.0) {
+      let laid = paving(albedo.rgb, normal, normalize(in.vertical), in.offset, dx, dy);
+      ground = Ground(mix(ground.albedo, laid.albedo, paved), normalize(mix(ground.normal, laid.normal, paved)));
     }
   }
   // Sand stays dark and a little glossy just above the water. The band fades

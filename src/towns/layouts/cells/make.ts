@@ -14,7 +14,7 @@ import { nothing } from "../../land/plan.ts";
 import { CROPS, enclose, everywhere, patchwork, plotOf, sow, villageFencing, type Yard } from "../../land/plots.ts";
 import { apart, areaOf, centroidOf, cut, holds, hull, inset, type Corner } from "../../land/polygon.ts";
 import { Network, type Node } from "../../land/streets.ts";
-import { PLOTS, type BuildingKind, type Looks, type Lot, type Plan, type Plot, type Point, type Site, type Street } from "../../types.ts";
+import { PLOTS, type BuildingKind, type Looks, type Lot, type Plan, type Plot, type PlotKind, type Point, type Site, type Street } from "../../types.ts";
 import type { Layout } from "../layout.ts";
 import type { CellSettings } from "./index.ts";
 
@@ -30,8 +30,9 @@ const SHARP = (35 * Math.PI) / 180;
 const SNAP = 7;
 /** Metres between the points of a street's curve that the terrain keeps. */
 const STEP = 30;
-/** Most plots. */
-const MOST = 2000;
+/** Most plots, and most of them strips of yard, which leaves the rest to gardens and fields. */
+const MOST = 3000;
+const YARDS = 1000;
 /** Usual side of a field, about 80 m, as the patchwork's sizes. */
 const FIELDS = { long: 112, short: 16, small: 4000 };
 /** Room between a street's roadway and the line that the fronts stand on. */
@@ -41,6 +42,9 @@ const SHALLOW = 5;
 const NARROW = 4.5;
 /** Width of the strips of paving on the square. */
 const STRIP = 4.5;
+/** Usual width of the strips of yard in a block, and the most of them in one. */
+const YARD_STRIP = 6;
+const BLOCK_STRIPS = 10;
 /** Most points of the clearing. */
 const CLEARING_POINTS = 48;
 
@@ -78,6 +82,61 @@ interface Side {
   /** 2 for a main street, 1 for a lane, 0 for a road: rows are built in this order. */
   readonly rank: number;
   readonly square: boolean;
+}
+
+/** A polygon turned so that its longest side runs along the first axis, and what it spans across. */
+interface Turned {
+  readonly yaw: number;
+  readonly points: readonly Point[];
+  readonly low: number;
+  readonly high: number;
+}
+
+function turn(poly: readonly Readonly<Pick<Vertex, "x" | "y">>[]): Turned {
+  let yaw = 0, longest = 0;
+  poly.forEach((a, i) => {
+    const b = poly[(i + 1) % poly.length]!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length > longest) {
+      longest = length;
+      yaw = Math.atan2(b.y - a.y, b.x - a.x);
+    }
+  });
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const points = poly.map((p): Point => [p.x * cos + p.y * sin, p.y * cos - p.x * sin]);
+  const vs = points.map((p) => p[1]);
+  return { yaw, points, low: Math.min(...vs), high: Math.max(...vs) };
+}
+
+/** Covers a polygon with `count` strips along its longest side, each as long as the polygon is at its middle. */
+function strips({ yaw, points, low, high }: Turned, count: number, kind: PlotKind, seed: number, out: Plot[]): void {
+  const cos = Math.cos(yaw), sin = Math.sin(yaw);
+  const wide = (high - low) / count;
+  for (let k = 0; k < count; k++) {
+    const v = low + (k + 0.5) * wide;
+    const us: number[] = [];
+    points.forEach((a, i) => {
+      const b = points[(i + 1) % points.length]!;
+      if (a[1] > v !== b[1] > v) us.push(a[0] + ((v - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    });
+    if (us.length < 2) continue;
+    const u0 = Math.min(...us), u1 = Math.max(...us), u = (u0 + u1) / 2;
+    out.push({ x: u * cos - v * sin, y: u * sin + v * cos, yaw, width: wide + 0.02, depth: u1 - u0, kind, seed: mix(seed, 20 + k) });
+  }
+}
+
+/** The yards: the inside of each block up to the fronts, in strips, wider in a town too large for usual ones. */
+function yardsOf(blocks: readonly { readonly inside: Turned; readonly seed: number }[]): Plot[] {
+  let counts: number[], total: number;
+  let wide = YARD_STRIP;
+  do {
+    counts = blocks.map(({ inside }) => Math.min(BLOCK_STRIPS, Math.ceil((inside.high - inside.low) / wide)));
+    total = counts.reduce((sum, n) => sum + n, 0);
+    wide *= 1.2;
+  } while (total > YARDS && total > blocks.length);
+  const out: Plot[] = [];
+  blocks.forEach(({ inside, seed }, i) => strips(inside, counts[i]!, "yard", seed, out));
+  return out;
 }
 
 /** A house in a row, with what behind it is placed from. */
@@ -470,34 +529,8 @@ class OldTown {
 
   /** Strips of paving over the whole cell, so that it reaches under the streets around. */
   private pave(cell: Cell): void {
-    const poly = this.polygon(cell);
-    let yaw = 0, longest = 0;
-    poly.forEach((a, i) => {
-      const b = poly[(i + 1) % poly.length]!;
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      if (length > longest) {
-        longest = length;
-        yaw = Math.atan2(b.y - a.y, b.x - a.x);
-      }
-    });
-    const cos = Math.cos(yaw), sin = Math.sin(yaw);
-    const turned = poly.map((p): Point => [p.x * cos + p.y * sin, p.y * cos - p.x * sin]);
-    const vs = turned.map((p) => p[1]);
-    const low = Math.min(...vs), high = Math.max(...vs);
-    const strips = Math.ceil((high - low) / STRIP), wide = (high - low) / strips;
-    for (let k = 0; k < strips; k++) {
-      const v = low + (k + 0.5) * wide;
-      const us: number[] = [];
-      turned.forEach((a, i) => {
-        const b = turned[(i + 1) % turned.length]!;
-        if (a[1] > v !== b[1] > v) us.push(a[0] + ((v - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
-      });
-      if (us.length < 2) continue;
-      const u0 = Math.min(...us), u1 = Math.max(...us), u = (u0 + u1) / 2;
-      this.paving.push({
-        x: u * cos - v * sin, y: u * sin + v * cos, yaw, width: wide + 0.02, depth: u1 - u0, kind: PLOTS[7], seed: mix(cell.seed, 20 + k),
-      });
-    }
+    const square = turn(this.polygon(cell));
+    strips(square, Math.ceil((square.high - square.low) / STRIP), "cobbles", cell.seed, this.paving);
   }
 
   /** The streets: main ones from the square to gates where roads enter or on far sides of the town, lanes elsewhere. */
@@ -858,12 +891,18 @@ class OldTown {
     // The blocks on the square first, so that the inns stand there.
     const beside = (cell: Cell): number =>
       Number(cell.ring.some((v, i) => this.square !== null && this.edge(v, cell.ring[(i + 1) % cell.ring.length]!).cells.includes(this.square)));
+    const blocks: { inside: Turned; seed: number }[] = [];
     for (const cell of [...this.cells].sort((a, b) => beside(b) - beside(a))) {
       if (cell === this.square) continue;
-      this.blocks(cell).forEach((inner, k) => this.rows(inner, mix(cell.seed, k)));
+      this.blocks(cell).forEach((inner, k) => {
+        const seed = mix(cell.seed, k);
+        this.rows(inner, seed);
+        blocks.push({ inside: turn(inner), seed });
+      });
     }
 
-    const plots = [...this.paving, ...this.gardens].slice(0, MOST);
+    // Gardens lie over the yards, as later plots do over earlier ones.
+    const plots = [...this.paving, ...yardsOf(blocks), ...this.gardens].slice(0, MOST);
     const dry = (px: number, py: number): boolean => grid.dry(px, py);
     const land = { outline, network, dry, slope: (px: number, py: number): number => grid.slope(px, py) };
     const town = this.cells.map((cell) => {

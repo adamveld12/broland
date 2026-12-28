@@ -97,10 +97,14 @@ export interface Lot {
   readonly seed: number;
 }
 
-/** What covers a plot: the first two are yards, the last the paving of a square, the rest fields. */
-export const PLOTS = ["lawn", "garden", "meadow", "wheat", "barley", "rapeseed", "ploughed", "cobbles"] as const;
+/**
+ * What covers a plot: a lawn or a garden behind a house, fields, the paving of a
+ * square, and the trodden ground of a yard between houses. Saved by index: new
+ * kinds go last.
+ */
+export const PLOTS = ["lawn", "garden", "meadow", "wheat", "barley", "rapeseed", "ploughed", "cobbles", "yard"] as const;
 export type PlotKind = (typeof PLOTS)[number];
-export const isField = (kind: PlotKind): boolean => kind !== "lawn" && kind !== "garden" && kind !== "cobbles";
+export const isField = (kind: PlotKind): boolean => kind !== "lawn" && kind !== "garden" && kind !== "cobbles" && kind !== "yard";
 
 /** A rectangle of worked ground. Its rows run along the depth. */
 export interface Plot extends Pick<Lot, "x" | "y" | "yaw" | "width" | "depth" | "seed"> {

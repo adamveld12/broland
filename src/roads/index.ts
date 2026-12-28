@@ -14,6 +14,7 @@ import casterSource from "./caster.wgsl" with { type: "text" };
 import { halfOf, medianColour, PAINT_COLOUR, PATTERNS, SURFACE, SURFACES, totalWidth, type RoadProfile } from "./profile.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./roads.wgsl" with { type: "text" };
+import settsSource from "./setts.wgsl" with { type: "text" };
 
 const MAX_MESHES = 1024;
 /** Twice what the pieces can use at once, so that rows can stay while others are added. */
@@ -182,7 +183,7 @@ export class Roads implements ShadowCaster {
       entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: "read-only-storage" } }],
     });
     this.bindGroup = device.createBindGroup({ layout, entries: [{ binding: 0, resource: { buffer: this.profiles } }] });
-    const module = device.createShaderModule({ label: "roads", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${source}` });
+    const module = device.createShaderModule({ label: "roads", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${settsSource}\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const describe: GPURenderPipelineDescriptor = {
       label: "roads",

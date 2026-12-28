@@ -15,6 +15,7 @@ import { PATCH_SUB, type TrackWindow } from "../tracks/window.ts";
 import { createGrain, GRAIN_CELLS, GRAIN_SLOPE } from "./grain.ts";
 import { Camera, Corners, MAX_SPLIT, MIN_SPLIT, tileKey, tileSize } from "./quadtree.ts";
 import terrainSource from "./terrain.wgsl" with { type: "text" };
+import settsSource from "../roads/setts.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
 
 const SLOTS = 512;
@@ -37,7 +38,10 @@ const MAX_INSTANCES = SLOTS + 64;
 /** In a draw entry, the fade of a stand-in; below it, frames of fading left. */
 const STAND_IN = 31;
 /** Words of `Detail` in terrain.wgsl before its per-level values, four words each. */
-const LEVELS_AT = 12;
+const LEVELS_AT = 32;
+/** As in terrain.wgsl: the period of the paving's pattern, and the height of its bands of latitude. */
+const PAVE_PERIOD = 6224.4;
+const PAVE_BAND = 983.04;
 /** Frames a late tile takes to grow out of its parent: 0.25 s at 60 fps. */
 const FADE_FRAMES = 15;
 const MAX_REQUESTS = SLOTS * 4;
@@ -161,10 +165,12 @@ export class Terrain {
       .replace("${GRAIN_SLOPE}", `${GRAIN_SLOPE}.0`)
       .replace("${SUB}", String(PATCH_SUB))
       .replace("${SEA}", String(body.sea))
+      .replace("${PAVE_PERIOD}", String(PAVE_PERIOD))
+      .replace("${PAVE_BAND}", String(PAVE_BAND))
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
     const module = device.createShaderModule({
-      code: `${bodyWgsl(body)}${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${tracksSource}\n${code}`,
+      code: `${bodyWgsl(body)}${frameShader}\n${lightingWgsl}\n${this.ocean.wgsl}\n${wavesSource}\n${FOREST_WGSL}\n${tracksSource}\n${settsSource}\n${code}`,
     });
     this.tracks = options.tracks;
 
@@ -505,6 +511,7 @@ export class Terrain {
     splitPosition(this.detailCell, f, 0, position[0], position[1], position[2]);
     f[7] = treeRange;
     f[8] = this.camera.ground;
+    this.writePaving(position);
     for (let level = 0; level <= MAX_LEVEL; level++) {
       const at = LEVELS_AT + 4 * level;
       f[at] = this.camera.morphStart(level);
@@ -512,6 +519,31 @@ export class Terrain {
       f[at + 2] = Math.min(tileSize(this.body.radius, level) * 0.05, 5_000);
     }
     this.detail.write(this.detailWords);
+  }
+
+  /** Where the camera is on the paving's grid, in doubles: see paving_metres() in terrain.wgsl. */
+  private writePaving([x, y, z]: Vec3): void {
+    const f = this.detailFloats;
+    const R = this.body.radius;
+    const lon = Math.atan2(y, x);
+    const axis = Math.hypot(x, y);
+    const centre = Math.hypot(axis, z);
+    const north = R * Math.atan2(z, axis);
+    const band = Math.floor(north / PAVE_BAND);
+    const wrap = (m: number) => m - PAVE_PERIOD * Math.floor(m / PAVE_PERIOD);
+    f[12] = Math.cos(lon);
+    f[13] = Math.sin(lon);
+    f[14] = axis;
+    f[15] = north - band * PAVE_BAND;
+    f[16] = axis / centre;
+    f[17] = z / centre;
+    f[18] = centre;
+    f[19] = wrap(north);
+    for (let i = 0; i < 3; i++) {
+      const parallel = R * Math.cos((band + i - 0.5) * PAVE_BAND / R);
+      f[20 + 4 * i] = wrap(parallel * lon);
+      f[21 + 4 * i] = parallel;
+    }
   }
 
   /** Produces the coarsest, then nearest, requests; returns how many remain. */

@@ -85,7 +85,7 @@ const WALL_GAP = 0.5;
 /** The tallest shrub or grass between a town's houses, metres. */
 const TOWN_HEIGHT = 1.2;
 /** The tallest shrub or grass on a plot of each kind, metres; 0 where none grows. */
-const PLOT_HEIGHT: Readonly<Record<PlotKind, number>> = { lawn: 0.35, garden: 0.8, meadow: 0.7, wheat: 1, barley: 1, rapeseed: 0, ploughed: 0, cobbles: 0 };
+const PLOT_HEIGHT: Readonly<Record<PlotKind, number>> = { lawn: 0.35, garden: 0.8, meadow: 0.7, wheat: 1, barley: 1, rapeseed: 0, ploughed: 0, cobbles: 0, yard: 0.35 };
 /** Wetland ground plants crowd to within this of open water, metres. */
 const REED_BANK = 10;
 /** These also stand this far out into water, metres. */
@@ -357,11 +357,11 @@ export class CellBuilder {
     }
     // Nothing grows in water, on roads or in buildings; trees and shrubs thin out towards the water.
     const { water, road, deck, building, trees: kept, plot } = this.features.edges(dir);
-    // Yards are tended and fields cropped: trees only on lawns, shrubs only in gardens, and there a third of all.
+    // Yards are tended and fields cropped: trees only on lawns and yards, shrubs only in gardens, and there a third of all.
     const kind = plot < 0 ? undefined : PLOTS[plot];
     if (kind) {
       if (tree) {
-        if (kind !== "lawn") return;
+        if (kind !== "lawn" && kind !== "yard") return;
       } else if (!PLOT_HEIGHT[kind] || (spec.id === LAYER_SHRUB && kind !== "garden") || (kind === "garden" && unit(mix(h0, 13)) >= 1 / 3)) return;
       else id = GRAIN[kind] ?? id;
     }

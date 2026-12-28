@@ -3,7 +3,7 @@
  * of Bruneton and Neyret 2008, "Real-time rendering and editing of vector-based
  * terrains". The features rebuild what an edit changed; this module only picks,
  * edits and draws the control points. It is the canvas tool of the Features,
- * Roads and Towns tabs, each with its own kinds of feature. A town's outline is
+ * Roads and Structures tabs, each with its own kinds of feature. A town's outline is
  * edited like a lake's, but kept by the towns, which make their own undo steps.
  */
 import { type HeightField, type Vec3, type ViewState } from "../contracts.ts";

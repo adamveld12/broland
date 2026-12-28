@@ -846,11 +846,14 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let cracked = desert * here.mark.z + shares[biome_TUNDRA].x * 0.2 * here.mark.z;
   let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(stand * 2.0) + 0.6 * shares[biome_BOREAL].x
     + shares[biome_WETLAND].x;
-  // Cobbles are round stones as gravel is; by their grey they would be creased as rock.
-  let loose = sand - shares[biome_ALPINE].x * dry - plot.paved;
+  // Cobbled ground is written as full gravel and full cracked ground, which
+  // nature never has together: gravel is alpine, cracks desert and tundra.
+  // Close up src/terrain lays stones there.
+  let loose = mix(sand - shares[biome_ALPINE].x * dry, -1.0, plot.paved);
+  let crust = mix((cracked - organic) * dry, 1.0, plot.paved);
   // The crown tint, four times over for precision: red with the normal, green
   // with the cover. Tiles too coarse for the detail close up hold its blue instead.
-  let last = select(0.5 + 0.5 * (cracked - organic) * dry, 4.0 * cover.b, spacings.x > 0.7);
+  let last = select(0.5 + 0.5 * crust, 4.0 * cover.b, spacings.x > 0.7);
   // The share under inland water is kept below zero in the tint's channel: no
   // crowns stand there to be tinted. Dry ground cleared of them holds zero, so
   // that filtering gives the share right up to the bank.

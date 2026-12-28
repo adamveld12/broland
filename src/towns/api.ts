@@ -106,7 +106,8 @@ export interface TownsApi {
   /**
    * Stands buildings, fences and hedges without a town. Plants keep off the
    * buildings, and one that would stand on a road is not shown. They are not
-   * saved and not undone, and go on `remove` or when the world changes.
+   * saved and not undone, and go on `remove` or with the planet; a world loaded
+   * into the same planet leaves them.
    */
   place(placing: Placing): { remove(): void };
 }
