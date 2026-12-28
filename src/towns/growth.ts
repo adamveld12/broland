@@ -677,7 +677,6 @@ class Village {
       taken: this.green ? [...this.site.taken, this.green] : this.site.taken,
       dry: (x, y) => this.dry(x, y),
       slope: (x, y) => this.slope(x, y),
-      height: (x, y) => this.site.height(x, y),
     }, this.seed, settings);
     // The first two kinds of plot are the yards.
     const yards = plots.filter((p) => PLOTS.indexOf(p.kind) < 2).map((p) => box(p.x, p.y, p.yaw, p.width, p.depth, 0));

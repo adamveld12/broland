@@ -1,6 +1,6 @@
 # Towns: growth
 
-A plan for villages that grow house by house over the land. Status: planned, nothing is built.
+A plan for villages that grow house by house over the land. Status: built. [Towns](../reference/towns.md) says how it works now, with the yards, fields, hedges and fences that were added to this plan.
 
 This is the first of three town layouts, and the first pull request. It therefore also holds [the parts that all three share](#shared-parts). The other two are [cells](towns-cells.md), second, and [the street field](towns-street-field.md), third.
 
@@ -329,7 +329,7 @@ Rows for all kinds: storeys from and to, storey height, roof pitch, chimneys, wa
 ## Not in it
 
 - Collision with buildings. Planes and cars go through them. A call such as `sim.buildings` is the next step after this.
-- Interiors, lit windows at night, smoke, people, traffic, fences, fields and gardens.
+- Interiors, lit windows at night, smoke, people and traffic.
 - Buildings placed or changed one by one.
 - Towns that the planet makes by itself.
 

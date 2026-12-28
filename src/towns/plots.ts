@@ -17,25 +17,21 @@ export interface PlotLand {
   /** Far enough from water, and high enough above it. */
   dry(x: number, y: number): boolean;
   slope(x: number, y: number): number;
-  height(x: number, y: number): number;
 }
 
 /** Most plots a town has. */
-const MOST = 100;
+const MOST = 124;
 /** Steepest ground that is farmed. */
 const ARABLE = 0.25;
 /** Fields by kind, as shares that add up to 1. */
 const CROPS: readonly (readonly [PlotKind, number])[] = [
   ["meadow", 0.4], ["wheat", 0.25], ["barley", 0.15], ["ploughed", 0.15], ["rapeseed", 0.05],
 ];
-/** Metres between the points that stand for the outline's ground. */
-const SAMPLE = 20;
-/** Ground that gets one direction of furrows. */
-const PATCH_AREA = 60_000;
-/** Sides of a field: the longest, one that is cut no more, and the shortest. */
-const LONG = 90;
-const ENOUGH = 65;
+/** Sides of a field: the longest, and about the shortest where something is in the way. */
+const LONG = 110;
 const SHORT = 16;
+/** Square metres under which two neighbouring fields are made one. */
+const SMALL = 4000;
 
 /** A yard as it grows, in its house's axes: from u0 to u1 across, from v0 to v1 towards the street. */
 interface Yard {
@@ -160,121 +156,131 @@ function yards(land: PlotLand, settings: GrowthSettings, boxes: Boxes, buildings
 }
 
 /**
- * Rectangles over the free land. The outline is shared out into patches, each
- * the ground nearest to its middle and with furrows one way; a rectangle over
- * each is cut again and again, so that neighbours share their sides.
+ * The direction of the town's fields: that of the street with most length in
+ * the outline, or else of the longer axis of the outline.
  */
-function patchwork(land: PlotLand, seed: number, boxes: Boxes): Field[] {
-  const { outline, network } = land;
-  const xs = outline.map((p) => p[0]), ys = outline.map((p) => p[1]);
-  const samples: Point[] = [];
-  for (let x = Math.min(...xs) + SAMPLE / 2; x < Math.max(...xs); x += SAMPLE) {
-    for (let y = Math.min(...ys) + SAMPLE / 2; y < Math.max(...ys); y += SAMPLE) {
-      if (inPolygon(outline, x, y)) samples.push([x, y]);
+function direction({ outline, network }: PlotLand): number {
+  let yaw = 0, longest = 0;
+  for (const { points: p, gone } of network.lines) {
+    if (gone) continue;
+    // Angles doubled, so that a line counts the same both ways.
+    let length = 0, c = 0, s = 0;
+    for (let i = 0; i + 3 < p.length; i += 2) {
+      const dx = p[i + 2]! - p[i]!, dy = p[i + 3]! - p[i + 1]!;
+      const d = Math.hypot(dx, dy);
+      if (d === 0 || !inPolygon(outline, p[i]! + dx / 2, p[i + 1]! + dy / 2)) continue;
+      length += d;
+      c += (dx * dx - dy * dy) / d;
+      s += (2 * dx * dy) / d;
+    }
+    if (length > longest) {
+      longest = length;
+      yaw = Math.atan2(s, c) / 2;
     }
   }
-  if (samples.length === 0) return [];
-  // Middles of the patches: each the furthest from those before.
-  const count = Math.max(1, Math.min(12, Math.round((samples.length * SAMPLE * SAMPLE) / PATCH_AREA)));
-  const middles: Point[] = [samples[mix(seed, 11) % samples.length]!];
-  const far = samples.map(() => Infinity);
-  while (middles.length < count) {
-    const [mx, my] = middles[middles.length - 1]!;
-    let next = 0;
-    samples.forEach(([x, y], i) => {
-      far[i] = Math.min(far[i]!, (x - mx) ** 2 + (y - my) ** 2);
-      if (far[i]! > far[next]!) next = i;
-    });
-    middles.push(samples[next]!);
-  }
-  const patchOf = (x: number, y: number): number => {
-    let best = 0, least = Infinity;
-    middles.forEach(([mx, my], i) => {
-      const d = (x - mx) ** 2 + (y - my) ** 2;
-      if (d < least) {
-        best = i;
-        least = d;
-      }
-    });
-    return best;
-  };
-
-  const fields: Field[] = [];
-  middles.forEach(([mx, my], patch) => {
-    // Along the nearest street, or else along the slope's contour.
-    const near = network.nearest(mx, my, 150);
-    let yaw: number;
-    if (near) {
-      const { tx, ty } = near.line.at(near.s);
-      yaw = Math.atan2(ty, tx);
-    } else {
-      yaw = Math.atan2(land.height(mx, my + 10) - land.height(mx, my - 10), land.height(mx + 10, my) - land.height(mx - 10, my)) + Math.PI / 2;
+  if (longest > 0) return yaw;
+  // The side along which the rectangle around the outline is smallest.
+  let least = Infinity;
+  outline.forEach(([x, y], i) => {
+    const [nx, ny] = outline[(i + 1) % outline.length]!;
+    const angle = Math.atan2(ny - y, nx - x), cos = Math.cos(angle), sin = Math.sin(angle);
+    const a = outline.map((p) => p[0] * cos + p[1] * sin), b = outline.map((p) => p[1] * cos - p[0] * sin);
+    const area = (Math.max(...a) - Math.min(...a)) * (Math.max(...b) - Math.min(...b));
+    if (area < least) {
+      least = area;
+      yaw = angle;
     }
-    const cos = Math.cos(yaw), sin = Math.sin(yaw);
-
-    const free = (b: Box): boolean => {
-      // The patch is convex: a box with its corners in it is all in it.
-      if (!edges(b).every((e) => patchOf(e.x, e.y) === patch) || !inPolygon(outline, b.x, b.y)) return false;
-      if (outline.some((a, i) => {
-        const c = outline[(i + 1) % outline.length]!;
-        return reaches(b, a[0], a[1], c[0], c[1], 1);
-      })) return false;
-      const r = radiusOf(b) + 1;
-      return !boxes.some(b.x - r, b.y - r, b.x + r, b.y + r, (o) => overlap(b, o, 1))
-        && !network.touches(b, 1.5)
-        && everywhere(b, 12, (x, y) => land.dry(x, y) && !(land.slope(x, y) > ARABLE));
-    };
-
-    // In the patch's own axes: a along the yaw, b to its left.
-    const cut = (a0: number, a1: number, b0: number, b1: number, hash: number): void => {
-      const along = a1 - a0, across = b1 - b0, long = Math.max(along, across);
-      if (Math.min(along, across) < SHORT) return;
-      if (long <= LONG) {
-        const a = (a0 + a1) / 2, b = (b0 + b1) / 2;
-        const x = a * cos - b * sin, y = a * sin + b * cos;
-        // Furrows run along the longer side.
-        const piece = along >= across ? box(x, y, yaw, across, along, 0) : box(x, y, yaw + Math.PI / 2, along, across, 0);
-        const open = free(piece);
-        if (open && (long <= ENOUGH || unit(hash, 1) < 0.5)) {
-          fields.push({ box: piece, seed: mix(hash, 2), kind: "meadow" });
-          return;
-        }
-        if (!open && long < 2 * SHORT) return;
-      }
-      const t = 0.42 + 0.16 * unit(hash, 3);
-      if (along >= across) {
-        const at = a0 + along * t;
-        cut(a0, at, b0, b1, mix(hash, 4));
-        cut(at, a1, b0, b1, mix(hash, 5));
-      } else {
-        const at = b0 + across * t;
-        cut(a0, a1, b0, at, mix(hash, 4));
-        cut(a0, a1, at, b1, mix(hash, 5));
-      }
-    };
-    let a0 = Infinity, a1 = -Infinity, b0 = Infinity, b1 = -Infinity;
-    for (const [x, y] of samples) {
-      if (patchOf(x, y) !== patch) continue;
-      const a = x * cos + y * sin, b = y * cos - x * sin;
-      a0 = Math.min(a0, a);
-      a1 = Math.max(a1, a);
-      b0 = Math.min(b0, b);
-      b1 = Math.max(b1, b);
-    }
-    cut(a0 - SAMPLE / 2, a1 + SAMPLE / 2, b0 - SAMPLE / 2, b1 + SAMPLE / 2, mix(seed, 100 + patch));
   });
-  return fields;
+  return yaw;
 }
 
-/** A share of the fields, in clumps: those where a slow noise is lowest. */
-function farmed(fields: readonly Field[], share: number, seed: number): Field[] {
-  const noise = ({ x, y }: Box): number => {
-    const gx = x / 170, gy = y / 170, i = Math.floor(gx), j = Math.floor(gy), u = gx - i, v = gy - j;
-    const at = (di: number, dj: number): number => unit(mix(mix(seed, i + di), j + dj), 7);
-    return (at(0, 0) * (1 - u) + at(1, 0) * u) * (1 - v) + (at(0, 1) * (1 - u) + at(1, 1) * u) * v;
+/**
+ * One patchwork over the free land: the rectangle around the outline is cut
+ * again and again, so that neighbours share their sides, and further where
+ * something is in the way. Of the fields, a share is kept: large ones near the
+ * middle first.
+ */
+function patchwork(land: PlotLand, seed: number, boxes: Boxes, share: number): Field[] {
+  const { outline, network } = land;
+  const yaw = direction(land), cos = Math.cos(yaw), sin = Math.sin(yaw);
+  /** A field in the patchwork's own axes: a along the yaw, b to its left. */
+  interface Piece {
+    a0: number;
+    a1: number;
+    b0: number;
+    b1: number;
+    readonly seed: number;
+  }
+  const boxOf = ({ a0, a1, b0, b1 }: Piece): Box => {
+    const along = a1 - a0, across = b1 - b0, a = (a0 + a1) / 2, b = (b0 + b1) / 2;
+    const x = a * cos - b * sin, y = a * sin + b * cos;
+    // Furrows run along the longer side.
+    return along >= across ? box(x, y, yaw, across, along, 0) : box(x, y, yaw + Math.PI / 2, along, across, 0);
   };
-  return fields.map((field) => [noise(field.box), field] as const).sort((a, b) => a[0] - b[0])
-    .slice(0, Math.round(clamp(share) * fields.length)).map(([, field]) => field);
+  const atEdge = (b: Box, room: number): boolean => outline.some((a, i) => {
+    const c = outline[(i + 1) % outline.length]!;
+    return reaches(b, a[0], a[1], c[0], c[1], room);
+  });
+  const free = (b: Box): boolean => {
+    const r = radiusOf(b) + 1;
+    return !boxes.some(b.x - r, b.y - r, b.x + r, b.y + r, (o) => overlap(b, o, 1))
+      && !network.touches(b, 1.5)
+      && everywhere(b, 12, (x, y) => land.dry(x, y) && !(land.slope(x, y) > ARABLE));
+  };
+
+  const pieces: Piece[] = [];
+  const cut = (a0: number, a1: number, b0: number, b1: number, hash: number): void => {
+    const along = a1 - a0, across = b1 - b0, long = Math.max(along, across);
+    if (long <= LONG) {
+      const piece = { a0, a1, b0, b1, seed: mix(hash, 2) };
+      const b = boxOf(piece);
+      const inside = inPolygon(outline, b.x, b.y);
+      if (inside && !atEdge(b, 1) && free(b)) {
+        pieces.push(piece);
+        return;
+      }
+      if (long < 2 * SHORT || (!inside && !atEdge(b, 0))) return;
+    }
+    const t = 0.4 + 0.2 * unit(hash, 3);
+    if (along >= across) {
+      const at = a0 + along * t;
+      cut(a0, at, b0, b1, mix(hash, 4));
+      cut(at, a1, b0, b1, mix(hash, 5));
+    } else {
+      const at = b0 + across * t;
+      cut(a0, a1, b0, at, mix(hash, 4));
+      cut(a0, a1, at, b1, mix(hash, 5));
+    }
+  };
+  const a = outline.map((p) => p[0] * cos + p[1] * sin), b = outline.map((p) => p[1] * cos - p[0] * sin);
+  const a0 = Math.min(...a), a1 = Math.max(...a), b0 = Math.min(...b), b1 = Math.max(...b);
+  cut(a0, a1, b0, b1, mix(seed, 100));
+
+  // Two small neighbours with a whole side in common become one.
+  const area = (p: Piece): number => (p.a1 - p.a0) * (p.b1 - p.b0);
+  for (let i = 0; i < pieces.length; i++) {
+    const p = pieces[i]!;
+    if (area(p) >= SMALL) continue;
+    for (let j = i + 1; j < pieces.length; j++) {
+      const q = pieces[j]!;
+      if (area(q) >= SMALL) continue;
+      const inRow = p.b0 === q.b0 && p.b1 === q.b1 && (p.a1 === q.a0 || q.a1 === p.a0);
+      const inColumn = p.a0 === q.a0 && p.a1 === q.a1 && (p.b1 === q.b0 || q.b1 === p.b0);
+      const c0 = Math.min(p.a0, q.a0), c1 = Math.max(p.a1, q.a1), d0 = Math.min(p.b0, q.b0), d1 = Math.max(p.b1, q.b1);
+      if ((!inRow && !inColumn) || Math.max(c1 - c0, d1 - d0) > LONG) continue;
+      Object.assign(p, { a0: c0, a1: c1, b0: d0, b1: d1 });
+      pieces.splice(j, 1);
+      break;
+    }
+  }
+
+  // Far from the middle and small are left out first.
+  const radius = Math.hypot(a1 - a0, b1 - b0) / 2;
+  const rank = (p: Piece): number =>
+    Math.hypot((p.a0 + p.a1 - a0 - a1) / 2, (p.b0 + p.b1 - b0 - b1) / 2) / radius - Math.sqrt(area(p)) / (2 * LONG);
+  return pieces.sort((p, q) => rank(p) - rank(q))
+    .slice(0, Math.round(clamp(share) * pieces.length))
+    .map((p) => ({ box: boxOf(p), seed: p.seed, kind: "meadow" }));
 }
 
 /** Gives each field a crop, another than its neighbours' where the draws allow. */
@@ -334,9 +340,12 @@ function enclose(land: PlotLand, settings: GrowthSettings, boxes: Boxes, homes: 
     gate(side, side.length * (0.2 + 0.6 * unit(seed, 61)), 4);
   }
 
-  const run = (side: Segment, kind: Border["kind"]): void => {
-    for (const [a, b] of uncovered(side, there)) {
-      lines.push({ side: { x: side.x + side.dx * a, y: side.y + side.dy * a, dx: side.dx, dy: side.dy, length: b - a }, kind });
+  // With no kind, the side stays open for good.
+  const run = (side: Segment, kind: Border["kind"] | null): void => {
+    if (kind) {
+      for (const [a, b] of uncovered(side, there)) {
+        lines.push({ side: { x: side.x + side.dx * a, y: side.y + side.dy * a, dx: side.dx, dy: side.dy, length: b - a }, kind });
+      }
     }
     there.push(side);
   };
@@ -350,9 +359,8 @@ function enclose(land: PlotLand, settings: GrowthSettings, boxes: Boxes, homes: 
   if (hedges) {
     for (const field of fields) {
       if (fenced.has(field)) continue;
-      edges(field.box).forEach((side, i) => {
-        if (unit(field.seed, 64 + i) < 0.6) run(side, "hedge");
-      });
+      // The first field along a side settles it, hedge or none.
+      edges(field.box).forEach((side, i) => run(side, unit(field.seed, 64 + i) < 0.6 ? "hedge" : null));
     }
   }
 
@@ -390,7 +398,7 @@ export function layPlots(land: PlotLand, seed: number, settings: GrowthSettings)
 
   const homes = yards(land, settings, boxes, buildings).slice(0, MOST);
   for (const { rect } of homes) boxes.add(rect);
-  const all = settings.fields > 0 ? farmed(patchwork(land, seed, boxes), settings.fields, seed) : [];
+  const all = settings.fields > 0 ? patchwork(land, seed, boxes, settings.fields) : [];
   const size = (f: Field): number => f.box.width * f.box.depth;
   const fields = all.sort((a, b) => size(b) - size(a)).slice(0, MOST - homes.length);
   sow(fields);

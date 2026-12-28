@@ -74,6 +74,11 @@ fn leaf_noise(p: vec3f) -> vec4f {
   return 2.0 * mix(front, back, u.z) - 1.0;
 }
 
+// Six in ten of the bushes of borders.ts are small trees.
+fn is_tree(code: u32) -> bool {
+  return ((code >> 20u) & 1023u) < 614u;
+}
+
 // 1 up to four fifths of `reach`, 0 at it: what is further shrinks into the ground.
 fn kept(p: vec3f, reach: f32) -> f32 {
   return saturate((reach - length(p)) / (0.2 * reach));
@@ -151,25 +156,30 @@ fn shape(i: Instance, corner: vec4f, face: vec4f) -> Shape {
     out.at = base + (side * across + up * height) * kept(base, HEDGE_REACH);
     out.local = vec3f(s, height, across);
     out.height = height;
-    out.open = mix(0.35, 1.0, smoothstep(0.0, tall, height)) * (1.0 + 0.25 * min(lump.x, 0.0));
+    out.open = mix(0.7, 1.0, smoothstep(0.0, tall, height)) * (1.0 + 0.25 * min(lump.x, 0.0));
   } else {
     let seed = f32(i.code.y & 1023u);
     let size = f32((i.code.y >> 10u) & 1023u) / 1023.0;
-    let tall = 2.5 + 2.0 * size;
-    let wide = tall * (0.27 + 0.09 * f32((i.code.y >> 20u) & 255u) / 255.0);
-    let deep = 0.38 * tall;
+    let broad = fract(seed * 0.618);
+    // A small tree, its trunk bare for a third of it, or a bush.
+    let tree = is_tree(i.code.y);
+    let tall = select(2.5 + size, 5.0 + 3.0 * size, tree);
+    let wide = select(tall * (0.3 + 0.1 * broad), 1.75 + broad, tree);
+    let deep = select(0.42, 0.34, tree) * tall;
     let middle = tall - deep;
     var at: vec3f;
     if (part == CROWN) {
       // A point of the unit ball.
       let dir = corner.xyz;
-      let lump = 1.0 + 0.3 * leaf_noise(dir * 2.2 + seed * vec3f(0.31, 0.17, 0.53)).x;
+      let at0 = dir * 2.2 + seed * vec3f(0.31, 0.17, 0.53);
+      let lump = 1.0 + 0.25 * leaf_noise(at0).x + 0.18 * leaf_noise(at0 * 2.1).y;
       let radii = vec3f(wide, deep, wide);
       at = vec3f(0.0, middle, 0.0) + dir * radii * lump;
       out.normal = axes * normalize(dir / radii);
-      out.open = mix(0.35, 1.0, saturate(0.5 + 0.6 * dir.y)) * min(lump, 1.0);
+      out.open = mix(0.65, 1.0, saturate(0.5 + 0.6 * dir.y)) * min(lump, 1.0);
     } else {
-      at = vec3f(corner.x * 0.14, mix(-0.25, middle, corner.y), corner.z * 0.14);
+      let thick = select(0.14, 0.18, tree);
+      at = vec3f(corner.x * thick, mix(-0.25, middle, corner.y), corner.z * thick);
       out.normal = axes * vec3f(corner.x, 0.0, corner.z);
       out.open = 0.5;
     }
@@ -198,7 +208,7 @@ fn vs_shadow(i: Instance, @location(0) corner: vec4f, @location(1) face: vec4f) 
 const PAINT = vec3f(0.62, 0.62, 0.58);
 const TIMBER = vec3f(0.17, 0.14, 0.105);
 const BARK = vec3f(0.09, 0.065, 0.045);
-const LEAF = vec3f(0.045, 0.075, 0.022);
+const LEAF = vec3f(0.075, 0.125, 0.035);
 
 struct Varyings {
   @builtin(position) position: vec4f,
@@ -253,16 +263,15 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     // Clumps of twigs, and leaves.
     let clump = filtered_noise(in.local / 0.55, f / 0.55);
     let leaf = filtered_noise(in.local / 0.13, f / 0.13);
-    albedo = LEAF * (1.0 + 0.45 * clump.w + 0.65 * leaf.w) * mix(vec3f(1.0), vec3f(1.3, 1.1, 0.7), saturate(clump.x));
-    // No two bushes alike: from a dark blue green to a yellow one.
+    albedo = LEAF * max(1.0 + 0.3 * clump.w + 0.45 * leaf.w, 0.6) * mix(vec3f(1.0), vec3f(1.2, 1.08, 0.8), saturate(clump.x));
+    // No two bushes alike: from a deep green to a yellow one.
     if (kind == BUSH) {
-      let hue = f32((in.code.z >> 10u) & 1023u) / 1023.0;
-      let tone = f32(in.code.z >> 24u) / 255.0;
-      albedo *= mix(vec3f(0.75, 0.85, 1.0), vec3f(1.45, 1.2, 0.75), tone) * (0.85 + 0.3 * hue);
+      let tone = fract(f32(in.code.z & 1023u) * 0.381);
+      albedo *= mix(vec3f(0.7, 0.82, 0.95), vec3f(1.4, 1.2, 0.75), tone);
     }
-    open *= 1.0 + 0.35 * min(clump.w, 0.0);
-    n = normalize(n + 0.7 * leaf.xyz + 0.5 * clump.xyz);
-    lift = select(0.4, 1.2, part == CROWN);
+    open = max(open * (1.0 + 0.25 * min(clump.w, 0.0)), 0.6);
+    n = normalize(n + 0.6 * leaf.xyz + 0.4 * clump.xyz);
+    lift = select(0.4, select(1.2, 3.0, is_tree(in.code.z)), part == CROWN);
   } else {
     // Flat pickets and rails are seen from both sides.
     if (dot(n, toEye) < 0.0) { n = -n; }
@@ -285,6 +294,10 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   }
   if (leafy) {
     albedo = sky_foliage(albedo, wet, 0.01 * wet, snow);
+    // Soft as the engine's shrubs: the sky reaches the shaded side, and the sun
+    // comes through the leaves.
+    let behind = max(-dot(n, frame.sunDir), 0.0);
+    n = normalize(n + up * 0.5 + frame.sunDir * (0.1 + 0.7 * behind));
   } else {
     albedo = mix(sky_wetAlbedo(albedo, wet, 0.5), sky_SNOW, snow);
   }

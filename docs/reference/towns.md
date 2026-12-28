@@ -104,7 +104,7 @@ A building stands only where the ground falls by at most 2.5 m under it and is n
 
 ### Plots and borders
 
-A plot is a rectangle of worked ground: a yard or a field. A town has at most 100, yards first and then the largest fields.
+A plot is a rectangle of worked ground: a yard or a field. A town has at most 124, yards first and then the largest fields.
 
 | Plot | Looks | Grows |
 |---|---|---|
@@ -117,7 +117,7 @@ A plot is a rectangle of worked ground: a yard or a field. A town has at most 10
 
 **Yards.** A share of the houses, farmhouses included, get one. It grows from the walls until a building, another yard, a road, the green or water is in the way, aiming 4 to 8 m past each side, 10 to 18 m behind and out to the street. A yard under 1.5 times the footprint of its house is dropped. About 30% of the yards of houses are gardens, the rest lawns. A farm has a lawn of about 35 × 45 m round its house, barn and shed.
 
-**Fields.** The land in the outline is shared into patches, each with rows along the nearest street, or else along the slope's contour. Each patch is cut into rectangles with sides of about 35 to 90 m, down to about 16 m where something is in the way. Ground steeper than 25% is not farmed. Fields is the share of these pieces that is farmed, in clumps. Of the crops, about 40% are meadow, 25% wheat, 15% barley, 15% ploughed and 5% rapeseed, and neighbours differ where the draws allow. A field has a darker green edge.
+**Fields.** One patchwork covers the free land of the outline, in the direction of the longest street, or else of the outline's longer axis. A rectangle around the outline is cut into pieces with sides of about 45 to 110 m, down to about 16 m where something is in the way. Small neighbours that fit are made one. Ground steeper than 25% is not farmed. Fields is the share of these pieces that is farmed; small ones and those far from the middle are left out first. Of the crops, about 40% are meadow, 25% wheat, 15% barley, 15% ploughed and 5% rapeseed, and neighbours differ where the draws allow. A field has a darker green edge.
 
 **Borders.**
 
@@ -130,7 +130,7 @@ A plot is a rectangle of worked ground: a yard or a field. A town has at most 10
 
 A side that two plots share has one line. A yard has a gate 1.5 m wide before the door (4 m on a farm), and a field one of 4 m in one side. Lines stop at roads, buildings and water.
 
-Fences are about 1.1 m high, of rails, or of pickets round some yards. Hedges are about 1.3 m high, 0.9 m round yards. Small round trees, 2.5 to 4.5 m high, stand every 9 to 17 m along hedges of 30 m or more. Hedges and their trees are drawn to 5 km, fences to 1.2 km.
+Fences are about 1.1 m high, of rails, or of pickets round some yards. Hedges are about 1.3 m high, 0.9 m round yards. Seven in ten hedges of 30 m or more have something standing every 9 to 17 m: six in ten are small round trees, 5 to 8 m high, the rest bushes of 2.5 to 3.5 m. Hedges and their trees are drawn to 5 km, fences to 1.2 km.
 
 ### Plants
 
@@ -189,7 +189,7 @@ Before the town is made again or deleted, its streets are removed and the road i
 | 8, 0.7 | m | least distance from water, and height above it | `src/towns/growth.ts` |
 | 2.5 | m | most fall under a building | `src/towns/growth.ts` |
 | 25 | m | a house further from a road gets a track | `src/towns/growth.ts` |
-| 100 | plots | most in a town | `src/towns/plots.ts` |
+| 124 | plots | most in a town | `src/towns/plots.ts` |
 | 0.25 | rise per metre | steepest ground farmed | `src/towns/plots.ts` |
 | 6000 | m | building reach | `src/towns/buildings.ts` |
 | 5000, 1200 | m | hedge and fence reach | `src/towns/borders.ts` |

@@ -88,7 +88,7 @@ export class TownsTab implements Tab {
     const seed = numberRow(body, "Seed", "", 0, 0xffffffff, 1, (v) => editor.setTown({ seed: Math.round(v) }));
     button(element(body, "div", "actions"), "New seed", () => editor.setTown({ seed: randomSeed() }));
     const houses = numberRow(body, "Houses", "", 3, 400, 1, (v) => set({ houses: Math.round(v) }));
-    const closeness = share(body, "Closeness", ["Scattered", "Close"], (v) => set({ closeness: v }));
+    const closeness = share(body, "Closeness", ["Loose", "Close"], (v) => set({ closeness: v }));
     const farms = share(body, "Farms", ["None", "Many"], (v) => set({ farms: v }));
     const water = share(body, "Pull of water", ["None", "Strong"], (v) => set({ water: v }));
     const high = share(body, "Pull of high ground", ["None", "Strong"], (v) => set({ high: v }));

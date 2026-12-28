@@ -31,7 +31,7 @@ const PIECE = { fence: 2.5, hedge: 2 };
 const YARD = 30;
 /** Nothing stands nearer to a road than this, metres; bushes keep their crowns off it. */
 const CLEAR = 0.3;
-const BUSH_CLEAR = 1.5;
+const BUSH_CLEAR = 2.5;
 
 /** The types of instance, which lie in this order in a square. */
 const RAIL_FENCE = 0, PICKET_FENCE = 1, HEDGEROW = 2, BUSH = 3, TYPES = 4;
@@ -176,7 +176,7 @@ function unitMesh(): { vertices: Float32Array<ArrayBuffer>; ranges: readonly (re
   };
   const rails = range(railFence), pickets = range(picketFence);
   const ranges = [
-    [rails, pickets, range(() => hedge(4)), range(() => bush(8, 6, 5))],
+    [rails, pickets, range(() => hedge(4)), range(() => bush(10, 7, 5))],
     [rails, pickets, range(() => hedge(1)), range(() => bush(6, 4, 4))],
   ];
   return { vertices: new Float32Array(out), ranges };
@@ -463,7 +463,8 @@ export class BorderLines implements ShadowCaster {
         add(x0 + dx * t, y0 + dy * t, type, { a, b, up, along: (length * k) / pieces, code, seed: own });
       }
 
-      if (!hedge || yard) continue;
+      // Trees and bushes stand in seven hedges of ten.
+      if (!hedge || yard || next() >= 0.7) continue;
       // One metre along the line.
       const ux = dx / length, uy = dy / length;
       const ahead: Vec3 = [east[0] * ux + north[0] * uy, east[1] * ux + north[1] * uy, east[2] * ux + north[2] * uy];
@@ -505,8 +506,8 @@ export class BorderLines implements ShadowCaster {
           floats[f + 8] = along;
           words[f + 9] = (code | (squares.length << 16)) >>> 0;
           words[f + 10] = seed;
-          // Room for a bush's crown past the ends.
-          radius = Math.max(radius, Math.hypot(floats[f], floats[f + 1], floats[f + 2]) + 6, Math.hypot(floats[f + 3], floats[f + 4], floats[f + 5]) + 6);
+          // Room for a tree's crown past the ends.
+          radius = Math.max(radius, Math.hypot(floats[f], floats[f + 1], floats[f + 2]) + 10, Math.hypot(floats[f + 3], floats[f + 4], floats[f + 5]) + 10);
           index++;
         }
       }
