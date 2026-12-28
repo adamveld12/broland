@@ -1,8 +1,11 @@
 name: check
 
 # The type check of the engine and the games. It reads no shaders.
+# A pull request without TypeScript skips it; main is always checked.
 on:
   pull_request:
+    paths:
+      - "**/*.ts"
   push:
     branches: [main]
 
