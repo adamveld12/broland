@@ -57,18 +57,24 @@ func newServer(cfg config, w *world, m *metrics) (*server, error) {
 			return nil, err
 		}
 	}
-	mux, err := ice.NewMultiUDPMuxFromPort(cfg.udpPort,
+	// Loopback lets a browser on the same machine connect with no network. Not with a public address: the rewrite
+	// gives the loopback and the real candidate the same address, and then no check is answered.
+	loopback := cfg.publicIP == ""
+	options := []ice.UDPMuxFromPortOption{
 		ice.UDPMuxFromPortWithNetworks(ice.NetworkTypeUDP4),
-		// So that a browser on the same machine can connect, with no network.
-		ice.UDPMuxFromPortWithLoopback(),
 		ice.UDPMuxFromPortWithReadBufferSize(udpBuffer),
-		ice.UDPMuxFromPortWithWriteBufferSize(udpBuffer))
+		ice.UDPMuxFromPortWithWriteBufferSize(udpBuffer),
+	}
+	if loopback {
+		options = append(options, ice.UDPMuxFromPortWithLoopback())
+	}
+	mux, err := ice.NewMultiUDPMuxFromPort(cfg.udpPort, options...)
 	if err != nil {
 		return nil, err
 	}
 	var settings webrtc.SettingEngine
 	settings.SetICEUDPMux(mux)
-	settings.SetIncludeLoopbackCandidate(true)
+	settings.SetIncludeLoopbackCandidate(loopback)
 	settings.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
 	// The relay is reachable at a known address, so it only answers checks.
 	settings.SetLite(true)
