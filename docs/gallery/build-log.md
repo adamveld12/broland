@@ -12,7 +12,7 @@ Some sights need the right moment. These pages give exact times: [solar eclipse]
 
 <p class="h-label"><time datetime="2026-12-27T18:13">Sunday 27 December, 18:13</time></p>
 
-On a branch, not yet merged or published. The bush planes game gets six aircraft: the bush plane on wheels, skis or floats, a jet and two transports. Cockpit switches can be clicked, a flight can start in the air, and there are long airfields, one of them on snow. A flight lab page comes with it.
+The bush planes game gets six aircraft: the bush plane on wheels, skis or floats, a jet and two transports. Cockpit switches can be clicked, a flight can start in the air, and there are long airfields, one of them on snow. A flight lab page comes with it.
 
 <div class="gallery">
 <figure><a href="../images/log/27-1804-l702iz.webp"><img src="../images/log/small/27-1804-l702iz.webp" width="640" height="335" alt="A yellow plane on floats on a lake between wooded hills, with orange buoys ahead."></a><figcaption>The bush plane on floats, on a lake.<details><summary>Flight test · Playtest · 108k tokens · 53 tool calls</summary>27 December, 18:04. Asked: “Build mise exec -- bun run example bush-planes /tmp/broland/play. With real key presses and, where faster, page scripting of the held keys: (1) veyra, torren, torrenpolar take off from a runway start on a long field (paved for each, and Polar on the snow field) within the runway, without crashing on slope bumps or …”</details></figcaption></figure>
