@@ -111,7 +111,8 @@ export class Hud {
   private lastFrame = 0;
   private lastText = -Infinity;
 
-  constructor(root: HTMLElement) {
+  /** In a `game` there is no help, and the flight data is hidden. */
+  constructor(root: HTMLElement, private readonly game: boolean) {
     this.markers = new Markers(root);
     element(root, "div", "crosshair").setAttribute("aria-hidden", "true");
 
@@ -137,6 +138,7 @@ export class Hud {
       mode: "Mode",
       time: "Time speed",
     });
+    if (game) this.readout.speed.value.parentElement!.hidden = true;
 
     const debug = card(root, "debug", "Debug");
     this.debugPanel = debug.root;
@@ -155,6 +157,21 @@ export class Hud {
       scale: "Render scale",
     });
 
+    const toggleHelp = game ? null : this.help(root);
+
+    onKey((code) => {
+      if (code === "KeyH") root.classList.toggle("ui-hidden");
+      else if (code === "Slash") toggleHelp?.();
+      else if (code === "KeyN") this.markers.toggle();
+      else if (code === "KeyG") {
+        this.debugPanel.hidden = !this.debugPanel.hidden;
+        this.lastText = -Infinity;
+      }
+    });
+  }
+
+  /** The card of keys, open at first, and its button; returns what opens and shuts it. */
+  private help(root: HTMLElement): () => void {
     const keys = card(root, "help", "Help");
     const list = element(keys.body, "ul");
     for (const [key, action] of HINTS) {
@@ -162,24 +179,15 @@ export class Hud {
       element(item, "kbd", "", key);
       item.append(action);
     }
-    const toggleHelp = (): void => showHelp(keys.root.hidden !== false);
-    const help = button(this.corner, "Help (/)", toggleHelp);
-    const showHelp = (visible: boolean): void => {
+    const toggle = (): void => show(keys.root.hidden !== false);
+    const help = button(this.corner, "Help (/)", toggle);
+    const show = (visible: boolean): void => {
       keys.root.hidden = !visible;
       press(help, visible);
     };
-    showHelp(true);
-    button(keys.body, "Got it", () => showHelp(false), "h-button primary");
-
-    onKey((code) => {
-      if (code === "KeyH") root.classList.toggle("ui-hidden");
-      else if (code === "Slash") toggleHelp();
-      else if (code === "KeyN") this.markers.toggle();
-      else if (code === "KeyG") {
-        this.debugPanel.hidden = !this.debugPanel.hidden;
-        this.lastText = -Infinity;
-      }
-    });
+    show(true);
+    button(keys.body, "Got it", () => show(false), "h-button primary");
+    return toggle;
   }
 
   /**
@@ -214,6 +222,8 @@ export class Hud {
     this.markers.update(view, body, textDue);
     if (!textDue) return;
     this.lastText = now;
+    if (!this.debugPanel.hidden) this.updateDebug(stats);
+    if (this.game) return;
 
     const r = this.readout;
     const frame = FRAMES[view.frame];
@@ -259,8 +269,6 @@ export class Hud {
     setText(r.cursor.value, cursor === null ? "N/A" : distanceText(cursor));
     setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");
     setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);
-
-    if (!this.debugPanel.hidden) this.updateDebug(stats);
   }
 
   private updateDebug(stats: EngineStats): void {

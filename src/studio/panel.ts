@@ -1,6 +1,7 @@
 /** The panel with its tabs, in a tray at the right of the page or in a window of its own. */
 import type { ViewState } from "../contracts.ts";
 import { button, element } from "../shell/dom.ts";
+import { UI_SCALE_EVENT } from "../shell/video.ts";
 import type { Tab } from "./types.ts";
 
 const TAB_KEY = "studio.tab";
@@ -85,6 +86,11 @@ export class Panel {
     this.move = button(actions, "", () => (this.popup ? this.dock() : this.undock()));
 
     window.addEventListener("pagehide", () => this.popup?.close());
+    window.addEventListener(UI_SCALE_EVENT, () => {
+      this.scaleWindow();
+      // The docked tray's width has changed.
+      this.render();
+    });
     this.render();
   }
 
@@ -164,7 +170,8 @@ export class Panel {
   }
 
   private undock(): void {
-    const popup = window.open("", "studio", "popup,width=396,height=820");
+    const width = Math.round(528 * (Number(getComputedStyle(this.root).zoom) || 1));
+    const popup = window.open("", "studio", `popup,width=${width},height=820`);
     if (!popup) {
       this.notice.textContent = "The browser blocked the window, so the panel stays here.";
       return;
@@ -178,10 +185,16 @@ export class Panel {
     doc.head.replaceChildren(style);
     doc.body.className = "h-ui studio-window";
     doc.body.replaceChildren(this.root);
+    this.scaleWindow();
     this.root.close();
     popup.addEventListener("keydown", (e) => this.events.key(e));
     popup.addEventListener("pagehide", () => this.dock());
     this.render();
+  }
+
+  /** The window of its own has the page's UI scale. */
+  private scaleWindow(): void {
+    if (this.popup) this.popup.document.documentElement.style.cssText = document.documentElement.style.cssText;
   }
 
   private dock(): void {

@@ -16,6 +16,8 @@ const DEFAULTS = {
   bloomStrength: 0.04,
   /** Stops of exposure over the automatic one. */
   brightness: 0,
+  /** The interface's size, times what style.css draws it at. */
+  uiScale: 1,
 };
 
 export type VideoSettings = Readonly<typeof DEFAULTS>;
@@ -25,6 +27,9 @@ export const MAX_WIDTHS = [1280, 1920, 2560, 3840, 0] as const;
 export const SUPER_RESOLUTIONS = [1, 1.25, 1.33, 1.5, 2, 4] as const;
 export const BLOOM_MOST = 0.2;
 export const BRIGHTNESS_MOST = 2;
+export const UI_SCALES = [0.75, 0.9, 1, 1.1, 1.25, 1.5] as const;
+/** Fired on `window` when the interface's size has changed. */
+export const UI_SCALE_EVENT = "uiscale";
 
 const VALID: { readonly [K in keyof VideoSettings]: (value: unknown) => boolean } = {
   maxWidth: (value) => MAX_WIDTHS.some((width) => width === value),
@@ -36,6 +41,7 @@ const VALID: { readonly [K in keyof VideoSettings]: (value: unknown) => boolean 
   bloom: (value) => typeof value === "boolean",
   bloomStrength: (value) => typeof value === "number" && value >= 0 && value <= BLOOM_MOST,
   brightness: (value) => typeof value === "number" && Math.abs(value) <= BRIGHTNESS_MOST,
+  uiScale: (value) => UI_SCALES.some((scale) => scale === value),
 };
 
 /** Anything missing or unusable gets its default. */
@@ -54,6 +60,10 @@ function read(): VideoSettings {
 export class Video {
   private now = read();
 
+  constructor() {
+    this.scaleInterface();
+  }
+
   get settings(): VideoSettings {
     return this.now;
   }
@@ -61,6 +71,15 @@ export class Video {
   set(change: Partial<VideoSettings>): void {
     this.now = { ...this.now, ...change };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(this.now));
+    if (change.uiScale !== undefined) {
+      this.scaleInterface();
+      window.dispatchEvent(new Event(UI_SCALE_EVENT));
+    }
+  }
+
+  /** --scale in style.css follows this. */
+  private scaleInterface(): void {
+    document.documentElement.style.setProperty("--ui-scale", String(this.now.uiScale));
   }
 
   /** Canvas pixels for each CSS pixel; `most` is the longest side the device allows. */

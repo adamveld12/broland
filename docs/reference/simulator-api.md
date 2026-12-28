@@ -267,6 +267,7 @@ For a game that brings its own [world file](world-files.md) and waits while the 
 | `broland.world.name` | The name of the world that is loaded. |
 | `broland.world.load(file)` | Replaces the world with the one in a `.planet` `Blob`, like Import on the World tab: the camera and clock are the file's, the undo history is cleared, and it replaces the world saved in the browser. Rejects with a message for the user and changes nothing if the file cannot be read. |
 | `broland.editing` | True while the editor is open. Hold your vehicle and give the camera back with `sim.look(null)`, so that the player can fly about and build. |
+| `broland.settings(parent)` | Builds the rows of the [Settings tab](interface.md#settings) into an element of yours, for a game without the editor ([a page that is only a game](interface.md#a-page-that-is-only-a-game)). Returns `{ refresh() }`, which updates the screen and scene sizes shown; call it while the rows show. There from the start, like `broland.sim`. A change made here does not show in another copy that is open already. |
 
 ```ts
 if (broland.world.name !== "My airfields") {

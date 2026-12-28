@@ -158,7 +158,7 @@ Use `h-label` for names, DM Mono for values and a plain `p` for explanations.
 
 ## Spacing, sizes and borders
 
-All lengths in the style sheets are design pixels. The interface is drawn at `--scale: 0.75` (CSS `zoom` in `style.css`), so 16 px appears as 12 px. `SCALE` in `src/shell/markers.ts` holds the same number.
+All lengths in the style sheets are design pixels. The interface is drawn at `--scale` (CSS `zoom` in `style.css`): 0.75 times the UI scale setting (`--ui-scale`, set by `src/shell/video.ts`), so at 100 % 16 px appears as 12 px. `MarkLayer` in `src/shell/markers.ts` reads its own zoom, so marks follow.
 
 | Item | Value |
 |---|---|
@@ -182,7 +182,7 @@ All lengths in the style sheets are design pixels. The interface is drawn at `--
 | Border | 1 px solid `--line` |
 | Card | `--panel`, `--line` border, shadow `0 4px 10px #0002`, `backdrop-filter: blur(10px)` |
 | Focus | 2 px `--signal` outline, offset 3 px |
-| Docked panel width | `--dock` 528 px (396 px on screen) |
+| Docked panel width | `--dock` 528 px (396 px on screen at a UI scale of 100 %) |
 
 `--unit: 4px` is declared; no rule reads it.
 

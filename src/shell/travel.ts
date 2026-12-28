@@ -15,18 +15,19 @@ const TEXT_INTERVAL_MS = 100;
 export class TravelControls {
   private readonly layer: MarkLayer;
   private readonly marks: readonly { readonly placed: Placed; readonly marker: Marker; readonly centre: MVec3 }[];
-  private readonly orbit: HTMLButtonElement;
-  private readonly land: HTMLButtonElement;
+  /** Null in a game, which has no tools for travelling. */
+  private readonly buttons: { readonly orbit: HTMLButtonElement; readonly land: HTMLButtonElement } | null = null;
   private readonly offset: MVec3 = [0, 0, 0];
   private readonly other: MVec3 = [0, 0, 0];
   private readonly velocity: MVec3 = [0, 0, 0];
   private lastText = 0;
 
-  constructor(root: HTMLElement, controls: HTMLElement, private readonly system: System, private readonly travel: Travel) {
+  constructor(root: HTMLElement, controls: HTMLElement, private readonly system: System, private readonly travel: Travel, game: boolean) {
     this.layer = new MarkLayer(root);
     this.marks = system.bodies.map((placed) => ({
-      placed, centre: [0, 0, 0] as MVec3, marker: this.layer.add(placed.body.name, () => travel.fly(placed)),
+      placed, centre: [0, 0, 0] as MVec3, marker: this.layer.add(placed.body.name, game ? undefined : () => travel.fly(placed)),
     }));
+    if (game) return;
 
     const body = element(controls, "div", "travel");
     const names = system.bodies.map(({ body: { name } }) => [name, name] as const);
@@ -37,8 +38,10 @@ export class TravelControls {
       menu.set("");
     });
     const actions = element(body, "div", "actions");
-    this.orbit = button(actions, "Orbit (O)", () => travel.toggleOrbit());
-    this.land = button(actions, "Land", () => travel.land());
+    this.buttons = {
+      orbit: button(actions, "Orbit (O)", () => travel.toggleOrbit()),
+      land: button(actions, "Land", () => travel.land()),
+    };
     onKey((code) => {
       if (code === "KeyO") travel.toggleOrbit();
     });
@@ -51,9 +54,12 @@ export class TravelControls {
     const textDue = now - this.lastText >= TEXT_INTERVAL_MS;
     if (textDue) {
       this.lastText = now;
-      press(this.orbit, travel.orbiting);
-      this.orbit.disabled = !travel.orbiting && !travel.canOrbit;
-      this.land.disabled = !travel.canLand;
+      if (this.buttons) {
+        const { orbit, land } = this.buttons;
+        press(orbit, travel.orbiting);
+        orbit.disabled = !travel.orbiting && !travel.canOrbit;
+        land.disabled = !travel.canLand;
+      }
     }
     if (!this.layer.shown) return;
 

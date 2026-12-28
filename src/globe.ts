@@ -117,7 +117,7 @@ export interface Globe {
   readonly readings: Readings;
 
   /** Takes the page: the places to go to, the editor's tabs and what games hold. The camera must be at this body. */
-  open(controls: HTMLElement, studio: Studio): void;
+  open(controls: HTMLElement | null, studio: Studio): void;
   /** Gives the page back and saves what is not yet saved. */
   close(): Promise<void>;
   /** Frees all of it. Call between frames, once closed. */
@@ -427,14 +427,16 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       });
       scene.enter(body, lighting);
       if (navigator.view.walking) clearView();
-      places = new PlacesMenu(controls, TERRA_PLACES, (place) => {
-        if (place === "storm") goToStorm();
-        else if (place === "rain") void goToRain();
-        else if (place === "thunder") void goToThunder();
-        else if (place && "toward" in place) watch(place);
-        else navigator.goTo(place);
-        clearView();
-      });
+      if (controls) {
+        places = new PlacesMenu(controls, TERRA_PLACES, (place) => {
+          if (place === "storm") goToStorm();
+          else if (place === "rain") void goToRain();
+          else if (place === "thunder") void goToThunder();
+          else if (place && "toward" in place) watch(place);
+          else navigator.goTo(place);
+          clearView();
+        });
+      }
       const { history } = studio;
       const tools = { device, body, format, canvas, ui, heightField, bare, paint, history, frameLayout: uniforms.layout };
       const editor = new Editor({ ...tools, features: vectors });
@@ -630,13 +632,15 @@ function* makeBare(shared: Shared, placed: Placed): Making {
         iceAt: () => -Infinity, treesAt: () => [], railsAt: () => [],
       });
       scene.enter(body, lighting);
-      places = new PlacesMenu(controls, BARE_PLACES[body.name] ?? START, (place) => {
-        const spot = place && typeof place === "object" ? place : null;
-        if (spot?.time !== undefined) navigator.setTime(spot.time);
-        navigator.goTo(spot);
-        if (spot && dot(normalize(navigator.view.surfacePos), normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
-        if (spot?.facing !== undefined) navigator.faceHeading(spot.facing);
-      });
+      if (controls) {
+        places = new PlacesMenu(controls, BARE_PLACES[body.name] ?? START, (place) => {
+          const spot = place && typeof place === "object" ? place : null;
+          if (spot?.time !== undefined) navigator.setTime(spot.time);
+          navigator.goTo(spot);
+          if (spot && dot(normalize(navigator.view.surfacePos), normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
+          if (spot?.facing !== undefined) navigator.faceHeading(spot.facing);
+        });
+      }
     },
     async close() {
       places?.remove();

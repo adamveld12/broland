@@ -50,9 +50,9 @@ legend {
   touch-action: none;
 }
 
-/* The whole interface at three quarters of the design system's size; SCALE in markers.ts. */
+/* The whole interface at three quarters of the design system's size, times the UI scale setting. */
 :root {
-  --scale: 0.75;
+  --scale: calc(0.75 * var(--ui-scale, 1));
 }
 
 #loading, #ui > .h-card, #ui > .studio, .fatal, .markers, .studio-window .studio {
@@ -87,6 +87,10 @@ legend {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.actions:empty {
+  display: none;
 }
 
 /* Loading */

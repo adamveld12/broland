@@ -6,6 +6,8 @@ import type { TestPage } from "../../src/testing.ts";
 export interface Broland {
   sim: Simulators;
   scene: Scene;
+  /** Builds the rows of the Settings tab into `parent`, for a game without the editor. Call `refresh` while they show. */
+  settings(parent: HTMLElement): { refresh(): void };
   /** These two are there once the saved world has loaded. */
   world?: { readonly name: string; load(file: Blob): Promise<void> };
   /** True while the world editor is open. */

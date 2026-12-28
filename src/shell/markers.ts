@@ -1,10 +1,9 @@
 import type { Body } from "../bodies/body.ts";
 import { AU, SUN, type Quat, type Vec3, type ViewState } from "../contracts";
 import { element } from "./dom";
+import { UI_SCALE_EVENT } from "./video";
 
-/** The interface's --scale in style.css; all lengths here are before it. */
-const SCALE = 0.75;
-/** As .pin-label in style.css. */
+/** As .pin-label in style.css. All lengths here are before the interface's zoom. */
 const LABEL_WIDTH = 120;
 const LABEL_HEIGHT = 48;
 /** Height at the bottom that the time buttons cover. */
@@ -86,6 +85,7 @@ export class Marker {
   private readonly pin: HTMLElement;
   private readonly label: HTMLElement;
   private readonly text: HTMLElement;
+  private readonly name: HTMLElement;
   // What is on screen, so that unchanged positions build no strings.
   private x = NaN;
   private y = NaN;
@@ -96,7 +96,7 @@ export class Marker {
   constructor(layer: HTMLElement, name: string, onClick?: () => void) {
     this.pin = element(layer, "div", "pin");
     this.label = element(layer, "div", "h-card pin-label");
-    element(this.label, "span", "h-label", name);
+    this.name = element(this.label, "span", "h-label", name);
     this.text = element(this.label, "span");
     this.pin.hidden = this.label.hidden = true;
     if (onClick) {
@@ -107,7 +107,12 @@ export class Marker {
     }
   }
 
-  draw(textDue: boolean): void {
+  rename(name: string): void {
+    if (this.name.textContent !== name) this.name.textContent = name;
+  }
+
+  /** `zoom` is the layer's. */
+  draw(textDue: boolean, zoom: number): void {
     const appeared = this.visible && this.pin.hidden;
     if (this.pin.hidden === this.visible) this.pin.hidden = this.label.hidden = !this.visible;
     if (!this.visible) return;
@@ -127,9 +132,9 @@ export class Marker {
       this.angle = angle;
       this.pin.style.transform = `translate(${x}px, ${y}px) rotate(${angle}rad)`;
     }
-    // On whole pixels after the scale.
-    const textX = Math.round(this.labelX * SCALE) / SCALE;
-    const textY = Math.round(this.labelY * SCALE) / SCALE;
+    // On whole pixels after the zoom.
+    const textX = Math.round(this.labelX * zoom) / zoom;
+    const textY = Math.round(this.labelY * zoom) / zoom;
     if (textX !== this.textX || textY !== this.textY) {
       this.textX = textX;
       this.textY = textY;
@@ -145,18 +150,30 @@ export class MarkLayer {
   private width = 0;
   height = 0;
   private inset = 0;
+  private zoom = 1;
 
   constructor(root: HTMLElement) {
     this.element = element(root, "div", "markers");
     // First, so that marks pass behind the panels and never cover their text.
     root.prepend(this.element);
     // The root covers the canvas, so its size gives the aspect without reading layout each frame.
+    let width = 0, height = 0, inset = 0;
+    const measure = (): void => {
+      this.zoom = Number(getComputedStyle(this.element).zoom) || 1;
+      this.width = width / this.zoom;
+      this.height = height / this.zoom;
+      this.inset = inset / this.zoom;
+    };
     new ResizeObserver(([entry]) => {
-      this.width = entry.contentRect.width / SCALE;
-      this.height = entry.contentRect.height / SCALE;
+      ({ width, height } = entry.contentRect);
+      measure();
     }).observe(root);
     // Takes the docked panel's width from the style sheet.
-    new ResizeObserver(([entry]) => (this.inset = entry.contentRect.width / SCALE)).observe(element(root, "div", "markers-inset"));
+    new ResizeObserver(([entry]) => {
+      inset = entry.contentRect.width;
+      measure();
+    }).observe(element(root, "div", "markers-inset"));
+    window.addEventListener(UI_SCALE_EVENT, measure);
   }
 
   get shown(): boolean {
@@ -199,7 +216,7 @@ export class MarkLayer {
         }
       }
     }
-    for (const marker of this.all) marker.draw(textDue);
+    for (const marker of this.all) marker.draw(textDue, this.zoom);
   }
 }
 

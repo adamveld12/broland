@@ -11,6 +11,7 @@ import { Navigator } from "./nav/index.ts";
 import { addScaled, dot, normalize } from "./nav/math.ts";
 import { Bloom, Fxaa, MotionBlur, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
 import { Scene } from "./scene.ts";
+import { element } from "./shell/dom.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, FramePacer, GpuTimer, holdLoading, Hud, showFatal, TimeControl } from "./shell/index.ts";
 import { OrbitLines } from "./shell/orbit-lines.ts";
 import { TravelControls } from "./shell/travel.ts";
@@ -23,6 +24,10 @@ import { TESTING, TestPage } from "./testing.ts";
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
   // Set once the world exists, which is before the first frame asks.
   let progress = (): number => 0;
+  // A page that is only a game has no world editor and no tools for travelling.
+  const game = document.body.hasAttribute("data-game");
+  // Sizes the interface, the loading screen too.
+  const video = new Video();
   // Before the first await and the other key listeners.
   let loading: ((elapsed: number) => boolean) | null = holdLoading(() => progress());
   const { device, context, format } = await createDevice(canvas);
@@ -65,12 +70,11 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     navigator.face(normalize(addScaled(normalize(addScaled(offset, up, -dot(offset, up))), up, 0.33)));
     navigator.keepStart();
   }
-  const hud = new Hud(ui);
+  const hud = new Hud(ui, game);
   const orbits = new OrbitLines(device, HOME, placed, uniforms, canvas, ui, hud.debugBody);
-  const timeControl = new TimeControl(hud.controls);
-  const studio = new Studio({ canvas, ui, corner: hud.corner, navigator });
+  const timeControl = new TimeControl(hud.controls, game);
+  const studio = new Studio({ canvas, ui, corner: hud.corner, navigator, game });
   const pacer = new FramePacer(device.queue);
-  const video = new Video();
   const passes = new PostPasses(device);
   const bloom = new Bloom(passes);
   const fxaa = new Fxaa(passes, format);
@@ -79,7 +83,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const post = new PostPipeline(passes, format, [ssao, motionBlur, bloom, fxaa]);
   /** Gives the page to a globe, at whose body the camera is. */
   const open = (globe: Globe): void => {
-    globe.open(hud.controls, studio);
+    globe.open(game ? null : hud.controls, studio);
     studio.add(new SettingsTab(video, pacer, canvas, targets));
   };
   const crossing = new Crossing(shared, first, (next, last) => {
@@ -102,9 +106,15 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     get lightning() {
       return crossing.globe.lightning;
     },
+    /** The Settings tab's rows in an element of a game's. */
+    settings: (parent: HTMLElement) => {
+      const tab = new SettingsTab(video, pacer, canvas, targets);
+      tab.mount(element(parent, "div", "rows"));
+      return { refresh: () => tab.refresh() };
+    },
   };
   // Before the world's own places, which come and go with it.
-  const travel = new TravelControls(ui, hud.controls, HOME, navigator.travel);
+  const travel = new TravelControls(ui, hud.controls, HOME, navigator.travel, game);
   open(first);
   if (test) {
     test.begin({ canvas, navigator, sim, globe: () => crossing.globe });

@@ -8,18 +8,21 @@ export class TimeControl {
   private readonly pause: HTMLButtonElement;
   private readonly speeds: HTMLButtonElement[];
 
-  constructor(parent: HTMLElement) {
+  /** A `game` can only be paused. */
+  constructor(parent: HTMLElement, game: boolean) {
     const bar = element(parent, "div", "actions time-control");
     bar.setAttribute("role", "group");
     bar.setAttribute("aria-label", "Time speed");
     this.pause = button(bar, "Pause", () => this.togglePause());
-    this.pause.title = "Pause time (P)";
-    this.speeds = SCALES.map((scale, index) => button(bar, `${scale}×`, () => this.select(index)));
-    onKey((code) => {
-      if (code === "BracketLeft") this.select(this.index - 1);
-      else if (code === "BracketRight") this.select(this.index + 1);
-      else if (code === "KeyP") this.togglePause();
-    });
+    this.pause.title = game ? "Pause" : "Pause time (P)";
+    this.speeds = game ? [] : SCALES.map((scale, index) => button(bar, `${scale}×`, () => this.select(index)));
+    if (!game) {
+      onKey((code) => {
+        if (code === "BracketLeft") this.select(this.index - 1);
+        else if (code === "BracketRight") this.select(this.index + 1);
+        else if (code === "KeyP") this.togglePause();
+      });
+    }
     this.render();
   }
 

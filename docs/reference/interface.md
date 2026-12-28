@@ -20,6 +20,17 @@ It is part of `public/index.html`: title, subtitle, percentage and bar. It stays
 
 A small round crosshair marks the centre; it is hidden in edit mode. H hides everything except a failure message.
 
+### A page that is only a game
+
+A page whose `<body>` has the attribute `data-game` has no world editor and no tools for travelling:
+
+- No **Edit world (V)** button; V and the other editor keys do nothing, and `broland.editing` stays false.
+- Of the time controls only **Pause**; P, [ and ] do nothing.
+- No places menu, **Travel** menu, **Orbit** or **Land**; O does nothing, and the marks of other bodies cannot be clicked.
+- No **Help** button or card; / does nothing. The flight data is not shown.
+
+H, G and N work as usual. The game can show the [Settings](#settings) rows itself with `broland.settings` ([Simulator API](simulator-api.md#world-and-editor)).
+
 ### Flight data
 
 Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
@@ -252,6 +263,7 @@ All are kept in this browser, not in the world, and apply at once.
 
 | Row | Effect | Default |
 |---|---|---|
+| UI scale | Size of the interface: 75, 90, 100, 110, 125 or 150 %, the editor's own window too | 100 % |
 | Largest width | Greatest canvas width: 1280, 1920, 2560 or 3840 px, or the display's own | 1920 px |
 | Super resolution | Scene pixels for each canvas pixel: 1, 1.25, 1.33, 1.5, 2 or 4×. Above 1× the canvas has the display's full width, whatever Largest width says | 1× |
 | Adaptive super resolution | Draws fewer pixels while the GPU cannot keep up ([frame.md](frame.md#quality-scaling)) | On |
@@ -337,7 +349,7 @@ Kept in `localStorage`: `studio.tab`, `save-memory` and `video`.
 
 | Value | Unit | Meaning | File |
 |---|---|---|---|
-| 0.75 | | Interface scale | `public/style.css`, `src/shell/markers.ts` |
+| 0.75 | | Interface scale at a UI scale of 100 % | `public/style.css` |
 | 100 | ms | Readout and cursor distance interval | `src/shell/hud.ts`, `cursor.ts` |
 | 300 | frames | Window for FPS and 1% low | `src/shell/hud.ts` |
 | 10 frames, 30 s | | Loading screen ends | `src/shell/loading.ts` |

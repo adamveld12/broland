@@ -15,6 +15,8 @@ export interface StudioOptions {
   /** Where the button for edit mode goes. */
   corner: HTMLElement;
   navigator: Navigator;
+  /** A page that is only a game: the editor cannot be opened. */
+  game: boolean;
 }
 
 export class Studio {
@@ -31,12 +33,13 @@ export class Studio {
   private readonly ui: HTMLElement;
   private readonly navigator: Navigator;
   private readonly panel: Panel;
-  private readonly toggleButton: HTMLButtonElement;
+  /** Null in a game. */
+  private readonly toggleButton: HTMLButtonElement | null = null;
   private readonly tools = new Map<Tab, CanvasTool>();
   /** The tool started, while editing. */
   private tool: CanvasTool | null = null;
 
-  constructor({ canvas, ui, corner, navigator }: StudioOptions) {
+  constructor({ canvas, ui, corner, navigator, game }: StudioOptions) {
     this.canvas = canvas;
     this.ui = ui;
     this.navigator = navigator;
@@ -51,6 +54,7 @@ export class Studio {
       key: (event) => this.key(event),
     });
     this.panel.setHistory(false, false);
+    if (game) return;
     this.toggleButton = button(corner, "Edit world (V)", () => this.toggle());
     press(this.toggleButton, false);
     this.listen();
@@ -101,7 +105,7 @@ export class Studio {
     this.navigator.pointerLook = !this.editing;
     if (this.editing && document.pointerLockElement === this.canvas) document.exitPointerLock();
     this.ui.classList.toggle("editing", this.editing);
-    press(this.toggleButton, this.editing);
+    press(this.toggleButton!, this.editing);
     this.panel.setOpen(this.editing);
     this.useTool();
   }
@@ -200,8 +204,6 @@ export class Studio {
   }
 
   private key(e: KeyboardEvent): void {
-    // A dialog that a game has over the view gets its keys from the browser.
-    if (this.ui.querySelector(':scope > [aria-modal="true"]:not([hidden])')) return;
     const target = e.target as HTMLElement;
     if (isTyping(target)) {
       if (e.code === "Enter" || e.code === "Escape") target.blur();

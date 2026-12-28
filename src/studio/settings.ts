@@ -1,7 +1,7 @@
 /** The Settings tab: how the page runs, kept in this browser and not in the world. */
 import type { FramePacer } from "../shell/index.ts";
 import { element } from "../shell/dom.ts";
-import { BLOOM_MOST, BRIGHTNESS_MOST, MAX_WIDTHS, SUPER_RESOLUTIONS, type Video } from "../shell/video.ts";
+import { BLOOM_MOST, BRIGHTNESS_MOST, MAX_WIDTHS, SUPER_RESOLUTIONS, UI_SCALES, type Video } from "../shell/video.ts";
 import { selectRow, sliderRow, switchRow } from "./controls.ts";
 import type { Tab } from "./types.ts";
 
@@ -22,6 +22,11 @@ export class SettingsTab implements Tab {
   mount(body: HTMLElement): void {
     const { video } = this;
     const { settings } = video;
+    element(body, "h3", "h-label", "Interface");
+    const interfaceSize = selectRow(body, "UI scale", UI_SCALES.map((s) => [String(s), `${Math.round(s * 100)} %`]),
+      (value) => video.set({ uiScale: Number(value) }));
+    interfaceSize.set(String(settings.uiScale));
+
     element(body, "h3", "h-label", "Resolution");
     const width = selectRow(body, "Largest width", MAX_WIDTHS.map((w) => [String(w), w ? `${w} px` : "Display's own"]),
       (value) => video.set({ maxWidth: Number(value) }));
