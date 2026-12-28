@@ -2,6 +2,9 @@
 
 This page shows how to draw a village with yards and fields round it, then change it, and how to fill a wider area with [farmland](#draw-farmland). All settings are in [Editor](../reference/editor.md) and [Towns](../reference/towns.md).
 
+![Houses in fenced and hedged yards along dirt tracks, with a church by the main road](../images/town-village.webp)
+*A village in the savanna.*
+
 ## Get into position
 
 1. Open the app and fly over land that is not too steep. Move with `W`, `A`, `S`, `D`, go up with `Space` and down with `C`, and change speed with the mouse wheel. See [Navigation](../reference/navigation.md).
@@ -37,6 +40,9 @@ Look from a few hundred metres up to see the patchwork.
 ## Draw farmland
 
 Farmland is fields and pastures with hedges and fences, and may have lone farms, dirt tracks and woods. It has no village. One outline can be about 3 km across.
+
+![A straw-coloured field with a hedge beside a wood of round savanna trees, and farms further off](../images/town-farmland-low.webp)
+*Farmland from 60 m up, with a wood left between the fields.*
 
 1. In the **Towns** tab, press `Esc`, then click empty ground so that nothing is selected.
 2. Set **Kind** to **Farmland**.

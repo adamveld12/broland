@@ -2,6 +2,14 @@
 
 Towns are closed outlines that a layout fills with streets, buildings, yards, fields, fences and hedges. There are two layouts: growth, which makes villages that follow the land, and farmland, which fills a wider area with fields, lone farms, tracks and woods. The code is in `src/towns/`.
 
+![Houses in fenced and hedged yards along dirt tracks, with a church by the main road](../images/town-village.webp)
+
+*The middle of a village, with lawns, gardens, fences and hedges round the houses.*
+
+![Hundreds of green, straw and brown fields to the horizon, with lone farms, a dirt track and patches of trees](../images/town-farmland.webp)
+
+*Two farmlands side by side, from 260 m up. The land's own trees stay in the woods between the fields.*
+
 To make one, see [Make a town](../how-to/make-a-town.md). For picking and dragging points, see [Editor](editor.md). The planet has no generated towns: every outline is drawn by hand. Why it works this way is in [Towns: growth](../design/towns-growth.md).
 
 ## What it does
