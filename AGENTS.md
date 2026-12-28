@@ -2,6 +2,7 @@
 
 ## How to work here
 
+- Use the `gt` CLI for operations related to `git.vdhsn.com`.
 - A question, "explain", "review" or "let's talk" gets an answer from reading. Write no code and no scripts until the user says go. Answer first, look deeper after.
 - Before starting: `git fetch`, and look at the open pull requests. Other sessions often work on the engine at the same time. If one touches the same files, sort it out first; else open a draft pull request early, so that they see yours.
 - Work in a worktree made from `origin/main`. Never switch branches or rebase in the main checkout.
