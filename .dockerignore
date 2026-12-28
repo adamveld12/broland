@@ -1,0 +1,12 @@
+# For the image of the Bushwhacker relay (games/bushwhacker/relay/Dockerfile):
+# only what the game and the relay are built from.
+*
+!LICENSE
+!package.json
+!tsconfig.json
+!public
+!scripts
+!src
+!examples/shared
+!games/bushwhacker
+games/bushwhacker/client/assets/specs

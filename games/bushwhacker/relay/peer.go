@@ -44,9 +44,19 @@ type server struct {
 
 	mu    sync.Mutex
 	peers map[*peer]struct{}
+
+	// Serves the game, or nil.
+	web http.HandlerFunc
 }
 
 func newServer(cfg config, w *world, m *metrics) (*server, error) {
+	var web http.HandlerFunc
+	if cfg.webDir != "" {
+		var err error
+		if web, err = loadWeb(cfg.webDir); err != nil {
+			return nil, err
+		}
+	}
 	mux, err := ice.NewMultiUDPMuxFromPort(cfg.udpPort,
 		ice.UDPMuxFromPortWithNetworks(ice.NetworkTypeUDP4),
 		// So that a browser on the same machine can connect, with no network.
@@ -81,6 +91,7 @@ func newServer(cfg config, w *world, m *metrics) (*server, error) {
 		metrics: m,
 		api:     webrtc.NewAPI(webrtc.WithSettingEngine(settings)),
 		peers:   make(map[*peer]struct{}),
+		web:     web,
 	}, nil
 }
 
@@ -111,6 +122,9 @@ func (s *server) publicHandler() http.Handler {
 	mux.HandleFunc("OPTIONS /offer", s.cors(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	if s.web != nil {
+		mux.HandleFunc("GET /", s.web)
+	}
 	return mux
 }
 

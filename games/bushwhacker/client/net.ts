@@ -4,8 +4,13 @@ import type { PlaneId, Pose } from "./flight.ts";
 import { local, Other, TICK } from "./others.ts";
 import type { Switches } from "./pilot.ts";
 
-/** `?relay=http://localhost:8080` in the page's address uses another. */
-const RELAY = new URLSearchParams(location.search).get("relay") ?? "https://bushwhacker.vdhsn.com";
+/**
+ * The relay marks the page that it serves itself, which then calls where it
+ * came from. A copy served elsewhere calls the public one.
+ * `?relay=http://localhost:8080` in the page's address uses another.
+ */
+const RELAY = new URLSearchParams(location.search).get("relay")
+  ?? (document.querySelector('meta[name="relay"]') ? location.origin : "https://bushwhacker.vdhsn.com");
 
 /** Milliseconds: to give up joining, and between repeats of the plane, as the relay drops who is silent for 30 s. */
 const PATIENCE = 10_000, REPEAT = 10_000;

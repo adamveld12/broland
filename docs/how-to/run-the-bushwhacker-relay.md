@@ -7,15 +7,17 @@ Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), wat
 In the repository root:
 
 ```sh
-docker build -t bushwhacker-relay games/bushwhacker/relay
+docker build -t bushwhacker-relay -f games/bushwhacker/relay/Dockerfile .
 docker run --rm -e PUBLIC_IP=127.0.0.1 \
   -p 8080:8080 -p 127.0.0.1:9090:9090 -p 50000:50000/udp \
   bushwhacker-relay
 ```
 
+The image holds the game as well: <http://localhost:8080/> plays on this relay, with nothing to configure.
+
 `PUBLIC_IP` is the address browsers send UDP to. Inside a container the relay sees only the container's address, so set it: `127.0.0.1` for a browser on the same machine, otherwise the machine's address.
 
-Each change of the relay on `main` is also pushed, for amd64 and arm64, as `git.vdhsn.com/adam/planet-engine/bushwhacker-relay`, tagged `latest` and with the commit (`.gitea/workflows/relay.yml`). The workflow needs the repository secret `REGISTRY_TOKEN`: a personal access token of the package owner with write access to packages.
+Each change of the relay or the game on `main` is also pushed, for amd64 and arm64, as `git.vdhsn.com/adam/planet-engine/bushwhacker-relay`, tagged `latest` and `main-<commit time>-<commit>`: the Unix time of the commit and the first 12 characters of its hash, such as `main-1798430000-0123456789ab` (`.gitea/workflows/relay.yml`). Deploy the second: it says which build runs, and the newest has the greatest time. The workflow needs the repository secret `REGISTRY_TOKEN`: a personal access token of the package owner with write access to packages.
 
 Colima 0.10.3 as installed by default forwards the TCP ports to the Mac but not the UDP one, so no browser can connect to the container. Use `go run` there, below.
 
@@ -29,7 +31,7 @@ go run .
 
 `curl localhost:8080/healthz` answers `ok`, and `curl 'localhost:8080/lobby?x=0&y=0&z=0'` tells who is on.
 
-To play on it, build the game (`mise exec -- bun run example bushwhacker`), serve it and add `?relay=http://localhost:8080` to its address. Without that it uses `https://bushwhacker.vdhsn.com`, named in `games/bushwhacker/client/net.ts`.
+To have it serve the game too, build the game (`mise exec -- bun run example bushwhacker /tmp/bushwhacker` in the repository root) and start it with `WEB_DIR=/tmp/bushwhacker`. A page that the relay serves calls that relay. A copy served elsewhere, as on the documentation site, uses `https://bushwhacker.vdhsn.com`, named in `games/bushwhacker/client/net.ts`; `?relay=http://localhost:8080` in its address uses another.
 
 ## Settings
 
@@ -37,12 +39,13 @@ All are environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PUBLIC_ADDR` | `:8080` | Players: `POST /offer`, `GET /lobby` and `/healthz` |
+| `PUBLIC_ADDR` | `:8080` | Players: the game, `POST /offer`, `GET /lobby` and `/healthz` |
 | `ADMIN_ADDR` | `:9090` | Operators: `/api/*`, `/metrics` and `/healthz` |
 | `UDP_PORT` | `50000` | The one UDP port for all players' data. Publish it under the same number |
 | `PUBLIC_IP` | none | IPv4 address to give browsers instead of the machine's own |
 | `ALLOWED_ORIGIN` | `*` | The web origin that may call `/offer` and `/lobby`, such as `https://example.org` |
 | `MAX_PLAYERS` | `3000` | Joins beyond this are refused, up to 65535 |
+| `WEB_DIR` | none; `/web` in the image | A build of the game to serve at `/`, read into memory at start. Without it `/` is 404 |
 
 A connection that has not joined within 10 s is closed, as is a player silent for 30 s. At most 512 connections can be waiting to join. The relay speaks IPv4 only.
 
@@ -125,7 +128,7 @@ Ids start again from 1 after a restart. Each player adds a series, so with many 
 
 - **One replica.** All state is in memory, and two copies would not see each other's players. Use the `Recreate` strategy. A restart disconnects everyone.
 - **UDP.** Expose `UDP_PORT` with a `LoadBalancer` service (`protocol: UDP`, `externalTrafficPolicy: Local`) or a `hostPort`, and set `PUBLIC_IP` to the load balancer's or node's external address. There is no TURN server, so browsers must be able to reach that port.
-- **HTTPS.** The game page is served over HTTPS, so a browser will only call `/offer` over HTTPS: put an ingress or a proxy with a certificate in front of port 8080, and set `ALLOWED_ORIGIN` to the page's origin. The UDP traffic is encrypted by WebRTC and does not pass through it.
+- **HTTPS.** Browsers run the game only over HTTPS or from `localhost`, and a page served over HTTPS calls `/offer` only over HTTPS: put an ingress or a proxy with a certificate in front of port 8080. To let only one page served elsewhere use the relay, set `ALLOWED_ORIGIN` to its origin; the game that the relay serves needs no setting. The UDP traffic is encrypted by WebRTC and does not pass through the ingress.
 - **Keep 9090 private.** It has no authentication and shows players' names. Give it no ingress and no load balancer.
 - **Probes.** `GET /healthz` on either port. It answers 503 while the relay shuts down.
 

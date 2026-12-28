@@ -24,6 +24,8 @@ type config struct {
 	publicIP      string
 	allowedOrigin string
 	maxPlayers    int
+	// The game's build, served at /. Empty to serve none.
+	webDir string
 }
 
 func env(key, fallback string) string {
@@ -47,6 +49,7 @@ func loadConfig() (config, error) {
 		adminAddr:     env("ADMIN_ADDR", ":9090"),
 		publicIP:      env("PUBLIC_IP", ""),
 		allowedOrigin: env("ALLOWED_ORIGIN", "*"),
+		webDir:        env("WEB_DIR", ""),
 	}
 	if cfg.publicIP != "" && net.ParseIP(cfg.publicIP).To4() == nil {
 		return cfg, fmt.Errorf("PUBLIC_IP must be an IPv4 address, not %q", cfg.publicIP)
@@ -106,7 +109,7 @@ func run() error {
 	go w.run(ctx)
 	go srv.sweep(ctx)
 	slog.Info("relay started", "publicAddr", cfg.publicAddr, "adminAddr", cfg.adminAddr,
-		"udpPort", cfg.udpPort, "publicIP", cfg.publicIP, "maxPlayers", cfg.maxPlayers)
+		"udpPort", cfg.udpPort, "publicIP", cfg.publicIP, "maxPlayers", cfg.maxPlayers, "webDir", cfg.webDir)
 
 	select {
 	case <-ctx.Done():

@@ -1,12 +1,35 @@
 name: relay
 
-# The image of the Bushwhacker relay: main goes to this server's container registry, a pull request is only built.
+# The image of the Bushwhacker relay and the game it serves: main goes to this server's container registry, a pull
+# request is only built.
 on:
   pull_request:
-    paths: ["games/bushwhacker/relay/**", ".gitea/workflows/relay.yml"]
+    paths:
+      - "games/bushwhacker/**"
+      - "src/**"
+      - "public/**"
+      - "scripts/**"
+      - "examples/shared/**"
+      - "package.json"
+      - "tsconfig.json"
+      - "mise.toml"
+      - "LICENSE"
+      - ".dockerignore"
+      - ".gitea/workflows/relay.yml"
   push:
     branches: [main]
-    paths: ["games/bushwhacker/relay/**", ".gitea/workflows/relay.yml"]
+    paths:
+      - "games/bushwhacker/**"
+      - "src/**"
+      - "public/**"
+      - "scripts/**"
+      - "examples/shared/**"
+      - "package.json"
+      - "tsconfig.json"
+      - "mise.toml"
+      - "LICENSE"
+      - ".dockerignore"
+      - ".gitea/workflows/relay.yml"
   workflow_dispatch:
 
 jobs:
@@ -44,9 +67,11 @@ jobs:
         env:
           PUSH: ${{ github.ref == 'refs/heads/main' }}
         run: |
+          # The cluster takes the newest by the commit's time. The hash is SHA-256.
+          TAG="main-$(git show -s --format=%ct "$GITHUB_SHA")-$(echo "$GITHUB_SHA" | cut -c1-12)"
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
-            --tag "$IMAGE:latest" --tag "$IMAGE:$GITHUB_SHA" \
-            --output "type=image,push=$PUSH" games/bushwhacker/relay
+            --tag "$IMAGE:latest" --tag "$IMAGE:$TAG" \
+            --output "type=image,push=$PUSH" --file games/bushwhacker/relay/Dockerfile .
 
       # So that the package shows on the repository. It answers with an error once linked: that is fine.
       - name: Link the package to the repository
