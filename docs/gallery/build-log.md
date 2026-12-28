@@ -2,11 +2,23 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 987 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 990 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## Old European towns
+
+<p class="h-label"><time datetime="2026-12-28T13:43">Monday 28 December, 13:43</time></p>
+
+In development: draw an outline in the Structures tab to make an old town of steep-roofed houses, cobbled streets and a market square. Timber, plaster and stone presets put gardens and tended yards inside the blocks, with fields around the town. At first, junction paving hid the corner houses; they now stand along the street.
+
+<div class="gallery">
+<figure><a href="../images/log/28-1335-1voewq.webp"><img src="../images/log/small/28-1335-1voewq.webp" width="640" height="360" alt="Timber-framed houses around a patchy green and brown yard with a tree."></a><figcaption>Tended yards behind the houses, with gardens and a few trees.<details><summary>Old town, yards and paving · main agent · 406k tokens · 98 tool calls</summary>28 December, 13:35. Asked: “let&#x27;s start on the old european towns next”</details></figcaption></figure>
+<figure><a href="../images/log/28-1334-34u96t.webp"><img src="../images/log/small/28-1334-34u96t.webp" width="640" height="360" alt="Rows of timber-framed houses and red roofs around a church, with fields around the town."></a><figcaption>A Timber town from the air.<details><summary>Old town, yards and paving · main agent · 406k tokens · 98 tool calls</summary>28 December, 13:34. Asked: “let&#x27;s start on the old european towns next”</details></figcaption></figure>
+<figure><a href="../images/log/28-1334-du2ztf.webp"><img src="../images/log/small/28-1334-du2ztf.webp" width="640" height="360" alt="Courses of cobblestones across a square beside a stone church and timber-framed houses."></a><figcaption>The market square, paved with the same stones as the streets.<details><summary>Old town, yards and paving · main agent · 406k tokens · 98 tool calls</summary>28 December, 13:34. Asked: “let&#x27;s start on the old european towns next”</details></figcaption></figure>
+</div>
 
 ## Yards and farmland
 
