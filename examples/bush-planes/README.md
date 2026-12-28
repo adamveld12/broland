@@ -46,6 +46,8 @@ The start card picks the aircraft, the airfield and whether to start on the runw
 | `R` | Start over |
 | `V` | Edit the world |
 
+The jet and the transports stand on the runway with the parking brake on and takeoff flaps set. Release the brake with `B`, give full power, and pull at about 250 km/h. They drift on the ground, most on skis: steer with `Q` and `E`.
+
 In the pilot's view, a click on a cockpit switch works it; Shift-click steps flaps and trim the other way. The camera has chase, tail, pilot and side views, and a cargo view in the Torren and Torren Polar; the outside distances fit the size of the aircraft.
 
 ## Files

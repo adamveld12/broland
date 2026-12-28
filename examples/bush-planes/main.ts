@@ -35,6 +35,8 @@ const TRIMS = [["KeyT", "trim"], ["KeyY", "rollTrim"], ["KeyU", "rudderTrim"]] a
 const ASSIST = "bush-planes-assist";
 /** Of the flaps, a press of the key. */
 const NOTCH = 0.25;
+/** Of the elevator, what a key gives the jet and the transports. */
+const HEAVY_PITCH = 0.35;
 
 /** Distance and compass bearing from a point of the surface to another, on a planet of `radius`. */
 function course(radius: number, from: Vec3, to: Vec3): [number, number] {
@@ -132,7 +134,9 @@ async function start(broland: Broland): Promise<void> {
     if (!look) return;
     const { nav, strobe, taxi, landing } = set;
     // Nothing holds the jet or a transport on a slope, so it stands with its parking brake on.
+    // They also stand with takeoff flaps: without, the Torrens need longer runways than these.
     Object.assign(set, switches(), { nav, strobe, taxi, landing, gear: !inAir, brake: !inAir && !isBush(id), skisDown: home.surface === "snow" });
+    if (!inAir && !isBush(id)) set.flaps = 0.5;
     put(threshold(R, home), inAir);
   }
 
@@ -265,6 +269,8 @@ async function start(broland: Broland): Promise<void> {
       brake: held.has("KeyB"),
     };
     if (keys.pitch) descending = false;
+    // A key is the whole elevator, which puts the tail of the jet or a transport into the ground, or stalls it.
+    if (!isBush(id)) keys.pitch *= HEAVY_PITCH;
     // Once the descent has touched, it stays down through any bounce.
     const landed = state.contact || (descending && touchdown > 0 && pose !== null && above(pose) < 3) || (pose !== null && down(pose));
     // Only the bush plane is helped: the others get the keys as they are.
@@ -335,7 +341,8 @@ async function start(broland: Broland): Promise<void> {
       touchdown = sink;
       sink = 0;
       const { kind } = samples[0].surface;
-      const snowy = kind === "snow" || kind === "ice";
+      // A snow runway is snow, also where the land under it shows through.
+      const snowy = kind === "snow" || kind === "ice" || fieldAt(direction(position))?.surface === "snow";
       const skis = id === "lynx" || (!!state.p.physics.skiGear && state.skiLift <= 0.16);
       if (skis && !snowy) message = `Wrong surface: skis on ${kind}, not snow.`;
       else if (!skis && snowy && id !== "osprey") message = `Wrong surface: tires on ${kind}.`;

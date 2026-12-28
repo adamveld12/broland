@@ -50,6 +50,8 @@
 
 .flight {
   left: 12px;
+  /* The engine's card under it is 236 px high. */
+  max-height: calc(100% - 270px);
 }
 
 .navigation {
@@ -75,6 +77,12 @@
   margin: 0;
   /* A long value wraps, in place of widening the card. */
   grid-template-columns: auto minmax(0, 1fr);
+}
+
+.cards dd {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .cards dl > [hidden],
