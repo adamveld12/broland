@@ -6,8 +6,8 @@
 // the shadow stage; the scene module is the frame, Sky's lighting, the shape and
 // the scene stages. Both bind their own group 0.
 
-// Camera-relative origins of a town's squares.
-@group(1) @binding(0) var<storage, read> squares: array<vec4f>;
+// The point a town's instances are measured from, camera-relative.
+@group(1) @binding(0) var<uniform> townOrigin: vec4f;
 
 // The types of borders.ts.
 const RAIL_FENCE = 0u;
@@ -31,15 +31,15 @@ const HEDGE_REACH = 5000.0;
 
 // A piece of a line, or a bush in it, packed by borders.ts.
 struct Instance {
-  // From its square's origin to the two ends on the ground. A bush stands on `a`
+  // From the town's origin to the two ends on the ground. A bush stands on `a`
   // and `b` only says which way the line runs.
   @location(2) a: vec3f,
   @location(3) b: vec3f,
   @location(4) up: vec4f,
   // Metres along the line of `a`.
   @location(5) along: f32,
-  // type 2 bits, closed at `a`, closed at `b`, low, -, square 16; then a seed,
-  // the line's for its pieces.
+  // type 2 bits, closed at `a`, closed at `b`, low; then a seed, the line's for
+  // its pieces.
   @location(6) code: vec2u,
 }
 
@@ -95,7 +95,7 @@ fn shape(i: Instance, corner: vec4f, face: vec4f) -> Shape {
   let tangent = run / len;
   let side = cross(up, tangent);
   let axes = mat3x3f(tangent, up, side);
-  let origin = squares[i.code.x >> 16u].xyz;
+  let origin = townOrigin.xyz;
   let closedA = (i.code.x & 4u) != 0u;
   let closedB = (i.code.x & 8u) != 0u;
   var out: Shape;

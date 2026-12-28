@@ -4,7 +4,7 @@
  * section 5.2). `shapeHeight` must stay formula-for-formula in step with
  * src/planet/features.wgsl.
  */
-import { TILE_QUADS, TILE_SPLIT, type Vec3 } from "../contracts.ts";
+import { FACE_U, TILE_QUADS, TILE_SPLIT, type Vec3 } from "../contracts.ts";
 import { cubeDirection, faceOf, project } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import { tintOf } from "../roads/profile.ts";
@@ -23,7 +23,13 @@ export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1"
 export const MAX_AREAS = 128;
 export const MAX_SEGMENTS = 2048;
 /** Yards and fields that one tile holds. */
-const MAX_PLOTS = 128;
+const MAX_PLOTS = 1024;
+/** Bins along each side of a tile's square, by which a texel finds its plots. */
+const BINS = 16;
+/** Entries that the lists of all bins of a tile hold together. */
+const LIST_ROOM = 8192;
+/** The bins' two axes and where each list starts, and past the last where it ends. */
+const INDEX_WORDS = 6 + BINS * BINS + 1;
 /** Segments that curves leave free, so that no lake is lost to them. */
 const AREA_ROOM = 256;
 /**
@@ -39,6 +45,10 @@ const AREA_ROOM = 256;
  * After the last segment come the towns' yards and fields, for set 0 alone as
  * they tint and do not shape: (offset of the middle, half width, axis along the
  * depth, half depth, axis across, kind in PLOTS + 16 * (seed % 1024)).
+ * With any plots, their index follows: two axes of a square of BINS x BINS bins
+ * about the centre, as long as a bin is narrow, so that a point's bin is
+ * floor(dot with each + BINS / 2); BINS * BINS + 1 starts in the lists; then the
+ * lists, of plot numbers in the order of the plots.
  */
 export const STRIDE = 12;
 /** How far beyond the water's edge plants still feel it, metres. */
@@ -48,7 +58,7 @@ const CLEARING_EDGE = 15;
 /** Features narrower than a sample spacing over this are left out altogether. */
 export const THINNEST = 8;
 export const SEGMENTS_AT = 4 + MAX_AREAS * STRIDE;
-export const SHAPE_WORDS = SEGMENTS_AT + (MAX_SEGMENTS + MAX_PLOTS) * STRIDE;
+export const SHAPE_WORDS = SEGMENTS_AT + (MAX_SEGMENTS + MAX_PLOTS) * STRIDE + INDEX_WORDS + LIST_ROOM;
 
 const DIAGONAL = Math.SQRT2;
 /** Vertex spacing of the finest tiles, which collision must match. */
@@ -66,6 +76,7 @@ export const ISLAND_FALL = 0.3;
 /** The constants that features.wgsl shares with this file. */
 export const shapeConstants = (): string => `const shape_STRIDE = ${STRIDE}u;
 const shape_SEGMENTS = ${SEGMENTS_AT}u;
+const shape_BINS = ${BINS}u;
 const shape_DIAGONAL = ${DIAGONAL};
 const shape_LAKE_DEPTH: f32 = ${LAKE_DEPTH};
 const shape_LAKE_SHELF: f32 = ${LAKE_SHELF};
@@ -93,6 +104,42 @@ export const DECK_EDGE = 0.7;
  */
 const deckOf = (flags: number): number => Math.floor(flags / 4) % 4;
 const endsOf = (flags: number): number => Math.floor(flags / 16) % 4;
+
+/** The bin and plot of every entry of the tile being packed, in the order of the plots. */
+const entryBin = new Uint8Array(LIST_ROOM);
+const entryPlot = new Uint16Array(LIST_ROOM);
+const binEnd = new Int32Array(BINS * BINS);
+let entries = 0;
+
+/**
+ * Enters a plot in every bin that it touches: the points (x, y) of the bins'
+ * square, of half side `reach`, with |a x + b y - c| <= h along both of the
+ * plot's axes. False if the lists are full.
+ */
+function enter(
+  plot: number, reach: number,
+  a1: number, b1: number, c1: number, h1: number,
+  a2: number, b2: number, c2: number, h2: number,
+): boolean {
+  const side = (2 * reach) / BINS;
+  // The plot's bounds along the bins' axes, then the test along its own.
+  const det = a1 * b2 - b1 * a2;
+  const x = (c1 * b2 - b1 * c2) / det, y = (a1 * c2 - c1 * a2) / det;
+  const rx = (Math.abs(b2) * h1 + Math.abs(b1) * h2) / Math.abs(det), ry = (Math.abs(a2) * h1 + Math.abs(a1) * h2) / Math.abs(det);
+  const grown1 = h1 + (side / 2) * (Math.abs(a1) + Math.abs(b1)), grown2 = h2 + (side / 2) * (Math.abs(a2) + Math.abs(b2));
+  const right = Math.min(BINS - 1, Math.floor((x + rx + reach) / side)), top = Math.min(BINS - 1, Math.floor((y + ry + reach) / side));
+  for (let j = Math.max(0, Math.floor((y - ry + reach) / side)); j <= top; j++) {
+    const v = (j + 0.5) * side - reach;
+    for (let i = Math.max(0, Math.floor((x - rx + reach) / side)); i <= right; i++) {
+      const u = (i + 0.5) * side - reach;
+      if (Math.abs(a1 * u + b1 * v - c1) > grown1 || Math.abs(a2 * u + b2 * v - c2) > grown2) continue;
+      if (entries === LIST_ROOM) return false;
+      entryBin[entries] = j * BINS + i;
+      entryPlot[entries++] = plot;
+    }
+  }
+  return true;
+}
 
 /**
  * Writes the features within `radius` of `centre` (metres on the sea-level
@@ -263,9 +310,23 @@ export function pack(
 
   const plotsAt = SEGMENTS_AT + segments * STRIDE;
   let plots = 0;
+  // The bins' square lies on the plane at the centre, along the tile's cube face,
+  // and reaches its corner texels with a quad to spare.
+  const radial = Math.hypot(ox, oy, oz);
+  const nx = ox / radial, ny = oy / radial, nz = oz / radial;
+  const U = FACE_U[faceOf(nx, ny, nz)];
+  const lean = U[0] * nx + U[1] * ny + U[2] * nz, unit = Math.sqrt(1 - lean * lean);
+  const ux = (U[0] - lean * nx) / unit, uy = (U[1] - lean * ny) / unit, uz = (U[2] - lean * nz) / unit;
+  const vx = ny * uz - nz * uy, vy = nz * ux - nx * uz, vz = nx * uy - ny * ux;
+  const reach = (TILE_QUADS / 2 + 1) * DIAGONAL * spacings[0];
+  // How far the ground falls below that plane within the square.
+  const drop = (reach * reach) / (2 * radial);
+  // No texel's filter is wider than this.
+  const texel = spacings[0] / TILE_SPLIT;
   // Those narrower than half a texel are left out; should there still be too many, ever wider ones.
-  for (let narrowest = spacings[0] / (2 * TILE_SPLIT), full = true; full; narrowest *= 2) {
+  for (let narrowest = texel / 2, full = true; full; narrowest *= 2) {
     plots = 0;
+    entries = 0;
     full = false;
     scan: for (const town of towns) {
       const { centre: c, e1, e2, plots: data } = town;
@@ -277,14 +338,26 @@ export function pack(
         const my = c[1] - oy + x * e1[1] + y * e2[1];
         const mz = c[2] - oz + x * e1[2] + y * e2[2];
         if (Math.hypot(mx, my, mz) > radius + Math.hypot(half, deep)) continue;
-        if (plots === MAX_PLOTS) {
+        const dx = cos * e1[0] + sin * e2[0], dy = cos * e1[1] + sin * e2[1], dz = cos * e1[2] + sin * e2[2];
+        const wx = cos * e2[0] - sin * e1[0], wy = cos * e2[1] - sin * e1[1], wz = cos * e2[2] - sin * e1[2];
+        const before = entries;
+        const room = enter(
+          plots, reach,
+          ux * wx + uy * wy + uz * wz, vx * wx + vy * wy + vz * wz, mx * wx + my * wy + mz * wz,
+          half + texel + drop * Math.abs(nx * wx + ny * wy + nz * wz),
+          ux * dx + uy * dy + uz * dz, vx * dx + vy * dy + vz * dz, mx * dx + my * dy + mz * dz,
+          deep + texel + drop * Math.abs(nx * dx + ny * dy + nz * dz),
+        );
+        // Beyond the square, where no texel is.
+        if (room && entries === before) continue;
+        if (!room || plots === MAX_PLOTS) {
           full = true;
           break scan;
         }
         const at = plotsAt + plots++ * STRIDE;
         out[at] = mx; out[at + 1] = my; out[at + 2] = mz; out[at + 3] = half;
-        out[at + 4] = cos * e1[0] + sin * e2[0]; out[at + 5] = cos * e1[1] + sin * e2[1]; out[at + 6] = cos * e1[2] + sin * e2[2]; out[at + 7] = deep;
-        out[at + 8] = cos * e2[0] - sin * e1[0]; out[at + 9] = cos * e2[1] - sin * e1[1]; out[at + 10] = cos * e2[2] - sin * e1[2];
+        out[at + 4] = dx; out[at + 5] = dy; out[at + 6] = dz; out[at + 7] = deep;
+        out[at + 8] = wx; out[at + 9] = wy; out[at + 10] = wz;
         out[at + 11] = data[k + 6] + 16 * (data[k + 7] % 1024);
       }
     }
@@ -293,7 +366,23 @@ export function pack(
   out[1] = areaCount;
   out[2] = plots;
   out[3] = plots === 0 ? 0 : plotsAt;
-  return segments === 0 && plots === 0 ? 0 : plotsAt + plots * STRIDE;
+  if (plots === 0) return segments === 0 ? 0 : plotsAt;
+
+  const index = plotsAt + plots * STRIDE, lists = index + INDEX_WORDS;
+  const narrow = BINS / (2 * reach);
+  out[index] = ux * narrow; out[index + 1] = uy * narrow; out[index + 2] = uz * narrow;
+  out[index + 3] = vx * narrow; out[index + 4] = vy * narrow; out[index + 5] = vz * narrow;
+  // Count each bin, turn the counts into starts, then deal the entries out in turn.
+  binEnd.fill(0);
+  for (let i = 0; i < entries; i++) binEnd[entryBin[i]]++;
+  for (let bin = 0, start = 0; bin < BINS * BINS; bin++) {
+    const count = binEnd[bin];
+    out[index + 6 + bin] = binEnd[bin] = start;
+    start += count;
+  }
+  out[index + 6 + BINS * BINS] = entries;
+  for (let i = 0; i < entries; i++) out[lists + binEnd[entryBin[i]]++] = entryPlot[i];
+  return lists + entries;
 }
 
 /** Distance from (x, y, z) to the segment at `at`; `along` receives the position on it. */
