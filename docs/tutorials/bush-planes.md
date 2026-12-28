@@ -51,6 +51,12 @@ The jet and the transports need long airfields, of 2000 m or more (`LONG` in `ai
 
 `main.ts` counts a flight from 3 m above the ground until the plane is at rest, keeps the sink speed of the touchdown, and names the airfield whose runway it stopped on. `surface.kind` tells whether the gear suits what it touched.
 
-## 9. Step aside for the editor
+## 9. Choose before you fly
+
+`lobby.ts` is the screen at the start: a name and who is on, then the plane, its gear and the airfield. `net.ts` asks the relay who is closest, joins over WebRTC and sends the plane's state ten times a second; without a relay you fly alone. `turntable.ts` shows the chosen plane turning in a canvas of its own, with the small renderer of `examples/shared/draw.ts` and not the engine's.
+
+The lobby is a direct child of `#ui` with `aria-modal="true"`. While it is not hidden, the editor leaves the keys alone, so that Enter and `V` go to the name being typed.
+
+## 10. Step aside for the editor
 
 `examples/shared/editing.ts` watches `broland.editing`, lifts the camera when the editor opens and flies it back afterwards. While `edit.away` the plane is not stepped, so it hangs where it was.

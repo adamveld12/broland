@@ -1,6 +1,6 @@
 # Bushwhacker: flying together
 
-Bushwhacker is a planned multiplayer version of the [bush plane game](../tutorials/bush-planes.md): hundreds to a few thousand players in one world, who give a name, pick one of the six aircraft and fly. **The relay server exists, in [games/bushwhacker/relay/](../../games/bushwhacker/relay/README.md). The game does not yet**: nothing you can open in a browser connects to it. This page says how the two are meant to work. The full protocol is in [the design](../design/bushwhacker.md).
+Bushwhacker is a planned multiplayer version of the [bush plane game](../tutorials/bush-planes.md): hundreds to a few thousand players in one world, who give a name, pick one of the six aircraft and fly. **The [relay server](../../games/bushwhacker/relay/README.md) and the game's lobby exist**: you can join, see who is closest and fly, and the others are told where you are. Their planes are not drawn yet. This page says how it is all meant to work. The full protocol is in [the design](../design/bushwhacker.md).
 
 ## Each browser flies only its own plane
 
@@ -13,6 +13,10 @@ There are no plane collisions, accounts or rooms. The editor is off, so that eve
 A browser connects to the relay, not to other players, so its upload does not grow with the number of players. A WebSocket server would be simpler to host, but it delivers in order: one lost packet holds back every later one. A WebRTC data channel can drop a late update instead. Each connection has two: a reliable one for joining, names and who is near, and an unreliable one for states of 23 bytes, ten times a second.
 
 The price is that a network that blocks UDP cannot join, as there is no TURN server.
+
+## Anyone can see who is on
+
+The lobby shows the number of players and the names, planes and distances of the 10 closest before you join, so the relay answers that to anyone who asks.
 
 ## Nearby planes matter most
 

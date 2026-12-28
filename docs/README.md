@@ -4,7 +4,7 @@ BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws a
 
 ![The planet from orbit](images/planet-orbit.webp)
 
-**[Open the engine](https://broland-docs.surge.sh/engine/)** in a browser with WebGPU: a current Chrome, Edge or Safari. Or play a game built on it: **[Sailing](https://broland-docs.surge.sh/examples/sailing/)**, **[Bush planes](https://broland-docs.surge.sh/games/bushwhacker/)** or **[Backcountry](https://broland-docs.surge.sh/examples/backcountry/)**. The **[flight lab](https://broland-docs.surge.sh/examples/flight-lab/)** shows the bush plane game's aircraft and their numbers.
+**[Open the engine](https://broland-docs.surge.sh/engine/)** in a browser with WebGPU: a current Chrome, Edge or Safari. Or play a game built on it: **[Sailing](https://broland-docs.surge.sh/examples/sailing/)**, **[Bush Whacker](https://broland-docs.surge.sh/games/bushwhacker/)** or **[Backcountry](https://broland-docs.surge.sh/examples/backcountry/)**. The **[flight lab](https://broland-docs.surge.sh/examples/flight-lab/)** shows the bush plane game's aircraft and their numbers.
 
 To build on it, import it into [a page of your own](how-to/use-it-in-your-page.md):
 
@@ -48,7 +48,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Save and share a world](how-to/save-and-share-a-world.md)
 
 **Multiplayer**
-- [Run the Bushwhacker relay](how-to/run-the-bushwhacker-relay.md): the server is built, the game is not yet
+- [Run the Bushwhacker relay](how-to/run-the-bushwhacker-relay.md): the server behind the game's lobby
 
 **Working on the engine**
 - [Run and build](how-to/run-and-build.md)

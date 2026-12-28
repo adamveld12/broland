@@ -17,7 +17,7 @@ A game is a page of its own that loads the engine, unchanged, and then itself. I
 | `assets/` | The kit as delivered. |
 | `README.md` | Keys, files, and what is left out. |
 
-Shared by all games, in `examples/shared/`: `model.ts` reads a GLB and draws it with the engine's light, `screen.ts` shows a canvas on a mesh, for gauges and maps, `editing.ts` gives the camera to the editor and back, and `broland.ts` has the type of `window.broland`. Add a file there only when two games need it.
+Shared by all games, in `examples/shared/`: `model.ts` reads a GLB and draws it with the engine's light, `draw.ts` draws one in a small canvas without the engine, `screen.ts` shows a canvas on a mesh, for gauges and maps, `editing.ts` gives the camera to the editor and back, and `broland.ts` has the type of `window.broland`. Add a file there only when two games need it.
 
 ## The kit
 
@@ -35,6 +35,7 @@ Shared by all games, in `examples/shared/`: `model.ts` reads a GLB and draws it 
 - A thing in the sea gets a `sim.hull`, moved every step, and closed when it starts over. What floats and should rock samples with `sim.probe({ wakes: true, except: hull })`.
 - The game's keys must not reach the engine: listen on the window in the capture phase, and stop those you use. Let every key through while the editor is open. Release held keys on `blur`.
 - The engine captures the mouse on a click. Stop the click on the canvas, except in the editor.
+- A screen over the view is a child of `#ui` with `aria-modal="true"`: the editor then leaves the keys alone. Stop them for the rest of the engine yourself, as `games/bushwhacker/client/main.ts` does.
 - Call `editing()` before adding your step listeners, and do nothing in them while `away` is true.
 - A game with a world of its own keeps it as a `.planet` file, and loads it with `broland.world.load` only if `broland.world.name` is another: it replaces the player's saved world, so say so. A script beside it makes the file, as `airfields.ts` does.
 - Build the card and its rows with `card` and `element` from `src/shell/dom.ts` (see `hermes-ui`). Keep it clear of the bottom left card, which opens the editor, in a window 773 px high.

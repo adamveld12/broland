@@ -79,7 +79,7 @@ export interface Pose {
 
 /** What bush-planes.js, loaded before the game, offers; see assets/START-HERE.md. */
 declare const BushPlanes: {
-  fleet: readonly { id: PlaneId; gearNodes?: string[] }[];
+  fleet: readonly (PlaneState["p"] & { id: PlaneId; gearNodes?: string[] })[];
   mount(options: {
     sim: Pick<Simulators, "frame" | "probe" | "onStep">;
     id: PlaneId;
@@ -94,6 +94,9 @@ declare const BushPlanes: {
 
 /** What the kit's airframe needs to know of a state. */
 export const rigInputs = (state: PlaneState): object => BushPlanes.rigInputs(state);
+
+/** The kit's description of a plane. */
+export const config = (id: PlaneId): PlaneState["p"] => BushPlanes.fleet.find((plane) => plane.id === id)!;
 
 /** The nodes of the bush plane's model that belong to other gear than `id`'s. */
 export const otherGear = (id: Gear): string[] =>

@@ -7,7 +7,8 @@
 #ui:not(.editing) .places,
 #ui:not(.editing) > .readout dl,
 #ui:not(.editing) .corner > button:first-child,
-#ui.editing > :is(.cards, .start) {
+#ui.editing > :is(.cards, .lobby),
+#ui:not(.editing):has(> .lobby:not([hidden])) > :not(.lobby, .fatal) {
   display: none;
 }
 
@@ -16,19 +17,61 @@
   bottom: 12px;
 }
 
-.start {
+/* Over the whole view, which shows through between its cards. */
+.lobby {
+  zoom: var(--scale);
   position: absolute;
-  top: 80px;
-  left: 0;
-  right: 0;
-  width: 440px;
-  margin: 0 auto;
-  max-height: calc(100% - 92px);
+  inset: 0;
+  padding: 16px;
+  display: grid;
+  /* The middle holds the cards, one column of them or two. */
+  grid-template-columns: 1fr minmax(0, 720px) 1fr;
+  align-content: start;
+  gap: 16px;
   overflow-y: auto;
   pointer-events: auto;
 }
 
-.start > div,
+.lobby.choosing {
+  grid-template-columns: 1fr minmax(0, 640px) minmax(0, 480px) 1fr;
+}
+
+.lobby > .title {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.lobby h1 {
+  margin: 0;
+  font: 400 24px/1.3 var(--mono);
+}
+
+.lobby > .title + .column {
+  grid-column: 2;
+}
+
+.lobby .column {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+.lobby form {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+
+.lobby form > div {
+  flex: 1;
+}
+
+.lobby canvas {
+  width: 100%;
+  height: 240px;
+}
+
+.lobby .hangar > div,
 .cards section > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -64,7 +107,7 @@
 }
 
 .cards[hidden],
-.start[hidden] {
+.lobby[hidden] {
   display: none;
 }
 
@@ -87,7 +130,7 @@
 
 .cards dl > [hidden],
 .cards fieldset[hidden],
-.start fieldset[hidden],
+.lobby p:empty,
 .cards p:empty,
 .cards.pilot .gauged {
   display: none;

@@ -1,6 +1,6 @@
-# Bush planes
+# Bush Whacker
 
-The start of [Bushwhacker](../../../docs/design/bushwhacker.md), still for one player. A flying game beside the engine: the kit's six aircraft, airfields in every biome, and hops between them. It shows how to bring a saved world, fly a simulation on `broland.sim`, draw your own things through `broland.scene`, and step aside while the world editor is open. How it is built: [the tutorial](../../../docs/tutorials/bush-planes.md).
+A lobby to join and choose a plane in, and then the bush plane game. Other players' planes are not drawn yet: see [the design](../../../docs/design/bushwhacker.md). A flying game beside the engine: the kit's six aircraft, airfields in every biome, and hops between them. It shows how to bring a saved world, fly a simulation on `broland.sim`, draw your own things through `broland.scene`, and step aside while the world editor is open. How it is built: [the tutorial](../../../docs/tutorials/bush-planes.md).
 
 ## Run
 
@@ -15,12 +15,12 @@ mise exec -- bunx serve dist-examples/bushwhacker
 |---|---|
 | Bush plane on wheels (Kestrel) | Land airfields |
 | Bush plane on floats (Osprey) | Water lanes |
-| Bush plane on skis (Lynx) | Land airfields; meant for snow |
+| Bush plane on skis (Lynx) | Snow fields |
 | Veyra S2, twin jet | Long airfields (2000 m or more) that are not snow |
 | Torren T4, four-engine transport | Long airfields that are not snow |
-| Torren T4 Polar, with skis and wheels | Long airfields, snow included |
+| Torren T4 Polar, with skis and wheels | Skis: the long snow field. Wheels: the other long airfields |
 
-The start card picks the aircraft, the airfield and whether to start on the runway or in the air (150 m up for the bush plane, 500 m for the others). The bush plane's gear is chosen there too, and can be changed on the **Airfields** card while it stands still on an airfield that suits the new gear.
+The lobby asks for a name and shows who is on. After joining, or with **Fly alone** when the server does not answer, it picks the aircraft, its gear, the airfield and whether to start on the runway or in the air (150 m up for the bush plane, 500 m for the others). Airfields that do not suit are greyed out. The bush plane's gear can also be changed on the **Airfields** card while it stands still on an airfield that suits the new gear.
 
 ## Keys
 
@@ -64,7 +64,10 @@ In the pilot's view, a click on a cockpit switch works it; Shift-click steps fla
 | `camera.ts` | The camera views. |
 | `cockpit.ts`, `instruments.d.ts` | The gauges, switches and pilot's eye, read from the plane's model, and the types of the kit's painter. |
 | `markers.ts` | Cones, boards, buoys, windsocks and beacons. |
-| `hud.ts` | The start card and the flight cards. |
+| `lobby.ts` | The screen before a flight: joining, who is on, the plane and the airfield. |
+| `net.ts` | The relay: who is on, joining, sending the plane's state. |
+| `turntable.ts` | The chosen plane, turning. |
+| `hud.ts` | The flight cards. |
 | `airfields.json` | Name, biome, surface, middle, heading, length and width of each airfield. |
 | `airfields-shared.ts` | What the game and the world script both use. |
 | `airfields.ts`, `airfields.planet` | The script that makes the world, and the world. |
@@ -73,7 +76,7 @@ In the pilot's view, a click on a cockpit switch works it; Shift-click steps fla
 
 The [flight lab](https://broland-docs.surge.sh/examples/flight-lab/) shows the aircraft and their numbers. Specifications (PDF): [Kestrel](https://broland-docs.surge.sh/examples/flight-lab/kestrel.pdf), [Osprey](https://broland-docs.surge.sh/examples/flight-lab/osprey.pdf), [Lynx](https://broland-docs.surge.sh/examples/flight-lab/lynx.pdf), [Veyra](https://broland-docs.surge.sh/examples/flight-lab/veyra.pdf), [Torren](https://broland-docs.surge.sh/examples/flight-lab/torren.pdf), [Torren Polar](https://broland-docs.surge.sh/examples/flight-lab/torrenpolar.pdf).
 
-`examples/shared/` draws the models (`model.ts`) and the gauges (`screen.ts`), says what the engine leaves on `window` (`broland.ts`) and hands the camera to the editor (`editing.ts`).
+`examples/shared/` draws the models (`model.ts`, and `draw.ts` in the lobby) and the gauges (`screen.ts`), says what the engine leaves on `window` (`broland.ts`) and hands the camera to the editor (`editing.ts`).
 
 ## Assistance
 
@@ -99,7 +102,7 @@ It prints each runway's grade. The game replaces a stored world that has another
 
 - The jet and the transports have no help in flying or on the ground.
 - There is no cargo to load: the ramp only opens and closes.
-- The multiplayer game is not built.
+- Other players are only listed in the lobby, not drawn. There is no automatic reconnect.
 - The taxi and landing lights glow but light nothing: the engine has no lights of a game's own.
 - Only the wing and fuselage strike trees, and only their trunks, up to the tree's height: wheels, skis, floats, the fin and the leaves pass through, as do creeping plants and trees not yet built.
 - Fuel lasts for hours; coming to rest on an airfield fills the tank.

@@ -14,7 +14,8 @@ import { Camera, VIEWS } from "./camera.ts";
 import { cockpits, type Cockpit } from "./cockpit.ts";
 import { isBush, modelFile, mount, otherGear, threshold, type Controls, type Flight, type Gear, type Place, type PlaneId, type PlaneState, type Pose } from "./flight.ts";
 import { Floats } from "./floats.ts";
-import { describe, flightCards, startCard, suits } from "./hud.ts";
+import { describe, flightCards, suits } from "./hud.ts";
+import { lobby } from "./lobby.ts";
 import { Markers } from "./markers.ts";
 import { fitted, flip, Pilot, switches, type Channel } from "./pilot.ts";
 import { rig, type Rig } from "./rig.ts";
@@ -76,6 +77,8 @@ async function start(broland: Broland): Promise<void> {
   let assist = localStorage.getItem(ASSIST) !== "off";
   let animate: Rig | null = null;
   let flying = false;
+  /** Whether there was a flight yet: before it the other players are told of no position. */
+  let flown = false;
   /** Whether "start over" puts the plane in the air, and whether it has not been flown since it was chosen. */
   let inAir = false, fresh = true;
   /** Counts the choices, so that a model that loads late is not put over a newer one. */
@@ -92,22 +95,24 @@ async function start(broland: Broland): Promise<void> {
     opened: () => held.clear(),
   });
 
-  const menu = startCard(ui, AIRFIELDS, {
+  const menu = lobby(ui, AIRFIELDS, {
     choose: (chosen, field, air) => void choose(chosen, field, air),
     fly() {
-      flying = true;
+      flying = flown = true;
       cards.root.hidden = false;
       // A plane in the air has flown on by itself under the card.
       if (fresh) startOver();
       fresh = false;
     },
     restore: () => void restore(),
+    lost: (reason) => void (message = `${reason} You are flying alone.`),
+    place: (field) => along(R, field, 0).map((c) => c * R) as unknown as Vec3,
   });
   const cards = flightCards(ui, {
     menu() {
       flying = false;
-      menu.root.hidden = false;
       cards.root.hidden = true;
+      menu.open();
     },
     goal: (name) => void (goal = AIRFIELDS.find((f) => f.name === name) ?? null),
     gear: changeGear,
@@ -215,6 +220,8 @@ async function start(broland: Broland): Promise<void> {
     Number(more.some((k) => held.has(k))) - Number(less.some((k) => held.has(k)));
   // Ahead of the engine's listeners. The editor gets every key.
   window.addEventListener("keydown", (event) => {
+    // The lobby gets its keys from the browser; the engine gets none.
+    if (!menu.root.hidden && !edit.away) return event.stopPropagation();
     if (edit.away || !flying || event.ctrlKey || event.metaKey || event.altKey || !KEYS.includes(event.code)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -413,6 +420,7 @@ async function start(broland: Broland): Promise<void> {
     const elapsed = Math.min((time - last) / 1000, 0.1);
     last = time;
     pose = now;
+    if (flown) menu.link?.state(now, set);
     const { model, spinners } = look!;
     animate ??= rig(model, now.state.p);
     animate.step(now.state, set, now.step.dt);

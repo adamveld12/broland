@@ -30,7 +30,7 @@ Also see Sailing game (time and weather, mouse capture, shadows, jumps) and Any 
 - [ ] A field of view a game can set. `sim.look` keeps 60°, the cockpit view included. [`docs/reference/simulator-api.md`, `games/bushwhacker/client/camera.ts`]
 - [ ] Help in flying and on the ground for the jet and the transports. Only the bush plane has it. [`games/bushwhacker/client/pilot.ts`]
 - [ ] Cargo to load through the transports' ramp. It only opens and closes. [`games/bushwhacker/client/main.ts`]
-- [ ] The multiplayer game. Its relay is built; the game is not. [`docs/design/bushwhacker.md`]
+- [ ] The multiplayer game. Its relay and lobby are built; other players' planes are not drawn. [`docs/design/bushwhacker.md`]
 
 ## Car
 

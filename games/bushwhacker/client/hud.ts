@@ -4,16 +4,7 @@ import { choiceRow, selectRow } from "../../../src/studio/controls.ts";
 import { LONG, type Airfield } from "./airfields-shared.ts";
 import { isBush, type Gear, type PlaneId } from "./flight.ts";
 
-type Aircraft = "bush" | Exclude<PlaneId, Gear>;
-
-const AIRCRAFT: readonly { id: Aircraft; name: string; title: string }[] = [
-  { id: "bush", name: "Bush plane", title: "Two seats, one propeller: for short strips, snow and water" },
-  { id: "veyra", name: "Veyra S2", title: "Twin jet: long runways only" },
-  { id: "torren", name: "Torren T4", title: "Four-engine transport: long runways only" },
-  { id: "torrenpolar", name: "Torren T4 Polar", title: "With skis: long runways and the long snow field" },
-];
-
-const GEARS: readonly { id: Gear; name: string; title: string }[] = [
+export const GEARS: readonly { id: Gear; name: string; title: string }[] = [
   { id: "kestrel", name: "Wheels", title: "Big tires, for land" },
   { id: "lynx", name: "Skis", title: "Skis, for snow" },
   { id: "osprey", name: "Floats", title: "Floats, for water" },
@@ -51,80 +42,6 @@ function readouts(parent: HTMLElement): (name: string, kind?: string) => (text: 
       if (value.hidden !== (text === null)) label.hidden = value.hidden = text === null;
       if (text !== null && value.textContent !== text) value.textContent = text;
     };
-  };
-}
-
-export function startCard(ui: HTMLElement, airfields: readonly Airfield[], on: {
-  choose(plane: PlaneId, field: Airfield, air: boolean): void;
-  fly(): void;
-  restore(): void;
-}) {
-  const { root, body } = card(ui, "start", "Bush planes");
-  element(body, "p", "", "Choose a plane and where to start. Take off, find another airfield and come to rest on it.");
-  let aircraft: Aircraft = "bush", gear: Gear = "kestrel", air = false;
-  const plane = (): PlaneId => (aircraft === "bush" ? gear : aircraft);
-  const planes = choiceRow<Aircraft>(body, "Aircraft", AIRCRAFT, (id) => {
-    aircraft = id;
-    fill();
-  });
-  planes.set(aircraft);
-  const gears = choiceRow<Gear>(body, "Landing gear", GEARS, (id) => {
-    gear = id;
-    fill();
-  });
-  gears.set(gear);
-  const about = element(body, "p");
-  let field = airfields[0];
-  const fields = selectRow(body, "Airfield", airfields.map((f) => [f.name, describe(f)] as const), (name) => {
-    field = airfields.find((f) => f.name === name)!;
-    on.choose(plane(), field, air);
-  });
-  const starts = choiceRow<"ground" | "air">(body, "Start", [{ id: "ground", name: "On the runway" }, { id: "air", name: "In the air" }], (id) => {
-    air = id === "air";
-    on.choose(plane(), field, air);
-  });
-  starts.set("ground");
-  const select = fields.row.querySelector("select")!;
-  /** Offers the airfields the plane can use. */
-  const fill = (): void => {
-    const id = plane();
-    gears.row.hidden = aircraft !== "bush";
-    about.textContent = (aircraft === "bush" ? GEARS.find((g) => g.id === gear)! : AIRCRAFT.find((a) => a.id === aircraft)!).title;
-    for (const option of select.options) option.hidden = option.disabled = !suits(id, airfields.find((f) => f.name === option.value)!);
-    // Skis start on snow and tires off it, unless told otherwise.
-    const likes = (f: Airfield): boolean => suits(id, f) && (!isBush(id) || (id === "lynx") === (f.surface === "snow"));
-    if (!likes(field)) field = airfields.find(likes) ?? field;
-    fields.set(field.name);
-    on.choose(id, field, air);
-  };
-  const note = element(body, "p");
-  note.setAttribute("role", "status");
-  const actions = element(body, "div", "actions");
-  const go = button(actions, "Fly", () => {
-    root.hidden = true;
-    on.fly();
-  }, "h-button primary");
-  const restore = button(actions, "Restore airfields", () => on.restore());
-  restore.title = "Loads the game's world again, undoing your edits";
-  go.disabled = restore.disabled = true;
-  return {
-    root,
-    say: (text: string): void => void (note.textContent = text),
-    /** Shows what is being flown, after a change of gear on an airfield. */
-    show(id: Gear, at: Airfield): void {
-      gear = id;
-      field = at;
-      gears.set(id);
-      about.textContent = GEARS.find((g) => g.id === id)!.title;
-      for (const option of select.options) option.hidden = option.disabled = !suits(id, airfields.find((f) => f.name === option.value)!);
-      fields.set(at.name);
-    },
-    /** Once the world is loaded. */
-    ready(): void {
-      note.textContent = "";
-      go.disabled = restore.disabled = false;
-      fill();
-    },
   };
 }
 
