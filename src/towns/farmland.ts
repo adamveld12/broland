@@ -421,7 +421,17 @@ class Farmland {
   private fields(side: number, boxes: Boxes): Field[] {
     const { grid, outline, network, settings, seed } = this;
     const arable = (x: number, y: number): boolean =>
-      grid.dry(x, y) && !(grid.slope(x, y) > settings.steepest) && this.wood[grid.at(x, y)] !== 1;
+      grid.dry(x, y) && !(grid.slope(x, y) > settings.steepest);
+    // Woods end where a field does: cut round them, the fields would all come out small.
+    const wooded = (b: Box): boolean => {
+      let trees = 0, all = 0;
+      everywhere(b, 8, (x, y) => {
+        all++;
+        if (this.wood[grid.at(x, y)] === 1) trees++;
+        return true;
+      });
+      return trees > all / 2;
+    };
     const clear = (b: Box): boolean => {
       const r = radiusOf(b) + 1;
       return !boxes.some(b.x - r, b.y - r, b.x + r, b.y + r, (o) => overlap(b, o, 1))
@@ -439,7 +449,7 @@ class Farmland {
       }
     }
     const axis = longAxis(outline);
-    const sizes = { long: 1.4 * side, short: Math.max(16, 0.18 * side), small: (0.8 * side) ** 2 };
+    const sizes = { long: 1.4 * side, short: Math.max(16, 0.18 * side), small: (0.8 * side) ** 2, trims: true };
     return middles.flatMap(([x, y], k) => {
       // Its patch is what of the outline is nearer to its middle than to any other.
       let patch = outline;
@@ -455,7 +465,7 @@ class Farmland {
       const free = (b: Box): boolean => contains(patch, b) && clear(b);
       const { pieces } = cutFields(patch, yaw, sizes, hash, free);
       grow(pieces, yaw, sizes.long, free);
-      return pieces.map((p): Field => ({ box: boxOf(p, yaw), seed: p.seed, kind: "meadow" }));
+      return pieces.map((p): Field => ({ box: boxOf(p, yaw), seed: p.seed, kind: "meadow" })).filter((f) => !wooded(f.box));
     });
   }
 

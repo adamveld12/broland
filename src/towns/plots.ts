@@ -66,7 +66,12 @@ export interface Sizes {
   readonly long: number;
   readonly short: number;
   readonly small: number;
+  /** A field with something in its way is made smaller and the rest cut on, rather than halved: larger fields. */
+  readonly trims?: boolean;
 }
+/** What is tried of a blocked field: its share of the area, and of both sides, largest first. */
+const TRIMS = [1, 0.85, 0.7, 0.55, 0.4].flatMap((wide) => [1, 0.85, 0.7, 0.55, 0.4].map((deep) => [wide * deep, wide, deep] as const))
+  .slice(1).sort((a, b) => b[0] - a[0]);
 
 /** Which of the fields' sides are fenced or hedged. */
 export interface Fencing {
@@ -245,7 +250,7 @@ export function boxOf({ a0, a1, b0, b1 }: Piece, yaw: number): Box {
 export function cutFields(
   outline: readonly Point[],
   yaw: number,
-  { long: longest, short, small }: Sizes,
+  { long: longest, short, small, trims }: Sizes,
   hash: number,
   free: (b: Box) => boolean,
 ): { pieces: Piece[]; span: readonly [number, number, number, number] } {
@@ -257,6 +262,7 @@ export function cutFields(
   const pieces: Piece[] = [];
   const cut = (a0: number, a1: number, b0: number, b1: number, hash: number): void => {
     const along = a1 - a0, across = b1 - b0, long = Math.max(along, across);
+    if (trims && Math.min(along, across) < short) return;
     if (long <= longest) {
       const piece = { a0, a1, b0, b1, seed: mix(hash, 2) };
       const b = boxOf(piece, yaw);
@@ -266,6 +272,25 @@ export function cutFields(
         return;
       }
       if (long < 2 * short || (!inside && !atEdge(b, 0))) return;
+      if (trims) {
+        for (const [share, wide, deep] of TRIMS) {
+          const w = along * wide, d = across * deep;
+          if (share * along * across < small / 4 || Math.min(w, d) < short) continue;
+          for (const s of [0, 1, 0.5]) {
+            for (const t of [0, 1, 0.5]) {
+              const c0 = a0 + (along - w) * s, d0 = b0 + (across - d) * t, c1 = c0 + w, d1 = d0 + d;
+              const part = { a0: c0, a1: c1, b0: d0, b1: d1, seed: piece.seed };
+              if (!free(boxOf(part, yaw))) continue;
+              pieces.push(part);
+              cut(a0, c0, b0, b1, mix(hash, 6));
+              cut(c1, a1, b0, b1, mix(hash, 7));
+              cut(c0, c1, b0, d0, mix(hash, 8));
+              cut(c0, c1, d1, b1, mix(hash, 9));
+              return;
+            }
+          }
+        }
+      }
     }
     const t = 0.4 + 0.2 * unit(hash, 3);
     if (along >= across) {

@@ -80,7 +80,7 @@ A preset does not change the rows under Buildings.
 
 | Field | Values | Meaning |
 |---|---|---|
-| Field size | 30 to 250 m | Usual side of a field. |
+| Field size | 30 to 250 m | Usual side of a field. Fields are smaller where something is in their way, and larger than asked where an area would need more than 1,000. |
 | Farmed | 0 to 1 | Share of the land outside the woods that is farmed. |
 | Pasture | 0 to 1 | Share of the fields that are pasture rather than crops. |
 | Steepest ground | 5 to 40% | Steepest ground that is farmed. |
