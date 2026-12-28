@@ -5,7 +5,7 @@
  */
 import { type Vec3 } from "../contracts.ts";
 import type { GroundFeatures } from "../planet/terrain.ts";
-import { FOOTPRINT, type TownGround } from "./types.ts";
+import { FOOTPRINT, PLOT, type TownGround } from "./types.ts";
 import { deckHeight, filteredHeight, finestSpacing, nearestEdges, pack, SHAPE_WORDS, waterLevel, type PackedArea, type PackedCurve } from "./shape.ts";
 
 /** From `Vectors.snapshot`: plain data that can be posted to a worker. */
@@ -25,13 +25,15 @@ export interface GroundEdges {
   readonly building: number;
   /** Share of the trees kept there: 1 outside any town's clearing. */
   readonly trees: number;
+  /** Index in PLOTS of src/towns/types.ts of the yard or field there, -1 for none. */
+  readonly plot: number;
 }
 
 /** Side of the cells whose clipped features are cached, metres. */
 const CELL = 128;
 const MAX_CELLS = 2048;
-const OPEN: GroundEdges = { water: Infinity, road: Infinity, deck: Infinity, building: Infinity, trees: 1 };
-/** Side of the buckets that footprints are found by, metres. */
+const OPEN: GroundEdges = { water: Infinity, road: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
+/** Side of the buckets that footprints and plots are found by, metres. */
 const BUCKET = 16;
 /** Walls further off than this are not told of, metres. */
 const WALL_REACH = 8;
@@ -49,10 +51,23 @@ interface TownIndex {
   readonly maxY: number;
   /** For each bucket, where the footprints that may be near it start in `ground.footprints`. */
   readonly buckets: ReadonlyMap<number, readonly number[]>;
+  /** For each bucket, where the plots that reach into it start in `ground.plots`. */
+  readonly plotBuckets: ReadonlyMap<number, readonly number[]>;
+}
+
+/** Lists `at` in every bucket that the box of half sides (rx, ry) about (x, y) reaches into. */
+function enter(buckets: Map<number, number[]>, at: number, x: number, y: number, rx: number, ry: number): void {
+  for (let i = Math.floor((x - rx) / BUCKET); i <= Math.floor((x + rx) / BUCKET); i++) {
+    for (let j = Math.floor((y - ry) / BUCKET); j <= Math.floor((y + ry) / BUCKET); j++) {
+      const key = bucketKey(i, j), list = buckets.get(key);
+      if (list) list.push(at);
+      else buckets.set(key, [at]);
+    }
+  }
 }
 
 function indexTown(ground: TownGround): TownIndex {
-  const { centre: c, e1, e2, footprints } = ground;
+  const { centre: c, e1, e2, footprints, plots } = ground;
   const clearing = new Float64Array((ground.clearing.length / 3) * 2);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (let i = 0; i < clearing.length / 2; i++) {
@@ -67,17 +82,28 @@ function indexTown(ground: TownGround): TownIndex {
   }
   const buckets = new Map<number, number[]>();
   for (let at = 0; at < footprints.length; at += FOOTPRINT) {
-    const x = footprints[at], y = footprints[at + 1];
     const reach = Math.hypot(footprints[at + 4], footprints[at + 5]) + WALL_REACH;
-    for (let i = Math.floor((x - reach) / BUCKET); i <= Math.floor((x + reach) / BUCKET); i++) {
-      for (let j = Math.floor((y - reach) / BUCKET); j <= Math.floor((y + reach) / BUCKET); j++) {
-        const key = bucketKey(i, j), list = buckets.get(key);
-        if (list) list.push(at);
-        else buckets.set(key, [at]);
-      }
-    }
+    enter(buckets, at, footprints[at], footprints[at + 1], reach, reach);
   }
-  return { ground, clearing, minX, minY, maxX, maxY, buckets };
+  const plotBuckets = new Map<number, number[]>();
+  for (let at = 0; at < plots.length; at += PLOT) {
+    const cos = Math.abs(plots[at + 2]), sin = Math.abs(plots[at + 3]), half = plots[at + 4], deep = plots[at + 5];
+    enter(plotBuckets, at, plots[at], plots[at + 1], cos * deep + sin * half, sin * deep + cos * half);
+  }
+  return { ground, clearing, minX, minY, maxX, maxY, buckets, plotBuckets };
+}
+
+/** The kind of the plot at (x, y) on the town's plane, the last where they overlap; -1 for none. */
+function plotAt(town: TownIndex, x: number, y: number): number {
+  const list = town.plotBuckets.get(bucketKey(Math.floor(x / BUCKET), Math.floor(y / BUCKET)));
+  if (!list) return -1;
+  const p = town.ground.plots;
+  for (let k = list.length - 1; k >= 0; k--) {
+    const at = list[k];
+    const dx = x - p[at], dy = y - p[at + 1], cos = p[at + 2], sin = p[at + 3];
+    if (Math.abs(dy * cos - dx * sin) <= p[at + 4] && Math.abs(dx * cos + dy * sin) <= p[at + 5]) return p[at + 6];
+  }
+  return -1;
 }
 
 /** Signed distance to the nearest wall from (x, y) on the town's plane. */
@@ -188,7 +214,7 @@ export class FeatureSnapshot extends FeatureCells {
 
   override edges(dir: Vec3): GroundEdges {
     const edges = super.edges(dir);
-    let building = Infinity, trees = 1;
+    let building = Infinity, trees = 1, plot = -1;
     for (const town of this.towns) {
       const { centre: c, radius, e1, e2 } = town.ground;
       const dx = dir[0] * this.radius - c[0], dy = dir[1] * this.radius - c[1], dz = dir[2] * this.radius - c[2];
@@ -196,8 +222,10 @@ export class FeatureSnapshot extends FeatureCells {
       const x = dx * e1[0] + dy * e1[1] + dz * e1[2], y = dx * e2[0] + dy * e2[1] + dz * e2[2];
       building = Math.min(building, wallDistance(town, x, y));
       if (inClearing(town, x, y)) trees = Math.min(trees, town.ground.trees);
+      const here = plotAt(town, x, y);
+      if (here >= 0) plot = here;
     }
-    if (building === Infinity && trees === 1) return edges;
-    return { water: edges.water, road: edges.road, deck: edges.deck, building, trees };
+    if (building === Infinity && trees === 1 && plot < 0) return edges;
+    return { water: edges.water, road: edges.road, deck: edges.deck, building, trees, plot };
   }
 }

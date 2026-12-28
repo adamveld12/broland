@@ -4,15 +4,20 @@
  * road gets a path to one. See docs/design/towns-growth.md.
  */
 import { PRESETS, type RoadProfile } from "../roads/profile.ts";
-import { CELL, distanceToSegment, Grid, Line, meet, Network, REACHED, Router, thin, type Node } from "./paths.ts";
-import type { BuildingKind, GrowthSettings, Layout, Looks, Lot, Plan, Point, Site, Street } from "./types.ts";
+import {
+  box, Boxes, CELL, clamp, Grid, inPolygon, Line, meet, mix, Network, overlap, project, radiusOf, REACHED, reaches, Router, thin, unit,
+  type Box, type Node,
+} from "./paths.ts";
+import { layPlots } from "./plots.ts";
+import { PLOTS, type BuildingKind, type GrowthSettings, type Layout, type Looks, type Lot, type Plan, type Point, type Site, type Street } from "./types.ts";
 
 /** Metres of ground sampled around the outline. */
 const MARGIN_CELLS = 4;
 const MOST_CELLS = 400_000;
-/** Least distance from water, and height above it. */
+/** Least distance from water, and height above it, which is asked only this near. */
 const DRY = 8;
-const ABOVE = 1.5;
+const ABOVE = 0.7;
+const SHORE = 30;
 /** Most the ground may fall under a building. */
 const FALL = 2.5;
 /** A house further from a road than this gets a path. */
@@ -21,9 +26,10 @@ const NEAR_ROAD = 25;
 const SLOPE = 0.15;
 /** Room between a building and the edge of a roadway. */
 const VERGE = 1.5;
-/** Room between buildings, and between a farm's and others. */
-const GAP = 2;
-const FARM_GAP = 5;
+/** Least room between houses, the most that a loose village adds to it, and the room round a farm's buildings. */
+const GAP = 5;
+const LOOSE = 8;
+const FARM_GAP = 8;
 const GREEN = 18;
 /** The clearing reaches this far past the buildings, in at most this many points. */
 const CLEARING = 20;
@@ -32,96 +38,12 @@ const CLEARING_POINTS = 48;
 const PASSES = 16;
 const SURE = 12;
 
-function mix(a: number, b: number): number {
-  let h = Math.imul(a ^ Math.imul(b, 0x9e3779b1), 0x85ebca6b);
-  h ^= h >>> 13;
-  h = Math.imul(h, 0xc2b2ae35);
-  return (h ^ (h >>> 16)) >>> 0;
-}
-
-/** A number from 0 to 1 for one use `k` of a hash. */
-const unit = (h: number, k: number): number => mix(h, k) / 4294967296;
-const clamp = (v: number): number => Math.max(0, Math.min(1, v));
-
-/** A rectangle on the ground: a building's footprint, or the green. */
-interface Box {
-  readonly x: number;
-  readonly y: number;
-  readonly yaw: number;
-  readonly width: number;
-  readonly depth: number;
-  /** The way its front looks. */
-  readonly fx: number;
-  readonly fy: number;
-  readonly gap: number;
-}
-
-const box = (x: number, y: number, yaw: number, width: number, depth: number, gap: number): Box =>
-  ({ x, y, yaw, width, depth, gap, fx: Math.cos(yaw), fy: Math.sin(yaw) });
-
-/** Radius of the circle around it. */
-const radiusOf = (b: Box): number => Math.sqrt(b.width * b.width + b.depth * b.depth) / 2;
-
-/** Whether two boxes come nearer than `gap`, by their separating axes. */
-function overlap(a: Box, b: Box, gap: number): boolean {
-  const dx = b.x - a.x, dy = b.y - a.y;
-  for (const { fx, fy } of [a, b]) {
-    for (let side = 0; side < 2; side++) {
-      const nx = side ? -fy : fx, ny = side ? fx : fy;
-      const ra = (Math.abs(a.fx * nx + a.fy * ny) * a.depth + Math.abs(a.fx * ny - a.fy * nx) * a.width) / 2;
-      const rb = (Math.abs(b.fx * nx + b.fy * ny) * b.depth + Math.abs(b.fx * ny - b.fy * nx) * b.width) / 2;
-      if (Math.abs(dx * nx + dy * ny) > ra + rb + gap) return false;
-    }
-  }
-  return true;
-}
-
-/** Whether a piece of line comes nearer than `room` to a box. */
-function reaches(b: Box, ax: number, ay: number, bx: number, by: number, room: number): boolean {
-  // In the box's frame: u along the front, v the way it looks.
-  const au = (ay - b.y) * b.fx - (ax - b.x) * b.fy, av = (ax - b.x) * b.fx + (ay - b.y) * b.fy;
-  const bu = (by - b.y) * b.fx - (bx - b.x) * b.fy, bv = (bx - b.x) * b.fx + (by - b.y) * b.fy;
-  const hu = b.width / 2, hv = b.depth / 2;
-  const out = (u: number, v: number): number => Math.sqrt(Math.max(0, Math.abs(u) - hu) ** 2 + Math.max(0, Math.abs(v) - hv) ** 2);
-  if (out(au, av) < room || out(bu, bv) < room) return true;
-  for (let corner = 0; corner < 4; corner++) {
-    const u = corner & 1 ? hu : -hu, v = corner & 2 ? hv : -hv;
-    if (distanceToSegment(u, v, au, av, bu, bv) < room) return true;
-  }
-  // Right through it: across one of its two middle lines, inside it.
-  return meet(au, av, bu, bv, -hu, 0, hu, 0) >= 0 || meet(au, av, bu, bv, 0, -hv, 0, hv) >= 0;
-}
-
-const BUCKET = 32;
-/** More than any radius of a box. */
-const LARGEST = 24;
-
-/** Boxes by where they are. */
-class Boxes {
-  private readonly buckets = new Map<number, Box[]>();
-
-  add(b: Box): void {
-    const key = Math.floor(b.x / BUCKET) * 65536 + Math.floor(b.y / BUCKET);
-    const bucket = this.buckets.get(key);
-    if (bucket) bucket.push(b);
-    else this.buckets.set(key, [b]);
-  }
-
-  /** Whether `hit` holds for any box that may reach into the rectangle. */
-  some(left: number, low: number, right: number, high: number, hit: (b: Box) => boolean): boolean {
-    for (let x = Math.floor((left - LARGEST) / BUCKET); x <= Math.floor((right + LARGEST) / BUCKET); x++) {
-      for (let y = Math.floor((low - LARGEST) / BUCKET); y <= Math.floor((high + LARGEST) / BUCKET); y++) {
-        if (this.buckets.get(x * 65536 + y)?.some(hit)) return true;
-      }
-    }
-    return false;
-  }
-}
-
 interface Size {
   readonly kind: BuildingKind;
   readonly width: number;
   readonly depth: number;
+  /** Least room to other buildings. */
+  readonly gap: number;
 }
 
 /** Buildings that stand or fall together: one, or a farm. */
@@ -142,6 +64,7 @@ class Village {
   private readonly dead: Uint8Array;
   private readonly cells: number[] = [];
   private middle = 0;
+  private green: Box | null = null;
   /** About how far the village reaches from its middle. */
   private readonly extent: number;
 
@@ -168,25 +91,11 @@ class Village {
 
   private sample(): void {
     const { grid, site } = this;
-    const { cols, rows, i0, j0, inside } = grid;
-    const outline = site.outline;
-    // Scan lines through the cell middles.
-    for (let j = 0; j < rows; j++) {
-      const y = (j0 + j + 0.5) * CELL;
-      const across: number[] = [];
-      for (let k = 0; k < outline.length; k++) {
-        const a = outline[k]!, b = outline[(k + 1) % outline.length]!;
-        if (a[1] > y !== b[1] > y) across.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
-      }
-      across.sort((a, b) => a - b);
-      for (let k = 0; k + 1 < across.length; k += 2) {
-        const from = Math.ceil(across[k]! / CELL - 0.5) - i0, to = Math.floor(across[k + 1]! / CELL - 0.5) - i0;
-        for (let i = Math.max(0, from); i <= Math.min(cols - 1, to); i++) inside[j * cols + i] = 1;
-      }
-    }
+    const { cols, rows, inside } = grid;
     const wanted = new Uint8Array(grid.size);
     for (let c = 0; c < grid.size; c++) {
-      if (!inside[c]) continue;
+      if (!inPolygon(site.outline, grid.x(c), grid.y(c))) continue;
+      inside[c] = 1;
       this.cells.push(c);
       const i = c % cols, j = (c - i) / cols;
       for (let y = Math.max(0, j - MARGIN_CELLS); y <= Math.min(rows - 1, j + MARGIN_CELLS); y++) {
@@ -213,7 +122,7 @@ class Village {
     const { grid } = this;
     const water = grid.sample(grid.water, x, y);
     if (water < DRY) return false;
-    if (water > 20) return true;
+    if (water > SHORE) return true;
     const gx = grid.sample(grid.water, x + CELL, y) - grid.sample(grid.water, x - CELL, y);
     const gy = grid.sample(grid.water, x, y + CELL) - grid.sample(grid.water, x, y - CELL);
     const g = Math.sqrt(gx * gx + gy * gy);
@@ -259,14 +168,8 @@ class Village {
 
   /** Whether a street there already, or about to be, runs too near a box. */
   private crossed(b: Box, proposed: Line | null): boolean {
-    const hit = (line: Line, i: number): boolean => {
-      const p = line.points;
-      return reaches(b, p[2 * i]!, p[2 * i + 1]!, p[2 * i + 2]!, p[2 * i + 3]!, line.half + VERGE);
-    };
-    const r = radiusOf(b) + 12;
-    if (this.network.some(b.x - r, b.y - r, b.x + r, b.y + r, hit)) return true;
-    if (proposed) for (let i = 0; 2 * i + 3 < proposed.points.length; i++) if (hit(proposed, i)) return true;
-    return false;
+    return this.network.touches(b, VERGE)
+      || (proposed !== null && proposed.s.some((_, i) => i + 1 < proposed.s.length && proposed.reaches(b, i, VERGE)));
   }
 
   private fits(b: Box, street: Line | null): boolean {
@@ -282,7 +185,7 @@ class Village {
       highest = Math.max(highest, h);
     }
     if (highest - lowest > FALL || this.slope(b.x, b.y) > this.settings.steepest) return false;
-    const r = radiusOf(b) + FARM_GAP;
+    const r = radiusOf(b) + GAP + LOOSE;
     if (this.boxes.some(b.x - r, b.y - r, b.x + r, b.y + r, (o) => overlap(b, o, Math.max(b.gap, o.gap)))) return false;
     return !this.crossed(b, street);
   }
@@ -325,7 +228,7 @@ class Village {
       const q = line.at(along(size));
       const nx = -q.ty * side, ny = q.tx * side;
       const out = line.half + setback + size.depth / 2;
-      return box(q.x + nx * out, q.y + ny * out, Math.atan2(-ny, -nx), size.width, size.depth, GAP);
+      return box(q.x + nx * out, q.y + ny * out, Math.atan2(-ny, -nx), size.width, size.depth, size.gap);
     };
     const near = network.nearest(x, y, NEAR_ROAD);
     if (near) {
@@ -370,7 +273,8 @@ class Village {
     const kind: BuildingKind = large ? "large" : "house";
     const width = large ? 10 + 4 * unit(hash, 23) : 7 + 4 * unit(hash, 23);
     const depth = large ? 12 + 4 * unit(hash, 24) : 8 + 6 * unit(hash, 24);
-    const sizes: Size[] = [{ kind, width, depth }, { kind: "house", width: Math.max(7, width * 0.75), depth: Math.max(8, depth * 0.75) }];
+    const gap = GAP + LOOSE * (1 - this.settings.closeness) * unit(hash, 30);
+    const sizes: Size[] = [{ kind, width, depth, gap }, { kind: "house", width: Math.max(7, width * 0.75), depth: Math.max(8, depth * 0.75), gap }];
     return (front, street) => {
       for (const size of sizes) {
         const b = front(size);
@@ -382,12 +286,11 @@ class Village {
 
   /** A farmhouse, a barn beside it across the yard, and maybe a shed behind. */
   private farm(hash: number): Arrange {
-    const house: Size = { kind: "house", width: 7 + 4 * unit(hash, 23), depth: 8 + 6 * unit(hash, 24) };
+    const house: Size = { kind: "house", width: 7 + 4 * unit(hash, 23), depth: 8 + 6 * unit(hash, 24), gap: FARM_GAP };
     const long = 16 + 10 * unit(hash, 25), broad = 10 + 4 * unit(hash, 26);
     const wide = 3 + 2 * unit(hash, 27), deep = 4 + 2 * unit(hash, 28);
     return (front, street) => {
-      const first = front(house);
-      const home = box(first.x, first.y, first.yaw, first.width, first.depth, FARM_GAP);
+      const home = front(house);
       if (!this.fits(home, street)) return null;
       const { x, y, yaw, fx, fy } = home;
       for (const side of [1, -1]) {
@@ -456,7 +359,7 @@ class Village {
     for (let k = 0; k < outline.length; k++) {
       const a = outline[k]!, b = outline[(k + 1) % outline.length]!;
       const dx = b[0] - a[0], dy = b[1] - a[1];
-      const t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1));
+      const t = project(x, y, a[0], a[1], b[0], b[1]);
       const d = (x - a[0] - dx * t) ** 2 + (y - a[1] - dy * t) ** 2;
       if (d < distance) {
         best = [a[0] + dx * t, a[1] + dy * t];
@@ -528,8 +431,8 @@ class Village {
     for (const [, c] of ranked.slice(0, 40)) {
       const hash = this.hashOf(c);
       const size: Size = church
-        ? { kind: "church", width: 9 + 3 * unit(hash, 23), depth: 20 + 8 * unit(hash, 24) }
-        : { kind: "house", width: GREEN, depth: GREEN };
+        ? { kind: "church", width: 9 + 3 * unit(hash, 23), depth: 20 + 8 * unit(hash, 24), gap: GAP }
+        : { kind: "house", width: GREEN, depth: GREEN, gap: GAP };
       const group = this.settle(c, grid.x(c), grid.y(c), church ? 8 : VERGE + 1, hash, (front, street) => {
         const b = front(size);
         return this.fits(b, street) ? [this.lot(b, size.kind, hash)] : null;
@@ -537,7 +440,10 @@ class Village {
       if (!group) continue;
       // The green is only room that is kept.
       if (church) this.keep(group);
-      else this.block(group[0]!.box);
+      else {
+        this.green = group[0]!.box;
+        this.block(this.green);
+      }
       return;
     }
   }
@@ -764,7 +670,19 @@ class Village {
       streets.push({ from: number(street.from), to: number(street.to), controls, profile });
     }
     const buildings = standing.flat();
-    return { nodes, streets, lots: buildings.map((b) => b.lot), clearing: this.clearing(buildings.map((b) => b.box)), problem: null };
+    const { plots, borders } = layPlots({
+      outline: this.site.outline,
+      network: this.network,
+      groups: standing.map((group) => group.map((b) => b.lot)),
+      taken: this.green ? [...this.site.taken, this.green] : this.site.taken,
+      dry: (x, y) => this.dry(x, y),
+      slope: (x, y) => this.slope(x, y),
+      height: (x, y) => this.site.height(x, y),
+    }, this.seed, settings);
+    // The first two kinds of plot are the yards.
+    const yards = plots.filter((p) => PLOTS.indexOf(p.kind) < 2).map((p) => box(p.x, p.y, p.yaw, p.width, p.depth, 0));
+    const clearing = this.clearing([...buildings.map((b) => b.box), ...yards]);
+    return { nodes, streets, lots: buildings.map((b) => b.lot), plots, borders, clearing, problem: null };
   }
 }
 
@@ -792,7 +710,7 @@ function hull(points: Point[]): Point[] {
   return [...half(points), ...half(points.toReversed())];
 }
 
-const nothing = (problem: string): Plan => ({ nodes: [], streets: [], lots: [], clearing: [], problem });
+const nothing = (problem: string): Plan => ({ nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [], problem });
 
 function crossesItself(outline: readonly Point[]): boolean {
   const n = outline.length;

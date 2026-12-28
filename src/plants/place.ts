@@ -10,6 +10,7 @@ import { BLOOMS, clearings, groveAt, GROWTH, pickSpecies, spacingOf, standAt, tr
 import { SPECIES, type PlantForm } from "../flora/index.ts";
 import { DENSITY } from "../paint/channels.ts";
 import { biomeAt, BIOMES, climateAt, smoothstep } from "../planet/biomes.ts";
+import { PLOTS, type PlotKind } from "../towns/types.ts";
 import type { FeatureCells } from "../vector/snapshot.ts";
 import type { CpuHeightField } from "../planet/terrain.ts";
 
@@ -83,6 +84,8 @@ const WALL_GRASS = 0.2;
 const WALL_GAP = 0.5;
 /** The tallest shrub or grass between a town's houses, metres. */
 const TOWN_HEIGHT = 1.2;
+/** The tallest shrub or grass on a plot of each kind, metres; 0 where none grows. */
+const PLOT_HEIGHT: Readonly<Record<PlotKind, number>> = { lawn: 0.35, garden: 0.8, meadow: 0.7, wheat: 1, barley: 1, rapeseed: 0, ploughed: 0 };
 /** Wetland ground plants crowd to within this of open water, metres. */
 const REED_BANK = 10;
 /** These also stand this far out into water, metres. */
@@ -93,6 +96,10 @@ const REEDS = idsOf("Common reed", "Cattail", "Papyrus", "Soft rush");
 const THIRSTY = idsOf("Date palm", "Doum palm");
 const THIRST_REACH = 80;
 const BLOOMING = idsOf(...BLOOMS);
+/** The grass of a grain field, whatever grows wild there. */
+const GRAIN: Partial<Record<PlotKind, number>> = Object.fromEntries(
+  Object.entries({ wheat: "Wild oat", barley: "Feather grass" }).map(([kind, name]) => [kind, SPECIES.findIndex((s) => s.name === name)]),
+);
 /** Plants of the outer edge of a pond. */
 const SHORE_PLANTS = idsOf("Common reed", "Cattail", "Papyrus", "Soft rush", "Tussock sedge", "Bigelow sedge", "Curved sedge", "Cotton grass");
 
@@ -349,7 +356,15 @@ export class CellBuilder {
       if ((dx * dx + dy * dy + dz * dz) * this.body.radius ** 2 < radiusOut ** 2) return;
     }
     // Nothing grows in water, on roads or in buildings; trees and shrubs thin out towards the water.
-    const { water, road, deck, building, trees: kept } = this.features.edges(dir);
+    const { water, road, deck, building, trees: kept, plot } = this.features.edges(dir);
+    // Yards are tended and fields cropped: trees only on lawns, shrubs only in gardens, and there a third of all.
+    const kind = plot < 0 ? undefined : PLOTS[plot];
+    if (kind) {
+      if (tree) {
+        if (kind !== "lawn") return;
+      } else if (!PLOT_HEIGHT[kind] || (spec.id === LAYER_SHRUB && kind !== "garden") || (kind === "garden" && unit(mix(h0, 13)) >= 1 / 3)) return;
+      else id = GRAIN[kind] ?? id;
+    }
     const reed = bank === 1 && REEDS.has(id);
     // Blades of grass lean over the edge of a road.
     if (water < (reed ? -REED_WADE : 0) || road < (spec.id === LAYER_GRASS ? 0.3 : 0)) return;
@@ -392,8 +407,13 @@ export class CellBuilder {
     floats[at + 1] = dir[1] * radius - this.oy;
     floats[at + 2] = dir[2] * radius - this.oz;
     const [low, high] = SPECIES[id].height;
-    if (!tree && kept < 1 && low + (high - low) * unit(mix(h0, 5)) > TOWN_HEIGHT) return;
-    let scale = (low + (high - low) * unit(mix(h0, 5))) / (0.5 * (low + high));
+    let tall = low + (high - low) * unit(mix(h0, 5));
+    // On a plot it is cut down; elsewhere between a town's houses the tall ones are left out.
+    if (!tree) {
+      if (kind) tall = Math.min(tall, PLOT_HEIGHT[kind]);
+      else if (kept < 1 && tall > TOWN_HEIGHT) return;
+    }
+    let scale = tall / (0.5 * (low + high));
     if (spec.id === LAYER_SHRUB) scale *= 1 - weights[TUNDRA] * (1 - Math.min(1, TUNDRA_HEIGHT / (0.5 * (low + high))));
     // Stunted towards the tree line.
     if (tree && biome === ALPINE) scale *= 0.6 + 0.4 * smoothstep(-2, 7, temperature);

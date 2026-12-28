@@ -3,7 +3,7 @@ import { button, element, fold } from "../shell/dom.ts";
 import { choiceRow, colourRow, numberRow, selectRow, sliderRow, switchRow } from "../studio/controls.ts";
 import type { Tab } from "../studio/types.ts";
 import {
-  GROWTH_PRESETS, GROWTH_TREES, type GrowthSettings, type Looks, type Middle, type TownDraft, type Wall,
+  GROWTH_PRESETS, GROWTH_TREES, type Borders, type GrowthSettings, type Looks, type Middle, type TownDraft, type Wall,
 } from "./types.ts";
 
 export const TOWN_TOOLS = [
@@ -19,7 +19,7 @@ export type TownChoices = Pick<TownDraft, "seed" | "settings" | "looks" | "trees
 export interface TownState extends TownChoices {
   tool: TownTool;
   /** How the selected town came out; null where the fields describe the next one. */
-  made: { buildings: number; busy: boolean; problem: string | null; room: number | null; edited: boolean } | null;
+  made: { buildings: number; fields: number; busy: boolean; problem: string | null; room: number | null; edited: boolean } | null;
   canDeletePoint: boolean;
 }
 
@@ -39,6 +39,13 @@ const MIDDLES: readonly { id: Middle; name: string }[] = [
   { id: "none", name: "None" },
   { id: "green", name: "Green" },
   { id: "church", name: "Church" },
+];
+
+const BORDERS: readonly { id: Borders; name: string }[] = [
+  { id: "none", name: "None" },
+  { id: "fences", name: "Fences" },
+  { id: "hedges", name: "Hedges" },
+  { id: "both", name: "Both" },
 ];
 
 const WALLS: readonly { id: Wall; name: string }[] = [
@@ -88,6 +95,9 @@ export class TownsTab implements Tab {
     const trees = share(body, "Trees kept", ["Cleared", "All"], (v) => editor.setTown({ trees: v }));
     const steepest = numberRow(body, "Steepest ground", "%", 5, 40, 1, (v) => set({ steepest: v / 100 }));
     const middle = choiceRow<Middle>(body, "Middle", MIDDLES, (id) => set({ middle: id }));
+    const yards = share(body, "Yards", ["None", "All"], (v) => set({ yards: v }));
+    const fields = share(body, "Fields", ["None", "Many"], (v) => set({ fields: v }));
+    const borders = choiceRow<Borders>(body, "Borders", BORDERS, (id) => set({ borders: id }));
 
     const buildings = fold(body, "Buildings");
     const from = numberRow(buildings, "Storeys from", "", 1, 4, 1, (v) => {
@@ -129,6 +139,9 @@ export class TownsTab implements Tab {
       trees.set(state.trees);
       steepest.set(settings.steepest * 100);
       middle.set(settings.middle);
+      yards.set(settings.yards);
+      fields.set(settings.fields);
+      borders.set(settings.borders);
       from.set(looks.storeysFrom);
       to.set(looks.storeysTo);
       storeyHeight.set(looks.storeyHeight);
@@ -141,7 +154,8 @@ export class TownsTab implements Tab {
       status.hidden = !made;
       if (made) {
         const room = made.room === null ? "" : ` Uses ${Math.round(made.room * 100)}% of the room for streets here.`;
-        status.textContent = made.busy ? "Growing…" : made.problem ?? `${made.buildings} buildings.${room}`;
+        const farmed = made.fields > 0 ? ` ${made.fields} fields.` : "";
+        status.textContent = made.busy ? "Growing…" : made.problem ?? `${made.buildings} buildings.${farmed}${room}`;
       }
       deletePoint.disabled = !state.canDeletePoint;
       deleteTown.disabled = !made;

@@ -838,7 +838,13 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls, TownCo
     return {
       tool: this.tool === "town" ? "town" : "select",
       seed, settings, looks, trees,
-      made: town ? { buildings: town.lots.length, ...this.towns.status(town.id) } : null,
+      made: town
+        ? {
+          buildings: town.lots.length,
+          fields: town.plots.filter((p) => p.kind !== "lawn" && p.kind !== "garden").length,
+          ...this.towns.status(town.id),
+        }
+        : null,
       canDeletePoint: town !== undefined && selected!.point !== null,
     };
   }

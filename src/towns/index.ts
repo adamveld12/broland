@@ -10,10 +10,10 @@ import { normalize } from "../nav/math.ts";
 import type { PaintStore } from "../paint/index.ts";
 import { startWorker } from "../shell/worker.ts";
 import type { Vectors } from "../vector/index.ts";
-import { FOOTPRINT, type ChangedRegion, type FeatureId, type TownGround, type VectorCurve, type VectorRegion } from "../vector/types.ts";
+import { FOOTPRINT, PLOT, type ChangedRegion, type FeatureId, type TownGround, type VectorCurve, type VectorRegion } from "../vector/types.ts";
 import { Plane } from "./plane.ts";
 import { addStreets, placed, removeStreets } from "./streets.ts";
-import type { FromTowns, GrowthSettings, Plan, Road, Site, ToTowns, Town, TownDraft, TownId } from "./types.ts";
+import { PLOTS, type FromTowns, type GrowthSettings, type Plan, type Road, type Site, type ToTowns, type Town, type TownDraft, type TownId } from "./types.ts";
 
 /** A town is made once nothing about it has changed for this long, milliseconds. */
 const REST = 200;
@@ -52,7 +52,7 @@ export class Towns {
   version = 0;
   private readonly made = new Map<TownId, Town>();
   private readonly asked = new Map<TownId, Asked>();
-  /** What each made town with buildings does to the ground, and the town it was built from. */
+  /** What each made town with buildings or plots does to the ground, and the town it was built from. */
   private readonly grounds = new Map<TownId, { of: Town; ground: TownGround }>();
   /** Share of the fullest tile's segments, from the last making. */
   private readonly rooms = new Map<TownId, number>();
@@ -98,7 +98,7 @@ export class Towns {
     const id = this.nextId++;
     const mean: [number, number, number] = [0, 0, 0];
     for (let i = 0; i < draft.outline.length; i += 3) for (let c = 0; c < 3; c++) mean[c] += draft.outline[i][c];
-    const view: Town = { ...draft, id, origin: normalize(mean), lots: [], clearing: [], cuts: [], problem: null };
+    const view: Town = { ...draft, id, origin: normalize(mean), lots: [], plots: [], borders: [], clearing: [], cuts: [], problem: null };
     // Not being dragged yet, so there is nothing to wait for.
     this.asked.set(id, { view, at: -Infinity, serial: ++this.serial, sent: 0 });
     this.version++;
@@ -283,10 +283,13 @@ export class Towns {
     const region = this.around(view.outline);
     const room = this.vectors.room(region.centre, region.radius, placed(R, id, plane, plan), new Set(this.ownStreets(id, region).keys()));
     this.rooms.set(id, room);
-    const fits: Plan = plan.streets.length > 0 && room >= 1 ? { nodes: [], streets: [], lots: [], clearing: [], problem: FULL } : plan;
+    const fits: Plan = plan.streets.length > 0 && room >= 1
+      ? { nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [], problem: FULL }
+      : plan;
     const removed = before ? removeStreets(R, this.vectors, before) : [];
     const { ops, cuts } = addStreets(R, this.vectors, id, plane, fits);
-    const town: Town = { ...view, lots: fits.lots, clearing: fits.clearing, cuts, problem: fits.problem };
+    const { lots, plots, borders, clearing, problem } = fits;
+    const town: Town = { ...view, lots, plots, borders, clearing, cuts, problem };
     this.unseen.delete(id);
     this.streets.set(id, { curves: this.ownStreets(id, region), version: this.vectors.version, edited: false });
     this.commit(id, town, [...removed, ...ops]);
@@ -312,14 +315,15 @@ export class Towns {
   /** Brings a town's ground up to date; returns where it differs. */
   private ground(id: TownId, town: Town | null): ChangedRegion[] {
     const old = this.grounds.get(id);
-    if (old && town && old.of.lots === town.lots && old.of.clearing === town.clearing && old.of.trees === town.trees) {
+    if (old && town && old.of.lots === town.lots && old.of.plots === town.plots && old.of.clearing === town.clearing
+      && old.of.trees === town.trees) {
       old.of = town;
       return [];
     }
     const regions: ChangedRegion[] = [];
     const changed = (ground: TownGround): void => void regions.push({ centre: normalize(ground.centre), radius: ground.radius });
     if (old) changed(old.ground);
-    if (town && town.lots.length > 0) {
+    if (town && (town.lots.length > 0 || town.plots.length > 0)) {
       const ground = groundOf(this.body.radius, town);
       this.grounds.set(id, { of: town, ground });
       changed(ground);
@@ -423,7 +427,7 @@ function samePlan(a: TownDraft, b: TownDraft): boolean {
     && samePoints(a.outline, b.outline);
 }
 
-/** What a town with buildings does to the ground: see TownGround. */
+/** What a town with buildings or plots does to the ground: see TownGround. */
 function groundOf(R: number, town: Town): TownGround {
   const plane = new Plane(R, town.origin);
   const centre: Vec3 = [town.origin[0] * R, town.origin[1] * R, town.origin[2] * R];
@@ -439,5 +443,10 @@ function groundOf(R: number, town: Town): TownGround {
     footprints.set([x, y, Math.cos(yaw), Math.sin(yaw), width / 2, depth / 2], FOOTPRINT * i);
     radius = Math.max(radius, Math.hypot(x, y) + Math.hypot(width, depth) / 2);
   });
-  return { centre, radius, e1: plane.east, e2: plane.north, clearing, trees: town.trees, footprints };
+  const plots = new Float64Array(PLOT * town.plots.length);
+  town.plots.forEach(({ x, y, yaw, width, depth, kind, seed }, i) => {
+    plots.set([x, y, Math.cos(yaw), Math.sin(yaw), width / 2, depth / 2, PLOTS.indexOf(kind), seed], PLOT * i);
+    radius = Math.max(radius, Math.hypot(x, y) + Math.hypot(width, depth) / 2);
+  });
+  return { centre, radius, e1: plane.east, e2: plane.north, clearing, trees: town.trees, footprints, plots };
 }

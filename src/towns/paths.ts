@@ -1,7 +1,7 @@
 /**
- * Streets on the flat map of a town: the grid the land is sampled on, the
- * cheapest way over it, after Galin and others 2010, and the network of streets
- * as a graph, in which nothing crosses without a node.
+ * The flat map of a town: the geometry its parts share, the grid the land is
+ * sampled on, the cheapest way over it, after Galin and others 2010, and the
+ * network of streets as a graph, in which nothing crosses without a node.
  */
 import { totalWidth, type RoadProfile } from "../roads/profile.ts";
 import type { Point, Road } from "./types.ts";
@@ -16,6 +16,126 @@ const CROSSING = 60;
 export const REACHED = 6;
 /** How far from a road `Grid.road` is known. */
 const ROAD_REACH = 96;
+/** Side of the squares that boxes and pieces of line are filed by. */
+const BUCKET = 32;
+
+export function mix(a: number, b: number): number {
+  let h = Math.imul(a ^ Math.imul(b, 0x9e3779b1), 0x85ebca6b);
+  h ^= h >>> 13;
+  h = Math.imul(h, 0xc2b2ae35);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+/** A number from 0 to 1 for one use `k` of a hash. */
+export const unit = (h: number, k: number): number => mix(h, k) / 4294967296;
+export const clamp = (v: number): number => Math.max(0, Math.min(1, v));
+
+/** How far along a to b the point nearest to p is, 0 to 1. */
+export function project(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay;
+  return clamp(((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1));
+}
+
+export function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const t = project(px, py, ax, ay, bx, by);
+  const x = px - ax - t * (bx - ax), y = py - ay - t * (by - ay);
+  return Math.sqrt(x * x + y * y);
+}
+
+/** How far along a to b it meets c to d, 0 to 1, or -1. */
+export function meet(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): number {
+  const rx = bx - ax, ry = by - ay, sx = dx - cx, sy = dy - cy;
+  const det = rx * sy - ry * sx;
+  if (det === 0) return -1;
+  const t = ((cx - ax) * sy - (cy - ay) * sx) / det;
+  const u = ((cx - ax) * ry - (cy - ay) * rx) / det;
+  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
+}
+
+/** Whether a point is inside a closed line, by the crossings east of it. */
+export function inPolygon(outline: readonly Point[], x: number, y: number): boolean {
+  let inside = false;
+  for (let k = 0, last = outline.length - 1; k < outline.length; last = k++) {
+    const a = outline[last]!, b = outline[k]!;
+    if (a[1] > y !== b[1] > y && x < a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0])) inside = !inside;
+  }
+  return inside;
+}
+
+/** A rectangle on the ground: a building's footprint, the green, a plot. */
+export interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly yaw: number;
+  readonly width: number;
+  readonly depth: number;
+  /** The way its front looks. */
+  readonly fx: number;
+  readonly fy: number;
+  /** Least room to other buildings. */
+  readonly gap: number;
+}
+
+export const box = (x: number, y: number, yaw: number, width: number, depth: number, gap: number): Box =>
+  ({ x, y, yaw, width, depth, gap, fx: Math.cos(yaw), fy: Math.sin(yaw) });
+
+/** Radius of the circle around it. */
+export const radiusOf = (b: Box): number => Math.sqrt(b.width * b.width + b.depth * b.depth) / 2;
+
+/** Whether two boxes come nearer than `gap`, by their separating axes. */
+export function overlap(a: Box, b: Box, gap: number): boolean {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  for (const { fx, fy } of [a, b]) {
+    for (let side = 0; side < 2; side++) {
+      const nx = side ? -fy : fx, ny = side ? fx : fy;
+      const ra = (Math.abs(a.fx * nx + a.fy * ny) * a.depth + Math.abs(a.fx * ny - a.fy * nx) * a.width) / 2;
+      const rb = (Math.abs(b.fx * nx + b.fy * ny) * b.depth + Math.abs(b.fx * ny - b.fy * nx) * b.width) / 2;
+      if (Math.abs(dx * nx + dy * ny) > ra + rb + gap) return false;
+    }
+  }
+  return true;
+}
+
+/** Whether a piece of line comes nearer than `room` to a box. */
+export function reaches(b: Box, ax: number, ay: number, bx: number, by: number, room: number): boolean {
+  // In the box's frame: u along the front, v the way it looks.
+  const au = (ay - b.y) * b.fx - (ax - b.x) * b.fy, av = (ax - b.x) * b.fx + (ay - b.y) * b.fy;
+  const bu = (by - b.y) * b.fx - (bx - b.x) * b.fy, bv = (bx - b.x) * b.fx + (by - b.y) * b.fy;
+  const hu = b.width / 2, hv = b.depth / 2;
+  const out = (u: number, v: number): number => Math.sqrt(Math.max(0, Math.abs(u) - hu) ** 2 + Math.max(0, Math.abs(v) - hv) ** 2);
+  if (out(au, av) < room || out(bu, bv) < room) return true;
+  for (let corner = 0; corner < 4; corner++) {
+    if (distanceToSegment(corner & 1 ? hu : -hu, corner & 2 ? hv : -hv, au, av, bu, bv) < room) return true;
+  }
+  // Right through it: across one of its two middle lines, inside it.
+  return meet(au, av, bu, bv, -hu, 0, hu, 0) >= 0 || meet(au, av, bu, bv, 0, -hv, 0, hv) >= 0;
+}
+
+/** Boxes by where they are. */
+export class Boxes {
+  private readonly buckets = new Map<number, Box[]>();
+  /** The largest radius of any of them. */
+  private largest = 0;
+
+  add(b: Box): void {
+    this.largest = Math.max(this.largest, radiusOf(b));
+    const key = Math.floor(b.x / BUCKET) * 65536 + Math.floor(b.y / BUCKET);
+    const bucket = this.buckets.get(key);
+    if (bucket) bucket.push(b);
+    else this.buckets.set(key, [b]);
+  }
+
+  /** Whether `hit` holds for any box that may reach into the rectangle. */
+  some(left: number, low: number, right: number, high: number, hit: (b: Box) => boolean): boolean {
+    const r = this.largest;
+    for (let x = Math.floor((left - r) / BUCKET); x <= Math.floor((right + r) / BUCKET); x++) {
+      for (let y = Math.floor((low - r) / BUCKET); y <= Math.floor((high + r) / BUCKET); y++) {
+        if (this.buckets.get(x * 65536 + y)?.some(hit)) return true;
+      }
+    }
+    return false;
+  }
+}
 
 /** What is known of the land, per cell. */
 export class Grid {
@@ -81,14 +201,10 @@ export class Grid {
     const right = Math.min(cols - 1, Math.floor((Math.max(ax, bx) + ROAD_REACH) / CELL) - i0);
     const low = Math.max(0, Math.floor((Math.min(ay, by) - ROAD_REACH) / CELL) - j0);
     const high = Math.min(rows - 1, Math.floor((Math.max(ay, by) + ROAD_REACH) / CELL) - j0);
-    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy || 1;
     for (let j = low; j <= high; j++) {
       const py = (j0 + j + 0.5) * CELL - ay;
       for (let i = left; i <= right; i++) {
-        const px = (i0 + i + 0.5) * CELL - ax;
-        const t = Math.max(0, Math.min(1, (px * dx + py * dy) / l2));
-        const ex = px - t * dx, ey = py - t * dy;
-        const d = Math.sqrt(ex * ex + ey * ey);
+        const d = distanceToSegment((i0 + i + 0.5) * CELL - ax, py, 0, 0, bx - ax, by - ay);
         if (d < road[j * cols + i]!) road[j * cols + i] = d;
       }
     }
@@ -279,23 +395,6 @@ export function thin(points: readonly Point[], tolerance: number, bad: (a: Point
   return out;
 }
 
-export function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
-  const dx = bx - ax, dy = by - ay;
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy || 1)));
-  const x = px - ax - t * dx, y = py - ay - t * dy;
-  return Math.sqrt(x * x + y * y);
-}
-
-/** How far along a to b it meets c to d, 0 to 1, or -1. */
-export function meet(ax: number, ay: number, bx: number, by: number, cx: number, cy: number, dx: number, dy: number): number {
-  const rx = bx - ax, ry = by - ay, sx = dx - cx, sy = dy - cy;
-  const det = rx * sy - ry * sx;
-  if (det === 0) return -1;
-  const t = ((cx - ax) * sy - (cy - ay) * sx) / det;
-  const u = ((cx - ax) * ry - (cy - ay) * rx) / det;
-  return t >= 0 && t <= 1 && u >= 0 && u <= 1 ? t : -1;
-}
-
 /**
  * Catmull-Rom through the joints, as `through` in src/editor/spline.ts does on
  * the sphere. Gives Bezier points as x, y pairs: joint, handle, handle, joint...
@@ -407,8 +506,14 @@ export class Line {
     const i = this.index(s), p = this.points;
     const ax = p[2 * i]!, ay = p[2 * i + 1]!, dx = p[2 * i + 2]! - ax, dy = p[2 * i + 3]! - ay;
     const l = this.s[i + 1]! - this.s[i]! || 1;
-    const t = Math.max(0, Math.min(1, (s - this.s[i]!) / l));
+    const t = clamp((s - this.s[i]!) / l);
     return { x: ax + dx * t, y: ay + dy * t, tx: dx / l, ty: dy / l, u: this.u[i]! + (this.u[i + 1]! - this.u[i]!) * t };
+  }
+
+  /** Whether its piece `i` comes nearer than `room` to a box, edge of the roadway counted. */
+  reaches(b: Box, i: number, room: number): boolean {
+    const p = this.points;
+    return reaches(b, p[2 * i]!, p[2 * i + 1]!, p[2 * i + 2]!, p[2 * i + 3]!, this.half + room);
   }
 }
 
@@ -419,7 +524,6 @@ interface Segment {
   stamp: number;
 }
 
-const BUCKET = 32;
 /** Least distance between two nodes, least length of a street, and least angle between two arms. */
 const NODE_GAP = 15;
 const SHORTEST = 12;
@@ -489,13 +593,28 @@ export class Network {
     return false;
   }
 
+  /** Whether a street or road comes nearer than `room` to a box. */
+  touches(b: Box, room: number): boolean {
+    const r = radiusOf(b) + room + 12;
+    return this.some(b.x - r, b.y - r, b.x + r, b.y + r, (line, i) => line.reaches(b, i, room));
+  }
+
+  /** Whether a point is nearer than `room` to the roadway of a street or road. */
+  nearby(x: number, y: number, room: number): boolean {
+    const r = room + 12;
+    return this.some(x - r, y - r, x + r, y + r, (line, i) => {
+      const p = line.points;
+      return distanceToSegment(x, y, p[2 * i]!, p[2 * i + 1]!, p[2 * i + 2]!, p[2 * i + 3]!) < line.half + room;
+    });
+  }
+
   /** The nearest point of any line within `reach`: the line, how far along it, and the distance. */
   nearest(x: number, y: number, reach: number): { line: Line; s: number; d: number } | null {
     let best: { line: Line; s: number; d: number } | null = null;
     this.some(x - reach, y - reach, x + reach, y + reach, (line, i) => {
       const p = line.points;
       const ax = p[2 * i]!, ay = p[2 * i + 1]!, dx = p[2 * i + 2]! - ax, dy = p[2 * i + 3]! - ay;
-      const t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1)));
+      const t = project(x, y, ax, ay, ax + dx, ay + dy);
       const d = Math.sqrt((x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2);
       if (d <= reach && (!best || d < best.d)) best = { line, s: line.s[i]! + (line.s[i + 1]! - line.s[i]!) * t, d };
       return false;

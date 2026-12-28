@@ -4,13 +4,13 @@
  * section 5.2). `shapeHeight` must stay formula-for-formula in step with
  * src/planet/features.wgsl.
  */
-import { TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { TILE_QUADS, TILE_SPLIT, type Vec3 } from "../contracts.ts";
 import { cubeDirection, faceOf, project } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import { tintOf } from "../roads/profile.ts";
 import { CHUNK, type AreaRecord, type CurveRecord } from "./network.ts";
 import type { GroundEdges } from "./snapshot.ts";
-import type { TownGround, VectorArea, VectorCurve } from "./types.ts";
+import { PLOT, type TownGround, type VectorArea, type VectorCurve } from "./types.ts";
 
 /** The parts of a resolved curve or area that packing needs; records qualify. */
 export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried" | "banks" | "deck"> {
@@ -22,10 +22,13 @@ export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1"
 
 export const MAX_AREAS = 128;
 export const MAX_SEGMENTS = 2048;
+/** Yards and fields that one tile holds. */
+const MAX_PLOTS = 128;
 /** Segments that curves leave free, so that no lake is lost to them. */
 const AREA_ROOM = 256;
 /**
- * Layout, all numbers: segment count, area count, 2 unused; MAX_AREAS areas of
+ * Layout, all numbers: segment count, area count, plot count, where the plots
+ * start; MAX_AREAS areas of
  * (e1, z, e2, bank, first, count, island height or 0 for a lake, set); a town's
  * clearing is such an area that shapes nothing, with -1 - its share of trees
  * kept as the height. Then segments of (a, za, b, zb,
@@ -33,6 +36,9 @@ const AREA_ROOM = 256;
  * A curve's segments lie together, and its number tells them from another's.
  * Area outlines are clipped: far outside the neighbourhood they are cut short
  * by chords, which leave the inside of the neighbourhood inside.
+ * After the last segment come the towns' yards and fields, for set 0 alone as
+ * they tint and do not shape: (offset of the middle, half width, axis along the
+ * depth, half depth, axis across, kind in PLOTS + 16 * (seed % 1024)).
  */
 export const STRIDE = 12;
 /** How far beyond the water's edge plants still feel it, metres. */
@@ -42,7 +48,7 @@ const CLEARING_EDGE = 15;
 /** Features narrower than a sample spacing over this are left out altogether. */
 export const THINNEST = 8;
 export const SEGMENTS_AT = 4 + MAX_AREAS * STRIDE;
-export const SHAPE_WORDS = SEGMENTS_AT + MAX_SEGMENTS * STRIDE;
+export const SHAPE_WORDS = SEGMENTS_AT + (MAX_SEGMENTS + MAX_PLOTS) * STRIDE;
 
 const DIAGONAL = Math.SQRT2;
 /** Vertex spacing of the finest tiles, which collision must match. */
@@ -254,9 +260,40 @@ export function pack(
       enclose({ m, z: 0, e1: town.e1, e2: town.e2 }, stride, radius + felt, 0, -1 - town.trees, set);
     }
   }
+
+  const plotsAt = SEGMENTS_AT + segments * STRIDE;
+  let plots = 0;
+  // Those narrower than half a texel are left out; should there still be too many, ever wider ones.
+  for (let narrowest = spacings[0] / (2 * TILE_SPLIT), full = true; full; narrowest *= 2) {
+    plots = 0;
+    full = false;
+    scan: for (const town of towns) {
+      const { centre: c, e1, e2, plots: data } = town;
+      if (Math.hypot(c[0] - ox, c[1] - oy, c[2] - oz) > town.radius + radius) continue;
+      for (let k = 0; k < data.length; k += PLOT) {
+        const x = data[k], y = data[k + 1], cos = data[k + 2], sin = data[k + 3], half = data[k + 4], deep = data[k + 5];
+        if (2 * Math.min(half, deep) < narrowest) continue;
+        const mx = c[0] - ox + x * e1[0] + y * e2[0];
+        const my = c[1] - oy + x * e1[1] + y * e2[1];
+        const mz = c[2] - oz + x * e1[2] + y * e2[2];
+        if (Math.hypot(mx, my, mz) > radius + Math.hypot(half, deep)) continue;
+        if (plots === MAX_PLOTS) {
+          full = true;
+          break scan;
+        }
+        const at = plotsAt + plots++ * STRIDE;
+        out[at] = mx; out[at + 1] = my; out[at + 2] = mz; out[at + 3] = half;
+        out[at + 4] = cos * e1[0] + sin * e2[0]; out[at + 5] = cos * e1[1] + sin * e2[1]; out[at + 6] = cos * e1[2] + sin * e2[2]; out[at + 7] = deep;
+        out[at + 8] = cos * e2[0] - sin * e1[0]; out[at + 9] = cos * e2[1] - sin * e1[1]; out[at + 10] = cos * e2[2] - sin * e1[2];
+        out[at + 11] = data[k + 6] + 16 * (data[k + 7] % 1024);
+      }
+    }
+  }
   out[0] = curveSegments;
   out[1] = areaCount;
-  return segments === 0 ? 0 : SEGMENTS_AT + segments * STRIDE;
+  out[2] = plots;
+  out[3] = plots === 0 ? 0 : plotsAt;
+  return segments === 0 && plots === 0 ? 0 : plotsAt + plots * STRIDE;
 }
 
 /** Distance from (x, y, z) to the segment at `at`; `along` receives the position on it. */
@@ -493,7 +530,7 @@ export function nearestEdges(data: Float64Array, x: number, y: number, z: number
     else water = Math.min(water, sd);
   }
   // An island is a hole in the water around it.
-  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road, deck, building: Infinity, trees: 1 };
+  return { water: Math.max(water, -island), road: corner ? Math.min(road, -1) : road, deck, building: Infinity, trees: 1, plot: -1 };
 }
 
 /** |cosine| of the angle between two segments. */

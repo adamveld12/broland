@@ -83,6 +83,8 @@ fn holding() -> bool {
 
 // Sample spacings of the level being evaluated and of its parent.
 var<private> spacings: vec2f;
+// The yards and fields over the texel that surface() colours, as Plotted.color.
+var<private> plotted: vec4f;
 
 struct Point {
   height: f32,
@@ -728,6 +730,8 @@ fn surface(k: Climate, at: Point, slope: f32, lie: f32, aspect: f32, shares: arr
   let repose = smoothstep(0.07, 0.11, slope + 0.02 * at.patches.y) * (1.0 - smoothstep(0.19, 0.26, slope));
   let scree = chute * repose * (1.0 - floor_) * max(alpine, at.mountain * (1.0 - shares[biome_DESERT].x - shares[biome_RAINFOREST].x));
   color = mix(color, vec3f(0.19, 0.17, 0.145) * (1.0 + 0.8 * clamp(at.patches.y - at.patches.x, -0.6, 0.6)), 0.8 * scree);
+  // Yards and fields lie over the natural ground, under snow.
+  color = color * (1.0 - plotted.a) + plotted.rgb;
 
   // Steep faces shed snow; crests are windier and colder than the valleys.
   // Tundra thaws in summer where other ground that cold would keep its snow.
@@ -743,7 +747,7 @@ fn surface(k: Climate, at: Point, slope: f32, lie: f32, aspect: f32, shares: arr
   color = mix(color, snow, snowy);
   var roughness = mix(0.92, 0.55, snowy);
   // Ponds in hollows: still, dark water. Where snow lies they are frozen under it.
-  let pond = at.mark.w * (1.0 - snowy);
+  let pond = at.mark.w * (1.0 - snowy) * (1.0 - plotted.a);
   color = mix(color, vec3f(0.018, 0.035, 0.035), pond);
   roughness = mix(roughness, 0.08, pond);
   if (height < 0.0) {
@@ -814,6 +818,8 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let rise = sqrt(max(1.0 - steepness * steepness, 0.0)) / steepness;
   let shares = biome_weights(k.weather, vec2f(here.height), rise, away_from_home(dir), paint);
   let aspect = dot(broad, land_north(dir)) * select(-1.0, 1.0, dir.z >= 0.0);
+  let plot = shape_plots(delta * body_RADIUS, spacings.x, 0.1 * clamp(2.0 * here.tint, -1.0, 1.0), clamp(here.patches.z, -0.6, 0.6));
+  plotted = plot.color;
   let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir), 1.0 - dot(broad, dir), aspect, shares), here);
 
   textureStore(albedoOut, id.xy, tile.slot, albedo);
@@ -826,14 +832,16 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let craggy = smoothstep(0.25, 0.7, here.crest);
   cover.a *= 1.0 - 0.9 * craggy * (1.0 - octaveWeights(2000.0).x);
   let m = here.material;
-  cover.a *= here.growth * (1.0 - saturate(max(max(m.x, m.y), max(m.z, m.w))));
+  // No trees stand in fields; yards keep what their town's clearing leaves.
+  let growth = here.growth * (1.0 - plot.field);
+  cover.a *= growth * (1.0 - saturate(max(max(m.x, m.y), max(m.z, m.w))));
   cover.a *= 1.0 - here.mark.w;
   // As src/plants: hardly anything grows on loose dune sand.
   cover.a *= 1.0 - 0.97 * shares[biome_DESERT].x * smoothstep(0.3, 0.75, here.mark.x) * (1.0 - paint.trees.x);
   // For the detail close up: above or below one half sand or gravel, and
   // cracked ground or litter and moss.
   let desert = shares[biome_DESERT].x;
-  let dry = saturate(1.0 - max(max(m.x, m.z), here.mark.w)) * select(0.0, 1.0, here.height > 0.0);
+  let dry = saturate(1.0 - max(max(m.x, m.z), here.mark.w)) * select(0.0, 1.0, here.height > 0.0) * (1.0 - plot.color.a);
   let sand = desert * saturate(here.mark.x - here.mark.z) * dry;
   let cracked = desert * here.mark.z + shares[biome_TUNDRA].x * 0.2 * here.mark.z;
   let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(stand * 2.0) + 0.6 * shares[biome_BOREAL].x
@@ -845,7 +853,7 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // The share under inland water is kept below zero in the tint's channel: no
   // crowns stand there to be tinted. Dry ground cleared of them holds zero, so
   // that filtering gives the share right up to the bank.
-  let tinted = select(4.0 * cover.r, 0.0, here.growth <= 0.0);
+  let tinted = select(4.0 * cover.r, 0.0, growth <= 0.0);
   textureStore(normalOut, id.xy, tile.slot, vec4f(normal, select(tinted, -here.water, here.water > 0.0)));
   textureStore(coverOut, id.xy, tile.slot, vec4f(cover.a, 4.0 * cover.g, 0.5 + 0.5 * loose, last));
 }

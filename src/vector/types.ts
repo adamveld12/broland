@@ -59,8 +59,11 @@ export interface TownGround {
   readonly trees: number;
   /** Buildings, FOOTPRINT numbers each: x and y along e1 and e2 from the centre, the cosine and sine of the yaw there, half the width, half the depth. */
   readonly footprints: Float64Array;
+  /** Yards and fields, PLOT numbers each: as a footprint, then the index of its kind in PLOTS of src/towns/types.ts and its seed. */
+  readonly plots: Float64Array;
 }
 export const FOOTPRINT = 6;
+export const PLOT = 8;
 
 /** A lake, or an island where `island` is set. The outline is a closed spline: 3 points per piece. */
 export interface VectorArea {

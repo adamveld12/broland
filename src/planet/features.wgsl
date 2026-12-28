@@ -71,6 +71,58 @@ fn shape_ramp(a: f32, b: f32, x: f32) -> f32 {
   return 1.0 - t * t * (3.0 - 2.0 * t);
 }
 
+struct Plotted {
+  color: vec4f, // linear albedo times coverage, and coverage
+  field: f32,   // share covered by fields
+}
+
+// Lawn, garden (its green), meadow, wheat, barley, rapeseed, ploughed, as PLOTS
+// in src/towns/types.ts, and how strongly their crop rows show.
+const shape_PLOT_COLORS = array<vec3f, 7>(vec3f(0.075, 0.125, 0.035), vec3f(0.06, 0.11, 0.03), vec3f(0.096, 0.135, 0.042),
+  vec3f(0.19, 0.155, 0.065), vec3f(0.18, 0.145, 0.078), vec3f(0.22, 0.18, 0.048), vec3f(0.125, 0.088, 0.052));
+const shape_PLOT_ROWS = array<f32, 7>(0.0, 0.0, 0.0, 0.18, 0.18, 0.05, 0.18);
+
+// The yards and fields at a texel, box filtered over it, later ones over
+// earlier. `slow` varies their brightness, `rough` that of the fields' edges.
+fn shape_plots(p: vec3f, texel: f32, slow: f32, rough: f32) -> Plotted {
+  var color = vec4f(0.0);
+  var field = 0.0;
+  let count = u32(shape[2]);
+  let first = u32(shape[3]);
+  for (var i = 0u; i < count; i++) {
+    let at = first + i * shape_STRIDE;
+    let d = p - shape_vec(at);
+    let half = shape[at + 3u];
+    let deep = shape[at + 7u];
+    // Across the plot and along its depth, the way the rows run.
+    let u = dot(d, shape_vec(at + 8u));
+    let v = dot(d, shape_vec(at + 4u));
+    let cover = shape_cover(u, -half, half, texel) * shape_cover(v, -deep, deep, texel);
+    if (cover <= 0.0) { continue; }
+    let code = u32(shape[at + 11u]);
+    let kind = code & 15u;
+    var own = shape_PLOT_COLORS[kind];
+    if (kind == 1u) {
+      // Beds of soil and of green, 1.2 m from row to row.
+      let wave = abs(2.0 * fract(u / 1.2) - 1.0);
+      let soil = mix(0.5, saturate((wave - 0.5) * 0.6 / texel + 0.5), saturate(1.2 / texel - 2.0));
+      own = mix(own, vec3f(0.09, 0.062, 0.04), soil);
+    } else {
+      own *= 1.0 + shape_PLOT_ROWS[kind] * sin(6.2831853 * u / 0.8) * saturate(0.8 / texel - 2.0);
+    }
+    own *= (0.91 + 0.18 * f32(hash(vec3i(i32(code >> 4u), 0, 0), 0x5107u) & 1023u) / 1023.0) * (1.0 + slow);
+    var tinted = own * cover;
+    // A darker, rough green edge round fields.
+    if (kind >= 2u) {
+      let inner = shape_cover(u, 0.8 - half, half - 0.8, texel) * shape_cover(v, 0.8 - deep, deep - 0.8, texel);
+      tinted = own * inner + vec3f(0.045, 0.075, 0.024) * (1.0 + 0.6 * rough) * (cover - inner);
+    }
+    color = vec4f(tinted, cover) + color * (1.0 - cover);
+    field = select(0.0, cover, kind >= 2u) + field * (1.0 - cover);
+  }
+  return Plotted(color, field);
+}
+
 // `spacing` is that of the mesh the features shape, `texel` that of the samples
 // their tints are for.
 fn shape_height(p: vec3f, raw: f32, level_set: u32, spacing: f32, texel: f32) -> Shaped {

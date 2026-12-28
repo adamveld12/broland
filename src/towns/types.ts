@@ -28,7 +28,13 @@ export interface GrowthSettings {
   readonly water: number;
   readonly high: number;
   readonly middle: Middle;
+  /** Share of the houses with a yard, and of the free land in the outline that is farmed. */
+  readonly yards: number;
+  readonly fields: number;
+  readonly borders: Borders;
 }
+
+export type Borders = "none" | "fences" | "hedges" | "both";
 
 export type Wall = "boards" | "plaster" | "stone";
 
@@ -64,6 +70,8 @@ export interface Town extends TownDraft {
   /** Unit direction, set once when the town is first drawn, so that the layout's grid stays where it is. */
   readonly origin: Vec3;
   readonly lots: readonly Lot[];
+  readonly plots: readonly Plot[];
+  readonly borders: readonly Border[];
   /** A closed line around the buildings, on the town's plane; empty without buildings. */
   readonly clearing: readonly Point[];
   /** The roads its streets cut, as they were before. */
@@ -89,6 +97,22 @@ export interface Lot {
   readonly kind: BuildingKind;
   /** A whole number below 2^32, for everything about it that is random. */
   readonly seed: number;
+}
+
+/** What covers a plot: the first two are yards, the rest fields. */
+export const PLOTS = ["lawn", "garden", "meadow", "wheat", "barley", "rapeseed", "ploughed"] as const;
+export type PlotKind = (typeof PLOTS)[number];
+
+/** A rectangle of worked ground. Its rows run along the depth. */
+export interface Plot extends Pick<Lot, "x" | "y" | "yaw" | "width" | "depth" | "seed"> {
+  readonly kind: PlotKind;
+}
+
+/** A fence or hedge along a line; one that two plots share is there once. Gates are gaps between lines. */
+export interface Border {
+  readonly from: Point;
+  readonly to: Point;
+  readonly kind: "fence" | "hedge";
 }
 
 /** What the land offers a layout. */
@@ -126,6 +150,8 @@ export interface Plan {
   readonly nodes: readonly Point[];
   readonly streets: readonly Street[];
   readonly lots: readonly Lot[];
+  readonly plots: readonly Plot[];
+  readonly borders: readonly Border[];
   readonly clearing: readonly Point[];
   readonly problem: string | null;
 }
@@ -154,9 +180,9 @@ export interface FromTowns {
 }
 
 export const GROWTH_PRESETS = {
-  Village: { houses: 60, closeness: 0.5, farms: 0.2, steepest: 0.2, water: 0.2, high: 0, middle: "church" },
-  Shore: { houses: 40, closeness: 0.7, farms: 0, steepest: 0.2, water: 1, high: 0, middle: "none" },
-  Hill: { houses: 25, closeness: 0.4, farms: 0.3, steepest: 0.35, water: 0, high: 0.8, middle: "church" },
+  Village: { houses: 60, closeness: 0.5, farms: 0.2, steepest: 0.2, water: 0.2, high: 0, middle: "church", yards: 0.9, fields: 0.7, borders: "both" },
+  Shore: { houses: 40, closeness: 0.7, farms: 0, steepest: 0.2, water: 1, high: 0, middle: "none", yards: 0.6, fields: 0.2, borders: "fences" },
+  Hill: { houses: 25, closeness: 0.4, farms: 0.3, steepest: 0.35, water: 0, high: 0.8, middle: "church", yards: 0.6, fields: 0.5, borders: "hedges" },
 } satisfies Record<string, GrowthSettings>;
 
 /** Trees kept with each preset. */
