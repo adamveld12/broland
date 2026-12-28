@@ -24,8 +24,9 @@ const HOLD = 1.15;
 /** Side of the squares whose pieces are culled and built together, and of the blocks of squares that share buffers. */
 const SQUARE = 128;
 const BLOCK = 4;
-/** Milliseconds a frame for standing pieces on the ground. */
+/** Milliseconds a frame for standing pieces on the ground: as a rule, and until those of a town that has just come stand. */
 const BUDGET = 1;
+const FIRST_BUDGET = 4;
 /** Ground heights looked up in one step of that. */
 const SAMPLES = 8;
 /** Bytes of `Instance` in borders.wgsl. */
@@ -287,6 +288,8 @@ export class BorderLines implements ShadowCaster {
   private meshBytes = 0;
   /** Some square still waits to be built. */
   private pending = false;
+  /** What a town that has just come, or come near, has to show is not there yet. */
+  private first = false;
   /** Metres to the road at the point `foot` last gave. */
   private road = 0;
   /** Too high for any line to be seen. */
@@ -363,6 +366,7 @@ export class BorderLines implements ShadowCaster {
       return;
     }
     if (!entry) this.towns.set(id, (entry = { town, mesh: null, next: null }));
+    this.first = true;
     entry.town = town;
     entry.next = null;
     // The old lines stay until the new are built; without either there is nothing to wait for.
@@ -508,6 +512,7 @@ export class BorderLines implements ShadowCaster {
     const { centre, origin, data, squares } = mesh;
     const near = Math.hypot(centre[0] - camera[0], centre[1] - camera[1], centre[2] - camera[2]) - mesh.radius < REACH;
     if (!near && mesh.near) this.drop(mesh);
+    if (near && !mesh.near) this.first = true;
     mesh.near = near;
     if (!near) return;
     // Standing still nothing differs from what the buffer holds, so nothing is sent.
@@ -553,11 +558,12 @@ export class BorderLines implements ShadowCaster {
         }
         if (!mesh || !square) {
           this.pending = false;
+          this.first = false;
           return;
         }
         this.job = { mesh, square, level: square.want, steps: this.stand(mesh, square, square.want) };
       }
-      until ||= performance.now() + BUDGET;
+      until ||= performance.now() + (this.first ? FIRST_BUDGET : BUDGET);
       const step = this.job.steps.next();
       if (step.done) {
         this.keep(this.job.square, this.job.level, step.value);

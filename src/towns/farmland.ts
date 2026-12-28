@@ -21,7 +21,7 @@ const MARGIN_CELLS = 6;
 const STRIDE = 3;
 const SHORES = 40;
 /** Most plots and farms. */
-const MOST = 1000;
+const MOST = 2000;
 const MOST_FARMS = 200;
 /** Metres between the places tried for farms, and the least between two farms. */
 const TRIED = 48;

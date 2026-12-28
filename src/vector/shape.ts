@@ -22,12 +22,12 @@ export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1"
 
 export const MAX_AREAS = 128;
 export const MAX_SEGMENTS = 2048;
-/** Yards and fields that one tile holds. */
-const MAX_PLOTS = 1024;
+/** Yards and fields that one tile holds: those of two of the fullest farmlands side by side. */
+const MAX_PLOTS = 4096;
 /** Bins along each side of a tile's square, by which a texel finds its plots. */
 const BINS = 16;
 /** Entries that the lists of all bins of a tile hold together. */
-const LIST_ROOM = 8192;
+const LIST_ROOM = 32768;
 /** The bins' two axes and where each list starts, and past the last where it ends. */
 const INDEX_WORDS = 6 + BINS * BINS + 1;
 /** Segments that curves leave free, so that no lake is lost to them. */
