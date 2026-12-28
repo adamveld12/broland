@@ -24,7 +24,7 @@ bunx serve dist-examples/flight-lab
 |---|---|
 | `main.ts` | The page, the scenario, the views and the readings |
 | `demo.ts` | The synthetic world, in the shape of `window.broland.sim` |
-| `draw.ts` | A small WebGL 2 renderer for the kit's GLB files |
+| `../shared/draw.ts` | A small WebGL 2 renderer for the kit's GLB files |
 | `files.json` | What is copied from the kit: flight model, models, points and specifications |
 
 The flight model (`bush-planes.js`), the moving parts (`airframe.mjs`) and the gauges (`instruments.mjs`) are the kit's own files.

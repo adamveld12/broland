@@ -7,7 +7,7 @@ import { fromFlight, paintPanel } from "../../games/bushwhacker/client/assets/in
 import { button, card, element, fold, press } from "../../src/shell/dom.ts";
 import { choiceRow, selectRow, sliderRow, switchRow } from "../../src/studio/controls.ts";
 import { demo, weather } from "./demo.ts";
-import { IDENTITY, renderer, type Batch, type Projection, type Vec3 } from "./draw.ts";
+import { dot, flat, IDENTITY, orbiting, place, renderer, studio, type Batch, type Projection, type Vec3 } from "../shared/draw.ts";
 
 interface Part { pivot: Vec3; switch?: string; light?: string }
 interface Aircraft {
@@ -351,18 +351,6 @@ function screen(p: Vec3): [number, number, number] {
 const corners = (low: Vec3, high: Vec3): Vec3[] =>
   [0, 1, 2, 3, 4, 5, 6, 7].map((i) => [(i & 1 ? high : low)[0], (i & 2 ? high : low)[1], (i & 4 ? high : low)[2]]);
 
-/** A node's place: its translation, then turned about Y, X and Z in that order. */
-function place(pivot: Vec3, turn: Pose | undefined): Float32Array {
-  const { x = 0, y = 0, z = 0, lift = 0 } = turn ?? {};
-  const a = cos(x), b = sin(x), c = cos(y), d = sin(y), e = cos(z), f = sin(z);
-  return new Float32Array([
-    c * e + d * f * b, a * f, c * f * b - d * e, 0,
-    d * e * b - c * f, a * e, d * f + c * e * b, 0,
-    a * d, -b, a * c, 0,
-    pivot[0], pivot[1] + lift, pivot[2], 1,
-  ]);
-}
-
 function multiply(a: Float32Array, b: Float32Array): Float32Array {
   const out = new Float32Array(16);
   for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) out[4 * c + r] += a[4 * k + r] * b[4 * c + k];
@@ -395,12 +383,9 @@ function insideView(width: number, height: number): void {
 
 /** A camera far off, without perspective. Returns the direction to the lamp of the studio. */
 function orbitView(width: number, height: number): Vec3 {
-  const right: Vec3 = [cos(orbit), 0, -sin(orbit)];
-  const up: Vec3 = [-sin(orbit) * sin(elevation), cos(elevation), -cos(orbit) * sin(elevation)];
-  const back: Vec3 = [sin(orbit) * cos(elevation), sin(elevation), cos(orbit) * cos(elevation)];
+  const eye = orbiting(orbit, elevation), { right, up } = eye;
   const low = [0, 1, 2].map((i) => min(...parts.map((b) => b.min[i]))) as [number, number, number];
   const high = [0, 1, 2].map((i) => max(...parts.map((b) => b.max[i]))) as [number, number, number];
-  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   const box = corners(low, high);
   const us = box.map((p) => dot(right, p)), vs = box.map((p) => dot(up, p));
   const scale = magnify * min((width * 0.83) / (max(...us) - min(...us)), (height * 0.75) / (max(...vs) - min(...vs)));
@@ -412,14 +397,8 @@ function orbitView(width: number, height: number): Vec3 {
     const mean = (i: number) => gear.reduce((sum, p) => sum + p[i], 0) / gear.length;
     focus = [0, mean(2), -mean(0)];
   }
-  const x = (2 * scale) / width, y = (2 * scale) / height;
-  projection = [
-    [...right.map((v) => v * x), 2 * panX - x * dot(right, focus)],
-    [...up.map((v) => v * y), -2 * panY - y * dot(up, focus)],
-    [...back.map((v) => -v / 200), 0],
-    [0, 0, 0, 1],
-  ];
-  return [0, 1, 2].map((i) => -0.42 * right[i] + 0.78 * up[i] + 0.46 * back[i]) as [number, number, number];
+  projection = flat(eye, focus, (2 * scale) / width, (2 * scale) / height, [2 * panX, -2 * panY]);
+  return studio(eye);
 }
 
 /** The horizon from the seat: two large rectangles, banked and pitched. */

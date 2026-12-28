@@ -62,6 +62,42 @@ void main() {
 const matrix = (rows: Projection): Float32Array => new Float32Array([0, 1, 2, 3].flatMap((c) => rows.map((row) => row[c])));
 export const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
+/** How a node is turned, in radians, and how far up it is, in metres. */
+export interface Turn { x: number; y: number; z: number; lift?: number }
+
+/** A node's place: its translation, then turned about Y, X and Z in that order. */
+export function place(pivot: Vec3, { x, y, z, lift = 0 }: Turn = { x: 0, y: 0, z: 0 }): Float32Array {
+  const a = Math.cos(x), b = Math.sin(x), c = Math.cos(y), d = Math.sin(y), e = Math.cos(z), f = Math.sin(z);
+  return new Float32Array([
+    c * e + d * f * b, a * f, c * f * b - d * e, 0,
+    d * e * b - c * f, a * e, d * f + c * e * b, 0,
+    a * d, -b, a * c, 0,
+    pivot[0], pivot[1] + lift, pivot[2], 1,
+  ]);
+}
+
+export const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** The directions of a camera that looks at the model from outside. */
+export interface Orbit { right: Vec3; up: Vec3; back: Vec3 }
+
+export function orbiting(azimuth: number, elevation: number): Orbit {
+  const s = Math.sin(azimuth), c = Math.cos(azimuth), rise = Math.sin(elevation), level = Math.cos(elevation);
+  return { right: [c, 0, -s], up: [-s * rise, level, -c * rise], back: [s * level, rise, c * level] };
+}
+
+/** A camera far off, without perspective: `x` and `y` are clip units a metre, and `focus` is seen at `at`. */
+export const flat = ({ right, up, back }: Orbit, focus: Vec3, x: number, y: number, at: readonly [number, number] = [0, 0]): Projection => [
+  [...right.map((v) => v * x), at[0] - x * dot(right, focus)],
+  [...up.map((v) => v * y), at[1] - y * dot(up, focus)],
+  [...back.map((v) => -v / 200), 0],
+  [0, 0, 0, 1],
+];
+
+/** The direction to the lamp of the studio, which goes with the camera. */
+export const studio = ({ right, up, back }: Orbit): Vec3 =>
+  [0, 1, 2].map((i) => -0.42 * right[i] + 0.78 * up[i] + 0.46 * back[i]) as unknown as Vec3;
+
 export function renderer(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext("webgl2")!;
   const program = gl.createProgram();
