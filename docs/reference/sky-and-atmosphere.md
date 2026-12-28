@@ -266,7 +266,7 @@ Bloom is a down and up chain of up to 5 levels. It is mixed into the linear imag
 | `Sky.composite(targets, scene, clouds?, overlay?, glow?)` | After the scene and clouds; returns the finished linear image |
 | `Sky.exposure` | What that image is multiplied by before tone mapping |
 | `Sky.lightingWgsl`, `lightingLayout`, `lightingBindGroup` | What surface shaders need |
-| `Sky.flashes` | Floats for up to four flashes and a strike, as [`Lightning.update`](lightning.md#interfaces) writes them |
+| `Sky.flashes` | Sixteen floats for up to four flashes: x, y and z in metres from the camera, then brightness 0 to 1 |
 | `GroundAir` | `humidity` 0 to 1, `fog` 0 to 1, `height` and `low` in metres above sea level, `cover` 0 to 1 |
 
 World files are covered in [world-files.md](world-files.md).

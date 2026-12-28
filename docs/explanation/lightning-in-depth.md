@@ -134,7 +134,7 @@ Each running flash is a point light, placed at the flash's height (2500 to 7000 
 | Receiver | Formula | Source |
 |---|---|---|
 | Surfaces | `E = 2.5 b / (1 + d^2 / 1.6e7)`; direct term `albedo / pi * 0.6 E * max(dot(n, to_flash), 0)` | `sky_flashLight`, `shade_surface` path in `src/sky/lighting.wgsl` |
-| The drawn scene, from a ground strike's bolt | `6 b / (1 + d^2 / 1.6e7) * max(dot(n, to_bolt), 0)`, times the shadows of trees and hills; its `b` in the other rows for surfaces and water is then 0.4 of the flash's | `src/lightning/strike.wgsl` |
+| The drawn scene, from a ground strike's bolt | `6 b / (1 + d^2 / 1.6e7) * max(dot(n, to_bolt), 0)`, times the shadows of trees and hills; of the light in the other rows for surfaces, 0.4 is then left | `src/lightning/strike.wgsl` |
 | Surfaces and falling rain, all round | `E * (0.3 + 0.3 * max(dot(to_flash, up), 0))` added to diffuse light | `sky_lightShaded` |
 | Water | `0.06 E` added to the reflection | `src/sky/lighting.wgsl` |
 | Cloud samples | `1.6 b / (1 + r^2 / 2e6) * exp(-r * (1/5000 + 0.05 * extinction))` | `flashGlow` in `src/clouds/render/march.wgsl` |

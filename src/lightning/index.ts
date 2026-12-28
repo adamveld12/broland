@@ -24,13 +24,6 @@ export interface Thunder extends Flash {
 
 /** How many flashes light the scene at once: four miss few even in a large storm. */
 export const FLASHES = 4;
-/** Where the brightnesses, those below the clouds and the strike start in the floats that `Lightning.update` writes. */
-const LIGHT_AT = 3 * FLASHES;
-const BELOW_AT = 4 * FLASHES;
-const STRIKE_AT = 5 * FLASHES;
-export const FLASH_FLOATS = STRIKE_AT + 4;
-/** Share of a strike's light in the cloud that reaches the ground, where its bolt lights it with shadows. */
-const BELOW = 0.4;
 /** Metres within which a strike casts shadows. */
 const CASTS = 12_000;
 /** Metres a second. */
@@ -59,6 +52,12 @@ const SEGMENT_FLOATS = 8;
 const BOLT_FLOATS = 8;
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 
+/** What trees and land leave of a strike's light. */
+export interface StrikeShadows {
+  readonly trees: { readonly strikeMap: GPUTextureView; readonly strikeParams: GPUBuffer };
+  readonly land: { readonly strikeMap: GPUTextureView };
+}
+
 interface Lit {
   readonly flash: Flash;
   /** Real seconds, as `performance.now`. */
@@ -78,6 +77,8 @@ export class Lightning {
   private readonly segments: GPUBuffer;
   private readonly pipeline: GPURenderPipeline;
   private readonly shining: GPURenderPipeline;
+  private readonly shineUniform: GPUBuffer;
+  private readonly shineData = new Float32Array(8);
   private readonly data = new Float32Array(FLASHES * BOLT_FLOATS);
   private readonly segmentData = new Float32Array(SEGMENTS * SEGMENT_FLOATS);
   /** The flashes that light the scene; the place of each is that of its bolt in the buffers. */
@@ -96,6 +97,7 @@ export class Lightning {
     private readonly body: Body,
     frameLayout: GPUBindGroupLayout,
     private readonly lighting: Lighting,
+    private readonly shadows: StrikeShadows,
     private readonly precipitation: Pick<Precipitation, "flashes" | "here">,
     private readonly heightAt: (dir: Vec3) => number,
   ) {
@@ -121,15 +123,25 @@ export class Lightning {
       primitive: { topology: "triangle-strip" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "greater-equal" },
     });
-    const depth = device.createBindGroupLayout({ label: "strike", entries: [{ binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } }] });
+    this.shineUniform = device.createBuffer({ label: "strike", size: this.shineData.byteLength, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    const own = device.createBindGroupLayout({
+      label: "strike",
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth" } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, buffer: {} },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: "depth", viewDimension: "2d-array" } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "2d-array" } },
+      ],
+    });
     const strike = device.createShaderModule({ label: "strike", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${strikeSource}` });
     this.shining = device.createRenderPipeline({
       label: "strike",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, depth, lighting.layout] }),
+      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, own, lighting.layout] }),
       vertex: { module: strike, entryPoint: "strike_fullscreen" },
       fragment: {
         module: strike, entryPoint: "strike_shine",
-        // Adds what is there, times the pass's output.
+        // Adds what is there, times the pass's output, which may be negative.
         targets: [{ format: HDR_FORMAT, blend: { color: { srcFactor: "dst", dstFactor: "one" }, alpha: { srcFactor: "zero", dstFactor: "one" } } }],
       },
     });
@@ -138,8 +150,7 @@ export class Lightning {
   /**
    * Call once a frame with the weather's seconds: starts the flashes that fell
    * due and writes the lit ones into `light`: all x, y and z from the camera,
-   * then all brightnesses, 0 after the last, and the same below the clouds. Then
-   * x, y, z and brightness of `strike`.
+   * then all brightnesses, 0 after the last.
    */
   update(view: ViewState, weatherTime: number, light: Float32Array): void {
     const now = performance.now() / 1000;
@@ -167,15 +178,20 @@ export class Lightning {
       const { position } = current.flash;
       // By column, as the shaders compute all at once.
       for (let i = 0; i < 3; i++) light[i * FLASHES + count] = position[i] - view.surfacePos[i];
-      light[LIGHT_AT + count] = light[BELOW_AT + count] = brightness;
-      const { bolt } = current, at = count++;
+      light[3 * FLASHES + count] = brightness;
+      count++;
+      const { bolt } = current;
       if (!bolt) return;
       this.place(view, slot, bolt.foot, brightness);
       if (!this.casting && between(bolt.middle, view.surfacePos) < CASTS) this.casting = current;
       if (current !== this.casting) return;
-      for (let i = 0; i < 3; i++) light[STRIKE_AT + i] = bolt.middle[i] - view.surfacePos[i];
-      light[STRIKE_AT + 3] = brightness;
-      light[BELOW_AT + at] = BELOW * brightness;
+      // The bolt, then the flash in the cloud: `Shine` of strike.wgsl.
+      for (let i = 0; i < 3; i++) {
+        this.shineData[i] = bolt.middle[i] - view.surfacePos[i];
+        this.shineData[4 + i] = position[i] - view.surfacePos[i];
+      }
+      this.shineData[3] = this.shineData[7] = brightness;
+      this.device.queue.writeBuffer(this.shineUniform, 0, this.shineData);
     });
     this.lit = count > 0;
     if (this.bolts.length > 0) this.device.queue.writeBuffer(this.uniforms, 0, this.data);
@@ -192,7 +208,13 @@ export class Lightning {
     const pass = encoder.beginRenderPass({ label: "strike", colorAttachments: [{ view: hdr, loadOp: "load", storeOp: "store" }] });
     pass.setPipeline(this.shining);
     pass.setBindGroup(0, frameBindGroup);
-    pass.setBindGroup(1, this.device.createBindGroup({ layout: this.shining.getBindGroupLayout(1), entries: [{ binding: 0, resource: depth }] }));
+    pass.setBindGroup(1, this.device.createBindGroup({ layout: this.shining.getBindGroupLayout(1), entries: [
+      { binding: 0, resource: depth },
+      { binding: 1, resource: { buffer: this.shineUniform } },
+      { binding: 2, resource: { buffer: this.shadows.trees.strikeParams } },
+      { binding: 3, resource: this.shadows.trees.strikeMap },
+      { binding: 4, resource: this.shadows.land.strikeMap },
+    ] }));
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.draw(3);
     pass.end();

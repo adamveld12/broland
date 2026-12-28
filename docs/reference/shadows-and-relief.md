@@ -98,8 +98,10 @@ Only one job runs at a time. New windows are offset from old ones by whole texel
 
 A ground strike within 12 km casts shadows, one strike at a time ([lightning](lightning.md#light)). Both systems make them once, in the frame in which the strike begins, and again only if something under them changes.
 
-- **Trees:** two more cascades, 70 m and 450 m, in layers 3 and 4 of the same depth array, drawn from the direction of the bolt's middle. `shadow_strike` reads them. They fade between 330 and 440 m.
-- **Terrain:** the `strike` pass of `march.wgsl` marches from each texel of the two finest windows to the bolt's middle, into two more layers of the light map. `relief_strike` reads them. Past those windows the light is unshaded.
+- **Trees:** two cascades of its own, 70 m and 450 m (`TreeShadows.strikeMap`), drawn from the direction of the bolt's middle. They fade between 330 and 440 m.
+- **Terrain:** the `strike` pass of `march.wgsl` marches from each texel of the two finest windows to the bolt's middle, into `Relief.strikeMap`. Past those windows the light is unshaded.
+
+Only the strike's own pass (`src/lightning/strike.wgsl`) reads them.
 
 ## Canopy openness
 

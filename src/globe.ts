@@ -256,7 +256,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   yield;
   vectors.onChange(() => sim.invalidate());
   paint.onChange(() => sim.invalidate());
-  const lightning = new Lightning(device, body, uniforms.layout, lighting, precipitation, (dir) => heightField.heightAt(dir));
+  const lightning = new Lightning(device, body, uniforms.layout, lighting, { trees: shadows, land: relief }, precipitation, (dir) => heightField.heightAt(dir));
   const ruts = new TrackStore(body.radius);
   const tracks = new TrackWindow(device, ruts, (dir) => heightField.heightAt(dir));
   yield;

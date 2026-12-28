@@ -144,5 +144,5 @@ fn strike(@builtin(global_invocation_id) id: vec3u) {
     visible = min(visible, saturate(0.5 + (height - height_at(normalize(ray))) / (d * PENUMBRA)));
     d += max(0.8 * w.spacing, 0.09 * d);
   }
-  textureStore(lightOut, id.xy, ${SLOTS}u + march.level, vec4f(visible * visible * (3.0 - 2.0 * visible)));
+  textureStore(lightOut, id.xy, march.level, vec4f(visible * visible * (3.0 - 2.0 * visible)));
 }

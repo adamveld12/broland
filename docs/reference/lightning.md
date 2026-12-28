@@ -56,9 +56,9 @@ The first pulse has full strength, later ones 0.4 to 1. Each pulse decays with a
 
 The flashes are written to the sky uniforms as positions and brightnesses (0 to 1), and their light adds up. The colour is (0.75, 0.82, 1.0).
 
-The light of a flash in a cloud is scattered, and casts no shadows. A ground strike within 12 km also lights the land from the middle of its bolt, and trees and hills cast [shadows](shadows-and-relief.md#lightning-strikes) in that light. In return only 0.4 of its light in the cloud reaches the ground. One strike at a time does this, until it is over.
+The light of a flash in a cloud is scattered, and casts no shadows. A ground strike within 12 km also lights the land from the middle of its bolt, and trees and hills cast [shadows](shadows-and-relief.md#lightning-strikes) in that light. In return the pass leaves only 0.4 of the light that its flash in the cloud gives the ground. One strike at a time does this, until it is over.
 
-The bolt's light is a full-screen pass over the drawn scene, before the clouds, and only while such a strike is lit. It takes a surface's slope from the depth. It does not know the surface's colour, so it brightens what is there by the bolt's light over the light already on it.
+The bolt's light is a full-screen pass over the drawn scene, before the clouds, and only while such a strike is lit. It takes a surface's slope from the depth. It does not know the surface's colour, so it brightens what is there by the bolt's light over the light already on it. All that it reads is its own: code or data for it in the shaders of the surfaces made every frame slower, with no strike too.
 
 | Lit | How | File |
 |---|---|---|
@@ -87,7 +87,7 @@ For a ground strike a channel is built from the flash's seed:
 
 | Name | Meaning |
 |---|---|
-| `Lightning.update(view, weatherTime, light)` | Once a frame. Writes the lit flashes into `light`: all x, y and z in metres from the camera, all brightnesses, all brightnesses below the clouds, then x, y, z and brightness of the strike that casts shadows |
+| `Lightning.update(view, weatherTime, light)` | Once a frame. Writes the lit flashes into `light`: all x, y and z in metres from the camera, then all brightnesses |
 | `Lightning.shine(frame)` | Lights the drawn scene with that strike |
 | `Lightning.draw(encoder, frameBindGroup, color, depth, clouds)` | Draws the bolts |
 | `Lightning.strike` | Where that strike shines from, metres from the planet's centre, or null |

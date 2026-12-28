@@ -111,8 +111,10 @@ function packWindow(floats: Float32Array, words: Uint32Array, at: number, w: Win
 }
 
 export class Relief implements ReliefMap {
-  readonly wgsl = lookupShader.replaceAll("${SIDE}", String(SIDE)).replace("${SLOTS}", String(SLOTS)).replace("${STRIKES}", String(STRIKES));
+  readonly wgsl = lookupShader.replaceAll("${SIDE}", String(SIDE));
   readonly map: GPUTextureView;
+  /** The share of a lightning strike's light that passes the terrain, a layer for each of the finest windows. */
+  readonly strikeMap: GPUTextureView;
   readonly params: GPUBuffer;
   readonly gpuBytes: number;
 
@@ -159,11 +161,12 @@ export class Relief implements ReliefMap {
     const buffer = (label: string, size: number, usage: number): GPUBuffer =>
       device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
     const texels = device.createBuffer({ label: "relief texels", size: SLOTS * TEXELS * 8, usage: GPUBufferUsage.STORAGE });
-    const light = device.createTexture({
-      label: "relief light", size: [SIDE, SIDE, SLOTS + STRIKES], format: "rgba16float",
+    const light = (label: string, layers: number): GPUTextureView => device.createTexture({
+      label, size: [SIDE, SIDE, layers], format: "rgba16float",
       usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING,
-    });
-    this.map = light.createView({ dimension: "2d-array" });
+    }).createView({ dimension: "2d-array" });
+    this.map = light("relief light", SLOTS);
+    this.strikeMap = light("relief strike light", STRIKES);
     this.params = buffer("relief windows", PARAMS * 4, GPUBufferUsage.UNIFORM);
     this.tile = buffer("relief tile", producer.frameBytes, GPUBufferUsage.UNIFORM);
     this.fill = buffer("relief fill", 16, GPUBufferUsage.UNIFORM);
@@ -177,7 +180,7 @@ export class Relief implements ReliefMap {
     const group = (of: GPUComputePipeline, entries: [number, GPUBindingResource][]): GPUBindGroup =>
       device.createBindGroup({ layout: of.getBindGroupLayout(0), entries: entries.map(([binding, resource]) => ({ binding, resource })) });
     this.heights = pipeline(producer.reliefCode, "relief_heights");
-    const march = `${bodyWgsl(body)}${this.wgsl}\n${marchShader}`.replaceAll("${SIDE}", String(SIDE)).replace("${SLOTS}", String(SLOTS))
+    const march = `${bodyWgsl(body)}${lookupShader}\n${marchShader}`.replaceAll("${SIDE}", String(SIDE))
       .replace("${HIGHEST}", (body.maxHeight + 100).toFixed(1));
     this.openness = pipeline(march, "openness");
     this.sunMarch = pipeline(march, "sun");
@@ -187,7 +190,7 @@ export class Relief implements ReliefMap {
     this.strikeMarch = pipeline(march, "strike");
     this.strikes = Array.from({ length: STRIKES }, () => {
       const own = buffer("relief strike", MARCH * 4, GPUBufferUsage.UNIFORM);
-      return { march: own, group: group(this.strikeMarch, [[0, { buffer: own }], [1, { buffer: texels }], [2, this.map]]) };
+      return { march: own, group: group(this.strikeMarch, [[0, { buffer: own }], [1, { buffer: texels }], [2, this.strikeMap]]) };
     });
   }
 

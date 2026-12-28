@@ -22,9 +22,10 @@ const SUN_STEP = 0.001;
 const ANCHOR_REACH = 2000;
 /** Cascades for a strike, as wide as the sun's first ones. */
 const STRIKES = 2;
-/** 3 matrices and a vec4f, and the same for the strike's 2. */
-const STRIKE_AT = 52;
-const PARAM_FLOATS = STRIKE_AT + STRIKES * 16 + 4;
+/** 3 matrices and a vec4f. */
+const PARAM_FLOATS = 52;
+/** The same for a strike's 2, as `Strike` in src/lightning/strike.wgsl. */
+const STRIKE_FLOATS = STRIKES * 16 + 4;
 
 interface Cascade extends ShadowCascade {
   readonly view: GPUTextureView;
@@ -38,14 +39,17 @@ export class TreeShadows implements TreeShadowMap {
   readonly wgsl = shader;
   readonly map: GPUTextureView;
   readonly params: GPUBuffer;
+  /** The same for a lightning strike, apart from what all surfaces read. */
+  readonly strikeMap: GPUTextureView;
+  readonly strikeParams: GPUBuffer;
   readonly casterLayout: GPUBindGroupLayout;
 
   private readonly cascades: Cascade[];
   private readonly strikes: Cascade[];
   /** The strike whose maps are drawn. */
   private struck: Vec3 | null = null;
-  private readonly texture: GPUTexture;
   private readonly data = new Float32Array(PARAM_FLOATS);
+  private readonly strikeData = new Float32Array(STRIKE_FLOATS);
   /** Light space axes; z points at the sun. */
   private readonly x: [number, number, number] = [1, 0, 0];
   private readonly y: [number, number, number] = [0, 1, 0];
@@ -54,38 +58,41 @@ export class TreeShadows implements TreeShadowMap {
   private frame = 0;
 
   constructor(private readonly device: GPUDevice) {
-    this.texture = device.createTexture({
-      label: "tree shadows",
-      size: [SIZE, SIZE, RADII.length + STRIKES],
+    const maps = (label: string, layers: number): GPUTexture => device.createTexture({
+      label,
+      size: [SIZE, SIZE, layers],
       format: DEPTH_FORMAT,
       usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
     });
-    this.map = this.texture.createView({ dimension: "2d-array" });
+    const sun = maps("tree shadows", RADII.length), strike = maps("strike tree shadows", STRIKES);
+    this.map = sun.createView({ dimension: "2d-array" });
+    this.strikeMap = strike.createView({ dimension: "2d-array" });
+    this.strikeParams = device.createBuffer({ label: "strike shadow params", size: STRIKE_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.params = device.createBuffer({ label: "tree shadow params", size: PARAM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.casterLayout = device.createBindGroupLayout({
       label: "shadow cascade",
       entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: {} }],
     });
-    const cascade = (radius: number, index: number, layer: number): Cascade => {
+    const cascade = (texture: GPUTexture, radius: number, index: number): Cascade => {
       const buffer = device.createBuffer({ label: "shadow cascade", size: 64, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
       return {
         index,
         radius,
         viewProj: new Float32Array(16),
         bindGroup: device.createBindGroup({ layout: this.casterLayout, entries: [{ binding: 0, resource: { buffer } }] }),
-        view: this.texture.createView({ dimension: "2d", baseArrayLayer: layer, arrayLayerCount: 1 }),
+        view: texture.createView({ dimension: "2d", baseArrayLayer: index, arrayLayerCount: 1 }),
         buffer,
         from: [0, 0, 0],
         drawn: false,
       };
     };
-    this.cascades = RADII.map((radius, index) => cascade(radius, index, index));
-    this.strikes = RADII.slice(0, STRIKES).map((radius, index) => cascade(radius, index, RADII.length + index));
+    this.cascades = RADII.map((radius, index) => cascade(sun, radius, index));
+    this.strikes = RADII.slice(0, STRIKES).map((radius, index) => cascade(strike, radius, index));
   }
 
   get gpuBytes(): number {
     const layers = RADII.length + STRIKES;
-    return SIZE * SIZE * layers * 4 + this.params.size + layers * 64;
+    return SIZE * SIZE * layers * 4 + this.params.size + this.strikeParams.size + layers * 64;
   }
 
   /**
@@ -99,20 +106,19 @@ export class TreeShadows implements TreeShadowMap {
   }
 
   private updateStrike(view: ViewState, strike: Vec3 | null, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
-    const { data, struck } = this;
-    const altitude = view.altitudeGround;
-    this.struck = altitude === null || altitude > CEILING ? null : strike;
-    data[STRIKE_AT + STRIKES * 16 + 3] = this.struck ? 1 : 0;
-    if (!this.struck) return;
+    const { strikeData, struck } = this;
+    this.struck = strike;
+    if (!strike) return;
     const p = view.surfacePos;
-    if (this.struck !== struck) {
+    if (strike !== struck) {
       const x: [number, number, number] = [0, 0, 0], y: [number, number, number] = [0, 0, 0], z: [number, number, number] = [0, 0, 0];
-      const dx = this.struck[0] - p[0], dy = this.struck[1] - p[1], dz = this.struck[2] - p[2];
+      const dx = strike[0] - p[0], dy = strike[1] - p[1], dz = strike[2] - p[2];
       const k = 1 / Math.hypot(dx, dy, dz);
       setBasis(x, y, z, dx * k, dy * k, dz * k);
       for (const cascade of this.strikes) this.draw(cascade, p, x, y, z, 0, 0, encoder, caster);
     }
-    this.strikes.forEach((cascade, i) => this.place(cascade, p, STRIKE_AT + i * 16, STRIKE_AT + STRIKES * 16 + i));
+    this.strikes.forEach((cascade, i) => this.place(cascade, p, strikeData, i * 16, STRIKES * 16 + i));
+    this.device.queue.writeBuffer(this.strikeParams, 0, strikeData);
   }
 
   /** Draws a cascade around the camera, whose middle lies `cx` and `cy` from it. */
@@ -140,8 +146,7 @@ export class TreeShadows implements TreeShadowMap {
   }
 
   /** Writes a cascade's matrix and bias for this frame: the camera has moved on since it was drawn. */
-  private place({ viewProj, from, radius }: Cascade, p: Vec3, at: number, bias: number): void {
-    const { data } = this;
+  private place({ viewProj, from, radius }: Cascade, p: Vec3, data: Float32Array, at: number, bias: number): void {
     data.set(viewProj, at);
     const dx = p[0] - from[0], dy = p[1] - from[1], dz = p[2] - from[2];
     for (let row = 0; row < 3; row++) data[at + 12 + row] += viewProj[row] * dx + viewProj[4 + row] * dy + viewProj[8 + row] * dz;
@@ -181,7 +186,7 @@ export class TreeShadows implements TreeShadowMap {
         const cy = (px - ax) * y[0] + (py - ay) * y[1] + (pz - az) * y[2];
         this.draw(cascade, view.surfacePos, x, y, z, cx - Math.round(cx / texel) * texel, cy - Math.round(cy / texel) * texel, encoder, caster);
       }
-      this.place(cascade, view.surfacePos, index * 16, 48 + index);
+      this.place(cascade, view.surfacePos, data, index * 16, 48 + index);
     }
   }
 }
