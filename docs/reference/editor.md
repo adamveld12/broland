@@ -18,7 +18,7 @@ The panel is titled **World editor**. Its footer has **Undo**, **Redo** and **Ow
 |---|---|---|
 | Features | rivers, lakes, islands | this page |
 | Roads | roads | [Roads](roads.md) |
-| Towns | town outlines | [Towns](towns.md) |
+| Towns | outlines of villages and farmland | [Towns](towns.md) |
 | Terrain | height and temperature brush | [Painting](painting.md) |
 | Biomes | biome and plant density brush | [Painting](painting.md) |
 | Sky, Air, World, Settings | none | [Weather](weather.md), [Sky and atmosphere](sky-and-atmosphere.md), [World files](world-files.md), [Interface](interface.md) |

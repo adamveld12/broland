@@ -4,7 +4,7 @@
  * network of streets as a graph, in which nothing crosses without a node.
  */
 import { totalWidth, type RoadProfile } from "../roads/profile.ts";
-import type { Point, Road } from "./types.ts";
+import type { Point, Road, Street as PlanStreet } from "./types.ts";
 
 /** Side of a grid cell, metres. Cells are counted from the plane's (0, 0). */
 export const CELL = 8;
@@ -14,6 +14,14 @@ const WET = 3;
 const CROSSING = 60;
 /** Cells this near a road have reached it. */
 export const REACHED = 6;
+/** Least distance from water, and height above it, which is asked only this near. */
+export const DRY = 8;
+const ABOVE = 0.7;
+const SHORE = 30;
+/** Most the ground may fall under a building. */
+const FALL = 2.5;
+/** Room between a building and the edge of a roadway. */
+export const VERGE = 1.5;
 /** How far from a road `Grid.road` is known. */
 const ROAD_REACH = 96;
 /** Side of the squares that boxes and pieces of line are filed by. */
@@ -192,6 +200,55 @@ export class Grid {
   wetAt(x: number, y: number): boolean {
     const c = this.at(x, y);
     return c >= 0 && this.water[c]! < WET;
+  }
+
+  slope(x: number, y: number): number {
+    const h = this.height;
+    const gx = this.sample(h, x + 4, y) - this.sample(h, x - 4, y);
+    const gy = this.sample(h, x, y + 4) - this.sample(h, x, y - 4);
+    return Math.sqrt(gx * gx + gy * gy) / 8;
+  }
+
+  /** Far enough from water, and high enough above it. */
+  dry(x: number, y: number): boolean {
+    const water = this.sample(this.water, x, y);
+    if (water < DRY) return false;
+    if (water > SHORE) return true;
+    const gx = this.sample(this.water, x + CELL, y) - this.sample(this.water, x - CELL, y);
+    const gy = this.sample(this.water, x, y + CELL) - this.sample(this.water, x, y - CELL);
+    const g = Math.sqrt(gx * gx + gy * gy);
+    if (!(g > 0) || g === Infinity) return true;
+    // The ground at the water's edge stands in for its level.
+    const shore = this.sample(this.height, x - (gx / g) * water, y - (gy / g) * water);
+    return !(this.sample(this.height, x, y) - shore < ABOVE);
+  }
+
+  /** Whether a building may stand on a box: inside the outline, dry, and not too steep. */
+  stands(b: Box, steepest: number): boolean {
+    let lowest = Infinity, highest = -Infinity;
+    for (let k = 0; k < 5; k++) {
+      // The corners and the middle.
+      const u = k === 4 ? 0 : (k & 1 ? 0.5 : -0.5) * b.width, v = k === 4 ? 0 : (k & 2 ? 0.5 : -0.5) * b.depth;
+      const x = b.x + b.fx * v - b.fy * u, y = b.y + b.fy * v + b.fx * u;
+      if (!this.within(x, y) || !this.dry(x, y)) return false;
+      const h = this.sample(this.height, x, y);
+      lowest = Math.min(lowest, h);
+      highest = Math.max(highest, h);
+    }
+    return !(highest - lowest > FALL || this.slope(b.x, b.y) > steepest);
+  }
+
+  /** Keeps paths off a box. */
+  block(b: Box): void {
+    const r = radiusOf(b) + 4;
+    for (let y = b.y - r; y <= b.y + r + CELL; y += CELL) {
+      for (let x = b.x - r; x <= b.x + r + CELL; x += CELL) {
+        const c = this.at(x, y);
+        if (c < 0) continue;
+        const dx = this.x(c) - b.x, dy = this.y(c) - b.y;
+        if (Math.abs(dy * b.fx - dx * b.fy) < b.width / 2 + 4 && Math.abs(dx * b.fx + dy * b.fy) < b.depth / 2 + 4) this.blocked[c] = 1;
+      }
+    }
   }
 
   /** Lowers `road` around a piece of road. */
@@ -565,6 +622,29 @@ export class Network {
       }
       if (points.length >= 4) this.index(new Line(points, points.filter((_, i) => i % 2 === 0), road.width / 2, null));
     }
+  }
+
+  /** The new streets and the nodes at their ends, as a plan has them. */
+  plan(): { nodes: Point[]; streets: PlanStreet[] } {
+    const nodes: Point[] = [];
+    const numbers = new Map<Node, number>();
+    const number = (node: Node): number => {
+      let n = numbers.get(node);
+      if (n === undefined) {
+        n = nodes.push([node.x, node.y]) - 1;
+        numbers.set(node, n);
+      }
+      return n;
+    };
+    const streets: PlanStreet[] = [];
+    for (const { street, gone } of this.lines) {
+      if (!street || gone) continue;
+      const { curve } = street;
+      const controls: Point[] = [];
+      for (let k = 2; k < curve.length - 2; k += 2) controls.push([curve[k]!, curve[k + 1]!]);
+      streets.push({ from: number(street.from), to: number(street.to), controls, profile: street.profile });
+    }
+    return { nodes, streets };
   }
 
   private index(line: Line): void {

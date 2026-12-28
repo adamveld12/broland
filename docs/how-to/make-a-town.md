@@ -1,6 +1,6 @@
 # Make a town
 
-This page shows how to draw a village with yards and fields round it, then change it. All settings are in [Editor](../reference/editor.md) and [Towns](../reference/towns.md).
+This page shows how to draw a village with yards and fields round it, then change it, and how to fill a wider area with [farmland](#draw-farmland). All settings are in [Editor](../reference/editor.md) and [Towns](../reference/towns.md).
 
 ## Get into position
 
@@ -11,7 +11,7 @@ This page shows how to draw a village with yards and fields round it, then chang
 ## Draw the village
 
 1. Open the **Towns** tab.
-2. Press `T`. **Tool** changes to **Town**.
+2. Set **Kind** to **Village**, then press `T`. **Tool** changes to **Town**.
 3. Click at least three points around the land of the village, several hundred metres across. Take in the fields too, not only the place for the houses.
 4. Click the first point again, or press `Enter`, or double-click at the last point. `Backspace` removes the last point and `Esc` cancels.
 
@@ -33,6 +33,27 @@ With nothing selected, the fields set what the next town is made with.
 3. **Borders** is **None**, **Fences**, **Hedges** or **Both**.
 
 Look from a few hundred metres up to see the patchwork.
+
+## Draw farmland
+
+Farmland is fields and pastures with hedges and fences, and may have lone farms, dirt tracks and woods. It has no village. One outline can be about 3 km across.
+
+1. In the **Towns** tab, press `Esc`, then click empty ground so that nothing is selected.
+2. Set **Kind** to **Farmland**.
+3. Press `T` and draw the outline as for a village. To put fields round a village, draw the outline round the whole village: its houses, yards and fields are left as they are. Or draw it alone, away from any town.
+4. Choose **Mixed**, **Pasture** or **Crops** under **Preset**.
+
+Then change single settings:
+
+- **Field size** is the usual side of a field. **Farmed** is the share of the land outside the woods that is farmed, **Pasture** the share of those fields that are pasture, and **Steepest ground** the steepest that is farmed.
+- **Borders** is what grows or stands along the fields, and **Bordered sides** how many sides have it.
+- **Farms** adds lone farms: **Farms per km²** says how many, **Near roads** how strongly roads draw them.
+- **Tracks** joins a share of the farms (**Farms with a track**) to the nearest road or track.
+- **Woods** leaves patches as they grow: **Share** of the outline and usual **Size**.
+
+The panel tells how many fields and farms were made.
+
+For flying a bush plane at 50 to 500 m, start from **Mixed**: fields of about 90 m, 0.85 farmed, **Both** borders on 0.6 of the sides, about 3 farms to the square kilometre with tracks, and woods on 0.15 of the area at about 200 m.
 
 ## Change the outline
 
@@ -67,6 +88,7 @@ Undo with `Ctrl+Z` or `⌘Z`. One step takes back a whole making of the town, st
 | The outline is too small for a town. | Make it at least 40 m across. |
 | The outline crosses itself. | Drag the points until it does not. |
 | The outline is too large for a village. | Draw it smaller. |
+| This area has more tracks than the ground here can hold. Draw it smaller, or ask for fewer farms. | As it says, or switch **Tracks** off. |
 
 Fewer buildings than **Houses** asks for is not an error: there was room for no more.
 

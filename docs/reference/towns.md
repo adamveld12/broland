@@ -1,6 +1,6 @@
 # Towns
 
-Towns are closed outlines that a layout fills with streets, buildings, yards, fields, fences and hedges. There is one layout, growth, which makes villages that follow the land. The code is in `src/towns/`.
+Towns are closed outlines that a layout fills with streets, buildings, yards, fields, fences and hedges. There are two layouts: growth, which makes villages that follow the land, and farmland, which fills a wider area with fields, lone farms, tracks and woods. The code is in `src/towns/`.
 
 To make one, see [Make a town](../how-to/make-a-town.md). For picking and dragging points, see [Editor](editor.md). The planet has no generated towns: every outline is drawn by hand. Why it works this way is in [Towns: growth](../design/towns-growth.md).
 
@@ -22,11 +22,13 @@ Open edit mode with `V` and choose the **Towns** tab.
 
 ### The panel
 
-The heading reads **New town** or **Selected town**. With a town selected, a change applies to that town. Otherwise it applies to towns drawn from then on.
+**Kind** is **Village** (the growth layout) or **Farmland**. Choosing a kind takes its first preset, Village or Mixed. The heading reads **New town** or **Selected town**. With a town selected, a change applies to that town. Otherwise it applies to towns drawn from then on.
+
+Preset, Seed and the rows under Buildings are there for both kinds. The other rows below are a village's; farmland has [its own](#farmland).
 
 | Field | Values | Default | Meaning |
 |---|---|---|---|
-| Preset | Custom or a preset below | Village | Sets the rows from Houses to Borders and Trees kept. Shows Custom when they match no preset. |
+| Preset | Custom or a preset of the kind | Village, Mixed | Sets the rows of the kind, and for a village Trees kept. Shows Custom when they match no preset. |
 | Seed | 0 to 4294967295 | random | The same land, seed and settings give the same village. **New seed** draws another, below a million. |
 | Houses | 3 to 400 | 60 | Dwellings asked for. A farm counts as one. |
 | Closeness | 0 to 1 | 0.5 | How near to one another the houses stand. |
@@ -54,7 +56,7 @@ Under **Buildings**:
 
 A change of the outline, the seed, the storeys or a setting makes the streets and everything else again, and discards changes made to the streets by hand. The panel warns of this when the selected town has such changes. A change of Trees kept or of another row under Buildings keeps the layout.
 
-Below the rows the panel shows **Growing…**, the reason why nothing was made, or the number of buildings and the share of the [room for streets](#the-limit-on-streets) that the town takes.
+Below the rows the panel shows **Growing…**, the reason why nothing was made, or the number of buildings and the share of the [room for streets](#the-limit-on-streets) that the town takes. For farmland it shows the numbers of fields and farms, and the share of the room if it has tracks.
 
 ### Presets
 
@@ -73,6 +75,44 @@ Below the rows the panel shows **Growing…**, the reason why nothing was made, 
 | Trees kept | 0.3 | 0.2 | 0.5 |
 
 A preset does not change the rows under Buildings.
+
+### Farmland
+
+| Field | Values | Meaning |
+|---|---|---|
+| Field size | 30 to 250 m | Usual side of a field. |
+| Farmed | 0 to 1 | Share of the land outside the woods that is farmed. |
+| Pasture | 0 to 1 | Share of the fields that are pasture rather than crops. |
+| Steepest ground | 5 to 40% | Steepest ground that is farmed. |
+| Borders | None, Fences, Hedges, Both | What runs along the sides of fields. |
+| Bordered sides | 0 to 1 | Share of the fields' sides that have a border. |
+| Farms | on, off | Lone farms. |
+| Farms per km² | 0.5 to 10 | How many farms. |
+| Near roads | 0 to 1 | How strongly roads draw the farms. |
+| Tracks | on, off | Dirt tracks from the farms to the nearest road or track. |
+| Farms with a track | 0 to 1 | Share of the farms that get one. |
+| Woods | on, off | Patches of land left as it grows. |
+| Share | 0 to 0.6 | Share of the outline that is wood. |
+| Size | 50 to 600 m | Usual width of a wood. |
+
+The rows under a switch are hidden while it is off.
+
+| Setting | Mixed | Pasture | Crops |
+|---|---|---|---|
+| Field size | 90 m | 120 m | 160 m |
+| Farmed | 0.85 | 0.75 | 0.95 |
+| Pasture | 0.4 | 0.95 | 0.1 |
+| Steepest ground | 25% | 35% | 20% |
+| Borders | Both | Both | Hedges |
+| Bordered sides | 0.6 | 0.8 | 0.3 |
+| Farms per km² | 3 | 1.5 | 1 |
+| Near roads | 0.5 | 0.3 | 0.8 |
+| Farms with a track | 1 | 1 | 1 |
+| Woods: share, size | 0.15, 200 m | 0.25, 250 m | 0.05, 150 m |
+
+All three presets have farms, tracks and woods on.
+
+Farmland is laid out in an outline up to about 3 km across: fields and pastures on ground no steeper than asked, borders along a share of their sides, lone farms drawn towards roads, dirt tracks from them to the nearest road or track, and woods left as they grow. No village, green or church is made, and no clearing: the trees stay. The buildings and plots of other towns are kept clear of, so the outline may go round a village.
 
 ### How a village is laid out
 
@@ -160,7 +200,7 @@ Before the town is made again or deleted, its streets are removed and the road i
 ## How it works
 
 1. **Towns** (`src/towns/index.ts`): keeps each town as made and what has been asked of it since. When a change has rested, it sends the outline, the settings and the features around to a worker. An answer older than the last request is dropped.
-2. **Layout** (`src/towns/worker.ts`, `growth.ts`, `paths.ts`): works in metres on the plane that touches the planet at the town's origin (`plane.ts`). Paths are found by an A* search, after Galin and others 2010. The growth follows Emilien and others 2012.
+2. **Layout** (`src/towns/worker.ts`, `growth.ts`, `farmland.ts`, `paths.ts`): works in metres on the plane that touches the planet at the town's origin (`plane.ts`). Paths are found by an A* search, after Galin and others 2010. The growth follows Emilien and others 2012.
 3. **Plots** (`src/towns/plots.ts`): yards grow side by side, fields are cut from rectangles, and lines are laid once along shared sides.
 4. **Streets** (`src/towns/streets.ts`): adds them as roads and joins them, and takes them away again.
 5. **Buildings** (`src/towns/buildings.ts`, `buildings.wgsl`): a few boxes and a roof for each, stood on the ground over several frames.
@@ -172,9 +212,9 @@ Before the town is made again or deleted, its streets are removed and the road i
 
 | Name | File | Notes |
 |---|---|---|
-| `Town`, `TownDraft`, `GrowthSettings`, `Looks`, `Lot`, `Plot`, `Border` | `src/towns/types.ts` | Positions are metres east and north of the town's origin. |
+| `Town`, `TownDraft`, `GrowthSettings`, `FarmSettings`, `Looks`, `Lot`, `Plot`, `Border` | `src/towns/types.ts` | Positions are metres east and north of the town's origin. |
 | `Layout`, `Site`, `Plan` | `src/towns/types.ts` | A layout is a function of site, seed, settings and looks. |
-| `GROWTH_PRESETS`, `GROWTH_TREES`, `RURAL` | `src/towns/types.ts` | Presets and the default buildings. |
+| `GROWTH_PRESETS`, `GROWTH_TREES`, `FARM_PRESETS`, `RURAL` | `src/towns/types.ts` | Presets and the default buildings. |
 | `Towns.create`, `change`, `remove`, `get`, `near`, `status`, `update` | `src/towns/index.ts` | `update` once a frame. |
 | `townSection(towns)` | `src/towns/section.ts` | The world file section. |
 
@@ -203,7 +243,7 @@ The layout runs in a worker. Standing buildings and borders on the ground is lim
 ## Limits
 
 - Nothing collides with buildings, fences or hedges.
-- One layout. It makes villages, not cities.
+- Two layouts, for villages and farmland, not cities.
 - Only on Terra.
 - No interiors, lit windows, smoke, people or traffic.
 - Buildings, plots and borders cannot be placed or changed one by one.

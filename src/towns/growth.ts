@@ -3,29 +3,21 @@
  * one by one, scored by what draws people there, and each that is far from a
  * road gets a path to one. See docs/design/towns-growth.md.
  */
-import { PRESETS, type RoadProfile } from "../roads/profile.ts";
+import { PRESETS } from "../roads/profile.ts";
 import {
-  box, Boxes, CELL, clamp, Grid, inPolygon, Line, meet, mix, Network, overlap, project, radiusOf, REACHED, reaches, Router, thin, unit,
+  box, Boxes, CELL, clamp, DRY, Grid, inPolygon, Line, meet, mix, Network, overlap, project, radiusOf, REACHED, reaches, Router, thin, unit, VERGE,
   type Box, type Node,
 } from "./paths.ts";
 import { layPlots } from "./plots.ts";
-import { PLOTS, type BuildingKind, type GrowthSettings, type Layout, type Looks, type Lot, type Plan, type Point, type Site, type Street } from "./types.ts";
+import { PLOTS, type BuildingKind, type GrowthSettings, type Layout, type Looks, type Lot, type Plan, type Point, type Site } from "./types.ts";
 
 /** Metres of ground sampled around the outline. */
 const MARGIN_CELLS = 4;
 const MOST_CELLS = 400_000;
-/** Least distance from water, and height above it, which is asked only this near. */
-const DRY = 8;
-const ABOVE = 0.7;
-const SHORE = 30;
-/** Most the ground may fall under a building. */
-const FALL = 2.5;
 /** A house further from a road than this gets a path. */
 const NEAR_ROAD = 25;
 /** Steepest a path climbs. */
 const SLOPE = 0.15;
-/** Room between a building and the edge of a roadway. */
-const VERGE = 1.5;
 /** Least room between houses, the most that a loose village adds to it, and the room round a farm's buildings. */
 const GAP = 5;
 const LOOSE = 8;
@@ -38,7 +30,7 @@ const CLEARING_POINTS = 48;
 const PASSES = 16;
 const SURE = 12;
 
-interface Size {
+export interface Size {
   readonly kind: BuildingKind;
   readonly width: number;
   readonly depth: number;
@@ -47,10 +39,36 @@ interface Size {
 }
 
 /** Buildings that stand or fall together: one, or a farm. */
-type Group = { readonly box: Box; readonly lot: Lot }[];
+export type Group = { readonly box: Box; readonly lot: Lot }[];
 
 /** Gives the buildings to set beside a street, the first of them at `front`, or null if they do not fit. */
 type Arrange = (front: (size: Size) => Box, street: Line | null) => Group | null;
+
+export function lotOf({ storeysFrom: from, storeysTo: to }: Looks, b: Box, kind: BuildingKind, hash: number): Group[number] {
+  const storeys = kind === "house" ? from + Math.floor(unit(hash, 21) * (to - from + 1)) : kind === "large" ? to : 1;
+  return { box: b, lot: { x: b.x, y: b.y, yaw: b.yaw, width: b.width, depth: b.depth, storeys, kind, seed: mix(hash, 9) } };
+}
+
+/** A farmhouse, a barn beside it across the yard, and maybe a shed behind; `front` places the house. */
+export function farmstead(hash: number, looks: Looks, front: (size: Size) => Box, fits: (b: Box) => boolean): Group | null {
+  const house: Size = { kind: "house", width: 7 + 4 * unit(hash, 23), depth: 8 + 6 * unit(hash, 24), gap: FARM_GAP };
+  const long = 16 + 10 * unit(hash, 25), broad = 10 + 4 * unit(hash, 26);
+  const wide = 3 + 2 * unit(hash, 27), deep = 4 + 2 * unit(hash, 28);
+  const home = front(house);
+  if (!fits(home)) return null;
+  const { x, y, yaw, fx, fy } = home;
+  for (const side of [1, -1]) {
+    const out = home.width / 2 + 8 + broad / 2, back = Math.max(0, long / 2 - home.depth / 2);
+    const barn = box(x - fy * out * side - fx * back, y + fx * out * side - fy * back, yaw - (side * Math.PI) / 2, long, broad, FARM_GAP);
+    if (!fits(barn)) continue;
+    const group = [lotOf(looks, home, "house", hash), lotOf(looks, barn, "barn", mix(hash, 1))];
+    const behind = home.depth / 2 + 8 + deep / 2;
+    const shed = box(x - fx * behind, y - fy * behind, yaw, wide, deep, FARM_GAP);
+    if (unit(hash, 29) < 0.6 && fits(shed)) group.push(lotOf(looks, shed, "shed", mix(hash, 2)));
+    return group;
+  }
+  return null;
+}
 
 class Village {
   private readonly grid: Grid;
@@ -109,29 +127,6 @@ class Village {
     }
   }
 
-  private slope(x: number, y: number): number {
-    const { grid } = this;
-    const h = grid.height;
-    const gx = grid.sample(h, x + 4, y) - grid.sample(h, x - 4, y);
-    const gy = grid.sample(h, x, y + 4) - grid.sample(h, x, y - 4);
-    return Math.sqrt(gx * gx + gy * gy) / 8;
-  }
-
-  /** Far enough from water, and high enough above it. */
-  private dry(x: number, y: number): boolean {
-    const { grid } = this;
-    const water = grid.sample(grid.water, x, y);
-    if (water < DRY) return false;
-    if (water > SHORE) return true;
-    const gx = grid.sample(grid.water, x + CELL, y) - grid.sample(grid.water, x - CELL, y);
-    const gy = grid.sample(grid.water, x, y + CELL) - grid.sample(grid.water, x, y - CELL);
-    const g = Math.sqrt(gx * gx + gy * gy);
-    if (!(g > 0) || g === Infinity) return true;
-    // The ground at the water's edge stands in for its level.
-    const shore = grid.sample(grid.height, x - (gx / g) * water, y - (gy / g) * water);
-    return !(grid.sample(grid.height, x, y) - shore < ABOVE);
-  }
-
   /** How high a point stands over the ground 80 m around, 0 to 1. */
   private domination(x: number, y: number): number {
     const { grid } = this;
@@ -173,18 +168,7 @@ class Village {
   }
 
   private fits(b: Box, street: Line | null): boolean {
-    const { grid } = this;
-    let lowest = Infinity, highest = -Infinity;
-    for (let k = 0; k < 5; k++) {
-      // The corners and the middle.
-      const u = k === 4 ? 0 : (k & 1 ? 0.5 : -0.5) * b.width, v = k === 4 ? 0 : (k & 2 ? 0.5 : -0.5) * b.depth;
-      const x = b.x + b.fx * v - b.fy * u, y = b.y + b.fy * v + b.fx * u;
-      if (!grid.within(x, y) || !this.dry(x, y)) return false;
-      const h = grid.sample(grid.height, x, y);
-      lowest = Math.min(lowest, h);
-      highest = Math.max(highest, h);
-    }
-    if (highest - lowest > FALL || this.slope(b.x, b.y) > this.settings.steepest) return false;
+    if (!this.grid.stands(b, this.settings.steepest)) return false;
     const r = radiusOf(b) + GAP + LOOSE;
     if (this.boxes.some(b.x - r, b.y - r, b.x + r, b.y + r, (o) => overlap(b, o, Math.max(b.gap, o.gap)))) return false;
     return !this.crossed(b, street);
@@ -193,16 +177,7 @@ class Village {
   /** Keeps later buildings and paths off a box. */
   private block(b: Box): void {
     this.boxes.add(b);
-    const { grid } = this;
-    const r = radiusOf(b) + 4;
-    for (let y = b.y - r; y <= b.y + r + CELL; y += CELL) {
-      for (let x = b.x - r; x <= b.x + r + CELL; x += CELL) {
-        const c = grid.at(x, y);
-        if (c < 0) continue;
-        const dx = grid.x(c) - b.x, dy = grid.y(c) - b.y;
-        if (Math.abs(dy * b.fx - dx * b.fy) < b.width / 2 + 4 && Math.abs(dx * b.fx + dy * b.fy) < b.depth / 2 + 4) grid.blocked[c] = 1;
-      }
-    }
+    this.grid.block(b);
   }
 
   private dwelt(x: number, y: number): void {
@@ -261,12 +236,6 @@ class Village {
     for (const { box: b } of group) this.block(b);
   }
 
-  private lot(b: Box, kind: BuildingKind, hash: number): { box: Box; lot: Lot } {
-    const { storeysFrom: from, storeysTo: to } = this.looks;
-    const storeys = kind === "house" ? from + Math.floor(unit(hash, 21) * (to - from + 1)) : kind === "large" ? to : 1;
-    return { box: b, lot: { x: b.x, y: b.y, yaw: b.yaw, width: b.width, depth: b.depth, storeys, kind, seed: mix(hash, 9) } };
-  }
-
   /** A house, full size or else smaller. */
   private house(hash: number): Arrange {
     const large = unit(hash, 22) < 0.12;
@@ -278,33 +247,14 @@ class Village {
     return (front, street) => {
       for (const size of sizes) {
         const b = front(size);
-        if (this.fits(b, street)) return [this.lot(b, size.kind, hash)];
+        if (this.fits(b, street)) return [lotOf(this.looks, b, size.kind, hash)];
       }
       return null;
     };
   }
 
-  /** A farmhouse, a barn beside it across the yard, and maybe a shed behind. */
   private farm(hash: number): Arrange {
-    const house: Size = { kind: "house", width: 7 + 4 * unit(hash, 23), depth: 8 + 6 * unit(hash, 24), gap: FARM_GAP };
-    const long = 16 + 10 * unit(hash, 25), broad = 10 + 4 * unit(hash, 26);
-    const wide = 3 + 2 * unit(hash, 27), deep = 4 + 2 * unit(hash, 28);
-    return (front, street) => {
-      const home = front(house);
-      if (!this.fits(home, street)) return null;
-      const { x, y, yaw, fx, fy } = home;
-      for (const side of [1, -1]) {
-        const out = home.width / 2 + 8 + broad / 2, back = Math.max(0, long / 2 - home.depth / 2);
-        const barn = box(x - fy * out * side - fx * back, y + fx * out * side - fy * back, yaw - (side * Math.PI) / 2, long, broad, FARM_GAP);
-        if (!this.fits(barn, street)) continue;
-        const group = [this.lot(home, "house", hash), this.lot(barn, "barn", mix(hash, 1))];
-        const behind = home.depth / 2 + 8 + deep / 2;
-        const shed = box(x - fx * behind, y - fy * behind, yaw, wide, deep, FARM_GAP);
-        if (unit(hash, 29) < 0.6 && this.fits(shed, street)) group.push(this.lot(shed, "shed", mix(hash, 2)));
-        return group;
-      }
-      return null;
-    };
+    return (front, street) => farmstead(hash, this.looks, front, (b) => this.fits(b, street));
   }
 
   private hashOf(c: number): number {
@@ -340,8 +290,8 @@ class Village {
     let best = -1, most = -Infinity;
     for (const c of cells) {
       const x = grid.x(c), y = grid.y(c);
-      const slope = this.slope(x, y);
-      if (grid.blocked[c] || slope > this.settings.steepest || !this.dry(x, y)) continue;
+      const slope = grid.slope(x, y);
+      if (grid.blocked[c] || slope > this.settings.steepest || !grid.dry(x, y)) continue;
       let value = this.land(x, y, slope)[0] + 1.5 * (1 - Math.sqrt((x - sx) ** 2 + (y - sy) ** 2) / widest);
       if (entered && grid.road[c]! < 50) value += 1;
       if (value > most) {
@@ -422,8 +372,8 @@ class Village {
     for (const c of this.cells) {
       const x = grid.x(c), y = grid.y(c);
       const d = Math.sqrt((x - mx) ** 2 + (y - my) ** 2);
-      if (d > 70 || grid.road[c]! < 4 || !this.dry(x, y)) continue;
-      const slope = this.slope(x, y);
+      if (d > 70 || grid.road[c]! < 4 || !grid.dry(x, y)) continue;
+      const slope = grid.slope(x, y);
       if (slope <= settings.steepest) ranked.push([this.land(x, y, slope)[0] - d / 70, c]);
     }
     ranked.sort((a, b) => b[0] - a[0] || a[1] - b[1]);
@@ -435,7 +385,7 @@ class Village {
         : { kind: "house", width: GREEN, depth: GREEN, gap: GAP };
       const group = this.settle(c, grid.x(c), grid.y(c), church ? 8 : VERGE + 1, hash, (front, street) => {
         const b = front(size);
-        return this.fits(b, street) ? [this.lot(b, size.kind, hash)] : null;
+        return this.fits(b, street) ? [lotOf(this.looks, b, size.kind, hash)] : null;
       });
       if (!group) continue;
       // The green is only room that is kept.
@@ -467,8 +417,8 @@ class Village {
         if (d > reach || (farms && d < extent * (0.8 - 0.1 * pass))) continue;
         const near = neighbour[c]!;
         if (near < least) continue;
-        const slope = this.slope(x, y);
-        if (!(slope <= steepest) || !grid.within(x, y) || !this.dry(x, y)) continue;
+        const slope = grid.slope(x, y);
+        if (!(slope <= steepest) || !grid.within(x, y) || !grid.dry(x, y)) continue;
         let [sum, weight] = this.land(x, y, slope);
         // Accessibility: best 14 m from a road.
         sum += clamp(1 - Math.abs(grid.road[c]! - 14) / 16);
@@ -626,7 +576,7 @@ class Village {
     let wet = 0, steep = 0;
     for (const c of cells) {
       if (grid.water[c]! < DRY) wet++;
-      else if (this.slope(grid.x(c), grid.y(c)) > settings.steepest) steep++;
+      else if (grid.slope(grid.x(c), grid.y(c)) > settings.steepest) steep++;
     }
     if (wet > 0.9 * cells.length) return "The outline is all water.";
     if (wet + steep > 0.8 * cells.length) return "The ground here is too steep or too wet to build on.";
@@ -650,33 +600,15 @@ class Village {
     const standing = this.groups.filter((group) => group.every(({ box: b }) => !this.crossed(b, null)));
     if (standing.every((group) => group[0]!.lot.kind === "church")) return nothing(this.why());
 
-    const nodes: Point[] = [];
-    const numbers = new Map<Node, number>();
-    const number = (node: Node): number => {
-      let n = numbers.get(node);
-      if (n === undefined) {
-        n = nodes.push([node.x, node.y]) - 1;
-        numbers.set(node, n);
-      }
-      return n;
-    };
-    const streets: Street[] = [];
-    for (const { street, gone } of this.network.lines) {
-      if (!street || gone) continue;
-      const { curve } = street;
-      const controls: Point[] = [];
-      for (let k = 2; k < curve.length - 2; k += 2) controls.push([curve[k]!, curve[k + 1]!]);
-      const profile: RoadProfile = street.profile;
-      streets.push({ from: number(street.from), to: number(street.to), controls, profile });
-    }
+    const { nodes, streets } = this.network.plan();
     const buildings = standing.flat();
     const { plots, borders } = layPlots({
       outline: this.site.outline,
       network: this.network,
       groups: standing.map((group) => group.map((b) => b.lot)),
       taken: this.green ? [...this.site.taken, this.green] : this.site.taken,
-      dry: (x, y) => this.dry(x, y),
-      slope: (x, y) => this.slope(x, y),
+      dry: (x, y) => this.grid.dry(x, y),
+      slope: (x, y) => this.grid.slope(x, y),
     }, this.seed, settings);
     // The first two kinds of plot are the yards.
     const yards = plots.filter((p) => PLOTS.indexOf(p.kind) < 2).map((p) => box(p.x, p.y, p.yaw, p.width, p.depth, 0));
@@ -709,9 +641,9 @@ function hull(points: Point[]): Point[] {
   return [...half(points), ...half(points.toReversed())];
 }
 
-const nothing = (problem: string): Plan => ({ nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [], problem });
+export const nothing = (problem: string): Plan => ({ nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [], problem });
 
-function crossesItself(outline: readonly Point[]): boolean {
+export function crossesItself(outline: readonly Point[]): boolean {
   const n = outline.length;
   for (let i = 0; i < n; i++) {
     const a = outline[i]!, b = outline[(i + 1) % n]!;

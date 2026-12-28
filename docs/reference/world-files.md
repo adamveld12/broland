@@ -159,9 +159,9 @@ Binary part `z`: f64, two arrays end to end, both in curve order. The first hold
 | `id` | id |
 | `origin` | unit direction, xyz |
 | `outline` | flat array of xyz: 3 points per piece of a closed spline |
-| `layout` | `"growth"` |
+| `layout` | `"growth"` or `"farmland"` |
 | `seed` | integer |
-| `settings` | `houses`, `closeness`, `farms`, `steepest` (rise over run), `water`, `high`, `middle` (`"none"`, `"green"`, `"church"`), `yards`, `fields`, `borders` (`"none"`, `"fences"`, `"hedges"`, `"both"`); the last three are optional, missing means 0, 0 and none |
+| `settings` | `houses`, `closeness`, `farms`, `steepest` (rise over run), `water`, `high`, `middle` (`"none"`, `"green"`, `"church"`), `yards`, `fields`, `borders` (`"none"`, `"fences"`, `"hedges"`, `"both"`); the last three are optional, missing means 0, 0 and none. For farmland: `fieldSize` (m), `farmed`, `pasture`, `steepest`, `borders`, `bordered`, `farmsteads`, `farmDensity` (per km²), `farmsByRoads`, `tracks`, `tracked`, `woods`, `wooded`, `woodSize` (m); `farmsteads`, `tracks` and `woods` are true or false |
 | `looks` | `storeysFrom`, `storeysTo`, `storeyHeight`, `pitch`, `chimneys`, `wall` (`"boards"`, `"plaster"`, `"stone"`), `wallColour`, `roofColour`, `variety` |
 | `trees` | share of the trees kept |
 | `clearing` | flat array of x, y on the town's plane |

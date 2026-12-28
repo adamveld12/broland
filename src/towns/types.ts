@@ -13,7 +13,7 @@ import type { PlacedCurve } from "../vector/types.ts";
 export type Point = readonly [x: number, y: number];
 export type TownId = number;
 
-export type LayoutId = "growth";
+export type LayoutId = "growth" | "farmland";
 
 export type Middle = "none" | "green" | "church";
 
@@ -35,6 +35,36 @@ export interface GrowthSettings {
 }
 
 export type Borders = "none" | "fences" | "hedges" | "both";
+
+/** Settings of the farmland layout. Shares are from 0 to 1. */
+export interface FarmSettings {
+  /** Usual side of a field, metres. */
+  readonly fieldSize: number;
+  /** Share of the land outside the woods that is farmed, and of the fields that are pasture. */
+  readonly farmed: number;
+  readonly pasture: number;
+  /** Steepest ground that is farmed, rise over run. */
+  readonly steepest: number;
+  readonly borders: Borders;
+  /** Share of the fields' sides that have a border. */
+  readonly bordered: number;
+  /** Lone farms: how many to a square kilometre, and how strongly roads draw them. */
+  readonly farmsteads: boolean;
+  readonly farmDensity: number;
+  readonly farmsByRoads: number;
+  /** Dirt tracks from the farms to the nearest road or track, for a share of the farms. */
+  readonly tracks: boolean;
+  readonly tracked: number;
+  /** Patches of land left as it grows: their share of the outline, and usual width in metres. */
+  readonly woods: boolean;
+  readonly wooded: number;
+  readonly woodSize: number;
+}
+
+export type Settings = GrowthSettings | FarmSettings;
+
+/** Which settings a town has follows from its layout; this tells the two apart. */
+export const isFarmland = (settings: Settings): settings is FarmSettings => "fieldSize" in settings;
 
 export type Wall = "boards" | "plaster" | "stone";
 
@@ -58,7 +88,8 @@ export interface TownDraft {
   readonly outline: readonly Vec3[];
   readonly layout: LayoutId;
   readonly seed: number;
-  readonly settings: GrowthSettings;
+  /** Those of the layout. */
+  readonly settings: Settings;
   readonly looks: Looks;
   /** Share of the trees that stay between the buildings. */
   readonly trees: number;
@@ -125,7 +156,7 @@ export interface Site {
   water(x: number, y: number): number;
   /** Lines along the roads that are there already. */
   readonly roads: readonly Road[];
-  /** Footprints of other towns' buildings. */
+  /** Footprints of other towns' buildings, and for farmland their plots too. */
   readonly taken: readonly Pick<Lot, "x" | "y" | "yaw" | "width" | "depth">[];
 }
 
@@ -156,7 +187,7 @@ export interface Plan {
   readonly problem: string | null;
 }
 
-export type Layout = (site: Site, seed: number, settings: GrowthSettings, looks: Looks) => Plan;
+export type Layout<S extends Settings = GrowthSettings> = (site: Site, seed: number, settings: S, looks: Looks) => Plan;
 
 /** Messages to the worker that makes plans. `init` comes first; paint in the order it was made. */
 export type ToTowns =
@@ -188,6 +219,20 @@ export const GROWTH_PRESETS = {
 /** Trees kept with each preset. */
 export const GROWTH_TREES: Readonly<Record<keyof typeof GROWTH_PRESETS, number>> = { Village: 0.3, Shore: 0.2, Hill: 0.5 };
 
+export const FARM_PRESETS = {
+  Mixed: {
+    fieldSize: 90, farmed: 0.85, pasture: 0.4, steepest: 0.25, borders: "both", bordered: 0.6,
+    farmsteads: true, farmDensity: 3, farmsByRoads: 0.5, tracks: true, tracked: 1, woods: true, wooded: 0.15, woodSize: 200,
+  },
+  Pasture: {
+    fieldSize: 120, farmed: 0.75, pasture: 0.95, steepest: 0.35, borders: "both", bordered: 0.8,
+    farmsteads: true, farmDensity: 1.5, farmsByRoads: 0.3, tracks: true, tracked: 1, woods: true, wooded: 0.25, woodSize: 250,
+  },
+  Crops: {
+    fieldSize: 160, farmed: 0.95, pasture: 0.1, steepest: 0.2, borders: "hedges", bordered: 0.3,
+    farmsteads: true, farmDensity: 1, farmsByRoads: 0.8, tracks: true, tracked: 1, woods: true, wooded: 0.05, woodSize: 150,
+  },
+} satisfies Record<string, FarmSettings>;
 export const RURAL: Looks = {
   storeysFrom: 1, storeysTo: 2, storeyHeight: 2.8, pitch: 38, chimneys: true,
   wall: "boards", wallColour: [0.55, 0.5, 0.42], roofColour: [0.16, 0.09, 0.07], variety: 0.5,

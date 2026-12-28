@@ -7,7 +7,9 @@ import type { Vec3 } from "../contracts.ts";
 import type { Json, Section, SectionData } from "../studio/types.ts";
 import type { PlacedCurve, VectorCurve } from "../vector/types.ts";
 import type { Towns } from "./index.ts";
-import { BUILDINGS, PLOTS, type Border, type Lot, type Plot, type Point, type Town } from "./types.ts";
+import {
+  BUILDINGS, isFarmland, PLOTS, type Border, type GrowthSettings, type Lot, type Plot, type Point, type Settings, type Town,
+} from "./types.ts";
 
 type SavedCut = { readonly curve: Omit<VectorCurve, "controls"> & { readonly controls: number[] }; readonly start: Vec3; readonly end: Vec3 };
 type SavedTown = Omit<Town, "outline" | "lots" | "plots" | "borders" | "clearing" | "cuts"> & {
@@ -100,6 +102,26 @@ function save(towns: readonly Town[]): SectionData {
   };
 }
 
+/** A town's settings as filed, checked against its layout. */
+function settingsOf({ layout, settings: filed }: SavedTown): Settings {
+  if (layout === "farmland" && isFarmland(filed)) {
+    const s = filed;
+    finite(
+      s.fieldSize, s.farmed, s.pasture, s.steepest, s.bordered,
+      s.farmDensity, s.farmsByRoads, s.tracked, s.wooded, s.woodSize,
+    );
+    if (![s.farmsteads, s.tracks, s.woods].every((on) => typeof on === "boolean")) throw new Error("bad switch");
+    return s;
+  }
+  if (layout !== "growth") throw new Error("unknown kind of town");
+  const old = filed as GrowthSettings;
+  // A file may be from before towns had yards, fields and borders.
+  const s = { ...old, yards: old.yards ?? 0, fields: old.fields ?? 0, borders: old.borders ?? "none" };
+  finite(s.houses, s.closeness, s.farms, s.steepest, s.water, s.high, s.yards, s.fields);
+  if (!["none", "green", "church"].includes(s.middle)) throw new Error("unknown kind of town");
+  return s;
+}
+
 function read(data: SectionData): Town[] {
   const saved = data.json as unknown as SavedTown[];
   if (!Array.isArray(saved) || !data.binary?.lots) throw new Error("missing towns");
@@ -119,18 +141,13 @@ function read(data: SectionData): Town[] {
     return { from: [fromX, fromY], to: [toX, toY], kind };
   });
   const towns = saved.map((town): Town => {
-    const { id, seed, trees, looks, layout } = town;
-    // A file may be from before towns had yards, fields and borders.
-    const settings = { ...town.settings, yards: town.settings.yards ?? 0, fields: town.settings.fields ?? 0, borders: town.settings.borders ?? "none" };
+    const { id, seed, trees, looks } = town;
+    const settings = settingsOf(town);
     finite(
       id, seed, trees,
-      settings.houses, settings.closeness, settings.farms, settings.steepest, settings.water, settings.high, settings.yards, settings.fields,
       looks.storeysFrom, looks.storeysTo, looks.storeyHeight, looks.pitch, looks.variety, ...looks.wallColour, ...looks.roofColour,
     );
-    if (
-      layout !== "growth" || !["none", "green", "church"].includes(settings.middle)
-      || !["none", "fences", "hedges", "both"].includes(settings.borders) || !["boards", "plaster", "stone"].includes(looks.wall)
-    ) {
+    if (!["none", "fences", "hedges", "both"].includes(settings.borders) || !["boards", "plaster", "stone"].includes(looks.wall)) {
       throw new Error("unknown kind of town");
     }
     const cuts = town.cuts.map(({ curve, start, end }): PlacedCurve => {
