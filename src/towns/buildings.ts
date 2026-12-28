@@ -1,24 +1,19 @@
 /**
  * Draws the buildings of towns: a few boxes and a roof for each lot, stood on
- * the ground a few lots a frame and sent once when a town changes.
+ * the ground a few lots a frame, the nearest square first, and sent once when a
+ * town changes.
  */
-import { bodyWgsl, type Body } from "../bodies/body.ts";
-import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
+import type { Body } from "../bodies/body.ts";
+import type { Lighting, ShadowCascade, Vec3 } from "../contracts.ts";
 import { random } from "../flora/builder.ts";
-import { cross, rotate } from "../nav/math.ts";
-import type { VectorRegion } from "../vector/types.ts";
-import frameShader from "../frame.wgsl" with { type: "text" };
+import { cross } from "../nav/math.ts";
 import source from "./buildings.wgsl" with { type: "text" };
 import { Plane } from "./plane.ts";
-import { BUILDINGS, type BuildingKind, type Looks, type Lot, type Town, type TownId, type Wall } from "./types.ts";
+import { mean, SQUARE, Squares, tile, type Ground, type Tile, type TileMesh } from "./squares.ts";
+import { BUILDINGS, type BuildingKind, type Looks, type Lot, type Standing, type Wall } from "./types.ts";
 
 /** Buildings are drawn this far, and from no higher, metres. */
 const REACH = 6000;
-/** Side of the squares whose buildings are culled and placed together, metres. */
-const SQUARE = 128;
-/** Milliseconds a frame for standing buildings on the ground: as a rule, and until those of a town that has just come stand. */
-const BUDGET = 1;
-const FIRST_BUDGET = 4;
 /** Bytes of `Instance` in buildings.wgsl. */
 const STRIDE = 64;
 /** How far the plinth reaches below the lowest ground under it, metres. */
@@ -59,36 +54,20 @@ interface Part {
   readonly height: number;
 }
 
-interface Square {
-  readonly origin: Vec3;
-  readonly radius: number;
-  readonly first: number;
-  readonly count: number;
-  /** From the camera, at the last update. */
-  distance: number;
-  seen: boolean;
+interface Square extends Tile {
+  /** Its place among the mesh's origins. */
+  readonly index: number;
+  readonly lots: Lot[];
+  /** Its buildings as last stood, if any. */
+  instances: GPUBuffer | null;
+  count: number;
+  /** To be stood, or stood again. */
+  waiting: boolean;
 }
 
-interface Mesh {
-  readonly centre: Vec3;
-  readonly radius: number;
-  readonly squares: readonly Square[];
-  readonly instances: GPUBuffer;
-  readonly origins: GPUBuffer;
-  /** What `origins` holds. */
-  readonly data: Float32Array<ArrayBuffer>;
-  readonly bindGroup: GPUBindGroup;
-  /** Within reach at the last update, so its origins are current. */
-  near: boolean;
-}
-
-interface Entry {
-  town: Town;
-  /** Metres from the origin that its lots reach. */
-  radius: number;
-  dirty: boolean;
-  /** The buildings as last made whole, shown until their successors are. */
-  mesh: Mesh | null;
+interface Mesh extends TileMesh<Square> {
+  readonly plane: Plane;
+  readonly looks: Looks;
 }
 
 /** Unit box faces and roofs as triangles of (u, v, part, face); see `shape` in buildings.wgsl. */
@@ -190,225 +169,85 @@ function partsOf(plane: Plane, looks: Looks, { lot, foot, floor }: Stood, out: P
   body(side * (w - wingHalf - 0.15), -d / 2, wingHalf, d / 2, looks.storeyHeight * (storeys > 1 ? 1 : 0.85), 1, true, 0);
 }
 
-export class Buildings implements ShadowCaster {
-  private readonly pipeline: GPURenderPipeline;
-  private readonly casterPipeline: GPURenderPipeline;
-  private readonly squaresLayout: GPUBindGroupLayout;
-  private readonly geometry: GPUBuffer;
+export class Buildings extends Squares<Square, Mesh> {
   private readonly vertices: number;
-  private readonly towns = new Map<TownId, Entry>();
-  private job: { id: TownId; steps: Generator<void, Mesh | null> } | null = null;
-  private meshBytes = 0;
-  /** Too high for any building to be seen. */
-  private high = false;
-  /** What a town that has just come has to show is not there yet. */
-  private first = false;
-  private seen = false;
-  private readonly forward: [number, number, number] = [0, 0, 0];
 
   constructor(
-    private readonly device: GPUDevice,
-    private readonly body: Body,
+    device: GPUDevice,
+    body: Body,
     frameLayout: GPUBindGroupLayout,
-    private readonly lighting: Lighting,
+    lighting: Lighting,
     casterLayout: GPUBindGroupLayout,
-    private readonly ground: { heightAt(dir: Vec3): number; edges(dir: Vec3): { readonly road: number } },
+    ground: Ground,
   ) {
     const unit = unitBody();
-    this.vertices = unit.length / 4;
-    this.geometry = device.createBuffer({ size: unit.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    device.queue.writeBuffer(this.geometry, 0, unit);
-    this.squaresLayout = device.createBindGroupLayout({
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" } }],
-    });
-    const [shared, stages] = source.split("//#shadow");
-    const [shadow, scene] = stages.split("//#scene");
-    const module = device.createShaderModule({ label: "buildings", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${shared}${scene}` });
-    const caster = device.createShaderModule({ label: "building shadows", code: `${shared}${shadow}` });
-    const buffers: GPUVertexBufferLayout[] = [
-      { arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] },
-      {
-        arrayStride: STRIDE,
-        stepMode: "instance",
-        attributes: [
-          { shaderLocation: 1, offset: 0, format: "float32x3" },
-          { shaderLocation: 2, offset: 12, format: "snorm16x4" },
-          { shaderLocation: 3, offset: 20, format: "snorm16x4" },
-          { shaderLocation: 4, offset: 28, format: "float32x4" },
-          { shaderLocation: 5, offset: 44, format: "float32" },
-          { shaderLocation: 6, offset: 48, format: "uint32x2" },
-          { shaderLocation: 7, offset: 56, format: "unorm8x4" },
-          { shaderLocation: 8, offset: 60, format: "unorm8x4" },
-        ],
-      },
-    ];
-    this.pipeline = device.createRenderPipeline({
+    super(device, body, frameLayout, lighting, casterLayout, ground, {
       label: "buildings",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.squaresLayout, lighting.layout] }),
-      vertex: { module, entryPoint: "vs", buffers },
-      fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
-      primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-      multisample: { count: SCENE_SAMPLES },
+      casterLabel: "building shadows",
+      source,
+      vertices: unit,
+      buffers: [
+        { arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] },
+        {
+          arrayStride: STRIDE,
+          stepMode: "instance",
+          attributes: [
+            { shaderLocation: 1, offset: 0, format: "float32x3" },
+            { shaderLocation: 2, offset: 12, format: "snorm16x4" },
+            { shaderLocation: 3, offset: 20, format: "snorm16x4" },
+            { shaderLocation: 4, offset: 28, format: "float32x4" },
+            { shaderLocation: 5, offset: 44, format: "float32" },
+            { shaderLocation: 6, offset: 48, format: "uint32x2" },
+            { shaderLocation: 7, offset: 56, format: "unorm8x4" },
+            { shaderLocation: 8, offset: 60, format: "unorm8x4" },
+          ],
+        },
+      ],
+      origins: "read-only-storage",
+      reach: REACH,
+      keepsFar: true,
     });
-    this.casterPipeline = device.createRenderPipeline({
-      label: "building shadows",
-      layout: device.createPipelineLayout({ bindGroupLayouts: [casterLayout, this.squaresLayout] }),
-      vertex: { module: caster, entryPoint: "vs_shadow", buffers },
-      primitive: { topology: "triangle-list", cullMode: "none" },
-      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-    });
+    this.vertices = unit.length / 4;
   }
 
-  /** A town as made was added or replaced, or with `null` taken away. */
-  set(id: TownId, town: Town | null): void {
-    const entry = this.towns.get(id);
-    if (entry?.town === town) return;
-    if (this.job?.id === id) this.job = null;
-    if (!town) {
-      if (entry) this.destroyMesh(entry.mesh);
-      this.towns.delete(id);
-      return;
+  /** A town's lots sorted into squares; the ground is asked only for its middle. */
+  protected plan({ origin, lots, looks }: Standing): Mesh | null {
+    if (lots.length === 0) return null;
+    const plane = new Plane(this.body.radius, origin);
+    const height = this.body.radius + this.ground.heightAt(origin);
+    const squares = new Map<string, Square>();
+    for (const lot of lots) {
+      const i = Math.floor(lot.x / SQUARE), j = Math.floor(lot.y / SQUARE);
+      const key = `${i}:${j}`;
+      let square = squares.get(key);
+      if (!square) squares.set(key, (square = { ...tile(plane, i, j, height), index: squares.size, lots: [], instances: null, count: 0, waiting: true }));
+      square.lots.push(lot);
     }
-    this.first = true;
-    let radius = 0;
-    for (const { x, y, width, depth } of town.lots) radius = Math.max(radius, Math.sqrt(x * x + y * y) + Math.sqrt(width * width + depth * depth) / 2);
-    if (entry) {
-      entry.town = town;
-      entry.radius = radius;
-      entry.dirty = true;
-    } else {
-      this.towns.set(id, { town, radius, dirty: true, mesh: null });
-    }
+    const list = [...squares.values()];
+    return { ...this.frame(origin, list.map((s) => s.centre), list), plane, looks };
   }
 
-  /** The ground changed there: buildings are stood on it again. */
-  invalidate(regions: readonly VectorRegion[]): void {
-    const R = this.body.radius;
-    for (const entry of this.towns.values()) {
-      const o = entry.town.origin;
-      entry.dirty ||= regions.some(({ centre, radius }) => {
-        const x = o[0] - centre[0], y = o[1] - centre[1], z = o[2] - centre[2];
-        return Math.sqrt(x * x + y * y + z * z) * R < radius + entry.radius;
-      });
+  protected waits(square: Square): boolean {
+    return square.waiting;
+  }
+
+  protected spoil(square: Square): void {
+    square.waiting = true;
+  }
+
+  protected drawMesh(pass: GPURenderPassEncoder, mesh: Mesh, cascade: ShadowCascade | null): void {
+    for (const square of mesh.squares) {
+      if (!square.instances || (cascade ? square.distance - square.radius > 1.5 * cascade.radius : !square.seen)) continue;
+      pass.setVertexBuffer(1, square.instances);
+      pass.draw(this.vertices, square.count);
     }
   }
 
-  get inView(): boolean {
-    return this.seen;
-  }
-
-  get settled(): boolean {
-    if (this.high) return true;
-    if (this.job) return false;
-    for (const entry of this.towns.values()) if (entry.dirty) return false;
-    return true;
-  }
-
-  get gpuBytes(): number {
-    return this.geometry.size + this.meshBytes;
-  }
-
-  /** Call before the scene pass. */
-  update(view: ViewState, aspect: number): void {
-    this.seen = false;
-    const camera = view.surfacePos;
-    const altitude = Math.hypot(camera[0], camera[1], camera[2]) - this.body.radius;
-    this.high = altitude > REACH + this.body.maxHeight || (view.altitudeGround ?? altitude) > REACH;
-    if (this.high) return;
-    this.build();
-
-    const forward = rotate(view.orientation, [0, 0, -1], this.forward);
-    const cone = Math.atan(Math.tan(view.fovY / 2) * Math.hypot(1, aspect));
-    for (const { mesh } of this.towns.values()) {
-      if (!mesh) continue;
-      const { centre, data, squares } = mesh;
-      mesh.near = Math.hypot(centre[0] - camera[0], centre[1] - camera[1], centre[2] - camera[2]) - mesh.radius < REACH;
-      if (!mesh.near) continue;
-      // Standing still nothing differs from what the buffer holds, so nothing is sent.
-      let changed = false;
-      for (let i = 0; i < squares.length; i++) {
-        const square = squares[i];
-        const x = square.origin[0] - camera[0], y = square.origin[1] - camera[1], z = square.origin[2] - camera[2];
-        const d = Math.hypot(x, y, z);
-        square.distance = d;
-        square.seen = d - square.radius < REACH && (d <= square.radius
-          || Math.acos(Math.max(-1, Math.min(1, (x * forward[0] + y * forward[1] + z * forward[2]) / d))) <= cone + Math.asin(square.radius / d));
-        if (square.seen) this.seen = true;
-        const o = 4 * i;
-        if (data[o] === Math.fround(x) && data[o + 1] === Math.fround(y) && data[o + 2] === Math.fround(z)) continue;
-        data[o] = x;
-        data[o + 1] = y;
-        data[o + 2] = z;
-        changed = true;
-      }
-      if (changed) this.device.queue.writeBuffer(mesh.origins, 0, data);
-    }
-  }
-
-  /** In the pass with SCENE_SAMPLES samples. Leaves group 0 as it was. */
-  draw(pass: GPURenderPassEncoder): void {
-    if (!this.seen) return;
-    pass.setPipeline(this.pipeline);
-    pass.setBindGroup(2, this.lighting.bindGroup);
-    pass.setVertexBuffer(0, this.geometry);
-    for (const { mesh } of this.towns.values()) {
-      if (!mesh?.near) continue;
-      pass.setBindGroup(1, mesh.bindGroup);
-      pass.setVertexBuffer(1, mesh.instances);
-      for (const square of mesh.squares) if (square.seen) pass.draw(this.vertices, square.count, 0, square.first);
-    }
-  }
-
-  drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {
-    if (this.high) return;
-    pass.setPipeline(this.casterPipeline);
-    pass.setBindGroup(0, cascade.bindGroup);
-    pass.setVertexBuffer(0, this.geometry);
-    for (const { mesh } of this.towns.values()) {
-      if (!mesh?.near) continue;
-      pass.setBindGroup(1, mesh.bindGroup);
-      pass.setVertexBuffer(1, mesh.instances);
-      for (const square of mesh.squares) {
-        if (square.distance - square.radius > 1.5 * cascade.radius) continue;
-        pass.draw(this.vertices, square.count, 0, square.first);
-      }
-    }
-  }
-
-  /** Stands buildings until the frame's time is used. */
-  private build(): void {
-    let until = 0;
-    for (;;) {
-      if (!this.job) {
-        for (const [id, entry] of this.towns) {
-          if (!entry.dirty) continue;
-          entry.dirty = false;
-          this.job = { id, steps: this.stand(entry.town) };
-          break;
-        }
-        if (!this.job) {
-          this.first = false;
-          return;
-        }
-      }
-      until ||= performance.now() + (this.first ? FIRST_BUDGET : BUDGET);
-      const step = this.job.steps.next();
-      if (step.done) {
-        const entry = this.towns.get(this.job.id)!;
-        this.destroyMesh(entry.mesh);
-        entry.mesh = step.value;
-        this.job = null;
-      }
-      if (performance.now() >= until) return;
-    }
-  }
-
-  /** The buildings of a town on the ground as it is, a lot a step. */
-  private *stand(town: Town): Generator<void, Mesh | null> {
-    const plane = new Plane(this.body.radius, town.origin);
+  /** The buildings of a square on the ground as it is, a lot a step. */
+  protected *stand(mesh: Mesh, square: Square): Generator<void, void> {
+    const { plane } = mesh;
     const stood: Stood[] = [];
-    for (const lot of town.lots) {
+    for (const lot of square.lots) {
       const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
       const stepped = lot.kind === "row" || lot.kind === "back" || lot.kind === "inn";
       let low = Infinity, high = -Infinity, door = 0, clear = true;
@@ -432,85 +271,63 @@ export class Buildings implements ShadowCaster {
       if (clear) stood.push({ lot, foot: low - SUNK, floor: level - low + SUNK });
       yield;
     }
-    return this.upload(plane, town.looks, stood);
+    this.keep(mesh, square, stood);
   }
 
-  private upload(plane: Plane, looks: Looks, stood: readonly Stood[]): Mesh | null {
-    const grouped = new Map<string, Part[]>();
-    let count = 0;
-    for (const one of stood) {
-      // A wing stays in its house's square.
-      const key = `${Math.floor(one.lot.x / SQUARE)}:${Math.floor(one.lot.y / SQUARE)}`;
-      let parts = grouped.get(key);
-      if (!parts) grouped.set(key, (parts = []));
-      const before = parts.length;
-      partsOf(plane, looks, one, parts);
-      count += parts.length - before;
-    }
-    if (count === 0) return null;
+  /** Sends a square's buildings in place of those it had. */
+  private keep({ plane, looks, origins }: Mesh, square: Square, stood: readonly Stood[]): void {
+    // A wing stays in its house's square.
+    const parts: Part[] = [];
+    for (const one of stood) partsOf(plane, looks, one, parts);
+    this.release(square);
+    square.waiting = false;
+    if (parts.length === 0) return;
 
-    const bytes = new ArrayBuffer(count * STRIDE);
+    const bytes = new ArrayBuffer(parts.length * STRIDE);
     const floats = new Float32Array(bytes), shorts = new Int16Array(bytes), words = new Uint32Array(bytes), colours = new Uint8Array(bytes);
-    const squares: Square[] = [];
     const R = this.body.radius;
-    let index = 0;
-    for (const parts of grouped.values()) {
-      const at = parts.map((p): Vec3 => [p.dir[0] * (R + p.foot), p.dir[1] * (R + p.foot), p.dir[2] * (R + p.foot)]);
-      const origin = mean(at);
-      let radius = 0;
-      const first = index;
-      for (let i = 0; i < parts.length; i++, index++) {
-        const part = parts[i];
-        const x = at[i][0] - origin[0], y = at[i][1] - origin[1], z = at[i][2] - origin[2];
-        const { halfWidth: w, halfDepth: d, height, dir, front } = part;
-        radius = Math.max(radius, Math.sqrt(x * x + y * y + z * z) + Math.sqrt(w * w + d * d + height * height) + 1);
-        // Made square to up again in the shader.
-        const right = cross(dir, front);
-        const forward = cross(right, dir);
-        const length = Math.sqrt(forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]);
-        const o = index * STRIDE;
-        floats.set([x, y, z], o / 4);
-        for (let k = 0; k < 3; k++) {
-          shorts[o / 2 + 6 + k] = Math.round(dir[k] * 32767);
-          shorts[o / 2 + 10 + k] = Math.round((forward[k] / length) * 32767);
-          colours[o + 56 + k] = Math.round(part.wallColour[k] * 255);
-          colours[o + 60 + k] = Math.round(part.roofColour[k] * 255);
-        }
-        floats.set([w, d, part.floor, part.wall, part.roof], o / 4 + 7);
-        words[o / 4 + 12] = (part.code | (squares.length << 16)) >>> 0;
-        words[o / 4 + 13] = part.seed >>> 0;
-      }
-      squares.push({ origin, radius, first, count: parts.length, distance: Infinity, seen: false });
-    }
-
-    const centre = mean(squares.map((s) => s.origin));
+    const origin = origins[square.index];
+    const at = parts.map((p): Vec3 => [p.dir[0] * (R + p.foot), p.dir[1] * (R + p.foot), p.dir[2] * (R + p.foot)]);
+    const centre = mean(at);
     let radius = 0;
-    for (const s of squares) radius = Math.max(radius, Math.hypot(s.origin[0] - centre[0], s.origin[1] - centre[1], s.origin[2] - centre[2]) + s.radius);
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const { halfWidth: w, halfDepth: d, height, dir, front } = part;
+      const x = at[i][0] - centre[0], y = at[i][1] - centre[1], z = at[i][2] - centre[2];
+      radius = Math.max(radius, Math.sqrt(x * x + y * y + z * z) + Math.sqrt(w * w + d * d + height * height) + 1);
+      // Made square to up again in the shader.
+      const right = cross(dir, front);
+      const forward = cross(right, dir);
+      const length = Math.sqrt(forward[0] * forward[0] + forward[1] * forward[1] + forward[2] * forward[2]);
+      const o = i * STRIDE;
+      floats.set([at[i][0] - origin[0], at[i][1] - origin[1], at[i][2] - origin[2]], o / 4);
+      for (let k = 0; k < 3; k++) {
+        shorts[o / 2 + 6 + k] = Math.round(dir[k] * 32767);
+        shorts[o / 2 + 10 + k] = Math.round((forward[k] / length) * 32767);
+        colours[o + 56 + k] = Math.round(part.wallColour[k] * 255);
+        colours[o + 60 + k] = Math.round(part.roofColour[k] * 255);
+      }
+      floats.set([w, d, part.floor, part.wall, part.roof], o / 4 + 7);
+      words[o / 4 + 12] = (part.code | (square.index << 16)) >>> 0;
+      words[o / 4 + 13] = part.seed >>> 0;
+    }
+    square.centre = centre;
+    square.radius = radius;
+    square.count = parts.length;
     // Not mappedAtCreation: WebKit loses data written that way.
-    const instances = this.device.createBuffer({ size: bytes.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    this.device.queue.writeBuffer(instances, 0, bytes);
-    // NaN equals nothing, so the first update sends every origin.
-    const data = new Float32Array(4 * squares.length).fill(NaN);
-    const origins = this.device.createBuffer({ size: data.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    this.meshBytes += instances.size + origins.size;
-    const bindGroup = this.device.createBindGroup({ layout: this.squaresLayout, entries: [{ binding: 0, resource: { buffer: origins } }] });
-    return { centre, radius, squares, instances, origins, data, bindGroup, near: false };
+    square.instances = this.device.createBuffer({ size: bytes.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.device.queue.writeBuffer(square.instances, 0, bytes);
+    this.meshBytes += square.instances.size;
   }
 
-  private destroyMesh(mesh: Mesh | null): void {
-    if (!mesh) return;
-    this.meshBytes -= mesh.instances.size + mesh.origins.size;
-    mesh.instances.destroy();
-    mesh.origins.destroy();
+  private release(square: Square): void {
+    if (!square.instances) return;
+    this.meshBytes -= square.instances.size;
+    square.instances.destroy();
+    square.instances = null;
   }
-}
 
-function mean(points: readonly Vec3[]): Vec3 {
-  let x = 0, y = 0, z = 0;
-  for (const p of points) {
-    x += p[0];
-    y += p[1];
-    z += p[2];
+  protected free(mesh: Mesh): void {
+    for (const square of mesh.squares) this.release(square);
   }
-  return [x / points.length, y / points.length, z / points.length];
 }

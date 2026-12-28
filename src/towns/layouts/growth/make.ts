@@ -3,13 +3,19 @@
  * one by one, scored by what draws people there, and each that is far from a
  * road gets a path to one. See docs/design/towns-growth.md.
  */
-import { PRESETS } from "../roads/profile.ts";
+import { PRESETS } from "../../../roads/profile.ts";
+import { farmstead, lotOf, type Group, type Size } from "../../land/farmstead.ts";
 import {
-  box, Boxes, CELL, clamp, DRY, Grid, inPolygon, Line, meet, mix, Network, overlap, project, radiusOf, REACHED, reaches, Router, thin, unit, VERGE,
-  type Box, type Node,
-} from "./paths.ts";
-import { layPlots } from "./plots.ts";
-import { PLOTS, type BuildingKind, type GrowthSettings, type Layout, type Looks, type Lot, type Plan, type Point, type Site } from "./types.ts";
+  box, Boxes, clamp, crossesItself, inPolygon, mix, overlap, project, radiusOf, reaches, thin, unit, type Box,
+} from "../../land/geometry.ts";
+import { CELL, DRY, Grid, REACHED, Router } from "../../land/grid.ts";
+import { nothing } from "../../land/plan.ts";
+import { CROPS, enclose, patchwork, plotOf, sow, villageFencing, yards, type Field, type PlotLand } from "../../land/plots.ts";
+import { hull } from "../../land/polygon.ts";
+import { clearOf, Line, Network, VERGE, type Node } from "../../land/streets.ts";
+import { PLOTS, type Border, type BuildingKind, type Looks, type Lot, type Plan, type Plot, type Point, type Site } from "../../types.ts";
+import type { Layout } from "../layout.ts";
+import type { GrowthSettings } from "./index.ts";
 
 /** Metres of ground sampled around the outline. */
 const MARGIN_CELLS = 4;
@@ -18,10 +24,9 @@ const MOST_CELLS = 400_000;
 const NEAR_ROAD = 25;
 /** Steepest a path climbs. */
 const SLOPE = 0.15;
-/** Least room between houses, the most that a loose village adds to it, and the room round a farm's buildings. */
+/** Least room between houses, and the most that a loose village adds to it. */
 const GAP = 5;
 const LOOSE = 8;
-const FARM_GAP = 8;
 const GREEN = 18;
 /** The clearing reaches this far past the buildings, in at most this many points. */
 const CLEARING = 20;
@@ -29,45 +34,46 @@ const CLEARING_POINTS = 48;
 /** Passes over the candidates; from `SURE` on, the draw no longer refuses. */
 const PASSES = 16;
 const SURE = 12;
-
-export interface Size {
-  readonly kind: BuildingKind;
-  readonly width: number;
-  readonly depth: number;
-  /** Least room to other buildings. */
-  readonly gap: number;
-}
-
-/** Buildings that stand or fall together: one, or a farm. */
-export type Group = { readonly box: Box; readonly lot: Lot }[];
+/** Most plots. */
+const MOST = 124;
 
 /** Gives the buildings to set beside a street, the first of them at `front`, or null if they do not fit. */
 type Arrange = (front: (size: Size) => Box, street: Line | null) => Group | null;
 
-export function lotOf({ storeysFrom: from, storeysTo: to }: Looks, b: Box, kind: BuildingKind, hash: number): Group[number] {
-  const storeys = kind === "house" ? from + Math.floor(unit(hash, 21) * (to - from + 1)) : kind === "large" ? to : 1;
-  return { box: b, lot: { x: b.x, y: b.y, yaw: b.yaw, width: b.width, depth: b.depth, storeys, kind, seed: mix(hash, 9) } };
-}
+/** The yards and fields of the village, and the fences and hedges along their sides. */
+function layPlots(
+  land: PlotLand & {
+    /** Other ground that is spoken for: the green, other towns' buildings. */
+    readonly taken: readonly Pick<Lot, "x" | "y" | "yaw" | "width" | "depth">[];
+  },
+  seed: number,
+  settings: GrowthSettings,
+): { plots: Plot[]; borders: Border[] } {
+  const boxes = new Boxes();
+  const block = (b: Pick<Lot, "x" | "y" | "yaw" | "width" | "depth">): Box => {
+    const made = box(b.x, b.y, b.yaw, b.width, b.depth, 0);
+    boxes.add(made);
+    return made;
+  };
+  const buildings = land.groups.map((group) => group.map(block));
+  for (const b of land.taken) block(b);
 
-/** A farmhouse, a barn beside it across the yard, and maybe a shed behind; `front` places the house. */
-export function farmstead(hash: number, looks: Looks, front: (size: Size) => Box, fits: (b: Box) => boolean): Group | null {
-  const house: Size = { kind: "house", width: 7 + 4 * unit(hash, 23), depth: 8 + 6 * unit(hash, 24), gap: FARM_GAP };
-  const long = 16 + 10 * unit(hash, 25), broad = 10 + 4 * unit(hash, 26);
-  const wide = 3 + 2 * unit(hash, 27), deep = 4 + 2 * unit(hash, 28);
-  const home = front(house);
-  if (!fits(home)) return null;
-  const { x, y, yaw, fx, fy } = home;
-  for (const side of [1, -1]) {
-    const out = home.width / 2 + 8 + broad / 2, back = Math.max(0, long / 2 - home.depth / 2);
-    const barn = box(x - fy * out * side - fx * back, y + fx * out * side - fy * back, yaw - (side * Math.PI) / 2, long, broad, FARM_GAP);
-    if (!fits(barn)) continue;
-    const group = [lotOf(looks, home, "house", hash), lotOf(looks, barn, "barn", mix(hash, 1))];
-    const behind = home.depth / 2 + 8 + deep / 2;
-    const shed = box(x - fx * behind, y - fy * behind, yaw, wide, deep, FARM_GAP);
-    if (unit(hash, 29) < 0.6 && fits(shed)) group.push(lotOf(looks, shed, "shed", mix(hash, 2)));
-    return group;
-  }
-  return null;
+  const homes = yards(land, settings.yards, boxes, buildings).slice(0, MOST);
+  for (const { rect } of homes) boxes.add(rect);
+  const all = settings.fields > 0 ? patchwork(land, seed, boxes, settings.fields) : [];
+  const size = (f: Field): number => f.box.width * f.box.depth;
+  const fields = all.sort((a, b) => size(b) - size(a)).slice(0, MOST - homes.length);
+  sow(fields, CROPS);
+
+  const plots = [
+    ...homes.map((h) => plotOf(h.rect, !h.farm && unit(h.seed, 32) < 0.3 ? PLOTS[1] : PLOTS[0], mix(h.seed, 3))),
+    ...fields.map((f) => plotOf(f.box, f.kind, f.seed)),
+  ];
+  // Borders last, and only buildings keep them off: a yard's own lines run round it.
+  const solid = new Boxes();
+  for (const b of buildings.flat()) solid.add(b);
+  const borders = enclose(land, settings.borders, solid, homes, fields, villageFencing(settings.borders));
+  return { plots, borders };
 }
 
 class Village {
@@ -157,9 +163,7 @@ class Village {
   }
 
   /** Whether a street of this half width may run from a to b. */
-  private readonly free = (ax: number, ay: number, bx: number, by: number, half: number): boolean =>
-    !this.boxes.some(Math.min(ax, bx) - half - VERGE, Math.min(ay, by) - half - VERGE, Math.max(ax, bx) + half + VERGE, Math.max(ay, by) + half + VERGE,
-      (b) => reaches(b, ax, ay, bx, by, half + VERGE));
+  private readonly free = clearOf(this.boxes);
 
   /** Whether a street there already, or about to be, runs too near a box. */
   private crossed(b: Box, proposed: Line | null): boolean {
@@ -622,41 +626,7 @@ const corners = (b: Box): Point[] => [-1, 1].flatMap((u) => [-1, 1].map((v): Poi
   return [b.x + b.fx * ahead - b.fy * across, b.y + b.fy * ahead + b.fx * across];
 }));
 
-/** The convex hull, counterclockwise. */
-function hull(points: Point[]): Point[] {
-  points.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-  const half = (list: readonly Point[]): Point[] => {
-    const out: Point[] = [];
-    for (const p of list) {
-      while (out.length > 1) {
-        const a = out[out.length - 2]!, b = out[out.length - 1]!;
-        if ((b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) > 0) break;
-        out.pop();
-      }
-      out.push(p);
-    }
-    out.pop();
-    return out;
-  };
-  return [...half(points), ...half(points.toReversed())];
-}
-
-export const nothing = (problem: string): Plan => ({ nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [], problem });
-
-export function crossesItself(outline: readonly Point[]): boolean {
-  const n = outline.length;
-  for (let i = 0; i < n; i++) {
-    const a = outline[i]!, b = outline[(i + 1) % n]!;
-    for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      const c = outline[j]!, d = outline[(j + 1) % n]!;
-      if (meet(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1]) >= 0) return true;
-    }
-  }
-  return false;
-}
-
-export const growth: Layout = (site, seed, settings, looks) => {
+export const growth: Layout<GrowthSettings> = (site, seed, settings, looks) => {
   const xs = site.outline.map((p) => p[0]), ys = site.outline.map((p) => p[1]);
   const left = Math.min(...xs), right = Math.max(...xs), low = Math.min(...ys), high = Math.max(...ys);
   if (site.outline.length < 3 || Math.max(right - left, high - low) < 40) return nothing("The outline is too small for a town.");

@@ -5,11 +5,9 @@ import { bezier, pieceCount, span } from "../editor/spline.ts";
 import { PaintStore } from "../paint/index.ts";
 import { CpuHeightField } from "../planet/index.ts";
 import { FeatureSnapshot } from "../vector/snapshot.ts";
-import { cells } from "./cells.ts";
-import { farmland } from "./farmland.ts";
-import { growth } from "./growth.ts";
+import { MAKERS } from "./layouts/make.ts";
 import { Plane } from "./plane.ts";
-import { isCells, isFarmland, type FromTowns, type Plan, type PlanRequest, type Point, type ToTowns } from "./types.ts";
+import type { FromTowns, Plan, PlanRequest, Point, ToTowns } from "./types.ts";
 
 /** Metres between the points of the outline. */
 const STEP = 8;
@@ -67,10 +65,8 @@ function make(request: PlanRequest): Plan {
     roads: request.roads,
     taken: request.taken,
   };
-  const { seed, settings, looks } = request;
-  // Which settings these are says which layout it is.
-  if (isCells(settings)) return cells(site, seed, settings, looks);
-  return isFarmland(settings) ? farmland(site, seed, settings, looks) : growth(site, seed, settings, looks);
+  const { layout, seed, settings, looks } = request;
+  return MAKERS[layout]!(site, seed, settings, looks);
 }
 
 function work(): void {

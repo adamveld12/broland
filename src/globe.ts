@@ -32,6 +32,7 @@ import { Rocks } from "./rocks/index.ts";
 import { Roads } from "./roads/index.ts";
 import type { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
+import { townsApi, type TownsApi } from "./towns/api.ts";
 import { BorderLines } from "./towns/borders.ts";
 import { Buildings } from "./towns/buildings.ts";
 import { Towns } from "./towns/index.ts";
@@ -103,6 +104,8 @@ export interface Globe {
   readonly suitable: SpawnFilter;
   /** What is saved and edited; null on a body that cannot be edited. */
   readonly world: World | null;
+  /** The towns as a game has them, where there can be any. */
+  readonly towns: TownsApi | null;
   readonly stats: Omit<EngineStats, "cpuMs" | "gpuMs" | "renderScale">;
   /** The ground is complete, so the world can be changed to; the rest of what shows from afar may still be coming. */
   readonly enterable: boolean;
@@ -396,6 +399,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
 
   return {
     placed, lightning, light, world, made: balls.made, weather: cloudField.weather,
+    towns: townsApi(towns, sim, body.radius),
     field: heightField,
     suitable: (dir, height) => {
       const { temperature, moisture } = climate(dir, height);
@@ -638,6 +642,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
     // On a small moon, where its planet is in sight.
     suitable: body.axes ? ([x]) => x > 0.45 && x < 0.85 : () => true,
     world: null,
+    towns: null,
     get stats() {
       return { ...terrain.stats, gpuBytes: owned.bytes };
     },

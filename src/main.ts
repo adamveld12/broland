@@ -132,6 +132,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   };
   Object.defineProperties(broland, {
     world: { get: () => (crossing.globe.world ? world : undefined) },
+    towns: { get: () => crossing.globe.towns ?? undefined },
     editing: { get: () => studio.editing },
   });
   const resolution = new AdaptiveResolution();

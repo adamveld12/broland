@@ -4,16 +4,19 @@
  * each, a square with a church and inns, yards and gardens behind, and fields
  * around. See docs/design/towns-cells.md.
  */
-import { PRESETS, totalWidth } from "../roads/profile.ts";
-import { crossesItself, lotOf, nothing } from "./growth.ts";
+import { PRESETS, totalWidth } from "../../../roads/profile.ts";
+import { lotOf } from "../../land/farmstead.ts";
 import {
-  box, Boxes, CELL, clamp, distanceToSegment, Grid, inPolygon, meet, mix, Network, overlap, radiusOf, thin, unit, type Box, type Node,
-} from "./paths.ts";
-import { CROPS, enclose, everywhere, patchwork, plotOf, sow, villageFencing, type Yard } from "./plots.ts";
-import { apart, areaOf, centroidOf, cut, holds, hull, inset, type Corner } from "./polygon.ts";
-import {
-  PLOTS, type BuildingKind, type CellSettings, type Layout, type Looks, type Lot, type Plan, type Plot, type Point, type Site, type Street,
-} from "./types.ts";
+  angleBetween, box, Boxes, clamp, crossesItself, distanceToSegment, inPolygon, meet, mix, overlap, radiusOf, thin, unit, type Box,
+} from "../../land/geometry.ts";
+import { CELL, Grid } from "../../land/grid.ts";
+import { nothing } from "../../land/plan.ts";
+import { CROPS, enclose, everywhere, patchwork, plotOf, sow, villageFencing, type Yard } from "../../land/plots.ts";
+import { apart, areaOf, centroidOf, cut, holds, hull, inset, type Corner } from "../../land/polygon.ts";
+import { Network, type Node } from "../../land/streets.ts";
+import { PLOTS, type BuildingKind, type Looks, type Lot, type Plan, type Plot, type Point, type Site, type Street } from "../../types.ts";
+import type { Layout } from "../layout.ts";
+import type { CellSettings } from "./index.ts";
 
 /** Least and most an outline may be across, metres. */
 const SMALLEST = 100;
@@ -88,8 +91,6 @@ const cornersOf = (b: Box): Point[] => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(
   const across = (u! * b.width) / 2, ahead = (v! * b.depth) / 2;
   return [b.x + b.fx * ahead + b.fy * across, b.y + b.fy * ahead - b.fx * across];
 });
-
-const angleBetween = (a: number, b: number): number => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
 /**
  * The Voronoi cells of jittered points on a grid fixed to the origin, every

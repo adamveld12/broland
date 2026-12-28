@@ -3,7 +3,7 @@
  * line, shrunk, measured and compared. Each side carries what the caller says
  * of it, so that it is still known after cutting.
  */
-import type { Point } from "./types.ts";
+import type { Point } from "../types.ts";
 
 export interface Corner<T> {
   readonly x: number;

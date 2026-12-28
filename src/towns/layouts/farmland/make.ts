@@ -3,14 +3,16 @@
  * rest a patchwork of fields with fences and hedges, in a few patches that
  * each lie their own way. No village.
  */
-import { PRESETS } from "../roads/profile.ts";
-import { crossesItself, farmstead, nothing, type Group, type Size } from "./growth.ts";
-import {
-  box, Boxes, CELL, clamp, DRY, Grid, inPolygon, mix, Network, overlap, radiusOf, REACHED, reaches, Router, thin, unit, VERGE,
-  type Box,
-} from "./paths.ts";
-import { boxOf, cutFields, enclose, everywhere, farmYard, longAxis, plotOf, rectIn, sow, streetYaw, yards, type Field, type Piece } from "./plots.ts";
-import { PLOTS, type FarmSettings, type Layout, type Looks, type Plan, type PlotKind, type Point, type Site } from "./types.ts";
+import { PRESETS } from "../../../roads/profile.ts";
+import { farmstead, farmYard, type Group, type Size } from "../../land/farmstead.ts";
+import { box, Boxes, clamp, crossesItself, inPolygon, mix, overlap, radiusOf, reaches, thin, unit, type Box } from "../../land/geometry.ts";
+import { CELL, DRY, Grid, REACHED, Router } from "../../land/grid.ts";
+import { nothing } from "../../land/plan.ts";
+import { boxOf, cutFields, enclose, everywhere, longAxis, plotOf, rectIn, sow, streetYaw, yards, type Field, type Piece } from "../../land/plots.ts";
+import { clearOf, Network, VERGE } from "../../land/streets.ts";
+import { PLOTS, type Looks, type Plan, type PlotKind, type Point, type Site } from "../../types.ts";
+import type { Layout } from "../layout.ts";
+import type { FarmSettings } from "./index.ts";
 
 /** Least and most an outline may be across, metres. */
 const SMALLEST = 100;
@@ -289,9 +291,7 @@ class Farmland {
     }
   }
 
-  private readonly free = (ax: number, ay: number, bx: number, by: number, half: number): boolean =>
-    !this.solid.some(Math.min(ax, bx) - half - VERGE, Math.min(ay, by) - half - VERGE, Math.max(ax, bx) + half + VERGE, Math.max(ay, by) + half + VERGE,
-      (b) => reaches(b, ax, ay, bx, by, half + VERGE));
+  private readonly free = clearOf(this.solid);
 
   /** A dirt track from each tracked farm to the nearest road or track; without any, from farm to farm. */
   private lay(): void {

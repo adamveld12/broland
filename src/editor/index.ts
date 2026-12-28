@@ -15,8 +15,9 @@ import { PRESETS, totalWidth, type RoadProfile } from "../roads/profile.ts";
 import { ROAD_TOOLS, RoadsTab, type RoadControls, type RoadState, type RoadTool } from "../roads/tab.ts";
 import type { CanvasTool, EditHistory, ToolPointer } from "../studio/types.ts";
 import type { Towns } from "../towns/index.ts";
+import { LAYOUTS, specOf } from "../towns/layouts/index.ts";
 import { randomSeed, TOWN_TOOLS, TownsTab, type TownChoices, type TownControls, type TownState, type TownTool } from "../towns/tab.ts";
-import { GROWTH_PRESETS, GROWTH_TREES, isField, RURAL, type Town, type TownDraft } from "../towns/types.ts";
+import type { Town, TownDraft } from "../towns/types.ts";
 import type {
   CurveKind, FeatureId, ResolvedArea, ResolvedCurve, VectorFeatures, VectorRegion,
 } from "../vector/types.ts";
@@ -184,7 +185,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls, TownCo
   private islandHeight = 2;
   /** What the next town is made with. */
   private townDraft: Omit<TownDraft, "outline"> = {
-    layout: "growth", seed: randomSeed(), settings: GROWTH_PRESETS.Village, looks: RURAL, trees: GROWTH_TREES.Village,
+    layout: LAYOUTS[0]!.id, seed: randomSeed(), looks: LAYOUTS[0]!.looks, ...Object.values(LAYOUTS[0]!.presets)[0]!,
   };
   /** What the tab last showed. */
   private shown: { tool: AnyTool; selected: Ref | null; version: number; towns: number } | null = null;
@@ -840,9 +841,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls, TownCo
       layout, seed, settings, looks, trees,
       made: town
         ? {
-          buildings: town.lots.length,
-          houses: town.lots.filter((l) => l.kind === "row" || l.kind === "house" || l.kind === "large").length,
-          fields: town.plots.filter((p) => isField(p.kind)).length,
+          summary: specOf(town.layout).summary(town),
           ...this.towns.status(town.id),
         }
         : null,

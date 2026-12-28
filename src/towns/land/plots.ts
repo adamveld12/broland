@@ -3,8 +3,10 @@
  * outline, and the fences and hedges along their sides. Worked out once the
  * streets and buildings stand. See docs/design/towns-growth.md.
  */
-import { box, Boxes, clamp, inPolygon, mix, overlap, radiusOf, reaches, unit, type Box, type Network } from "./paths.ts";
-import { PLOTS, type Border, type Borders, type GrowthSettings, type Lot, type Plot, type PlotKind, type Point } from "./types.ts";
+import type { Border, Borders, Lot, Plot, PlotKind, Point } from "../types.ts";
+import { farmYard } from "./farmstead.ts";
+import { box, Boxes, clamp, edges, inPolygon, mix, overlap, radiusOf, reaches, unit, type Box, type Segment } from "./geometry.ts";
+import type { Network } from "./streets.ts";
 
 export interface PlotLand {
   readonly outline: readonly Point[];
@@ -12,15 +14,11 @@ export interface PlotLand {
   readonly network: Network;
   /** The buildings that stand, a farm's together. */
   readonly groups: readonly (readonly Lot[])[];
-  /** Other ground that is spoken for: the green, other towns' buildings. */
-  readonly taken: readonly Pick<Lot, "x" | "y" | "yaw" | "width" | "depth">[];
   /** Far enough from water, and high enough above it. */
   dry(x: number, y: number): boolean;
   slope(x: number, y: number): number;
 }
 
-/** Most plots a village has. */
-const MOST = 124;
 /** Steepest ground that a village farms. */
 const ARABLE = 0.25;
 /** A village's fields by kind, as shares that add up to 1. */
@@ -84,32 +82,10 @@ export interface Fencing {
   readonly step: number;
 }
 
-interface Segment {
-  readonly x: number;
-  readonly y: number;
-  /** Unit direction and length. */
-  readonly dx: number;
-  readonly dy: number;
-  readonly length: number;
-}
-
 export const rectIn = (home: Box, [u0, u1, v0, v1]: readonly number[]): Box => {
   const u = (u0! + u1!) / 2, v = (v0! + v1!) / 2;
   return box(home.x + home.fx * v - home.fy * u, home.y + home.fy * v + home.fx * u, home.yaw, u1! - u0!, v1! - v0!, 0);
 };
-
-/** Its sides, counterclockwise from the front. */
-function edges(b: Box): Segment[] {
-  const { x, y, fx, fy, width: w, depth: d } = b;
-  const at = (u: number, v: number, dx: number, dy: number, length: number): Segment =>
-    ({ x: x + fx * v - fy * u, y: y + fy * v + fx * u, dx, dy, length });
-  return [
-    at(-w / 2, d / 2, -fy, fx, w),
-    at(w / 2, d / 2, -fx, -fy, d),
-    at(w / 2, -d / 2, fy, -fx, w),
-    at(-w / 2, -d / 2, fx, fy, d),
-  ];
-}
 
 /** Whether all of a lattice over the box, at most `step` apart, passes. */
 export function everywhere(b: Box, step: number, test: (x: number, y: number) => boolean): boolean {
@@ -122,28 +98,6 @@ export function everywhere(b: Box, step: number, test: (x: number, y: number) =>
     }
   }
   return true;
-}
-
-/**
- * The yard of a farm, as sides in its house's axes: round all its buildings,
- * and as wished, out to about 35 by 45 m.
- */
-export function farmYard(home: Box, members: readonly Box[]): { around: number[]; wish: number[] } {
-  const hu = home.width / 2, hv = home.depth / 2;
-  const around = [-hu, hu, -hv, hv];
-  for (const b of members) {
-    for (const side of edges(b)) {
-      const dx = side.x - home.x, dy = side.y - home.y;
-      const u = dy * home.fx - dx * home.fy, v = dx * home.fx + dy * home.fy;
-      around[0] = Math.min(around[0]!, u);
-      around[1] = Math.max(around[1]!, u);
-      around[2] = Math.min(around[2]!, v);
-      around[3] = Math.max(around[3]!, v);
-    }
-  }
-  const middle = (around[0]! + around[1]!) / 2, half = Math.max(35, around[1]! - around[0]! + 6) / 2;
-  const front = hv + 9;
-  return { around, wish: [middle - half, middle + half, Math.min(front - 45, around[2]! - 3), front] };
 }
 
 /** A yard for a share of the houses, grown side by side with its neighbours' until something is in the way. */
@@ -508,32 +462,4 @@ export function villageFencing(borders: Borders): Fencing {
     side: (f, i) => (hedges && unit(f.seed, 64 + i) < 0.6 ? "hedge" : null),
     step: 1,
   };
-}
-
-export function layPlots(land: PlotLand, seed: number, settings: GrowthSettings): { plots: Plot[]; borders: Border[] } {
-  const boxes = new Boxes();
-  const block = (b: Pick<Lot, "x" | "y" | "yaw" | "width" | "depth">): Box => {
-    const made = box(b.x, b.y, b.yaw, b.width, b.depth, 0);
-    boxes.add(made);
-    return made;
-  };
-  const buildings = land.groups.map((group) => group.map(block));
-  for (const b of land.taken) block(b);
-
-  const homes = yards(land, settings.yards, boxes, buildings).slice(0, MOST);
-  for (const { rect } of homes) boxes.add(rect);
-  const all = settings.fields > 0 ? patchwork(land, seed, boxes, settings.fields) : [];
-  const size = (f: Field): number => f.box.width * f.box.depth;
-  const fields = all.sort((a, b) => size(b) - size(a)).slice(0, MOST - homes.length);
-  sow(fields, CROPS);
-
-  const plots = [
-    ...homes.map((h) => plotOf(h.rect, !h.farm && unit(h.seed, 32) < 0.3 ? PLOTS[1] : PLOTS[0], mix(h.seed, 3))),
-    ...fields.map((f) => plotOf(f.box, f.kind, f.seed)),
-  ];
-  // Borders last, and only buildings keep them off: a yard's own lines run round it.
-  const solid = new Boxes();
-  for (const b of buildings.flat()) solid.add(b);
-  const borders = enclose(land, settings.borders, solid, homes, fields, villageFencing(settings.borders));
-  return { plots, borders };
 }

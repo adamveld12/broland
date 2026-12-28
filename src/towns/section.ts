@@ -7,10 +7,8 @@ import type { Vec3 } from "../contracts.ts";
 import type { Json, Section, SectionData } from "../studio/types.ts";
 import type { PlacedCurve, VectorCurve } from "../vector/types.ts";
 import type { Towns } from "./index.ts";
-import {
-  BUILDINGS, isCells, isFarmland, PLOTS, type Border, type GrowthSettings, type Lot, type Plot, type Point, type Settings,
-  type Town,
-} from "./types.ts";
+import { specOf } from "./layouts/index.ts";
+import { BUILDINGS, PLOTS, type Border, type Lot, type Plot, type Point, type Settings, type Town } from "./types.ts";
 
 type SavedCut = { readonly curve: Omit<VectorCurve, "controls"> & { readonly controls: number[] }; readonly start: Vec3; readonly end: Vec3 };
 type SavedTown = Omit<Town, "outline" | "lots" | "plots" | "borders" | "clearing" | "cuts"> & {
@@ -30,6 +28,8 @@ const PLOT = 7;
 /** From x, y, to x, y, kind as its index in BORDER_KINDS. */
 const BORDER = 5;
 const BORDER_KINDS: readonly Border["kind"][] = ["fence", "hedge"];
+/** How far outside its row's range a number may be, as a share of the range: ranges may have been wider. */
+const SLACK = 0.1;
 
 const finite = (...values: unknown[]): void => {
   if (!values.every(Number.isFinite)) throw new Error("bad number");
@@ -103,32 +103,24 @@ function save(towns: readonly Town[]): SectionData {
   };
 }
 
-/** A town's settings as filed, checked against its layout. */
+/** A town's settings as filed, checked against the rows of its layout. */
 function settingsOf({ layout, settings: filed }: SavedTown): Settings {
-  if (layout === "farmland" && isFarmland(filed)) {
-    const s = filed;
-    finite(
-      s.fieldSize, s.farmed, s.pasture, s.steepest, s.bordered,
-      s.farmDensity, s.farmsByRoads, s.tracked, s.wooded, s.woodSize,
-    );
-    if (![s.farmsteads, s.tracks, s.woods].every((on) => typeof on === "boolean")) throw new Error("bad switch");
-    return s;
+  const { rows, missing } = specOf(layout);
+  const settings = { ...missing, ...filed } as Settings;
+  for (const row of rows) {
+    const value = settings[row.key];
+    if (row.type === "switch") {
+      if (typeof value !== "boolean") throw new Error("bad switch");
+    } else if (row.type === "choice") {
+      if (!row.options.some((option) => option.id === value)) throw new Error("unknown choice");
+    } else {
+      const [min, max, scale] = row.type === "share" ? [0, row.max ?? 1, 1] : [row.min, row.max, row.scale ?? 1];
+      const slack = SLACK * (max - min);
+      const shown = typeof value === "number" ? value * scale : NaN;
+      if (!(shown >= min - slack && shown <= max + slack)) throw new Error("bad number");
+    }
   }
-  if (layout === "cells" && isCells(filed)) {
-    const s = filed;
-    finite(
-      s.cellSize, s.disorder, s.gates, s.plotWidth, s.filledMiddle, s.filledEdge, s.steepest, s.gardens, s.fields,
-    );
-    if (typeof s.square !== "boolean") throw new Error("bad switch");
-    return s;
-  }
-  if (layout !== "growth") throw new Error("unknown kind of town");
-  const old = filed as GrowthSettings;
-  // A file may be from before towns had yards, fields and borders.
-  const s = { ...old, yards: old.yards ?? 0, fields: old.fields ?? 0, borders: old.borders ?? "none" };
-  finite(s.houses, s.closeness, s.farms, s.steepest, s.water, s.high, s.yards, s.fields);
-  if (!["none", "green", "church"].includes(s.middle)) throw new Error("unknown kind of town");
-  return s;
+  return settings;
 }
 
 function read(data: SectionData): Town[] {
@@ -156,8 +148,7 @@ function read(data: SectionData): Town[] {
       id, seed, trees,
       looks.storeysFrom, looks.storeysTo, looks.storeyHeight, looks.pitch, looks.variety, ...looks.wallColour, ...looks.roofColour,
     );
-    if (!["none", "fences", "hedges", "both"].includes(settings.borders)
-      || !["boards", "plaster", "stone", "timber"].includes(looks.wall)) {
+    if (!["boards", "plaster", "stone", "timber"].includes(looks.wall)) {
       throw new Error("unknown kind of town");
     }
     const { palette } = looks;

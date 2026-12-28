@@ -11,20 +11,21 @@ import type { PaintStore } from "../paint/index.ts";
 import { startWorker } from "../shell/worker.ts";
 import type { Vectors } from "../vector/index.ts";
 import { FOOTPRINT, PLOT, type ChangedRegion, type FeatureId, type TownGround, type VectorCurve, type VectorRegion } from "../vector/types.ts";
+import { specOf } from "./layouts/index.ts";
 import { Plane } from "./plane.ts";
 import { addStreets, placed, removeStreets } from "./streets.ts";
 import {
-  isCells, isFarmland, PLOTS, type FromTowns, type Plan, type Road, type Site, type ToTowns, type Town, type TownDraft, type TownId,
+  PLOTS, type FromTowns, type Plan, type Road, type Site, type Standing, type ToTowns, type Town, type TownDraft, type TownId,
 } from "./types.ts";
 
 /** A town is made once nothing about it has changed for this long, milliseconds. */
 const REST = 200;
 /** How far around its outline the worker is told of the land, and a town's streets are looked for, metres. */
 const AROUND = 200;
-const FULL = "This town has more streets than the ground here can hold. Draw it smaller, or ask for fewer houses.";
-const FULL_FARMLAND = "This area has more tracks than the ground here can hold. Draw it smaller, or ask for fewer farms.";
-const FULL_CELLS = "This town has more streets than the ground here can hold. Draw it smaller, or ask for larger blocks.";
 const OFF = "Towns are off: the part that lays them out failed.";
+
+/** What the ground is told of a town, or of buildings that stand without one. */
+type Grounded = Pick<Town, "origin" | "lots" | "plots" | "clearing" | "trees">;
 
 /** What a town has been asked to be, until it is. */
 interface Asked {
@@ -56,8 +57,13 @@ export class Towns {
   version = 0;
   private readonly made = new Map<TownId, Town>();
   private readonly asked = new Map<TownId, Asked>();
-  /** What each made town with buildings or plots does to the ground, and the town it was built from. */
-  private readonly grounds = new Map<TownId, { of: Town; ground: TownGround }>();
+  /** What each made town with buildings or plots does to the ground, and each stand with buildings, and what it was built from. */
+  private readonly grounds = new Map<TownId, { of: Grounded; ground: TownGround }>();
+  /** Buildings and borders that are no town, under ids below 0, which no town has. */
+  private readonly stands = new Set<TownId>();
+  private nextStand = -1;
+  /** Those waiting for a town to be made. */
+  private readonly waiting = new Map<TownId, ReturnType<typeof Promise.withResolvers<Town | undefined>>>();
   /** Share of the fullest tile's segments, from the last making. */
   private readonly rooms = new Map<TownId, number>();
   private readonly streets = new Map<TownId, Streets>();
@@ -72,7 +78,7 @@ export class Towns {
   private off = false;
   private readonly repaintedTiles = new Set<number>();
   private readonly madeListeners = new Set<(ops: Op[]) => void>();
-  private readonly townListeners = new Set<(id: TownId, town: Town | null) => void>();
+  private readonly townListeners = new Set<(id: TownId, town: Standing | null) => void>();
   private readonly editListeners = new Set<() => void>();
 
   constructor(private readonly body: Body, private readonly vectors: Vectors, private readonly paint: PaintStore) {
@@ -147,8 +153,34 @@ export class Towns {
     this.madeListeners.add(listener);
   }
 
-  onTown(listener: (id: TownId, town: Town | null) => void): void {
+  /** Told of every town as made and every stand, and with `null` when one is gone. */
+  onTown(listener: (id: TownId, town: Standing | null) => void): void {
     this.townListeners.add(listener);
+  }
+
+  /**
+   * Shows buildings and borders that are no town, and keeps plants off the
+   * buildings. They are not saved, not undone and not found with the towns;
+   * loading a world leaves them. Returns what takes them away again.
+   */
+  stand(standing: Standing): () => void {
+    const id = this.nextStand--;
+    this.stands.add(id);
+    const show = (now: Standing | null): void => {
+      this.publish(this.ground(id, now && { ...now, plots: [], clearing: [], trees: 1 }));
+      for (const listener of this.townListeners) listener(id, now);
+    };
+    show(standing);
+    return () => {
+      if (this.stands.delete(id)) show(null);
+    };
+  }
+
+  /** Resolves when nothing more is asked of a town, with the town as made, or nothing if there is none. */
+  whenMade(id: TownId): Promise<Town | undefined> {
+    let waiting = this.waiting.get(id);
+    if (!waiting) this.waiting.set(id, (waiting = Promise.withResolvers()));
+    return waiting.promise;
   }
 
   onEdit(listener: () => void): void {
@@ -174,6 +206,7 @@ export class Towns {
 
   update(): void {
     if (this.unseen.size > 0 && this.vectors.version !== this.unseenAt) this.takeStreets();
+    for (const id of this.waiting.keys()) if (this.off || !this.asked.has(id)) this.resolve(id, this.made.get(id));
     if (this.asked.size === 0) return;
     const now = performance.now();
     for (const [id, asked] of this.asked) {
@@ -191,6 +224,8 @@ export class Towns {
 
   restore(towns: readonly Town[]): void {
     const gone = new Set(this.made.keys());
+    // Their ids may be those of loaded towns.
+    for (const id of this.waiting.keys()) this.resolve(id, undefined);
     this.asked.clear();
     this.made.clear();
     this.rooms.clear();
@@ -215,6 +250,13 @@ export class Towns {
 
   destroy(): void {
     this.worker?.terminate();
+    this.stands.clear();
+    for (const id of this.waiting.keys()) this.resolve(id, undefined);
+  }
+
+  private resolve(id: TownId, town: Town | undefined): void {
+    this.waiting.get(id)!.resolve(town);
+    this.waiting.delete(id);
   }
 
   /** A change has rested: applies it, or asks the worker for a plan. */
@@ -248,7 +290,7 @@ export class Towns {
         serial: asked.serial,
         features: this.vectors.snapshot(region, new Set(this.ownStreets(id, region).keys())),
         // A village's houses may stand on other towns' plots; fields and old towns keep off them.
-        taken: this.taken(id, region, plane, layout !== "growth"),
+        taken: this.taken(id, region, plane, specOf(layout).avoidsPlots),
       },
     } satisfies ToTowns);
   }
@@ -287,15 +329,11 @@ export class Towns {
     const plane = new Plane(R, view.origin);
     const region = this.around(view.outline);
     const room = this.vectors.room(region.centre, region.radius, placed(R, id, plane, plan), new Set(this.ownStreets(id, region).keys()));
-    const farmland = isFarmland(view.settings);
-    // Farmland without tracks takes no room, so there is none to tell of.
-    if (farmland && plan.streets.length === 0) this.rooms.delete(id);
+    // A plan without streets takes no room, so there is none to tell of.
+    if (plan.streets.length === 0) this.rooms.delete(id);
     else this.rooms.set(id, room);
     const fits: Plan = plan.streets.length > 0 && room >= 1
-      ? {
-        nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [],
-        problem: farmland ? FULL_FARMLAND : isCells(view.settings) ? FULL_CELLS : FULL,
-      }
+      ? { nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [], problem: specOf(view.layout).tooFull }
       : plan;
     const removed = before ? removeStreets(R, this.vectors, before) : [];
     const { ops, cuts } = addStreets(R, this.vectors, id, plane, fits);
@@ -324,7 +362,7 @@ export class Towns {
   }
 
   /** Brings a town's ground up to date; returns where it differs. */
-  private ground(id: TownId, town: Town | null): ChangedRegion[] {
+  private ground(id: TownId, town: Grounded | null): ChangedRegion[] {
     const old = this.grounds.get(id);
     if (old && town && old.of.lots === town.lots && old.of.plots === town.plots && old.of.clearing === town.clearing
       && old.of.trees === town.trees) {
@@ -436,15 +474,15 @@ function samePoints(a: readonly Vec3[], b: readonly Vec3[]): boolean {
 function samePlan(a: TownDraft, b: TownDraft): boolean {
   return a.layout === b.layout && a.seed === b.seed
     && a.looks.storeysFrom === b.looks.storeysFrom && a.looks.storeysTo === b.looks.storeysTo
-    // An old town's houses are laid out for what they are built of.
-    && (a.layout !== "cells" || a.looks.wall === b.looks.wall)
-    // Of one layout, so of one kind.
-    && Object.entries(a.settings).every(([key, value]) => (b.settings as unknown as Record<string, unknown>)[key] === value)
+    // Some layouts place houses by what they are built of.
+    && (!specOf(a.layout).plansWalls || a.looks.wall === b.looks.wall)
+    // Of one layout, so with the same settings.
+    && Object.entries(a.settings).every(([key, value]) => b.settings[key] === value)
     && samePoints(a.outline, b.outline);
 }
 
-/** What a town with buildings or plots does to the ground: see TownGround. */
-function groundOf(R: number, town: Town): TownGround {
+/** What buildings and plots do to the ground: see TownGround. */
+function groundOf(R: number, town: Grounded): TownGround {
   const plane = new Plane(R, town.origin);
   const centre: Vec3 = [town.origin[0] * R, town.origin[1] * R, town.origin[2] * R];
   let radius = 0;
