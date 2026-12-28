@@ -19,7 +19,7 @@ import (
 
 const (
 	joinTimeout   = 10 * time.Second
-	silentTimeout = time.Minute // background tabs throttle their timers
+	silentTimeout = 30 * time.Second // background tabs throttle their timers
 	gatherTimeout = 5 * time.Second
 	closeGrace    = 500 * time.Millisecond // for an error message to get out
 

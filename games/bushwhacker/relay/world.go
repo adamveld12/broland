@@ -20,6 +20,9 @@ const (
 	maxAbove = 200_000.0
 
 	sessionHistory = 1000
+	// A sequence is a clock of 0.1 s. After this long without a state, any is newer
+	// than the last: a background tab can be quiet for half of what 16 bits count.
+	staleFor = time.Second
 )
 
 // The aircraft IDs of games/bushwhacker/client/assets.
@@ -37,6 +40,7 @@ type player struct {
 	plane   string
 	version uint64
 	record  [recordSize]byte // the id and the last state
+	updated time.Time        // when it came
 	pos     [3]float64       // metres, surface axes
 	speed   float64          // metres a second
 
@@ -149,10 +153,12 @@ func (w *world) update(pl *player, state []byte) string {
 	if pl.plane == "" {
 		return "no_plane"
 	}
-	if pl.version > 0 && int16(sequence-binary.LittleEndian.Uint16(pl.record[2:])) <= 0 {
+	now := time.Now()
+	if pl.version > 0 && now.Sub(pl.updated) < staleFor && int16(sequence-binary.LittleEndian.Uint16(pl.record[2:])) <= 0 {
 		return "stale"
 	}
 	pl.version++
+	pl.updated = now
 	pl.pos = pos
 	pl.speed = float64(binary.LittleEndian.Uint16(state[20:])) / 10
 	copy(pl.record[2:], state)

@@ -44,7 +44,7 @@ All are environment variables.
 | `ALLOWED_ORIGIN` | `*` | The web origin that may call `/offer` and `/lobby`, such as `https://example.org` |
 | `MAX_PLAYERS` | `3000` | Joins beyond this are refused, up to 65535 |
 
-A connection that has not joined within 10 s is closed, as is a player silent for 60 s. At most 512 connections can be waiting to join. The relay speaks IPv4 only.
+A connection that has not joined within 10 s is closed, as is a player silent for 30 s. At most 512 connections can be waiting to join. The relay speaks IPv4 only.
 
 ## See who is playing
 
@@ -78,7 +78,7 @@ The API is on the admin port. These replies are from a run with simulated player
 |---|---|
 | `left` | closed the connection |
 | `ice_failed` | stopped answering, as when a network drops; noticed after about 30 s |
-| `timeout` | sent nothing for 60 s |
+| `timeout` | sent nothing for 30 s |
 | `shutdown` | was on when the relay stopped |
 | `protocol` | broke the protocol |
 | `slow` | could not keep up with control messages |

@@ -5,7 +5,8 @@ on:
   pull_request:
     paths: ["games/bushwhacker/relay/**", ".gitea/workflows/relay.yml"]
   push:
-    branches: [main]
+    # relay-image publishes without a merge. Remove it before this goes to main.
+    branches: [main, relay-image]
     paths: ["games/bushwhacker/relay/**", ".gitea/workflows/relay.yml"]
   workflow_dispatch:
 
@@ -33,7 +34,7 @@ jobs:
 
       # A personal access token that may write packages: Gitea's own job token may not.
       - name: Log in
-        if: github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request'
         env:
           TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: |
@@ -42,7 +43,7 @@ jobs:
 
       - name: Build, and push from main
         env:
-          PUSH: ${{ github.ref == 'refs/heads/main' }}
+          PUSH: ${{ github.event_name != 'pull_request' }}
         run: |
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
             --tag "$IMAGE:latest" --tag "$IMAGE:$GITHUB_SHA" \
