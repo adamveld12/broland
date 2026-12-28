@@ -24,6 +24,25 @@ export function card(parent: HTMLElement, className: string, title = ""): { root
   return { root, body: element(root, "div") };
 }
 
+/** The design system's table; returns what fills it, a row for each list of texts. The first column names the row. */
+export function table(parent: HTMLElement, label: string, columns: readonly { name: string; num?: boolean }[]): (rows: readonly (readonly string[])[]) => void {
+  const root = element(parent, "table", "h-table");
+  root.setAttribute("aria-label", label);
+  const head = element(element(root, "thead"), "tr");
+  for (const { name, num } of columns) element(head, "th", num ? "num" : "", name).scope = "col";
+  const body = element(root, "tbody");
+  return (rows) => {
+    body.replaceChildren();
+    for (const texts of rows) {
+      const row = element(body, "tr");
+      texts.forEach((text, i) => {
+        if (i) element(row, "td", columns[i].num ? "num" : "", text);
+        else element(row, "th", "", text).scope = "row";
+      });
+    }
+  };
+}
+
 /** A section card that folds away under its title, open at first; returns what it holds. */
 export function fold(parent: HTMLElement, title: string, className = ""): HTMLElement {
   const root = element(parent, "details", `h-card ${className}`);

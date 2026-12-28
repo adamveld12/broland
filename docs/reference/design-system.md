@@ -28,7 +28,7 @@ This page is enough to add a panel section. For what the existing panel contains
 | Box things that belong together over the view | [Section card](#card) | `card` |
 | Group rows in a long tab, so they can be put away | [Folding card](#fold) | `fold` |
 | Show a few names with values | [Readout list](#element) | `element` |
-| Compare several things by the same properties | [Table](#table) | none yet |
+| Compare several things by the same properties | [Table](#table) | `table` |
 | Say whether something is all right | [Status label](#status-label) | `element`, then `dataset.status` |
 | Show a known share of a whole or of work done | [Progress bar](#progress-bar) | markup |
 | Name a thing | Label | `element(..., "h-label", text)` |
@@ -205,7 +205,7 @@ All lengths in the style sheets are design pixels. The interface is drawn at `--
 | `h-scale` | The end texts with tick marks | `sliderRow` |
 | `h-tabs` | Tab strip; the selected button has `aria-selected="true"` | `Panel` in `src/studio/panel.ts` |
 | `h-tabs--multi` | Added to `h-tabs`: tabs in a grid, three to a line | `Panel` |
-| `h-table`, `num` | Table; right-aligned number column | none yet |
+| `h-table`, `num` | Table; right-aligned number column | `table` |
 | `h-progress` | Label, percentage and bar | `public/index.html` loading screen |
 
 ## Layout classes of style.css
@@ -453,7 +453,7 @@ const drive = selectRow(body, "Drive on the", [["right", "Right"], ["left", "Lef
 
 ## Components without a builder
 
-The style sheet has these; `src/shell/dom.ts` and `src/studio/controls.ts` have no function for them. When the first use comes, add the builder there with this markup.
+The style sheet has these; except for the table, `src/shell/dom.ts` and `src/studio/controls.ts` have no function for them. When the first use comes, add the builder there with this markup.
 
 ### Tick boxes
 
@@ -471,13 +471,11 @@ Give the `fieldset` the class `choices` for two columns. Keep the order fixed.
 
 ### Table
 
-For several things compared by the same properties. Use a real `table` with an `aria-label`, `th scope="col"` in the head and `th scope="row"` for the name of each line. Number columns have the class `num`, on the head cell too, with one unit and one number of decimals each. At most about five columns in the panel.
+For several things compared by the same properties. `table(parent, label, columns)` in `src/shell/dom.ts` returns a function that fills it with rows of texts, the first of which names the row. Columns with `num` are right-aligned: give them one unit and one number of decimals. At most about five columns in the panel.
 
-```html
-<table class="h-table" aria-label="Rivers">
-  <thead><tr><th scope="col">River</th><th scope="col" class="num">Width</th></tr></thead>
-  <tbody><tr><th scope="row">North</th><td class="num">30 m</td></tr></tbody>
-</table>
+```ts
+const rivers = table(body, "Rivers", [{ name: "River" }, { name: "Width", num: true }]);
+rivers([["North", "30 m"]]);
 ```
 
 ### Status label

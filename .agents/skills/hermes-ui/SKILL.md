@@ -28,7 +28,7 @@ Everything in the interface is made of these components. The look is in `public/
 | Group rows in a long tab, so they can be put away | Folding card | `fold` |
 | Hold a whole tool at the edge of the view | Pop-out tray (`dialog.h-tray`, not modal here) | `Panel` |
 | Show a few names with values | Readout list (`dl`) | `element` |
-| Compare several things by the same properties | Table | none yet |
+| Compare several things by the same properties | Table | `table` |
 | Say whether something is all right | Status label | `element` with `data-status` |
 | Show how much of a whole there is, or how far work is | Progress bar | markup in `public/index.html` |
 | Name a thing | Label | `element(..., "h-label", text)` |
@@ -109,7 +109,7 @@ A label around the name, the percentage as text and a `progress` with an `aria-l
 
 ## Add a component we do not build yet
 
-Tick boxes and the table are in the style sheet, but have no builder because nothing uses them. Add the builder to `src/studio/controls.ts` (rows) or `src/shell/dom.ts` (containers) when the first use comes, with the markup above. If the look itself is missing, it goes into the design system first.
+Tick boxes are in the style sheet, but have no builder because nothing uses them. Add the builder to `src/studio/controls.ts` (rows) or `src/shell/dom.ts` (containers) when the first use comes, with the markup above. If the look itself is missing, it goes into the design system first.
 
 ## Copy in a new version
 
