@@ -15,6 +15,8 @@ docker run --rm -e PUBLIC_IP=127.0.0.1 \
 
 `PUBLIC_IP` is the address browsers send UDP to. Inside a container the relay sees only the container's address, so set it: `127.0.0.1` for a browser on the same machine, otherwise the machine's address.
 
+Each change of the relay on `main` is also pushed, for amd64 and arm64, as `git.vdhsn.com/adam/bushwhacker-relay`, tagged `latest` and with the commit (`.gitea/workflows/relay.yml`). The workflow needs the repository secret `REGISTRY_TOKEN`: a personal access token of the package owner with write access to packages.
+
 Colima 0.10.3 as installed by default forwards the TCP ports to the Mac but not the UDP one, so no browser can connect to the container. Use `go run` there, below.
 
 To run it without a container, with the Go version named in `games/bushwhacker/relay/mise.toml`:

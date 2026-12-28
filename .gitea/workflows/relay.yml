@@ -1,0 +1,49 @@
+name: relay
+
+# The image of the Bushwhacker relay: main goes to this server's container registry, a pull request is only built.
+on:
+  pull_request:
+    paths: ["games/bushwhacker/relay/**", ".gitea/workflows/relay.yml"]
+  push:
+    branches: [main]
+    paths: ["games/bushwhacker/relay/**", ".gitea/workflows/relay.yml"]
+  workflow_dispatch:
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    # About 3 minutes, but near 20 when the runner has to download BuildKit again.
+    timeout-minutes: 30
+    env:
+      REGISTRY: git.vdhsn.com
+      IMAGE: git.vdhsn.com/adam/bushwhacker-relay
+    steps:
+      # Not actions/checkout: it cannot fetch from a repository with SHA-256 object names.
+      - name: Check out
+        run: |
+          git clone --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+
+      # The runner's Docker daemon is reachable on the job network's gateway.
+      - name: Point Docker at the runner's daemon
+        run: echo "DOCKER_HOST=tcp://$(ip route | awk '/^default/{print $3}'):2375" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      # A personal access token that may write packages: Gitea's own job token may not.
+      - name: Log in
+        if: github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ secrets.REGISTRY_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "Set the secret REGISTRY_TOKEN"; exit 1; fi
+          echo "$TOKEN" | docker login "$REGISTRY" --username adam --password-stdin
+
+      - name: Build, and push from main
+        env:
+          PUSH: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
+            --tag "$IMAGE:latest" --tag "$IMAGE:$GITHUB_SHA" \
+            --output "type=image,push=$PUSH" games/bushwhacker/relay
