@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 30
     env:
       REGISTRY: git.vdhsn.com
-      IMAGE: git.vdhsn.com/adam/bushwhacker-relay
+      IMAGE: git.vdhsn.com/adam/planet-engine/bushwhacker-relay
     steps:
       # Not actions/checkout: it cannot fetch from a repository with SHA-256 object names.
       - name: Check out
@@ -55,4 +55,4 @@ jobs:
           TOKEN: ${{ secrets.REGISTRY_TOKEN }}
         run: |
           curl -sS -o /dev/null -w 'link: %{http_code}\n' -X POST -H "Authorization: token $TOKEN" \
-            "$GITHUB_SERVER_URL/api/v1/packages/adam/container/bushwhacker-relay/-/link/planet-engine"
+            "$GITHUB_SERVER_URL/api/v1/packages/adam/container/planet-engine%2Fbushwhacker-relay/-/link/planet-engine"
