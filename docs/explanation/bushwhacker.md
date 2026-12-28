@@ -1,10 +1,10 @@
 # Bushwhacker: flying together
 
-Bushwhacker is a planned multiplayer version of the [bush plane game](../tutorials/bush-planes.md): hundreds to a few thousand players in one world, who give a name, pick one of the six aircraft and fly. **The [relay server](../../games/bushwhacker/relay/README.md) and the game's lobby exist**: you can join, see who is closest and fly, and the others are told where you are. Their planes are not drawn yet. This page says how it is all meant to work. The full protocol is in [the design](../design/bushwhacker.md).
+Bushwhacker is a planned multiplayer version of the [bush plane game](../tutorials/bush-planes.md): hundreds to a few thousand players in one world, who give a name, pick one of the six aircraft and fly. **The [relay server](../../games/bushwhacker/relay/README.md) and the game's lobby exist**: you can join, see who is closest and fly, and see the others' planes with their names. This page says how it is all meant to work. The full protocol is in [the design](../design/bushwhacker.md).
 
 ## Each browser flies only its own plane
 
-The planned game runs flight for the player's own plane and receives the others' position, attitude, speed and lamps. Other planes are drawn a moment in the past, moving between the states received, and use none of the engine's probes. Their models are to be merged, without cockpits, and instanced, so that their number costs few draw calls. Parts that others can see change, such as retracting gear, skis and the transports' cargo ramp, stay separate.
+The game runs flight for the player's own plane and receives the others' position, attitude, speed and lamps. Other planes are drawn a moment in the past, moving between the states received, and use none of the engine's probes. Their models are merged, without cockpits' controls, and instanced, so that their number costs few draw calls. Parts that others can see change, such as retracting gear, skis and the transports' cargo ramp, stay separate.
 
 There are no plane collisions, accounts or rooms. The editor is off, so that everyone flies the same world. Time of day, weather and wind are each browser's own. Nothing prevents cheating: the relay checks the shape and rate of packets, not whether a flight is possible.
 

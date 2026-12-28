@@ -1,6 +1,6 @@
 # Bushwhacker
 
-A multiplayer version of the bush plane game. Status: the relay server (`games/bushwhacker/relay/`) is built. The client (`games/bushwhacker/client/`) has the lobby, joins and sends its own plane's state; it does not draw other players' planes yet.
+A multiplayer version of the bush plane game. Status: the relay server (`games/bushwhacker/relay/`) is built. The client (`games/bushwhacker/client/`) has the lobby, joins, sends its own plane's state and draws the other players' planes with their names.
 
 ## Goals
 
@@ -22,51 +22,37 @@ A multiplayer version of the bush plane game. Status: the relay server (`games/b
 ```mermaid
 flowchart LR
   accTitle: The parts of Bushwhacker
-  K[Flight kit, own plane only] --> E[bitECS entities]
-  E <-->|state, control| R[Relay server]
-  E --> D[Instanced models]
-  E --> L[Player list]
+  K[Flight kit, own plane only] -->|state| R[Relay server]
+  R -->|states, who is near| O[Other planes' snapshots]
+  O --> D[Instanced models]
+  O --> L[Names and list]
   R --> A[HTTP API and metrics]
 ```
 
 ### Game
 
-It is built in `games/bushwhacker/client/`, on the flight, camera, rigging and HUD modules that are there. The engine does not change.
+It is built in `games/bushwhacker/client/`, on the flight, camera, rigging and HUD modules that are there. The engine does not change. Only the own plane runs the kit, so other planes use none of the engine's 128 probe points.
 
-Every plane is a [bitECS](https://github.com/NateTheGreatt/bitECS) entity. Positions are in `Float64Array`s: they are metres from the planet's centre, which 32 bits hold only to about half a metre.
-
-| Component | Own plane | Other planes |
-|---|---|---|
-| Position, attitude, speed, lamps | from the flight kit | from the relay |
-| Player: id, name, plane type | yes | yes |
-| Snapshots, to move between | no | yes |
-| Full model and cockpit | yes | no |
-| Simplified, instanced model | no | yes |
-
-Only the own plane runs the kit, so other planes use none of the engine's 128 probe points.
-
-Systems, in order each frame: receive, move other planes between their snapshots, fly the own plane, send, draw, update the list (a few times a second).
-
-Other planes are drawn 150 ms in the past when their updates come at 10 Hz. At 1 Hz they are beyond 5 km, where they are carried forward along the line of their last two positions.
+For each other player the game keeps the last states that came (`others.ts`). Their sequence is a clock of 0.1 s, so each is stamped with the sender's time, whatever the network did to its arrival. The sender's clock against one's own is taken to be the least of arrival time less sequence, rising very slowly, and a new estimate is taken up at 5% of real time so that no plane jumps or goes back. Each plane is shown 250 ms in the past: position in 64 bits between the two states about that time, roll, pitch and yaw by the shortest way. Past the last state it carries on along the last two for up to 1.5 s, then holds. A move faster than 1,000 m/s is a jump and is not flown through. All of this runs on real time, not the engine's clock: pausing stops one's own plane only.
 
 ### Other players' planes
 
-To be built from the same GLB files when they load, with no new artwork. Cockpits, instrument panels and controls are left out, and control surfaces stay at neutral. Parts that move or can be hidden are meshes of their own; everything else is merged into a body.
+Built from the same GLB files when the first plane of a model comes near, with no new artwork (`fleet.ts`). Instrument panels, switches, pedals, levers, sticks and throttles are left out, and control surfaces stay at neutral. Each model file is one mesh with a part number for each vertex, and one instanced draw call: the shader turns or hides the parts.
 
-| Plane | Instanced meshes | Draws | Exterior triangles, full model |
-|---|---|---|---|
-| `kestrel`, `osprey`, `lynx` | one body, propeller and lamps for all three, from `tandem.glb`; wheels, floats and skis, one each | 6 | 10,162 / 9,998 / 9,734 |
-| `veyra` | body with both fans still, landing gear, lamps | 3 | 9,668 |
-| `torren` | body, landing gear, propellers (four instances a plane), ramp, cargo door, lamps | 6 | 10,400 |
-| `torrenpolar` | as `torren`, with eight-blade propellers, and skis | 7 | 10,960 |
+| Model file | Planes | Parts that move or vanish |
+|---|---|---|
+| `tandem.glb` | `kestrel`, `osprey`, `lynx` | propeller, lamps, each plane's own gear |
+| `veyra.glb` | `veyra` | landing gear, lamps |
+| `torren.glb` | `torren` | propellers, landing gear, ramp, cargo door, lamps |
+| `torrenpolar.glb` | `torrenpolar` | as `torren`, and skis |
 
-That is 22 draws at most, however many planes there are. The triangle counts are from [MESH-BUDGET.md](../../games/bushwhacker/client/assets/MESH-BUDGET.md) and include gear, propellers or fans, glass and lamps; 100 planes drawn at once are about a million triangles. A plane's instance holds its placement, propeller angle and lamp bits: under 100 bytes. `examples/shared/model.ts` has no instancing today; this adds it.
+That is 4 draws at most, however many planes there are. A plane's instance holds its placement, propeller angle, ramp, lamp bits and gear: 64 bytes.
 
-- **Propellers** spin at a rate guessed from airspeed. The Veyra's fans are not turned.
-- **Landing gear** of `veyra` and the transports is hidden when retracted, and so are the skis.
+- **Propellers** turn at a rate guessed from airspeed, slow enough that the blades do not seem to turn backwards. The Veyra's fans are not turned.
+- **Landing gear** of `veyra` and the transports is hidden when retracted, and so are the skis. Skis that are off are lifted.
 - **Ramp and cargo door** of the transports are drawn open or closed, moving over a few seconds when the bit changes.
 
-Models are drawn out to about 1 km for the planes of about 10 m, and farther for the 40 m transports, up to the 5 km within which updates come at 10 Hz. Beyond that a plane gets a marker.
+Models are drawn within 5 km, where updates come at 10 Hz, at most the 64 nearest. The 10 nearest within 150 km have their name and distance over the view when they are on it.
 
 ### Start
 
@@ -107,7 +93,7 @@ The browser makes an offer with two data channels, waits for its ICE candidates 
 | From | Message |
 |---|---|
 | client | `{"type":"join","name":"Ada"}`, once, first |
-| client | `{"type":"plane","plane":"kestrel"}`, after `welcome`: at first, on each change, and every 20 s, as the relay drops who is silent for a minute |
+| client | `{"type":"plane","plane":"kestrel"}`, after `welcome`: at first, on each change, and every 10 s, as the relay drops who is silent for 30 s |
 | server | `{"type":"welcome","id":17,"players":42}` |
 | server | `{"type":"error","reason":"…"}`, then it closes |
 | server | `{"type":"enter","players":[{"id":3,"name":"Bo","plane":"lynx"}]}`: now near you, or near you and now in another plane |
@@ -134,13 +120,15 @@ Little-endian, 23 bytes, client to server at 10 Hz.
 
 | Offset | Field | Type | Unit |
 |---|---|---|---|
-| 0 | sequence | u16 | wraps; older ones are dropped |
+| 0 | sequence | u16 | the sender's clock in 0.1 s, wraps; older ones are dropped |
 | 2 | x, y, z | 3 × i32 | cm, surface axes |
 | 14 | roll, pitch, yaw | 3 × i16 | π/32768 rad |
 | 20 | speed | u16 | 0.1 m/s |
-| 22 | lamps | u8 | bits: 0 navigation, 1 strobe, 2 taxi, 3 landing |
+| 22 | lamps | u8 | bits: 0 navigation, 1 strobe, 2 taxi, 3 landing, 4 gear down, 5 skis down, 6 ramp open |
 
-The relay copies `lamps` as it is. For gear, skis and ramp the game uses the free bits: 4 gear down, 5 skis down, 6 ramp open. The packet and the relay need nothing new for this.
+The client sends one packet for each tick of its clock, `floor(milliseconds / 100)`, with the position the plane had at the tick itself, between the two frames about it. A receiver can so take the sequence as the time of the state. The relay drops a sequence that is not newer than the last, unless the last came more than a second ago: after a long sleep of a tab, 16 bits no longer tell which is newer.
+
+The relay copies `lamps` as it is.
 
 The fields are wide enough for every aircraft: the speed reaches 6,553 m/s (the Veyra cruises at about 217 m/s), and the relay accepts positions up to 200 km above sea level (the Veyra's ceiling is about 13 km).
 
@@ -177,6 +165,6 @@ Players use port 8080. A second port, 9090, holds the names of who is playing an
 ## Order of work
 
 1. Relay server and image. Done.
-2. Instancing in `examples/shared/model.ts` and the other players' planes.
-3. The game: entities, receiving, the list in flight, editor off. The lobby, joining and sending are done.
+2. The other players' planes, instanced. Done.
+3. The game: the list in flight, editor off. The lobby, joining, sending and receiving are done.
 4. A load test with simulated players, then more airfields.

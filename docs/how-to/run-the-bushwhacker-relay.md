@@ -1,6 +1,6 @@
 # Run the Bushwhacker relay
 
-Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), watch who is on it, and put it in a cluster. The game's lobby connects to it; other players' planes are not drawn yet. The source is in [games/bushwhacker/relay/](../../games/bushwhacker/relay/README.md).
+Run the multiplayer server for [Bushwhacker](../explanation/bushwhacker.md), watch who is on it, and put it in a cluster. The game's lobby connects to it, and the game draws the other players' planes from it. The source is in [games/bushwhacker/relay/](../../games/bushwhacker/relay/README.md).
 
 ## Build and run the image
 

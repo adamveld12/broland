@@ -98,6 +98,9 @@ export const rigInputs = (state: PlaneState): object => BushPlanes.rigInputs(sta
 /** The kit's description of a plane. */
 export const config = (id: PlaneId): PlaneState["p"] => BushPlanes.fleet.find((plane) => plane.id === id)!;
 
+/** The nodes of the bush plane's model that are the gear of `id`. */
+export const gearNodes = (id: Gear): string[] => BushPlanes.fleet.find((plane) => plane.id === id)!.gearNodes!;
+
 /** The nodes of the bush plane's model that belong to other gear than `id`'s. */
 export const otherGear = (id: Gear): string[] =>
   BushPlanes.fleet.flatMap((plane) => (plane.id !== id && isBush(plane.id) ? plane.gearNodes! : []));

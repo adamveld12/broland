@@ -17,7 +17,7 @@ The build (`scripts/build-example.ts`) builds the engine, then your `main.ts`, a
 
 The kit (`assets/bush-planes.js`) is the flight model: forces on each wing, the tail, the engine and every wheel, ski and float, with fuel that burns ([its description](https://git.vdhsn.com/adam/planet-engine/src/branch/main/games/bushwhacker/client/assets/FLIGHT-MODEL.md)). Each step it samples the ground, water, wind and air under the plane's points, moves the plane and hands you its position and axes. `flight.ts` gives it a simulator of its own making: `frame` puts the plane on a runway instead of under the camera, and `onStep` never reports a jump, which would start the plane over. A lake exists only once the camera has been near it, so on water it looks at the place and tells the kit that nothing is ready until the water is.
 
-Keys are all or nothing, which is more than such a plane forgives. `pilot.ts` stands between them and the bush plane's controls, and `H` takes it away. It also keeps what the switches were set to (gear, spoilers, engines, trims), for the keys and the switches in the cockpit alike.
+Keys are all or nothing, which is more than such a plane forgives. `pilot.ts` stands between them and the bush plane's controls, and **Flight assistance** on the card's **Controls** tab takes it away. It also keeps what the switches were set to (gear, spoilers, engines, trims), for the keys and the switches in the cockpit alike.
 
 An air start is the kit's: `mount` with `start: "air"` and a height. The bush plane's three gears share one model, `tandem.glb`: the game hides the nodes of the other two, and a change of gear on an airfield mounts the new one where the plane stands, with the same fuel.
 
@@ -55,8 +55,8 @@ The jet and the transports need long airfields, of 2000 m or more (`LONG` in `ai
 
 `lobby.ts` is the screen at the start: a name and who is on, then the plane, its gear and the airfield. `net.ts` asks the relay who is closest, joins over WebRTC and sends the plane's state ten times a second; without a relay you fly alone. `turntable.ts` shows the chosen plane turning in a canvas of its own, with the small renderer of `examples/shared/draw.ts` and not the engine's.
 
-The lobby is a direct child of `#ui` with `aria-modal="true"`. While it is not hidden, the editor leaves the keys alone, so that Enter and `V` go to the name being typed.
+The lobby is a dialog over the whole view. While it is not hidden, the game keeps every key from the engine, so that they go to the name being typed.
 
-## 10. Step aside for the editor
+## 10. Be only a game
 
-`examples/shared/editing.ts` watches `broland.editing`, lifts the camera when the editor opens and flies it back afterwards. While `edit.away` the plane is not stepped, so it hangs where it was.
+`data-game` on the page's `body` leaves the world editor, the time speeds, travel and the help out of the engine's page. Its card keeps the Pause button, and `hud.ts` puts its tabs (Flight, Nav, Players, Controls) above it. `broland.settings` builds the engine's settings rows into the game's own panel (`settings.ts`), which holds the plane by not stepping it, so that the others fly on. `goal.ts` marks the goal with the engine's `MarkLayer`, which also draws the arrow to what is out of view.

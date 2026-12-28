@@ -1,20 +1,94 @@
 /* Where things go; how they look is the engine's hermes.css and style.css. */
 
-/* The engine's panels that would cover the view or do nothing while the game has the camera, and the
-   game's cards while the player has it. The engine's card stays without its readings, at the bottom
-   left: it opens the world editor and sets the time. */
-#ui:not(.editing) > :is(.help, .crosshair, .markers),
-#ui:not(.editing) .places,
-#ui:not(.editing) > .readout dl,
-#ui:not(.editing) .corner > button:first-child,
-#ui.editing > :is(.cards, .lobby),
-#ui:not(.editing):has(> .lobby:not([hidden])) > :not(.lobby, .fatal) {
+/* The engine's marks and crosshair do nothing in the game. While the lobby shows, only it does. */
+#ui > :is(.crosshair, .markers:not(.others, .goal)),
+#ui:has(> .lobby:not([hidden])) > :not(.lobby, .fatal) {
   display: none;
 }
 
-#ui:not(.editing) > .readout {
+/* The engine's card, with the flight's tabs, at the bottom left. */
+#ui > .readout {
   top: auto;
   bottom: 12px;
+  width: 320px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.flying {
+  gap: 12px;
+}
+
+.flying [role="tabpanel"] {
+  display: grid;
+  gap: 12px;
+}
+
+/* Readings side by side, each under its name. */
+.readout .big,
+.readout .small {
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 16px;
+}
+
+.readout :is(.big, .small) :is(dt, dd) {
+  padding: 0;
+  border: 0;
+  text-align: left;
+  white-space: normal;
+}
+
+.readout .big dd {
+  font-size: 28px;
+}
+
+#ui > .gear {
+  left: 340px;
+  bottom: 12px;
+}
+
+.gear > button {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+}
+
+#ui > .keys {
+  right: 12px;
+  bottom: 12px;
+  width: 440px;
+  pointer-events: auto;
+}
+
+.keys > div {
+  max-height: calc(100vh / var(--scale) - 100px);
+  overflow-y: auto;
+}
+
+.keys ul {
+  grid-template-columns: 1fr 1fr;
+  align-items: start;
+}
+
+/* In the middle of the view. */
+.settings {
+  zoom: var(--scale);
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 420px);
+  place-content: center;
+  padding: 16px;
+  pointer-events: auto;
+}
+
+.settings > section {
+  align-self: center;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 /* Over the whole view, which shows through between its cards. */
@@ -71,74 +145,22 @@
   height: 240px;
 }
 
-.lobby .hangar > div,
-.cards section > div {
+.lobby .hangar > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
 }
 
-.flight,
-.navigation {
-  position: absolute;
-  top: 12px;
-  width: 320px;
-  /* Clear of the engine's card. */
-  max-height: calc(100% - 200px);
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-}
-
-.flight {
-  left: 12px;
-  /* The engine's card under it is 236 px high. */
-  max-height: calc(100% - 270px);
-}
-
-.navigation {
-  right: 12px;
-}
-
-/* The engine's debug view, beside the airfields and not under them. */
-#ui:not(.editing) > .debug {
-  right: 452px;
-}
-
-.cards[hidden],
-.lobby[hidden] {
-  display: none;
-}
-
-.cards > div > * {
-  flex-shrink: 0;
-  pointer-events: auto;
-}
-
-.cards dl {
-  margin: 0;
-  /* A long value wraps, in place of widening the card. */
-  grid-template-columns: auto minmax(0, 1fr);
-}
-
-.cards dd {
-  min-width: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.cards dl > [hidden],
-.cards fieldset[hidden],
+.lobby[hidden],
 .lobby p:empty,
-.cards p:empty,
-.cards.pilot .gauged {
+.flying p:empty,
+.flying fieldset[hidden] {
   display: none;
 }
 
-.cards ul {
+.keys ul {
   display: grid;
-  gap: 6px;
+  gap: 8px 12px;
   margin: 0;
   padding: 0;
   list-style: none;

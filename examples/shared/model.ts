@@ -2,6 +2,7 @@
 import type { ViewState } from "../../src/contracts.ts";
 import type { Scene } from "../../src/scene.ts";
 import shader from "./model.wgsl" with { type: "text" };
+import paint from "./paint.wgsl" with { type: "text" };
 
 /** Floats per vertex: position, normal, colour, roughness, metallic. */
 export const VERTEX = 11;
@@ -18,7 +19,7 @@ export interface Part {
 type Vec3 = readonly [number, number, number];
 
 /** How much brighter than white a lamp is. */
-const GLOW = 6;
+export const GLOW = 6;
 
 const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
@@ -155,7 +156,7 @@ export function painter(scene: Scene): (parts: Part[]) => Model {
   const layout = device.createBindGroupLayout({
     entries: [GPUShaderStage.VERTEX, GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT].map((visibility, binding) => ({ binding, visibility, buffer: {} })),
   });
-  const module = device.createShaderModule({ label: "model", code: `${scene.frame.wgsl}\n${scene.lighting.wgsl}\n${shader}` });
+  const module = device.createShaderModule({ label: "model", code: `${scene.frame.wgsl}\n${scene.lighting.wgsl}\n${paint}\n${shader}` });
   const vertex: GPUVertexState = {
     module,
     entryPoint: "vs",

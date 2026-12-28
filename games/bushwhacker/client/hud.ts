@@ -1,6 +1,6 @@
-/** The cards over the view, made with the design system's builders. */
-import { button, card, element, fold } from "../../../src/shell/dom.ts";
-import { choiceRow, selectRow } from "../../../src/studio/controls.ts";
+/** What the game shows in flight, made with the design system's builders: the tabs on the engine's card and the card of keys. */
+import { button, element, fold, table } from "../../../src/shell/dom.ts";
+import { choiceRow, selectRow, switchRow } from "../../../src/studio/controls.ts";
 import { LONG, type Airfield } from "./airfields-shared.ts";
 import { isBush, type Gear, type PlaneId } from "./flight.ts";
 
@@ -27,62 +27,145 @@ const KEYS = [
   ["F", "Flaps down, up with Shift"], ["T Y U", "Trim pitch, roll, rudder; the other way with Shift"], ["B", "Brake; lets off the parking brake"], ["I", "Engines on, off"],
   ["1 2 3 4", "One engine of the jet or a transport on, off"], ["G", "Gear up, down"], ["K", "Skis, wheels (Polar)"],
   ["P", "Spoilers armed (jet, transports)"], ["Z", "Autothrottle (jet)"], ["O", "Cargo ramp (transports)"],
-  ["H", "Bush plane: assistance on, off: stall, brake and ground handling help"],
   ["L", "Taxi and landing lights"], ["N", "Navigation lights and strobe"],
-  ["X", "Bush plane: gentle descent"], ["C", "Camera"], ["Drag", "Look around"], ["Wheel", "Zoom"], ["R", "Start over"], ["V", "Edit the world"],
+  ["X", "Bush plane: gentle descent"], ["C", "Camera"], ["Drag", "Look around"], ["Wheel", "Zoom"], ["R", "Start over"],
+  ["H", "Hide, show the interface"], ["Esc", "Close the settings"],
 ];
 
-/** A readout list: each call adds a line, of `kind` if given, and returns what sets it; null hides it. */
-function readouts(parent: HTMLElement): (name: string, kind?: string) => (text: string | null) => void {
-  const list = element(parent, "dl");
-  return (name, kind = "") => {
-    const label = element(list, "dt", `h-label ${kind}`, name);
-    const value = element(list, "dd", kind);
+/** Returns what writes a text into `node`, only when it changes. */
+const writer = (node: HTMLElement): ((text: string) => void) => (text) => {
+  if (node.textContent !== text) node.textContent = text;
+};
+
+/** Readings under their names, side by side: each call adds one and returns what sets it; null hides it. */
+function readouts(parent: HTMLElement, className: string): (name: string) => (text: string | null) => void {
+  const list = element(parent, "dl", className);
+  return (name) => {
+    const cell = element(list, "div");
+    element(cell, "dt", "h-label", name);
+    const write = writer(element(cell, "dd"));
     return (text) => {
-      if (value.hidden !== (text === null)) label.hidden = value.hidden = text === null;
-      if (text !== null && value.textContent !== text) value.textContent = text;
+      if (cell.hidden !== (text === null)) cell.hidden = text === null;
+      if (text !== null) write(text);
     };
   };
 }
 
-export function flightCards(ui: HTMLElement, on: { menu(): void; goal(name: string): void; gear(id: Gear): void }, airfields: readonly Airfield[]) {
-  const root = element(ui, "div", "cards");
-  const { body } = card(element(root, "div", "flight"), "", "Flight");
-  const side = element(root, "div", "navigation");
-  const row = readouts(body);
-  // Those marked "gauged" are on the plane's own panel too.
-  const flight = {
-    speed: row("Airspeed", "gauged"), height: row("Above ground"), vertical: row("Vertical", "gauged"), heading: row("Heading", "gauged"),
-    power: row("Power", "gauged"), fuel: row("Fuel", "gauged"),
-    flaps: row("Flaps"), trim: row("Trim"), engines: row("Engines"), gear: row("Gear"), spoilers: row("Spoilers"), ramp: row("Cargo ramp"),
-    lamps: row("Lights"), assist: row("Assistance"), wind: row("Wind"), under: row("Under you"), state: row("State"), time: row("Flight time"),
+/** A table that is rebuilt only when what it shows changes: it is told every frame. */
+function steady(parent: HTMLElement, label: string, columns: Parameters<typeof table>[2]): (rows: readonly (readonly string[])[]) => void {
+  const fill = table(parent, label, columns);
+  let shown = "";
+  return (rows) => {
+    const key = rows.join("\n");
+    if (key !== shown) fill(rows);
+    shown = key;
   };
-  const message = element(body, "p");
-  message.setAttribute("role", "status");
-  const actions = element(body, "div", "actions");
-  button(actions, "Plane and airfield", on.menu);
+}
 
-  const near = card(side, "", "Airfields").body;
-  const goal = selectRow(near, "Goal", [["", "None"], ...airfields.map((f) => [f.name, describe(f)] as const)], on.goal);
-  const nearest = readouts(element(near, "div"));
-  const lines = Array.from({ length: 4 }, () => nearest(""));
-  const target = readouts(element(near, "div"))("To goal");
-  const gears = choiceRow<Gear>(near, "Change landing gear", GEARS, on.gear);
+/** The design system's tabs; returns their panels. */
+function tabs<T extends string>(parent: HTMLElement, names: readonly T[]): Record<T, HTMLElement> {
+  const list = element(parent, "div", "h-tabs");
+  list.setAttribute("role", "tablist");
+  const pages = names.map((name, i) => {
+    const tab = button(list, name, () => show(i), "");
+    const panel = element(parent, "div", "rows");
+    tab.id = `tab-${name}`;
+    tab.setAttribute("role", "tab");
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", tab.id);
+    return { tab, panel };
+  });
+  const show = (chosen: number): void => pages.forEach(({ tab, panel }, i) => {
+    tab.setAttribute("aria-selected", String(i === chosen));
+    tab.tabIndex = i === chosen ? 0 : -1;
+    panel.hidden = i !== chosen;
+  });
+  list.addEventListener("keydown", (event) => {
+    const at = pages.findIndex(({ tab }) => tab === event.target), last = pages.length - 1;
+    const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[event.key];
+    if (to === undefined) return;
+    event.preventDefault();
+    event.stopPropagation();
+    show(to);
+    pages[to].tab.focus();
+  });
+  show(0);
+  return Object.fromEntries(names.map((name, i) => [name, pages[i].panel])) as unknown as Record<T, HTMLElement>;
+}
+
+/** What the Controls tab shows. */
+export interface Flying {
+  /** Null in a plane that is not helped. */
+  assist: boolean | null;
+  taxi: boolean;
+  nav: boolean;
+  under: string;
+  time: string;
+}
+
+interface Actions {
+  menu(): void;
+  goal(name: string): void;
+  gear(id: Gear): void;
+  assist(on: boolean): void;
+  taxi(on: boolean): void;
+  nav(on: boolean): void;
+}
+
+/** Puts the flight's tabs on the engine's card, over its Pause button. */
+export function flightTabs(ui: HTMLElement, on: Actions, airfields: readonly Airfield[]) {
+  const card = ui.querySelector<HTMLElement>(":scope > .readout > .rows")!;
+  const root = element(card, "div", "rows flying");
+  card.prepend(root);
+  button(card.querySelector<HTMLElement>(".time-control")!, "Plane and airfield", on.menu);
+  const { Flight, Nav, Players, Controls } = tabs(root, ["Flight", "Nav", "Players", "Controls"]);
+  // What was clicked gives up focus, so that the keys go on flying the plane.
+  const release = (): void => (document.activeElement as HTMLElement | null)?.blur();
+  card.addEventListener("click", (event) => {
+    // A list needs focus while it is open.
+    // Later, as a click on a label focuses its control after this.
+    if (event.detail && !(event.target instanceof HTMLSelectElement)) setTimeout(release);
+  });
+  card.addEventListener("change", release);
+  const message = element(root, "p");
+  message.setAttribute("role", "status");
+
+  const big = readouts(Flight, "big");
+  const speed = big("Speed km/h"), height = big("Above ground m"), vertical = big("Vertical m/s"), heading = big("Heading");
+  const small = readouts(Flight, "small");
+  const flight = {
+    speed, height, vertical, heading,
+    power: small("Power"), fuel: small("Fuel"), flaps: small("Flaps"), trim: small("Trim"), wind: small("Wind"), state: small("State"),
+    // Only the jet and the transports have these.
+    engines: small("Engines"), gear: small("Gear"), spoilers: small("Spoilers"), ramp: small("Cargo ramp"),
+  };
+  const gears = choiceRow<Gear>(Flight, "Change landing gear", GEARS, on.gear);
   gears.row.hidden = true;
   let offered = "";
 
-  const help = fold(side, "Keys");
-  const list = element(help, "ul");
-  for (const [key, what] of KEYS) {
-    const item = element(list, "li");
-    element(item, "kbd", "", key);
-    item.append(` ${what}`);
-  }
-  (help.parentElement as HTMLDetailsElement).open = false;
+  const goal = selectRow(Nav, "Goal", [["", "None"], ...airfields.map((f) => [f.name, describe(f)] as const)], on.goal);
+  const target = readouts(Nav, "small")("To goal");
+  const nearest = steady(Nav, "Nearest airfields", [{ name: "Airfield" }, { name: "Distance", num: true }, { name: "Bearing", num: true }]);
+
+  const count = writer(element(Players, "p"));
+  const others = steady(Players, "Closest players", [{ name: "Name" }, { name: "Distance", num: true }]);
+
+  const assist = switchRow(Controls, "Flight assistance", on.assist);
+  const taxi = switchRow(Controls, "Taxi and landing lights", on.taxi);
+  const nav = switchRow(Controls, "Navigation lights and strobe", on.nav);
+  const reading = readouts(Controls, "small");
+  const under = reading("Ground under you"), time = reading("Flight time");
 
   return {
     ...flight,
-    root,
+    controls(now: Flying): void {
+      assist.row.hidden = now.assist === null;
+      assist.set(now.assist === true);
+      taxi.set(now.taxi);
+      nav.set(now.nav);
+      under(now.under);
+      time(now.time);
+    },
     /** Offers another gear while the bush plane stands on an airfield; null otherwise. */
     change(id: Gear | null, field: Airfield | null): void {
       const key = id && field ? `${id} ${field.name}` : "";
@@ -93,21 +176,27 @@ export function flightCards(ui: HTMLElement, on: { menu(): void; goal(name: stri
       gears.set(id);
       gears.row.querySelectorAll("input").forEach((input, i) => (input.disabled = !suits(GEARS[i].id, field)));
     },
-    /** In the pilot's view the gauges show some of the readings. */
-    pilot: (on: boolean): void => void root.classList.toggle("pilot", on),
-    say(text: string): void {
-      if (message.textContent !== text) message.textContent = text;
-    },
+    say: writer(message),
     /** Name, distance and bearing of the nearest airfields. */
-    airfields(entries: [string, string][]): void {
-      lines.forEach((set, i) => {
-        const value = entries[i]?.[1] ?? "";
-        set(value);
-        const label = (near.querySelectorAll("dt")[i]);
-        if (label.textContent !== (entries[i]?.[0] ?? "")) label.textContent = entries[i]?.[0] ?? "";
-      });
-    },
+    airfields: nearest,
     goal: (name: string): void => goal.set(name),
     target,
+    /** How many are online, null when flying alone, and the nearest with their distance. */
+    players(online: number | null, list: readonly (readonly [string, string])[]): void {
+      count(online === null ? "Flying alone." : `${online} player${online === 1 ? "" : "s"} online`);
+      others(list);
+    },
   };
+}
+
+/** The keys, in a card at the bottom right that opens upward. */
+export function keysCard(ui: HTMLElement): void {
+  const body = fold(ui, "Keys", "keys");
+  (body.parentElement as HTMLDetailsElement).open = false;
+  const list = element(body, "ul");
+  for (const [key, what] of KEYS) {
+    const item = element(list, "li");
+    element(item, "kbd", "", key);
+    item.append(` ${what}`);
+  }
 }
