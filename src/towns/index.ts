@@ -60,7 +60,7 @@ export class Towns {
   /** What each made town with buildings or plots does to the ground, and each stand with buildings, and what it was built from. */
   private readonly grounds = new Map<TownId, { of: Grounded; ground: TownGround }>();
   /** Buildings and borders that are no town, under ids below 0, which no town has. */
-  private readonly stands = new Set<TownId>();
+  private readonly stands = new Map<TownId, Standing>();
   private nextStand = -1;
   /** Those waiting for a town to be made. */
   private readonly waiting = new Map<TownId, ReturnType<typeof Promise.withResolvers<Town | undefined>>>();
@@ -154,8 +154,22 @@ export class Towns {
   }
 
   /** Told of every town as made and every stand, and with `null` when one is gone. */
-  onTown(listener: (id: TownId, town: Standing | null) => void): void {
+  onTown(listener: (id: TownId, town: Standing | null) => void): () => void {
     this.townListeners.add(listener);
+    return () => { this.townListeners.delete(listener); };
+  }
+
+  /** Committed buildings, including unsaved stands retained across world loads. */
+  standings(): readonly { readonly id: TownId; readonly standing: Standing }[] {
+    return [
+      ...Array.from(this.made, ([id, standing]) => ({ id, standing })),
+      ...Array.from(this.stands, ([id, standing]) => ({ id, standing })),
+    ];
+  }
+
+  /** The committed outline, not the editor's pending layout. */
+  committed(id: TownId): Town | undefined {
+    return this.made.get(id);
   }
 
   /**
@@ -165,7 +179,7 @@ export class Towns {
    */
   stand(standing: Standing): () => void {
     const id = this.nextStand--;
-    this.stands.add(id);
+    this.stands.set(id, standing);
     const show = (now: Standing | null): void => {
       this.publish(this.ground(id, now && { ...now, plots: [], clearing: [], trees: 1 }));
       for (const listener of this.townListeners) listener(id, now);

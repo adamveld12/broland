@@ -2,11 +2,22 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 990 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 992 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## Collision queries for buildings
+
+<p class="h-label"><time datetime="2026-12-28T14:19">Monday 28 December, 14:19</time></p>
+
+In development: games can ask whether they are in a town, test building bounds, or sweep a sphere against the actual walls and roofs. Drawing and collision now share the same building geometry, including overhangs, towers and chimneys, and queries work away from the camera. The game still supplies gravity, friction and collision response.
+
+<div class="gallery">
+<figure><a href="../images/log/28-1418-37gsre.webp"><img src="../images/log/small/28-1418-37gsre.webp" width="640" height="360" alt="An orange striped sphere and blue earlier positions along a pitched barn roof, among savanna trees."></a><figcaption>A sphere rolling down the roof in a test solver. Blue marks its earlier positions; the orange sphere is the last. Gravity, friction and spin are supplied by the test, not the engine.<details><summary>Precise roof collision and rolling · main agent · 173k tokens · 114 tool calls</summary>28 December, 14:18. Asked: “yes let&#x27;s build this in the current PR and add a build log entry + update docs for this”</details></figcaption></figure>
+<figure><a href="../images/log/28-1411-sff59j.webp"><img src="../images/log/small/28-1411-sff59j.webp" width="640" height="360" alt="Rows of timber-framed buildings and red roofs around a church and cobbled square, with fields outside."></a><figcaption>The town after drawing and collision were changed to use one source of building geometry.<details><summary>Shared building geometry · main agent · 173k tokens · 114 tool calls</summary>28 December, 14:11. Asked: “yes let&#x27;s build this in the current PR and add a build log entry + update docs for this”</details></figcaption></figure>
+</div>
 
 ## Old European towns
 

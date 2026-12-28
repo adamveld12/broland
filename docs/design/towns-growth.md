@@ -96,7 +96,7 @@ Shape grammars, after [CGA shape](https://doi.org/10.1145/1141911.1141931) by MÃ
 | Plants come from a worker that knows rivers, lakes and roads (`src/plants/place.ts`). Distant forest is cleared in the terrain tiles (`src/planet/features.wgsl`) | Both have to learn of buildings, or trees stand in houses |
 | Shadow maps take any caster (`src/globe.ts`) | Buildings join trees and bridges |
 | GPU memory was last measured at 1,646 MB, with 1.5 GB as the aim | No textures of its own for buildings |
-| Nothing blocks a vehicle; games ask `sim.trees` and `sim.rails` | Buildings need the like later |
+| Games ask `sim.trees`, `sim.rails` and `sim.collision` | Building queries have town, bounds and precise surface levels; response belongs to the game |
 
 ### Measured for this plan
 
@@ -328,7 +328,7 @@ Rows for all kinds: storeys from and to, storey height, roof pitch, chimneys, wa
 
 ## Not in it
 
-- Collision with buildings. Planes and cars go through them. A call such as `sim.buildings` is the next step after this.
+- Automatic collision response. `sim.collision` now supplies building contacts and sweeps; planes and cars must apply their own response.
 - Interiors, lit windows at night, smoke, people and traffic.
 - Buildings placed or changed one by one.
 - Towns that the planet makes by itself.

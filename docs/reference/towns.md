@@ -269,7 +269,7 @@ Before the town is made again or deleted, its streets are removed and the road i
 2. **Layouts** (`src/towns/worker.ts`, `layouts/`): work in metres on the plane that touches the planet at the town's origin (`plane.ts`). What they share is in `land/`: the grid of the land, paths, plots, street networks and shapes. Paths are found by an A* search, after Galin and others 2010. The growth follows Emilien and others 2012.
 3. **Plots** (`src/towns/land/plots.ts`): yards grow side by side, fields are cut from rectangles, and lines are laid once along shared sides.
 4. **Streets** (`src/towns/streets.ts`): adds them as roads and joins them, and takes them away again.
-5. **Buildings** (`src/towns/buildings.ts`, `buildings.wgsl`): a few boxes and a roof for each, stood on the ground over several frames.
+5. **Buildings** (`src/towns/geometry.ts`, `buildings.ts`, `buildings.wgsl`): shared geometric shapes for drawing and collision, stood on the ground over several frames for drawing or on demand for a collision query.
 6. **Borders** (`src/towns/borders.ts`, `borders.wgsl`): short pieces along each line, stood on the ground the same way. `squares.ts` has what they share with buildings.
 7. **Ground** (`src/vector/shape.ts`, `src/planet/features.wgsl`): colours the plots and thins distant forest. Plots do not change the height.
 8. **Saving** (`src/towns/section.ts`): buildings, plots and borders are stored, so a later change to a layout moves nothing in an old world. See [World files](world-files.md#section-towns-srctownssectionts).
@@ -323,7 +323,7 @@ The layout runs in a worker. Standing buildings and borders on the ground is lim
 
 ## Limits
 
-- Nothing collides with buildings, fences or hedges.
+- Games detect building collisions through [`sim.collision`](simulator-api.md#structure-collision), then supply their own response. Fences and hedges are not included.
 - Three layouts, for villages, farmland and old towns, not cities.
 - No town walls, gates, towers or castles.
 - Only on Terra.

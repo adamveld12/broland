@@ -13,6 +13,7 @@
 import { bodyWgsl, type Body, type System } from "../bodies/body.ts";
 import { levelHeight, upAt } from "../bodies/shape.ts";
 import { Worlds, type BodyWorld, type State, type World } from "../bodies/worlds.ts";
+import type { CollisionQueries } from "../collision/types.ts";
 import { DECK_STEP, type Vec3, type ViewState } from "../contracts.ts";
 import type { Navigator } from "../nav/index.ts";
 import type { Ocean } from "../ocean/index.ts";
@@ -30,6 +31,9 @@ import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/
 import type { Wind } from "../wind/index.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
 import { rutIn, surfaceAt, type Land, type landAt, type Surface } from "./surface.ts";
+import { collisionApi } from "./collision.ts";
+export type { CollisionApi, SphereQuery, SphereSweep } from "./collision.ts";
+export type { BuildingCollider, BuildingRef, Contact, Detail, Impact, TownArea } from "./collision.ts";
 
 export type { BodyWorld, State, World } from "../bodies/worlds.ts";
 export type { HullShape, SplashShape } from "../ocean/wake.ts";
@@ -256,6 +260,7 @@ export interface Surroundings {
   iceAt(dir: Vec3): number;
   treesAt(at: Vec3, radius: number): Tree[];
   railsAt(at: Vec3, radius: number): Rail[];
+  readonly collision: CollisionQueries | null;
 }
 
 interface Gpu {
@@ -286,6 +291,8 @@ interface Flight {
 export class Simulators {
   /** Set before the first step. */
   private at!: Surroundings;
+  /** Town areas, building bounds and exact geometric sphere contacts, independent of the camera. */
+  readonly collision = collisionApi(() => this.at.collision, (at) => this.position(at));
   private readonly hulls = new Map<Hull, { readonly shape: HullShape; made: WakeHull }>();
   private readonly listeners = new Set<(step: Step) => void>();
   private readonly probes: PointProbe[] = [];

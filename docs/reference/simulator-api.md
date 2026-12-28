@@ -24,6 +24,7 @@ Tasks: [fly between worlds](../how-to/fly-between-worlds.md), [look up the weath
 | `sim.read(points?)` | Samples once, as a promise. Without points it samples at sea level under the camera. It waits at most 60 steps for the water to be read. |
 | `sim.trees(at, radius)` | The trees whose trunk comes within `radius` metres of `at`, measured along the ground: `{ point, trunk, height }` each, with `point` at the foot and `trunk` the radius in metres. These are the trees as drawn (see [plants](plants.md#asking-for-trees)). |
 | `sim.rails(at, radius)` | The guardrails within `radius` metres of `at`, measured along the ground, bridges' included: straight pieces of about 2 m as `{ a, b, height }`, with `a` and `b` at the foot on the face towards the road and `height` in metres to the top of the beam. These are the rails as drawn: they are built within about 500 m of the camera, a little after its roads, and not while a road is being edited. |
+| `sim.collision` | [Town areas, nearby building bounds, and sphere contacts and sweeps](#structure-collision). Works away from the camera too. |
 | `sim.press(from, to, width, load)` | Presses a tyre or runner track into soft ground. See [ruts](#ruts). |
 | `sim.frame(at?)` | East, north and up at a place, or at sea level under the camera. |
 | `sim.body` | The body you are at: `name`, `radius` of sea level in metres, `mass`, `day` and so on ([other bodies](#other-bodies)). Take the radius from here, not from a number of your own. |
@@ -191,6 +192,45 @@ sim.look(null)
 | `weatherTime`, `weatherDt` | Seconds of weather, the planet's time, which the time buttons speed up to 3600 times. |
 | `paused` | True while `dt` is 0. |
 | `jumped` | The clock was set, the weather moved more than 30 minutes in a step, or the camera moved more than 1 km in a step. Reset your state: the sea may have changed. |
+
+### Structure collision
+
+`sim.collision` has three levels. The precise queries run their own broad phase; a game need not call the first two first.
+
+| Call | Result |
+|---|---|
+| `collision.towns(at, radius, out?)` | Town outlines overlapped by a horizontal circle. Height is ignored; a radius of zero tests whether the point is inside. |
+| `collision.buildings(at, radius, out?)` | Building bounds intersected by a 3D sphere, including individually placed buildings. Each result has a `building` reference, `kind`, `origin` and compound `bounds`. Bounds are axis-aligned in surface axes, in metres from `origin`. |
+| `collision.overlapSphere({ at, radius, detail? }, out?)` | Contacts of the sphere with buildings. `detail` is `"surface"` by default, or `"bounds"` for conservative boxes. |
+| `collision.sweepSphere({ from, to, radius, detail? })` | The first impact along the whole move, or `null`. A high-speed move does not skip a thin wall. |
+
+Positions accept the same `Point` as the rest of `sim`. Returned points and unit normals are in surface axes. Lengths are metres. An optional `out` array is cleared and filled, so the caller can reuse its storage.
+
+A contact names its `building`, the surface `part`, its `point` on the building, the outward `normal`, and `penetration` in metres. An impact also has `fraction` from 0 to 1 along the move and `startedInside`. A building reference has an `id`, its `town` (or `null` for an individual building), and a `revision`. Do not retain geometry across a revision change.
+
+```js
+const { collision } = broland.sim;
+const nearby = collision.buildings(ball.position, 30);
+const hit = collision.sweepSphere({
+  from: ball.position,
+  to: nextPosition,
+  radius: ball.radius,
+  detail: "surface",
+});
+if (hit) {
+  // hit.point is on the building, not at the sphere's centre.
+  // The game's solver decides how much motion remains, and whether to roll or bounce.
+  console.log(hit.building.id, hit.part, hit.normal, hit.fraction);
+}
+```
+
+Town outlines are flattened to within 0.05 m on their tangent plane. Town membership is an area query, not proof of a building collision.
+
+The surface level uses the same geometric shapes as the buildings that are drawn: pitched and hipped roofs, overhangs, wings, projecting floors, church towers, spires and chimneys. Windows, timbers and roof tiles drawn only by the fragment shader have no thickness. Bounds are deliberately conservative and are not suitable for rolling down a roof.
+
+Building queries are independent of town membership. A roof may reach outside the drawn outline; an individual building has no outline at all. They also do not depend on the camera or on GPU loading: nearby descriptors are grounded on the CPU when first queried, then cached. Only a precise query that passes the bounds test builds and caches the detailed collision surfaces. Editing, undo, loading and changes to the ground invalidate it. A planet without buildings returns no contacts.
+
+The engine reports collisions; it does not respond to them. Gravity, friction, restitution, angular motion and a fixed-step solver belong to the game. A rolling sphere needs repeated contacts and sweeps, not only one ray down to a height. Fences, hedges, bridge supports, terrain, trees and vehicles are not included in these building queries. Use terrain sampling, `sim.trees` and `sim.rails` for the existing queries.
 
 ### Drawing into the scene
 
@@ -460,4 +500,4 @@ The drawn triangles differ from the smooth surface that is read by another 1 cm 
 - The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.
 - Fresh snow and wetness are the camera's, and so is rain.
 - No visibility distance and no cloud data.
-- Nothing blocks you. `sim.trees` says where the trunks are and `sim.rails` where the guardrails are; shrubs, grass, and bridges' supports and abutments are not reported.
+- Nothing automatically blocks you. Games use `sim.collision` for buildings, `sim.trees` for trunks and `sim.rails` for guardrails, and apply their own response. Shrubs, grass, fences, hedges, and bridges' supports and abutments are not reported by the building queries.

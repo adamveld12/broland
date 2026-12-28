@@ -32,6 +32,7 @@ import { Rocks } from "./rocks/index.ts";
 import { Roads } from "./roads/index.ts";
 import type { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
+import { Collision } from "./collision/index.ts";
 import { townsApi, type TownsApi } from "./towns/api.ts";
 import { BorderLines } from "./towns/borders.ts";
 import { Buildings } from "./towns/buildings.ts";
@@ -281,6 +282,9 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const roads = new Roads(device, body, vectors, heightField, uniforms.layout, lighting, shadows.casterLayout);
   yield;
   const towns = new Towns(body, vectors, paint);
+  const collision = new Collision(body.radius, {
+    heightAt: (dir) => heightField.heightAt(dir), edges: (dir) => vectors.edges(dir),
+  }, towns, body.minHeight);
   const buildings = new Buildings(device, body, uniforms.layout, lighting, shadows.casterLayout, {
     heightAt: (dir) => heightField.heightAt(dir), edges: (dir) => vectors.edges(dir),
   });
@@ -294,6 +298,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   vectors.onChange((regions) => {
     buildings.invalidate(regions);
     borders.invalidate(regions);
+    collision.invalidate(regions);
   });
   // Trees, bridges and buildings share the shadow maps.
   const casters: ShadowCaster = {
@@ -308,6 +313,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     roads.invalidate(regions);
     buildings.invalidate(regions);
     borders.invalidate(regions);
+    collision.invalidate(regions);
   });
   yield;
   const plants = new Plants(device, body, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
@@ -454,6 +460,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       sim.enter({
         device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts, landAt,
         iceAt: (dir) => rivers.iceAt(dir), treesAt: (at, radius) => plants.trees(at, radius), railsAt: (at, radius) => roads.rails(at, radius),
+        collision,
       });
       scene.enter(body, lighting);
       if (navigator.view.walking) clearView();
@@ -486,6 +493,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     },
     destroy() {
       vectors.destroy();
+      collision.destroy();
       towns.destroy();
       plants.destroy();
       owned.destroy();
@@ -667,7 +675,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       sim.enter({
         device, body, ocean: sea, wind: weather?.wind ?? noWind, weather: clock, air, field, localAir: weather?.air ?? noAir,
         precipitation: { here: null }, tracks: ruts, landAt: dustOn(land),
-        iceAt: () => -Infinity, treesAt: () => [], railsAt: () => [],
+        iceAt: () => -Infinity, treesAt: () => [], railsAt: () => [], collision: null,
       });
       scene.enter(body, lighting);
       if (controls) {

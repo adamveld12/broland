@@ -46,7 +46,7 @@ export interface TileMesh<S extends Tile> {
   /** `origins` from the camera, and the buffer that holds that. */
   readonly data: Float32Array<ArrayBuffer>;
   readonly buffer: GPUBuffer;
-  readonly bindGroup: GPUBindGroup;
+  readonly bindGroup: GPUBindGroup | null;
   /** Within reach at the last update, so its origins are current. */
   near: boolean;
 }
@@ -91,6 +91,8 @@ interface Kind {
   readonly buffers: GPUVertexBufferLayout[];
   /** How the shaders take the origins. */
   readonly origins: "uniform" | "read-only-storage";
+  /** Per-square building material descriptors alongside the origins. */
+  readonly descriptors?: boolean;
   /** Drawn this far, and from no higher, metres. */
   readonly reach: number;
   /** Whether what is out of reach is stood and kept too; else it is freed. */
@@ -100,7 +102,7 @@ interface Kind {
 export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements ShadowCaster {
   private readonly pipeline: GPURenderPipeline;
   private readonly casterPipeline: GPURenderPipeline;
-  private readonly originLayout: GPUBindGroupLayout;
+  protected readonly originLayout: GPUBindGroupLayout;
   private readonly geometry: GPUBuffer;
   private readonly towns = new Map<TownId, Entry<M>>();
   private job: Job<S, M> | null = null;
@@ -127,7 +129,10 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
     this.geometry = device.createBuffer({ size: vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.geometry, 0, vertices);
     this.originLayout = device.createBindGroupLayout({
-      entries: [{ binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: origins } }],
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { type: origins } },
+        ...(kind.descriptors ? [{ binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: "read-only-storage" as const } }] : []),
+      ],
     });
     const [shared, stages] = source.split("//#shadow");
     const [shadow, scene] = stages.split("//#scene");
@@ -259,7 +264,7 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
     pass.setVertexBuffer(0, this.geometry);
     for (const { mesh } of this.towns.values()) {
       if (!mesh?.near) continue;
-      pass.setBindGroup(1, mesh.bindGroup);
+      if (mesh.bindGroup) pass.setBindGroup(1, mesh.bindGroup);
       this.drawMesh(pass, mesh, null);
     }
   }
@@ -271,7 +276,7 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
     pass.setVertexBuffer(0, this.geometry);
     for (const { mesh } of this.towns.values()) {
       if (!mesh?.near) continue;
-      pass.setBindGroup(1, mesh.bindGroup);
+      if (mesh.bindGroup) pass.setBindGroup(1, mesh.bindGroup);
       this.drawMesh(pass, mesh, cascade);
     }
   }
@@ -286,7 +291,8 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
     const usage = this.kind.origins === "uniform" ? GPUBufferUsage.UNIFORM : GPUBufferUsage.STORAGE;
     const buffer = this.device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST });
     this.meshBytes += buffer.size;
-    const bindGroup = this.device.createBindGroup({ layout: this.originLayout, entries: [{ binding: 0, resource: { buffer } }] });
+    // Buildings bind each square's descriptors together with these origins at draw time.
+    const bindGroup = this.kind.descriptors ? null : this.device.createBindGroup({ layout: this.originLayout, entries: [{ binding: 0, resource: { buffer } }] });
     return { dir, centre, radius, squares, origins, data, buffer, bindGroup, near: false };
   }
 

@@ -6,6 +6,7 @@
 import { type Vec3 } from "../contracts.ts";
 import type { GroundFeatures } from "../planet/terrain.ts";
 import { FOOTPRINT, PLOT, type TownGround } from "./types.ts";
+import { BUCKET, bucketKey, enter } from "./buckets.ts";
 import { deckHeight, filteredHeight, finestSpacing, nearestEdges, pack, SHAPE_WORDS, waterLevel, type PackedArea, type PackedCurve } from "./shape.ts";
 
 /** From `Vectors.snapshot`: plain data that can be posted to a worker. */
@@ -36,12 +37,8 @@ export interface GroundEdges {
 const CELL = 128;
 const MAX_CELLS = 2048;
 const OPEN: GroundEdges = { water: Infinity, road: Infinity, roadway: Infinity, deck: Infinity, building: Infinity, trees: 1, plot: -1 };
-/** Side of the buckets that footprints and plots are found by, metres. */
-const BUCKET = 16;
 /** Walls further off than this are not told of, metres. */
 const WALL_REACH = 8;
-
-const bucketKey = (i: number, j: number): number => (i + 32768) * 65536 + j + 32768;
 
 /** A town's ground, made ready for lookups on its own plane. */
 interface TownIndex {
@@ -56,17 +53,6 @@ interface TownIndex {
   readonly buckets: ReadonlyMap<number, readonly number[]>;
   /** For each bucket, where the plots that reach into it start in `ground.plots`. */
   readonly plotBuckets: ReadonlyMap<number, readonly number[]>;
-}
-
-/** Lists `at` in every bucket that the box of half sides (rx, ry) about (x, y) reaches into. */
-function enter(buckets: Map<number, number[]>, at: number, x: number, y: number, rx: number, ry: number): void {
-  for (let i = Math.floor((x - rx) / BUCKET); i <= Math.floor((x + rx) / BUCKET); i++) {
-    for (let j = Math.floor((y - ry) / BUCKET); j <= Math.floor((y + ry) / BUCKET); j++) {
-      const key = bucketKey(i, j), list = buckets.get(key);
-      if (list) list.push(at);
-      else buckets.set(key, [at]);
-    }
-  }
 }
 
 function indexTown(ground: TownGround): TownIndex {
