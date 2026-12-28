@@ -32,6 +32,9 @@ import { Rocks } from "./rocks/index.ts";
 import { Roads } from "./roads/index.ts";
 import type { Scene } from "./scene.ts";
 import { TreeShadows } from "./shadows/index.ts";
+import { Buildings } from "./towns/buildings.ts";
+import { Towns } from "./towns/index.ts";
+import { townSection } from "./towns/section.ts";
 import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
 import type { Simulators } from "./sim/index.ts";
 import { dustOn, landAt } from "./sim/surface.ts";
@@ -272,17 +275,28 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const rivers = new Rivers(device, body, vectors, uniforms.layout, lighting, precipitation, ocean);
   yield;
   const roads = new Roads(device, body, vectors, heightField, uniforms.layout, lighting, shadows.casterLayout);
-  // Trees and bridges share the shadow maps.
+  yield;
+  const towns = new Towns(body, vectors, paint);
+  const buildings = new Buildings(device, body, uniforms.layout, lighting, shadows.casterLayout, {
+    heightAt: (dir) => heightField.heightAt(dir), edges: (dir) => vectors.edges(dir),
+  });
+  towns.onTown((id, town) => buildings.set(id, town));
+  vectors.onChange((regions) => buildings.invalidate(regions));
+  // Trees, bridges and buildings share the shadow maps.
   const casters: ShadowCaster = {
     drawShadow(pass, cascade) {
       plants.drawShadow(pass, cascade);
       roads.drawShadow(pass, cascade);
+      buildings.drawShadow(pass, cascade);
     },
   };
-  paint.onChange(({ regions }) => roads.invalidate(regions));
+  paint.onChange(({ regions }) => {
+    roads.invalidate(regions);
+    buildings.invalidate(regions);
+  });
   yield;
   const plants = new Plants(device, body, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
-  const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), cloudField.weather.section, air.section], navigator });
+  const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), townSection(towns), cloudField.weather.section, air.section], navigator });
 
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => {
@@ -382,10 +396,10 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       return terrain.settled && relief.settled;
     },
     get ready() {
-      return this.enterable && vectors.settled && rivers.settled && roads.settled && cloudField.settled;
+      return this.enterable && vectors.settled && rivers.settled && roads.settled && towns.settled && buildings.settled && cloudField.settled;
     },
     get systems() {
-      return { vectors: vectors.settled, rivers: rivers.settled, roads: roads.settled, clouds: cloudField.settled };
+      return { vectors: vectors.settled, rivers: rivers.settled, roads: roads.settled, towns: towns.settled && buildings.settled, clouds: cloudField.settled };
     },
     get progress() {
       if (this.ready && plants.settled) return 1;
@@ -439,10 +453,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       }
       const { history } = studio;
       const tools = { device, body, format, canvas, ui, heightField, bare, paint, history, frameLayout: uniforms.layout };
-      const editor = new Editor({ ...tools, features: vectors });
+      const editor = new Editor({ ...tools, features: vectors, towns });
       const brush = new BrushTool(tools);
-      studio.add(editor.tab, editor.toolFor(false));
-      studio.add(editor.roadsTab, editor.toolFor(true));
+      studio.add(editor.tab, editor.toolFor("features"));
+      studio.add(editor.roadsTab, editor.toolFor("roads"));
+      studio.add(editor.townsTab, editor.toolFor("towns"));
       studio.add(new TerrainTab(brush), brush);
       studio.add(new BiomesTab(brush), brush);
       studio.add(new SkyTab(navigator, cloudField.weather, history));
@@ -455,6 +470,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     },
     destroy() {
       vectors.destroy();
+      towns.destroy();
       plants.destroy();
       owned.destroy();
     },
@@ -469,6 +485,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       neighbours.update(view);
       light.update(view, neighbours);
       vectors.update(view.surfacePos);
+      towns.update();
     },
     prepare(encoder, view, { waveStep, elapsed }) {
       cloudField.weather.season = seasonOf(system, placed, view.time);
@@ -482,6 +499,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       rivers.update(view, targets.width, targets.height, waveStep, encoder);
       plants.update(view, targets.width / targets.height, encoder, waveStep);
       roads.update(view, targets.width / targets.height);
+      buildings.update(view, targets.width / targets.height);
       // After the simulators' steps, which press the ruts.
       const here = precipitation.here;
       tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
@@ -510,9 +528,10 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
         roads.draw(pass, false);
         // Water over a game's things has to be drawn after them, at four samples.
         if (!scene.occupied) rivers.draw(pass);
-      }, plants.inView || roads.thin || scene.occupied ? (pass) => {
+      }, plants.inView || roads.thin || buildings.inView || scene.occupied ? (pass) => {
         plants.draw(pass);
         roads.draw(pass, true);
+        buildings.draw(pass);
         scene.draw(pass, view);
         if (scene.occupied) {
           pass.setBindGroup(0, uniforms.bindGroup);

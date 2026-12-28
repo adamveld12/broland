@@ -2,8 +2,9 @@
  * Editing vector features directly in the 3D view, after section 6 and figure 13
  * of Bruneton and Neyret 2008, "Real-time rendering and editing of vector-based
  * terrains". The features rebuild what an edit changed; this module only picks,
- * edits and draws the control points. It is the canvas tool of the Features and
- * Roads tabs, each with its own kinds of feature.
+ * edits and draws the control points. It is the canvas tool of the Features,
+ * Roads and Towns tabs, each with its own kinds of feature. A town's outline is
+ * edited like a lake's, but kept by the towns, which make their own undo steps.
  */
 import { type HeightField, type Vec3, type ViewState } from "../contracts.ts";
 import { normalize, quatConjugate, rotate, scale, type MQuat, type MVec3 } from "../nav/math.ts";
@@ -13,6 +14,9 @@ import { joinRoads } from "../roads/join.ts";
 import { PRESETS, totalWidth, type RoadProfile } from "../roads/profile.ts";
 import { ROAD_TOOLS, RoadsTab, type RoadControls, type RoadState, type RoadTool } from "../roads/tab.ts";
 import type { CanvasTool, EditHistory, ToolPointer } from "../studio/types.ts";
+import type { Towns } from "../towns/index.ts";
+import { randomSeed, TOWN_TOOLS, TownsTab, type TownChoices, type TownControls, type TownState, type TownTool } from "../towns/tab.ts";
+import { GROWTH_PRESETS, GROWTH_TREES, RURAL, type Town, type TownDraft } from "../towns/types.ts";
 import type {
   CurveKind, FeatureId, ResolvedArea, ResolvedCurve, VectorFeatures, VectorRegion,
 } from "../vector/types.ts";
@@ -57,18 +61,25 @@ function markScale(x: number, y: number, z: number): number {
   return SMALLEST + (1 - SMALLEST) * t * t * (3 - 2 * t);
 }
 const PREVIEW_STEPS = 24;
+/** Metres of a town's outline between two looks at the ground, at most about. */
+const OUTLINE_STEP = 24;
 /** The bank a road of this width gets unless one is chosen. */
 const bankFor = (width: number): number => Math.max(6, width / 4);
 
 // 0xAABBGGRR.
-const LINE_COLORS = { river: 0xffffc850, road: 0xff3c96ff, lake: 0xffffb496, island: 0xff8cd7eb };
+const LINE_COLORS = { river: 0xffffc850, road: 0xff3c96ff, lake: 0xffffb496, island: 0xff8cd7eb, town: 0xffd0a0ff };
 const STEM = 0xa0ffffff;
 const NODE = 0xffff823c;
 const HANDLE = 0xff64dc3c;
 const HOVER = 0xff3ce6ff;
 const SELECTED = 0xffffffff;
 
-type FeatureKind = "curve" | "area";
+const TOOL_SETS = { features: TOOLS, roads: ROAD_TOOLS, towns: TOWN_TOOLS };
+
+type FeatureKind = "curve" | "area" | "town";
+type AnyTool = Tool | RoadTool | TownTool;
+/** What can be picked. Only curves are open; areas and towns have closed outlines. */
+type Item = ResolvedCurve | ResolvedArea | Town;
 
 interface Ref {
   kind: FeatureKind;
@@ -90,7 +101,7 @@ interface Member {
   kind: FeatureKind;
   id: FeatureId;
   points: Vec3[];
-  before: CurveShape | AreaShape;
+  before: CurveShape | AreaShape | Pick<Town, "outline">;
   from?: FeatureId;
   to?: FeatureId;
 }
@@ -140,14 +151,17 @@ export interface EditorOptions {
   bare: HeightField;
   paint: PaintStore;
   history: EditHistory;
+  towns: Towns;
 }
 
-export class Editor implements CanvasTool, FeatureControls, RoadControls {
+export class Editor implements CanvasTool, FeatureControls, RoadControls, TownControls {
   private readonly body: Body;
   readonly tab = new FeaturesTab(this);
   readonly roadsTab = new RoadsTab(this);
-  /** Picks and draws roads, and nothing else. */
-  private roads = false;
+  readonly townsTab = new TownsTab(this);
+  /** Which tab's kinds are picked and drawn, and nothing else. */
+  private kind: keyof typeof TOOL_SETS = "features";
+  private readonly towns: Towns;
   private readonly features: VectorFeatures;
   private readonly field: HeightField;
   /** Terrain without features: dragging against it avoids a carve moving its own control point. */
@@ -158,7 +172,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   private readonly history: EditHistory;
   private readonly edits: FeatureEdits;
 
-  private tool: Tool | RoadTool = "select";
+  private tool: AnyTool = "select";
   private readonly defaults = {
     river: { width: 30, bank: 20 },
     // A new road is as wide as its profile, which also gives its bank until one is chosen.
@@ -168,8 +182,12 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   };
   private roadProfile: RoadProfile = PRESETS["Two-lane"];
   private islandHeight = 2;
+  /** What the next town is made with. */
+  private townDraft: Omit<TownDraft, "outline"> = {
+    layout: "growth", seed: randomSeed(), settings: GROWTH_PRESETS.Village, looks: RURAL, trees: GROWTH_TREES.Village,
+  };
   /** What the tab last showed. */
-  private shown: { tool: Tool | RoadTool; selected: Ref | null; version: number } | null = null;
+  private shown: { tool: AnyTool; selected: Ref | null; version: number; towns: number } | null = null;
   private selected: Ref | null = null;
   private hovered: Ref | null = null;
   private drag: Drag | null = null;
@@ -183,10 +201,14 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   private region: VectorRegion = { centre: [1, 0, 0], radius: REACH_MIN };
   private curves: readonly ResolvedCurve[] = [];
   private areas: readonly ResolvedArea[] = [];
+  private nearTowns: readonly Town[] = [];
   private version = -1;
   private readonly geometry = new WeakMap<ResolvedCurve | ResolvedArea, Geometry>();
+  /** Town outlines laid on the ground, which may move under them. */
+  private outlines = new WeakMap<readonly Vec3[], Geometry>();
   private heights = new WeakMap<Vec3, number>();
-  private readonly spheres = new WeakMap<ResolvedCurve | ResolvedArea, Float64Array>();
+  /** By feature, or by a town's outline. */
+  private readonly spheres = new WeakMap<ResolvedCurve | ResolvedArea | readonly Vec3[], Float64Array>();
   private readonly points: Target[] = [];
   private readonly lines: Target[] = [];
 
@@ -208,14 +230,16 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     this.ui = options.ui;
     this.overlay = new Overlay(options.device, options.format, options.frameLayout);
     this.history = options.history;
-    this.edits = new FeatureEdits(options.features, () => this.validate());
+    this.towns = options.towns;
+    this.edits = new FeatureEdits(options.features, options.towns, () => this.validate());
+    options.towns.onMade((ops) => this.record(...ops));
   }
 
-  /** This editor as the tool of the Roads tab, or of the Features tab. */
-  toolFor(roads: boolean): CanvasTool {
+  /** This editor as the tool of one of its tabs. */
+  toolFor(kind: "features" | "roads" | "towns"): CanvasTool {
     return {
       start: () => {
-        this.roads = roads;
+        this.kind = kind;
         this.start();
       },
       stop: () => this.stop(),
@@ -234,6 +258,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
 
   start(): void {
     this.shown = null;
+    // The ground may have been painted in another tab.
+    this.outlines = new WeakMap();
   }
 
   stop(): void {
@@ -276,7 +302,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   }
 
   key(e: KeyboardEvent): boolean {
-    const tool = (this.roads ? ROAD_TOOLS : TOOLS).find((t) => t.key === e.code);
+    const tool = TOOL_SETS[this.kind].find((t) => t.key === e.code);
     if (e.code === "Escape") {
       if (this.draft.length > 0 || this.tool !== "select") this.setTool("select");
       else this.selected = null;
@@ -309,6 +335,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     if (this.features.version !== this.version) {
       this.version = this.features.version;
       this.heights = new WeakMap();
+      this.outlines = new WeakMap();
     }
     if (!this.drag) {
       this.hovered = this.pointer && this.tool === "select" ? this.hit(this.pointer.x, this.pointer.y) : null;
@@ -325,7 +352,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     this.overlay.draw(encoder, output, depth, frameGroup, width, height, width / Math.max(1, this.width));
   }
 
-  setTool(tool: Tool | RoadTool): void {
+  setTool(tool: AnyTool): void {
     this.tool = tool;
     this.draft = [];
     if (tool !== "select") this.selected = this.hovered = null;
@@ -352,9 +379,11 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     };
     this.curves = this.features.curvesNear(this.region);
     this.areas = this.features.areasNear(this.region);
+    this.nearTowns = this.towns.near(this.region);
   }
 
-  private find(ref: Ref): ResolvedCurve | ResolvedArea | undefined {
+  private find(ref: Ref): Item | undefined {
+    if (ref.kind === "town") return this.towns.get(ref.id);
     return ref.kind === "curve"
       ? this.curves.find((c) => c.curve.id === ref.id)
       : this.areas.find((a) => a.area.id === ref.id);
@@ -364,7 +393,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     return this.features.node(node)!.position;
   }
 
-  private spline(item: ResolvedCurve | ResolvedArea): readonly Vec3[] {
+  private spline(item: Item): readonly Vec3[] {
+    if ("outline" in item) return item.outline;
     if ("area" in item) return item.area.outline;
     return [this.position(item.curve.from), ...item.curve.controls, this.position(item.curve.to)];
   }
@@ -422,8 +452,9 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
 
   // Dragging.
 
-  private member(item: ResolvedCurve | ResolvedArea): Member {
+  private member(item: Item): Member {
     const points = this.spline(item).slice();
+    if ("outline" in item) return { kind: "town", id: item.id, points, before: { outline: item.outline } };
     if ("area" in item) {
       const { id, outline, bankWidth, island, height } = item.area;
       return { kind: "area", id, points, before: { outline, bankWidth, ...(island && { height: height ?? 2 }) } };
@@ -439,7 +470,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const first = this.member(item);
     const count = first.points.length;
     const joint = jointOf(index, count);
-    const jointNode = first.kind === "area" ? null : joint === 0 ? first.from! : joint === count - 1 ? first.to! : null;
+    const closed = first.kind !== "curve";
+    const jointNode = closed ? null : joint === 0 ? first.from! : joint === count - 1 ? first.to! : null;
     const members = jointNode === null ? [first] : this.features.curvesAt(jointNode).map((c) => this.member(c));
     const own = members.find((m) => m.id === first.id)!;
     members.splice(members.indexOf(own), 1);
@@ -457,7 +489,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
         for (const i of handles) {
           if (member === own && i === index) continue;
           // An open spline's ends have a single handle.
-          if (jointNode === null && Math.abs(i - joint) > 1 && !(first.kind === "area" && joint === 0)) continue;
+          if (jointNode === null && Math.abs(i - joint) > 1 && !(closed && joint === 0)) continue;
           if (smooth(at, origin, member.points[i]!)) partners.push({ member, index: i, joint: at });
         }
       }
@@ -515,7 +547,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   }
 
   private setPoints(member: Member, points: Vec3[]): void {
-    if (member.kind === "area") this.features.updateArea(member.id, { outline: points });
+    if (member.kind === "town") this.towns.change(member.id, { outline: points });
+    else if (member.kind === "area") this.features.updateArea(member.id, { outline: points });
     else this.features.updateCurve(member.id, { controls: points.slice(1, -1) });
   }
 
@@ -527,6 +560,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     if (drag.node !== null) ops.push({ type: "node", id: drag.node, before: drag.origin, after: this.position(drag.node) });
     this.gather();
     for (const member of drag.members) {
+      // A town is dragged alone, and its undo steps come from the towns.
+      if (member.kind === "town") return;
       const item = this.find({ kind: member.kind, id: member.id, point: null });
       if (!item) continue;
       const after = this.member(item).before;
@@ -547,7 +582,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   // Creating, inserting and deleting.
 
   private place(x: number, y: number): void {
-    const tool = this.tool as Exclude<Tool | RoadTool, "select">;
+    const tool = this.tool as Exclude<AnyTool, "select">;
     const last = this.draft.at(-1);
     if (tool === "river" || tool === "road") {
       const node = this.nodeAt(x, y, tool);
@@ -588,6 +623,13 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const curve = tool === "river" || tool === "road";
     if (draft.length < (curve ? 2 : 3)) return;
     const points = through(draft.map((p) => p.dir), !curve);
+    if (tool === "town") {
+      const id = this.towns.create({ ...this.townDraft, outline: points });
+      this.townDraft = { ...this.townDraft, seed: randomSeed() };
+      this.setTool("select");
+      this.selected = { kind: "town", id, point: null };
+      return;
+    }
     const profile = tool === "road" ? this.roadProfile : undefined;
     const width = profile ? totalWidth(profile) : this.defaults[tool].width;
     const bank = this.defaults[tool].bank ?? bankFor(width);
@@ -637,7 +679,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const member = this.member(item);
     const probe: MVec3 = [0, 0, 0];
     let piece = 0, t = 0.5, nearest = Infinity;
-    for (let i = 0; i < pieceCount(member.points, member.kind === "area"); i++) {
+    for (let i = 0; i < pieceCount(member.points, member.kind !== "curve"); i++) {
       for (let j = 1; j < 100; j++) {
         const d = span(bezier(member.points, i, j / 100, probe), at);
         if (d < nearest) [piece, t, nearest] = [i, j / 100, d];
@@ -649,6 +691,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
 
   private reshape(member: Member, points: Vec3[]): void {
     this.setPoints(member, points);
+    if (member.kind === "town") return;
     const after = member.kind === "area" ? { outline: points } : { controls: points.slice(1, -1) };
     this.record({ type: member.kind, id: member.id, before: member.before, after: { ...member.before, ...after } } as Op);
   }
@@ -660,14 +703,13 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     const item = ref && this.find(ref);
     if (!item) return;
     if (!pointOnly || ref.point === null) {
-      this.record(this.removeFeature(item));
-      this.selected = null;
+      this.discard(item);
       return;
     }
     const member = this.member(item);
     const count = member.points.length;
     const joint = jointOf(ref.point, count);
-    const closed = member.kind === "area";
+    const closed = member.kind !== "curve";
     const pieces = pieceCount(member.points, closed);
 
     if (closed ? pieces > 2 : joint > 0 && joint < count - 1) {
@@ -689,17 +731,23 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
         footprintWidth: curve.footprintWidth,
         ...(curve.profile && { profile: curve.profile }),
       };
-      const removal = this.removeFeature(item);
+      const removal = this.removeFeature(item as ResolvedCurve);
       const id = this.features.addCurve(data);
       this.record(removal, { type: "addCurve", curve: { id, ...data }, start, end });
       this.selected = { kind: "curve", id, point: null };
       return;
     } else {
-      this.record(this.removeFeature(item));
-      this.selected = null;
+      this.discard(item);
       return;
     }
     this.selected = { ...ref, point: null };
+  }
+
+  /** Removes the whole of what is selected. */
+  private discard(item: Item): void {
+    if ("outline" in item) this.towns.remove(item.id);
+    else this.record(this.removeFeature(item));
+    this.selected = null;
   }
 
   private removeFeature(item: ResolvedCurve | ResolvedArea): Op {
@@ -716,7 +764,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   resize({ width, bankWidth, height }: { width?: number; bankWidth?: number; height?: number }): void {
     this.shown = null;
     if (this.tool !== "select") {
-      const d = this.defaults[this.tool];
+      const d = this.defaults[this.tool as Exclude<Tool | RoadTool, "select">];
       d.width = width ?? d.width;
       d.bank = bankWidth ?? d.bank;
       this.islandHeight = height ?? this.islandHeight;
@@ -724,7 +772,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     }
     this.gather();
     const item = this.selected && this.find(this.selected);
-    if (!item) return;
+    if (!item || "outline" in item) return;
     const member = this.member(item);
     let after: CurveShape | AreaShape;
     if ("area" in item) {
@@ -744,7 +792,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     this.shown = null;
     this.gather();
     const item = this.selected && this.find(this.selected);
-    if (!item || "area" in item) {
+    if (!item || !("curve" in item)) {
       this.roadProfile = profile;
       return;
     }
@@ -767,7 +815,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       canDelete: false, canDeletePoint: false,
     };
     const item = this.selected && this.find(this.selected);
-    if (!item || "area" in item) return state;
+    if (!item || !("curve" in item)) return state;
     state.type = "Selected road";
     state.profile = item.curve.profile!;
     state.bankWidth = (item.curve.footprintWidth - item.curve.width) / 2;
@@ -776,12 +824,32 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     return state;
   }
 
+  setTown(change: Partial<TownChoices>): void {
+    this.shown = null;
+    if (this.selected?.kind === "town") this.towns.change(this.selected.id, change);
+    else this.townDraft = { ...this.townDraft, ...change };
+  }
+
+  takeTownState(): TownState | null {
+    if (!this.changedSinceShown()) return null;
+    const { selected } = this;
+    const town = selected?.kind === "town" ? this.towns.get(selected.id) : undefined;
+    const { seed, settings, looks, trees } = town ?? this.townDraft;
+    return {
+      tool: this.tool === "town" ? "town" : "select",
+      seed, settings, looks, trees,
+      made: town ? { buildings: town.lots.length, ...this.towns.status(town.id) } : null,
+      canDeletePoint: town !== undefined && selected!.point !== null,
+    };
+  }
+
   private changedSinceShown(): boolean {
     const { tool, selected } = this;
     const { version } = this.features;
+    const towns = this.towns.version;
     const shown = this.shown;
-    if (shown && shown.tool === tool && shown.selected === selected && shown.version === version) return false;
-    this.shown = { tool, selected, version };
+    if (shown && shown.tool === tool && shown.selected === selected && shown.version === version && shown.towns === towns) return false;
+    this.shown = { tool, selected, version, towns };
     return true;
   }
 
@@ -808,7 +876,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       return state;
     }
     const item = selected && this.find(selected);
-    if (!item) return state;
+    if (!item || "outline" in item) return state;
     state.canDelete = true;
     state.canDeletePoint = selected.point !== null;
     if ("area" in item) {
@@ -826,7 +894,32 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
 
   // Drawing.
 
-  private geometryOf(item: ResolvedCurve | ResolvedArea): Geometry {
+  /** A town has no level of its own: its outline lies on the ground, looked at again only when either changes. */
+  private outlineGeometry(outline: readonly Vec3[]): Geometry {
+    let geometry = this.outlines.get(outline);
+    if (geometry) return geometry;
+    const { radius } = this.body;
+    const line: number[] = [];
+    const joints: number[] = [];
+    const probe: MVec3 = [0, 0, 0];
+    for (let piece = 0; 3 * piece < outline.length; piece++) {
+      const a = outline[3 * piece]!, b = outline[3 * piece + 1]!, c = outline[3 * piece + 2]!;
+      const d = outline[(3 * piece + 3) % outline.length]!;
+      joints.push(Math.max(0, this.field.heightAt(a)));
+      const steps = Math.max(1, Math.ceil(((span(a, b) + span(b, c) + span(c, d)) * radius) / OUTLINE_STEP));
+      for (let k = 0; k < steps; k++) {
+        const dir = bezier(outline, piece, k / steps, probe);
+        const r = radius + Math.max(0, this.field.heightAt(dir)) + LIFT;
+        line.push(dir[0] * r, dir[1] * r, dir[2] * r);
+      }
+    }
+    geometry = { line: new Float64Array(line), joints, under: [] };
+    this.outlines.set(outline, geometry);
+    return geometry;
+  }
+
+  private geometryOf(item: Item): Geometry {
+    if ("outline" in item) return this.outlineGeometry(item.outline);
     let geometry = this.geometry.get(item);
     if (geometry) return geometry;
     const points = item.points;
@@ -888,16 +981,17 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   }
 
   /** Radius on screen, pixels, of the sphere around a feature; 0 where it is off screen or too small for a line. */
-  private screenSize(item: ResolvedCurve | ResolvedArea): number {
-    let s = this.spheres.get(item);
+  private screenSize(item: Item): number {
+    const key = "outline" in item ? item.outline : item;
+    let s = this.spheres.get(key);
     if (!s) {
       s = new Float64Array(4);
-      const points = item.points;
+      const points = "outline" in item ? item.outline : item.points;
       for (const p of points) for (let c = 0; c < 3; c++) s[c]! += (p[c]! * this.body.radius) / points.length;
       for (const p of points) {
         s[3] = Math.max(s[3]!, Math.hypot(p[0] * this.body.radius - s[0]!, p[1] * this.body.radius - s[1]!, p[2] * this.body.radius - s[2]!));
       }
-      this.spheres.set(item, s);
+      this.spheres.set(key, s);
     }
     // Most features in reach are too small to show: reject those before turning anything into the camera.
     const camera = this.view!.surfacePos;
@@ -919,25 +1013,30 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   }
 
   private build(): void {
-    const shown: [ResolvedCurve | ResolvedArea, FeatureKind, FeatureId, number, number][] = [];
-    const show = (item: ResolvedCurve | ResolvedArea, kind: FeatureKind, id: FeatureId, color: number): void => {
+    const shown: [Item, FeatureKind, FeatureId, number, number][] = [];
+    const show = (item: Item, kind: FeatureKind, id: FeatureId, color: number): void => {
       // A lake under the land is out of reach, unless already in hand.
       if ("area" in item && item.buried && !this.is(this.selected, kind, id)) return;
       const active = this.is(this.selected, kind, id) || this.is(this.hovered, kind, id);
       const size = active ? Infinity : this.screenSize(item);
       if (size >= LINE_MIN_PX) shown.push([item, kind, id, color, size]);
     };
-    for (const item of this.curves) {
-      if ((item.curve.kind === "road") === this.roads) show(item, "curve", item.curve.id, LINE_COLORS[item.curve.kind]);
+    if (this.kind === "towns") {
+      for (const town of this.nearTowns) show(town, "town", town.id, LINE_COLORS.town);
+    } else {
+      const roads = this.kind === "roads";
+      for (const item of this.curves) {
+        if ((item.curve.kind === "road") === roads) show(item, "curve", item.curve.id, LINE_COLORS[item.curve.kind]);
+      }
+      if (!roads) for (const item of this.areas) show(item, "area", item.area.id, LINE_COLORS[item.area.island ? "island" : "lake"]);
     }
-    if (!this.roads) for (const item of this.areas) show(item, "area", item.area.id, LINE_COLORS[item.area.island ? "island" : "lake"]);
     // Lines first, so that points lie on top of them.
-    for (const [item, kind, id, color] of shown) this.buildLine(item, kind, id, color, kind === "area");
+    for (const [item, kind, id, color] of shown) this.buildLine(item, kind, id, color, kind !== "curve");
     for (const [item, kind, id, , size] of shown) if (size >= NODES_MIN_PX) this.buildPoints(item, kind, id, size);
     if (this.draft.length > 0 || this.tool !== "select") this.buildDraft();
   }
 
-  private buildLine(item: ResolvedCurve | ResolvedArea, kind: FeatureKind, id: FeatureId, color: number, closed: boolean): void {
+  private buildLine(item: Item, kind: FeatureKind, id: FeatureId, color: number, closed: boolean): void {
     const { line } = this.geometryOf(item);
     const n = line.length / 3;
     const active = this.is(this.selected, kind, id) ? SELECTED : this.is(this.hovered, kind, id) ? HOVER : null;
@@ -969,14 +1068,14 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
     }
   }
 
-  private buildPoints(item: ResolvedCurve | ResolvedArea, kind: FeatureKind, id: FeatureId, size: number): void {
+  private buildPoints(item: Item, kind: FeatureKind, id: FeatureId, size: number): void {
     const points = this.spline(item);
     const count = points.length;
     const { joints, under } = this.geometryOf(item);
     const chosen = this.is(this.selected, kind, id);
     const active = chosen || this.is(this.hovered, kind, id);
 
-    const detail = active || (2 * size) / pieceCount(points, kind === "area") >= PIECE_MIN_PX;
+    const detail = active || (2 * size) / pieceCount(points, kind !== "curve") >= PIECE_MIN_PX;
 
     for (let j = 0; j < count; j += 3) {
       const node = kind === "curve" && (j === 0 || j === count - 1);
@@ -988,7 +1087,7 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
       const centre = this.project(jx, jy, jz);
       const [ox, oy, oz] = this.v;
 
-      for (const i of [j === 0 && kind === "area" ? count - 1 : j - 1, j + 1]) {
+      for (const i of [j === 0 && kind !== "curve" ? count - 1 : j - 1, j + 1]) {
         if (!detail || i < 0 || i >= count || !centre) continue;
         const handle = points[i]!;
         // Finding the ground is costly, so only the feature in hand follows it; the rest take the joint's height.
@@ -1047,8 +1146,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls {
   }
 
   private buildDraft(): void {
-    const tool = this.tool as Exclude<Tool | RoadTool, "select">;
-    const closed = tool === "lake" || tool === "island";
+    const tool = this.tool as Exclude<AnyTool, "select">;
+    const closed = tool === "lake" || tool === "island" || tool === "town";
     const dirs = this.draft.map((p) => p.dir);
     const cursor = this.pointer && this.ground(this.field, this.pointer.x, this.pointer.y);
     if (cursor) dirs.push(cursor);

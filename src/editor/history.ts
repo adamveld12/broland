@@ -1,7 +1,8 @@
-/** Vector feature changes as undoable steps, kept as before and after values. */
+/** Changes of vector features and towns as undoable steps, kept as before and after values. */
 import type { Vec3 } from "../contracts.ts";
 import type { Edit } from "../studio/types.ts";
-import type { FeatureId, VectorArea, VectorCurve, VectorFeatures } from "../vector/types.ts";
+import type { Town, TownId } from "../towns/types.ts";
+import type { FeatureId, PlacedCurve, VectorArea, VectorCurve, VectorFeatures } from "../vector/types.ts";
 
 export type CurveShape = Pick<VectorCurve, "controls" | "width" | "footprintWidth" | "profile">;
 export type AreaShape = Pick<VectorArea, "outline" | "bankWidth" | "height">;
@@ -11,14 +12,20 @@ export type Op =
   | { type: "curve"; id: FeatureId; before: CurveShape; after: CurveShape }
   | { type: "area"; id: FeatureId; before: AreaShape; after: AreaShape }
   | { type: "addCurve" | "removeCurve"; curve: VectorCurve; start: Vec3; end: Vec3 }
-  | { type: "addArea" | "removeArea"; area: VectorArea };
+  | { type: "addArea" | "removeArea"; area: VectorArea }
+  | { type: "swap"; removed: readonly PlacedCurve[]; added: readonly PlacedCurve[] }
+  | { type: "town"; id: TownId; before: Town | null; after: Town | null };
 
 export class FeatureEdits {
   /** A feature that is removed and added again gets a new id; this follows the old one to it. */
   private readonly renamed = new Map<FeatureId, FeatureId>();
 
   /** `applied` is called after an undo or redo has changed the features. */
-  constructor(private readonly features: VectorFeatures, private readonly applied: () => void) {}
+  constructor(
+    private readonly features: VectorFeatures,
+    private readonly towns: { put(id: TownId, town: Town | null): void },
+    private readonly applied: () => void,
+  ) {}
 
   /** `ops` have already been applied. */
   step(ops: Op[]): Edit {
@@ -93,7 +100,23 @@ export class FeatureEdits {
         }
         const { id, ...data } = op.area;
         this.rename(this.resolve(id), features.addArea(data));
+        break;
       }
+      case "swap": {
+        const remove = (forward ? op.removed : op.added).map(({ curve }) => this.resolve(curve.id));
+        const add = (forward ? op.added : op.removed).map(({ curve, start, end }) =>
+          ({ curve: { ...curve, id: this.resolve(curve.id), from: this.resolve(curve.from), to: this.resolve(curve.to) }, start, end }));
+        // Nodes that are gone, by now or by this removal, come back under the numbers they are given here.
+        features.swapCurves(remove, add).forEach((made, i) => {
+          const { curve } = add[i]!;
+          this.rename(curve.id, made.id);
+          this.rename(curve.from, made.from);
+          this.rename(curve.to, made.to);
+        });
+        break;
+      }
+      case "town":
+        this.towns.put(op.id, forward ? op.after : op.before);
     }
   }
 }
