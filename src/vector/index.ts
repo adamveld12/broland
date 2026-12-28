@@ -456,17 +456,17 @@ export class Vectors implements VectorFeatures {
    */
   room(centre: Vec3, radius: number, add: readonly PlacedCurve[], without: ReadonlySet<FeatureId>): number {
     const R = this.body.radius;
-    // Only where they run matters, so flat ground will do and nothing is solved.
-    const flat = new Network(this.body, () => 0);
+    // Nothing is solved, but the ground says into how many pieces a street falls.
+    const trial = this.scratch();
     for (const { curve, start, end } of add) {
-      flat.nodes.set(curve.from, { id: curve.from, position: start, z: NaN, natural: NaN });
-      flat.nodes.set(curve.to, { id: curve.to, position: end, z: NaN, natural: NaN });
+      trial.nodes.set(curve.from, { id: curve.from, position: start, z: NaN, natural: NaN });
+      trial.nodes.set(curve.to, { id: curve.to, position: end, z: NaN, natural: NaN });
     }
     const near: CurveRecord[] = [];
     const coarsest = (2 * R) / 2 ** ROOM_LEVELS.from / TILE_QUADS;
     this.near(seaPoint(R, centre), radius + TILE_REACH * coarsest, near, []);
     const curves = near.filter((c) => !without.has(c.curve.id));
-    add.forEach(({ curve }, i) => curves.push(flat.build({ ...curve, id: -1 - i })));
+    add.forEach(({ curve }, i) => curves.push(trial.build({ ...curve, id: -1 - i })));
     const plane = new Plane(R, centre);
     const out = new Float32Array(SHAPE_WORDS);
     let most = 0;
@@ -519,8 +519,8 @@ export class Vectors implements VectorFeatures {
     // Without what packing does not read, which is most of a record.
     return {
       radius: this.body.radius,
-      curves: curves.map(({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks, deck }) =>
-        ({ curve: { id, width, footprintWidth, kind, profile }, m, z, step, bounds, chunks, depth, buried, banks, deck })),
+      curves: curves.map(({ curve: { id, width, footprintWidth, kind, profile, minor }, m, z, step, bounds, chunks, depth, buried, banks, deck }) =>
+        ({ curve: { id, width, footprintWidth, kind, profile, minor }, m, z, step, bounds, chunks, depth, buried, banks, deck })),
       areas: areas.map(({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried }) =>
         ({ area: { id, island, bankWidth, height }, m, z, bounds, e1, e2, buried })),
       towns: this.townsNear(centre, area.radius),

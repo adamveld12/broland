@@ -73,14 +73,17 @@ fn shape_ramp(a: f32, b: f32, x: f32) -> f32 {
 
 struct Plotted {
   color: vec4f, // linear albedo times coverage, and coverage
-  field: f32,   // share covered by fields
+  field: f32,   // share under fields or cobbles, where no trees stand
 }
 
-// Lawn, garden (its green), meadow, wheat, barley, rapeseed, ploughed, as PLOTS
-// in src/towns/types.ts, and how strongly their crop rows show.
-const shape_PLOT_COLORS = array<vec3f, 7>(vec3f(0.075, 0.125, 0.035), vec3f(0.06, 0.11, 0.03), vec3f(0.096, 0.135, 0.042),
-  vec3f(0.19, 0.155, 0.065), vec3f(0.18, 0.145, 0.078), vec3f(0.22, 0.18, 0.048), vec3f(0.125, 0.088, 0.052));
-const shape_PLOT_ROWS = array<f32, 7>(0.0, 0.0, 0.0, 0.18, 0.18, 0.05, 0.18);
+// Lawn, garden (its green), meadow, wheat, barley, rapeseed, ploughed, cobbles,
+// as PLOTS in src/towns/types.ts, and how strongly their crop rows show. Cobbles
+// are of the road surface's colour, src/roads/profile.ts.
+const shape_PLOT_COLORS = array<vec3f, 8>(vec3f(0.075, 0.125, 0.035), vec3f(0.06, 0.11, 0.03), vec3f(0.096, 0.135, 0.042),
+  vec3f(0.19, 0.155, 0.065), vec3f(0.18, 0.145, 0.078), vec3f(0.22, 0.18, 0.048), vec3f(0.125, 0.088, 0.052),
+  vec3f(0.15, 0.14, 0.125));
+const shape_PLOT_ROWS = array<f32, 8>(0.0, 0.0, 0.0, 0.18, 0.18, 0.05, 0.18, 0.0);
+const shape_COBBLES = 7u;
 
 // The yards and fields at a texel, box filtered over it, later ones over
 // earlier. `slow` varies their brightness, `rough` that of the fields' edges.
@@ -115,13 +118,18 @@ fn shape_plots(p: vec3f, texel: f32, slow: f32, rough: f32) -> Plotted {
       let wave = abs(2.0 * fract(u / 1.2) - 1.0);
       let soil = mix(0.5, saturate((wave - 0.5) * 0.6 / texel + 0.5), saturate(1.2 / texel - 2.0));
       own = mix(own, vec3f(0.09, 0.062, 0.04), soil);
+    } else if (kind == shape_COBBLES) {
+      // Courses of stones.
+      own *= 1.0 + 0.1 * sin(6.2831853 * v / 0.5) * saturate(0.5 / texel - 2.0);
     } else {
       own *= 1.0 + shape_PLOT_ROWS[kind] * sin(6.2831853 * u / 0.8) * saturate(0.8 / texel - 2.0);
     }
-    own *= (0.91 + 0.18 * f32(hash(vec3i(i32(code >> 4u), 0, 0), 0x5107u) & 1023u) / 1023.0) * (1.0 + slow);
+    // Paving is of one tone from plot to plot.
+    let shade = select(0.91 + 0.18 * f32(hash(vec3i(i32(code >> 4u), 0, 0), 0x5107u) & 1023u) / 1023.0, 1.0, kind == shape_COBBLES);
+    own *= shade * (1.0 + slow);
     var tinted = own * cover;
     // A darker, rough green edge round fields.
-    if (kind >= 2u) {
+    if (kind >= 2u && kind != shape_COBBLES) {
       let inner = shape_cover(u, 0.8 - half, half - 0.8, texel) * shape_cover(v, 0.8 - deep, deep - 0.8, texel);
       tinted = own * inner + vec3f(0.045, 0.075, 0.024) * (1.0 + 0.6 * rough) * (cover - inner);
     }

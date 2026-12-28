@@ -21,6 +21,9 @@ const DIRT = 0;
 const GRAVEL = 1;
 const ASPHALT = 2;
 const CONCRETE = 3;
+const COBBLES = 4;
+// Across the road and along it.
+const SETT = vec2f(0.18, 0.12);
 const DASHED = 2;
 const DOUBLE = 3;
 // src/roads/profile.ts
@@ -153,14 +156,50 @@ fn grain(p: vec2f, cell: vec2f, f: f32) -> f32 {
   return (2.0 * value - 1.0) * weight;
 }
 
-// Texture of a surface, mean 1.
-fn texture_of(kind: i32, p: vec2f, f: f32) -> f32 {
-  switch kind {
-    case DIRT { return 1.0 + 0.3 * grain(p, vec2f(0.07), f) + 0.3 * grain(p, vec2f(0.5), f) + 0.22 * grain(p, vec2f(1.7, 4.0), f); }
-    case GRAVEL { return 1.0 + 0.45 * grain(p, vec2f(0.045), f) + 0.3 * grain(p.yx + 0.6 * p, vec2f(0.21), f) + 0.15 * grain(p, vec2f(1.5), f); }
-    case ASPHALT { return 1.0 + 0.45 * grain(p, vec2f(0.025), f) + 0.14 * grain(p, vec2f(0.35), f) + 0.12 * grain(p, vec2f(1.3, 9.0), f); }
-    default { return 1.0 + 0.18 * grain(p, vec2f(0.04), f) + 0.07 * grain(p, vec2f(0.6), f) + 0.08 * grain(p, vec2f(2.3, 4.5), f); }
+struct Texel {
+  tint: vec3f, // mean about 1
+  tilt: vec2f, // of the normal, across and along
+}
+
+// Rounded setts in staggered rows, each of its own tone and domed, with dark,
+// mossy joints; an even tone before a pixel spans 1.5 cm.
+fn setts(p: vec2f, f: f32) -> Texel {
+  let sharp = 1.0 - smoothstep(0.006, 0.015, f);
+  let stain = 1.0 + 0.16 * grain(p, vec2f(1.3, 1.9), f) + 0.08 * grain(p, vec2f(0.45), f);
+  let moss = smoothstep(0.0, 0.6, grain(p, vec2f(0.7), f));
+  let joint = mix(vec3f(0.45), vec3f(0.4, 0.75, 0.2), moss);
+  // The share of the ground the stones take, and their tone for a mean of 1.
+  var share = 0.8;
+  var tone = 1.12;
+  var tilt = vec2f(0.0);
+  if (sharp > 0.0) {
+    let row = floor(p.y / SETT.y);
+    let q = vec2f(p.x / SETT.x + 0.5 * (row - 2.0 * floor(0.5 * row)) + 0.25 * hash(vec2f(row, 7.0)), p.y / SETT.y);
+    let stone = floor(q);
+    let local = (q - stone - 0.5) * SETT;
+    let half = 0.5 * SETT - 0.006;
+    let corner = abs(local) - half + 0.03;
+    let d = length(max(corner, vec2f(0.0))) + min(max(corner.x, corner.y), 0.0) - 0.03;
+    let covered = saturate(0.5 - d / f);
+    share = mix(share, covered, sharp);
+    tone *= 1.0 + 0.45 * (hash(stone) - 0.5) * sharp;
+    let out = clamp(local / half, vec2f(-1.0), vec2f(1.0));
+    tilt = 0.5 * out * out * out * covered * sharp;
   }
+  return Texel(mix(joint, vec3f(tone), share) * stain, tilt);
+}
+
+// Texture of a surface.
+fn texture_of(kind: i32, p: vec2f, f: f32) -> Texel {
+  var tone: f32;
+  switch kind {
+    case DIRT { tone = 1.0 + 0.3 * grain(p, vec2f(0.07), f) + 0.3 * grain(p, vec2f(0.5), f) + 0.22 * grain(p, vec2f(1.7, 4.0), f); }
+    case GRAVEL { tone = 1.0 + 0.45 * grain(p, vec2f(0.045), f) + 0.3 * grain(p.yx + 0.6 * p, vec2f(0.21), f) + 0.15 * grain(p, vec2f(1.5), f); }
+    case ASPHALT { tone = 1.0 + 0.45 * grain(p, vec2f(0.025), f) + 0.14 * grain(p, vec2f(0.35), f) + 0.12 * grain(p, vec2f(1.3, 9.0), f); }
+    case COBBLES { return setts(p, f); }
+    default { tone = 1.0 + 0.18 * grain(p, vec2f(0.04), f) + 0.07 * grain(p, vec2f(0.6), f) + 0.08 * grain(p, vec2f(2.3, 4.5), f); }
+  }
+  return Texel(vec3f(tone), vec2f(0.0));
 }
 
 // Coverage by a line at `c` across, with its pattern along.
@@ -279,6 +318,17 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   if (dot(normal, frame.camUp) < 0.0) { normal = -normal; }
   // The finer of the two footprints, or grain would vanish along grazing views.
   let f = sqrt(fx * fu);
+  // The world directions of across and along, for the normal of what stands proud.
+  let px = dpdx(in.offset);
+  let py = dpdy(in.offset);
+  let cx = dpdx(in.coords);
+  let cy = dpdy(in.coords);
+  let side_x = cross(py, normal);
+  let side_y = cross(normal, px);
+  let handed = sign(dot(px, side_x));
+  let across = handed * (side_x * cx.x + side_y * cy.x);
+  let along = handed * (side_x * cx.y + side_y * cy.y);
+  var tilt = vec2f(0.0);
 
   let profile = profiles[in.code >> 4u];
   let kind = in.code & 3u;
@@ -304,7 +354,9 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     let ax = abs(x);
     let reach = select(left, right, x >= 0.0);
     let beyond = saturate((ax - median - reach) / fx + 0.5);
-    albedo *= texture_of(surface, in.coords, f);
+    let texel = texture_of(surface, in.coords, f);
+    albedo *= texel.tint;
+    tilt = texel.tilt;
     // Wheels wear two tracks in each lane.
     let q = fract((ax - median) / lane) * lane;
     let soft = max(fx, 0.25);
@@ -317,13 +369,16 @@ fn fs(in: Varyings) -> @location(0) vec4f {
       albedo *= 1.0 - 0.5 * (joints - 0.025 / 4.5);
     }
     if (shoulder > 0.0) {
-      albedo = mix(albedo, profile.shoulder.rgb * texture_of(shoulderKind, in.coords, f), beyond);
+      let side = texture_of(shoulderKind, in.coords, f);
+      albedo = mix(albedo, profile.shoulder.rgb * side.tint, beyond);
+      tilt = mix(tilt, side.tilt, beyond);
     }
     var medianShare = 0.0;
     if (median > 0.0) {
       medianShare = saturate((median - ax) / fx + 0.5);
       let turf = profile.median.rgb * (1.0 + 0.4 * grain(in.coords, vec2f(0.08), f) + 0.25 * grain(in.coords, vec2f(1.1), f));
       albedo = mix(albedo, turf, medianShare);
+      tilt *= 1.0 - medianShare;
     }
 
     // Lines between lanes, which close where the side grows too narrow for them.
@@ -362,13 +417,20 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     }
     alpha = saturate(within / fx + 0.5);
   } else if (kind == 1u) {
-    albedo *= texture_of(surface, in.coords, f);
+    let texel = texture_of(surface, in.coords, f);
+    albedo *= texel.tint;
+    tilt = texel.tilt;
     if (shoulder > 0.0) {
-      albedo = mix(albedo, profile.shoulder.rgb * texture_of(shoulderKind, in.coords, f), saturate((shoulder - inside) / fe + 0.5));
+      let side = texture_of(shoulderKind, in.coords, f);
+      let verge = saturate((shoulder - inside) / fe + 0.5);
+      albedo = mix(albedo, profile.shoulder.rgb * side.tint, verge);
+      tilt = mix(tilt, side.tilt, verge);
     }
     if (edgePattern != 0) { albedo = mix(albedo, profile.edge.rgb, cover(inside, shoulder + widths.z, widths.z, fe)); }
   } else {
-    albedo *= texture_of(surface, in.coords, f);
+    let texel = texture_of(surface, in.coords, f);
+    albedo *= texel.tint;
+    tilt = texel.tilt;
     // Chevrons between two lines in the wedge of a fork.
     if (edgePattern != 0) {
       let width = in.section.x;
@@ -398,6 +460,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     albedo = mix(albedo, sky_SNOW, snow);
     gloss = mix(gloss, 0.7, snow);
     film *= 1.0 - snow;
+    tilt *= 1.0 - snow;
     // Standing water in the dips of the surface.
     let level = mix(0.8, 0.2, saturate((wet - 0.6) * 2.5));
     let pool = smoothstep(level, level + 0.1, patches) * smoothstep(0.6, 0.8, wet) * smoothstep(0.985, 0.998, flatness)
@@ -406,6 +469,8 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     normal = normalize(mix(normal, up, pool));
     gloss = mix(gloss, 0.04, pool);
     film = mix(film, 1.0, pool);
+    tilt *= 1.0 - pool;
   }
+  if (any(tilt != vec2f(0.0))) { normal = normalize(normal + normalize(across) * tilt.x + normalize(along) * tilt.y); }
   return vec4f(shade_filmed(albedo, gloss, normal, in.offset, 1.0, 0.0, film) * alpha, alpha);
 }

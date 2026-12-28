@@ -16,13 +16,18 @@ import { BUILDINGS, type BuildingKind, type Looks, type Lot, type Town, type Tow
 const REACH = 6000;
 /** Side of the squares whose buildings are culled and placed together, metres. */
 const SQUARE = 128;
-/** Milliseconds a frame for standing buildings on the ground. */
+/** Milliseconds a frame for standing buildings on the ground: as a rule, and until those of a town that has just come stand. */
 const BUDGET = 1;
+const FIRST_BUDGET = 4;
 /** Bytes of `Instance` in buildings.wgsl. */
 const STRIDE = 64;
 /** How far the plinth reaches below the lowest ground under it, metres. */
 const SUNK = 0.5;
-const WALLS: readonly Wall[] = ["boards", "plaster", "stone"];
+const WALLS: readonly Wall[] = ["boards", "plaster", "stone", "timber"];
+/** Of an old town's church where the houses are timbered. */
+const CHURCH_STONE = [0.36, 0.32, 0.26] as const;
+/** How far an old house in a row may lie below the highest ground under it, so that its door stays near the street. */
+const DUG = 1.2;
 /** Colours that stand in for the town's on some buildings, the more the higher its variety. Linear. */
 const WALL_COLOURS = [[0.28, 0.05, 0.03], [0.5, 0.31, 0.1], [0.72, 0.7, 0.64], [0.19, 0.25, 0.3], [0.23, 0.2, 0.16]] as const;
 const ROOF_COLOURS = [[0.05, 0.055, 0.065], [0.2, 0.06, 0.035], [0.09, 0.09, 0.08]] as const;
@@ -118,36 +123,54 @@ function partsOf(plane: Plane, looks: Looks, { lot, foot, floor }: Stood, out: P
   const next = random(lot.seed);
   const { kind } = lot;
   const house = kind === "house" || kind === "large";
+  const old = kind === "row" || kind === "back" || kind === "inn";
   const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
   const { east, north } = plane;
   const front: Vec3 = [east[0] * c + north[0] * s, east[1] * c + north[1] * s, east[2] * c + north[2] * s];
-  const storeys = house ? Math.max(1, Math.min(7, Math.round(lot.storeys))) : 1;
-  const tall: Record<BuildingKind, number> = { house: storeys, large: storeys, barn: 1.6, shed: 0.85, church: 2.2 };
-  const wall = tall[kind] * looks.storeyHeight;
+  const least = kind === "inn" ? 3 : 1, most = kind === "inn" ? 4 : kind === "back" ? 2 : 7;
+  const storeys = house || old ? Math.max(least, Math.min(most, Math.round(lot.storeys))) : 1;
+  const tall: Record<BuildingKind, number> = { house: storeys, large: storeys, barn: 1.6, shed: 0.85, church: 2.2, row: storeys, back: storeys, inn: storeys };
+  // Neighbours in an old row differ a little in the height of their floors.
+  const wall = tall[kind] * (looks.storeyHeight + (old ? (next() - 0.5) * 0.4 : 0));
   const jitter = (next() - 0.5) * 10;
-  const pitch = kind === "barn" ? Math.max(20, Math.min(35, looks.pitch - 10 + jitter))
+  const pitch = kind === "row" || kind === "inn" ? Math.min(60, looks.pitch + jitter)
+    : kind === "back" ? Math.max(35, Math.min(45, looks.pitch - 10 + jitter))
+    : kind === "barn" ? Math.max(20, Math.min(35, looks.pitch - 10 + jitter))
     : kind === "church" ? 45 + next() * 10
     : kind === "shed" ? looks.pitch * 0.7
     : looks.pitch + jitter;
   const slope = Math.tan((pitch * Math.PI) / 180);
-  const hipped = kind === "large" && next() < 0.5;
+  const hipped = kind === "inn" || (kind === "large" && next() < 0.5);
   const flat = kind === "shed" && next() < 0.4;
-  const wallColour = colourOf(looks.wallColour, WALL_COLOURS, looks.variety, next);
+  const stoneChurch = kind === "church" && looks.wall === "timber";
+  // Old houses take a whole colour of the palette, not a tint towards it.
+  const palette = old ? looks.palette : undefined;
+  const base = stoneChurch ? CHURCH_STONE
+    : palette?.length && next() < looks.variety ? palette[Math.floor(next() * palette.length)]
+    : looks.wallColour;
+  const wallColour = colourOf(base, palette || stoneChurch ? [base] : WALL_COLOURS, looks.variety, next);
   const roofColour = colourOf(looks.roofColour, ROOF_COLOURS, looks.variety, next);
   if (kind === "church") for (let i = 0; i < 3; i++) wallColour[i] += (0.75 - wallColour[i]) * 0.6;
-  const chimney = house && looks.chimneys ? 32 | (Math.floor(next() * 8) << 12) | (next() < 0.5 ? 0x8000 : 0) : 0;
+  const chimney = (house || kind === "row" || kind === "inn") && looks.chimneys
+    ? 32 | (Math.floor(next() * 8) << 12) | (next() < 0.5 ? 0x8000 : 0)
+    : 0;
   const winged = kind === "house" && lot.width >= 8 && lot.depth >= 10 && next() < 0.35;
-  const material = WALLS.indexOf(looks.wall) << 7;
+  const material = WALLS.indexOf(stoneChurch ? "stone" : looks.wall) << 7;
+  // Narrow houses more often turn their gable to the street.
+  const gabled = kind === "row" && next() < (lot.width < 6.5 ? 0.65 : lot.width < 9 ? 0.35 : 0.2);
+  // Upper floors that jut out over the street, or the taller tower of a town's large church.
+  const jetty = kind === "row" && looks.wall === "timber" && storeys > 1 && next() < 0.35;
+  const grand = kind === "church" && lot.depth > 26 && (looks.wall === "timber" || (looks.wall === "stone" && !!looks.palette));
 
   /** A body `dz` metres towards the front of the lot's middle and `dx` to the side. */
   const body = (dx: number, dz: number, halfWidth: number, halfDepth: number, wallHeight: number, floors: number, ridgeZ: boolean, extra: number): void => {
     const half = ridgeZ ? halfWidth : halfDepth;
     const roof = flat ? 0.12 : half * slope;
-    const spire = kind === "church" ? 2.5 + 4 * Math.min(0.45 * halfWidth, 2.4) : 1;
+    const spire = kind === "church" ? (grand ? 8 : 2.5) + 4 * Math.min(0.45 * halfWidth, 2.4) : 1;
     out.push({
       dir: plane.from(lot.x + c * dz - s * dx, lot.y + s * dz + c * dx),
       front, foot, floor, halfWidth, halfDepth, wall: wallHeight, roof,
-      code: BUILDINGS.indexOf(kind) | (hipped ? 8 : 0) | (ridgeZ ? 16 : 0) | material | (floors << 9) | extra,
+      code: BUILDINGS.indexOf(kind) | (hipped ? 8 : 0) | (ridgeZ ? 16 : 0) | (jetty || grand ? 64 : 0) | material | (floors << 9) | extra,
       seed: lot.seed,
       wallColour, roofColour,
       height: floor + wallHeight + roof + spire,
@@ -156,7 +179,7 @@ function partsOf(plane: Plane, looks: Looks, { lot, foot, floor }: Stood, out: P
 
   const w = lot.width / 2, d = lot.depth / 2;
   if (!winged) {
-    body(0, 0, w, d, wall, storeys, d > w, chimney);
+    body(0, 0, w, d, wall, storeys, kind === "row" ? gabled : d > w, chimney);
     return;
   }
   // The wing takes the back of the footprint, a little in from one side so that
@@ -178,6 +201,8 @@ export class Buildings implements ShadowCaster {
   private meshBytes = 0;
   /** Too high for any building to be seen. */
   private high = false;
+  /** What a town that has just come has to show is not there yet. */
+  private first = false;
   private seen = false;
   private readonly forward: [number, number, number] = [0, 0, 0];
 
@@ -245,6 +270,7 @@ export class Buildings implements ShadowCaster {
       this.towns.delete(id);
       return;
     }
+    this.first = true;
     let radius = 0;
     for (const { x, y, width, depth } of town.lots) radius = Math.max(radius, Math.sqrt(x * x + y * y) + Math.sqrt(width * width + depth * depth) / 2);
     if (entry) {
@@ -361,9 +387,12 @@ export class Buildings implements ShadowCaster {
           this.job = { id, steps: this.stand(entry.town) };
           break;
         }
-        if (!this.job) return;
+        if (!this.job) {
+          this.first = false;
+          return;
+        }
       }
-      until ||= performance.now() + BUDGET;
+      until ||= performance.now() + (this.first ? FIRST_BUDGET : BUDGET);
       const step = this.job.steps.next();
       if (step.done) {
         const entry = this.towns.get(this.job.id)!;
@@ -381,20 +410,26 @@ export class Buildings implements ShadowCaster {
     const stood: Stood[] = [];
     for (const lot of town.lots) {
       const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
-      let low = Infinity, high = -Infinity, clear = true;
+      const stepped = lot.kind === "row" || lot.kind === "back" || lot.kind === "inn";
+      let low = Infinity, high = -Infinity, door = 0, clear = true;
       // Corners, the middles of the sides and the centre.
       for (let k = 0; k < 9 && clear; k++) {
         const dz = ((k % 3) - 1) * (lot.depth / 2), dx = (Math.floor(k / 3) - 1) * (lot.width / 2);
         const dir = plane.from(lot.x + c * dz - s * dx, lot.y + s * dz + c * dx);
-        if (this.ground.edges(dir).road < 0.5) {
+        // An old town's houses front right on the street.
+        if (this.ground.edges(dir).road < (stepped ? 0 : 0.5)) {
           clear = false;
         } else {
           const h = this.ground.heightAt(dir);
           low = Math.min(low, h);
           high = Math.max(high, h);
+          // The middle of the front.
+          if (k === 5) door = h;
         }
       }
-      if (clear) stood.push({ lot, foot: low - SUNK, floor: high - low + SUNK });
+      // Rows step down slopes: their floors follow the ground at the door, not the highest under them.
+      const level = stepped ? Math.min(high, Math.max(door + 0.25, high - DUG)) : high;
+      if (clear) stood.push({ lot, foot: low - SUNK, floor: level - low + SUNK });
       yield;
     }
     return this.upload(plane, town.looks, stood);

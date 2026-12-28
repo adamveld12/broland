@@ -41,6 +41,11 @@ const SOURCE_SPEED = 0.6;
 /** Steepest a paved road and a loose one climb, where the land allows. */
 const PAVED_GRADE = 0.1;
 const LOOSE_GRADE = 0.15;
+/** Steepest a town's street climbs: steeper than the ground it is to lie on, as old streets are. */
+const STREET_GRADE = 0.18;
+/** A street's piece is halved where the ground under its middle departs this far from it, down to the shortest, metres. */
+const SAG = 0.3;
+const SHORTEST = 5;
 /** Deepest cut or highest fill that holds a road to its gradient; on a steeper hill it climbs harder. */
 const MAX_EARTHWORK = 20;
 /** A road's profile starts from the land averaged over this distance to each side. */
@@ -75,6 +80,8 @@ export interface CurveRecord extends ResolvedCurve {
   readonly ground: Float64Array;
   /** Longest segment, metres. */
   readonly step: number;
+  /** Which of a street's pieces `halve` halved, saved so that it gets the same points again. */
+  readonly halved?: readonly number[];
   /** A road's half footprint at each point, out to where its cut or fill meets the ground. */
   readonly banks?: Float64Array;
   /** How far a road stays level from its start and from its end, as last solved; not saved. */
@@ -189,7 +196,15 @@ export function insideArea(a: AreaRecord, x: number, y: number, z: number): bool
   return inside;
 }
 
-const gradeOf = (curve: VectorCurve): number => (SURFACE[curve.profile!.surface].loose ? LOOSE_GRADE : PAVED_GRADE);
+/**
+ * A town's street, which stays close to its ground: it is not smoothed, has no
+ * level landings and may be steep. Else junctions 20 m apart would have it in
+ * cuttings, and a side street would leave a step where distant tiles drop it.
+ */
+const hugs = (curve: VectorCurve): boolean => curve.step !== undefined || !!curve.minor;
+
+const gradeOf = (curve: VectorCurve): number =>
+  hugs(curve) ? STREET_GRADE : SURFACE[curve.profile!.surface].loose ? LOOSE_GRADE : PAVED_GRADE;
 
 /** Distance between segment `i` of the points `a` and segment `j` of `b`, both flat xyz in metres. */
 function segmentGap(a: Float64Array, i: number, b: Float64Array, j: number): number {
@@ -349,20 +364,22 @@ export class Network {
   }
 
   /** Refines the spline and samples the terrain under it; `solve` fills in the profile. */
-  build(curve: VectorCurve): CurveRecord {
-    const run = this.building(curve);
+  build(curve: VectorCurve, halved?: readonly number[]): CurveRecord {
+    const run = this.building(curve, halved);
     let step = run.next();
     while (!step.done) step = run.next();
     return step.value;
   }
 
   /** As `build`, pausing every so many samples so that a long curve can spread over frames. */
-  *building(curve: VectorCurve): Generator<void, CurveRecord> {
+  *building(curve: VectorCurve, halved?: readonly number[]): Generator<void, CurveRecord> {
     const from = this.nodes.get(curve.from)!.position, to = this.nodes.get(curve.to)!.position;
     const control = [from, ...curve.controls, to];
-    const step = Math.max(10, Math.min(32, curve.width));
-    const points: Vec3[] = [from];
-    for (let i = 0; i + 3 < control.length; i += 3) refine(this.body.radius, control[i], control[i + 1], control[i + 2], control[i + 3], step, 0, points);
+    const step = curve.step ?? Math.max(10, Math.min(32, curve.width));
+    const line: Vec3[] = [from];
+    for (let i = 0; i + 3 < control.length; i += 3) refine(this.body.radius, control[i], control[i + 1], control[i + 2], control[i + 3], step, 0, line);
+    const street = curve.kind === "road" && curve.step !== undefined ? this.halve(line, halved) : undefined;
+    const points = street?.points ?? line;
     const m = metres(this.body.radius, points);
     const n = points.length;
     const u = new Float64Array(n);
@@ -372,7 +389,7 @@ export class Network {
     const sink = curve.kind === "river" ? 0.8 : 0;
     const raw = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      raw[i] = this.ground(points[i]) - sink;
+      raw[i] = (street?.heights?.[i] ?? this.ground(points[i])) - sink;
       if (i % 64 === 63) yield;
     }
     // Where the land beside a river falls away, the water follows it down rather than standing on a dam.
@@ -404,7 +421,42 @@ export class Network {
     for (let c = 0; c < count; c++) sphere(m, c * CHUNK, Math.min(n - 1, (c + 1) * CHUNK), reach, chunks, 4 * c);
     const bounds = new Float64Array(4);
     sphere(m, 0, n - 1, reach, bounds, 0);
-    return { curve, points, u, z: new Float64Array(n), depth: channelDepth(curve), flow: 0, m, ground, step, chunks, bounds, natural: NaN, excess: 0 };
+    return { curve, points, u, z: new Float64Array(n), depth: channelDepth(curve), flow: 0, m, ground, step, halved: street?.halved, chunks, bounds, natural: NaN, excess: 0 };
+  }
+
+  /**
+   * Halves a street's pieces where the ground bends under them, so that long
+   * pieces still lie on it. With `saved`, the pieces named there are halved
+   * whatever the ground is now, as the saved levels belong to those points;
+   * else the heights under the points are returned too.
+   */
+  private halve(line: readonly Vec3[], saved?: readonly number[]): { points: Vec3[]; heights?: number[]; halved: number[] } {
+    const again = saved && new Set(saved);
+    const height = (p: Vec3): number => (again ? NaN : this.ground(p));
+    let last = height(line[0]);
+    const points = [line[0]], heights = [last], halved: number[] = [];
+    let tried = 0;
+    const piece = (a: Vec3, za: number, b: Vec3, zb: number): void => {
+      if (Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) * this.body.radius > 2 * SHORTEST) {
+        const test = tried++;
+        const half = unit(a[0] + b[0], a[1] + b[1], a[2] + b[2]);
+        const z = height(half);
+        if (again ? again.has(test) : Math.abs(z - (za + zb) / 2) > SAG) {
+          halved.push(test);
+          piece(a, za, half, z);
+          piece(half, z, b, zb);
+          return;
+        }
+      }
+      points.push(b);
+      heights.push(zb);
+    };
+    for (let i = 1; i < line.length; i++) {
+      const z = height(line[i]);
+      piece(line[i - 1], last, line[i], z);
+      last = z;
+    }
+    return { points, heights: again ? undefined : heights, halved };
   }
 
   /**
@@ -547,7 +599,7 @@ export class Network {
     const n = u.length;
     const raw = c.points.map((p, i) => this.land(p, around[Math.floor(i / CHUNK)]));
     // Smoothed over a window that shrinks towards the ends.
-    const ground = raw.map((_, i) => {
+    const ground = hugs(c.curve) ? raw : raw.map((_, i) => {
       const half = Math.min(ROAD_SMOOTHING, u[i], u[n - 1] - u[i]) + 1e-3;
       let sum = raw[i], count = 1;
       for (let j = i - 1; j >= 0 && u[i] - u[j] <= half; j--, count++) sum += raw[j];
@@ -623,7 +675,7 @@ export class Network {
    */
   private landing(c: CurveRecord, node: FeatureId): number {
     const roads = this.curvesAt(node).filter((o) => o.curve.kind === "road");
-    if (roads.length < 3) return 0;
+    if (roads.length < 3 || hugs(c.curve)) return 0;
     /** The direction a road leaves the node in, flat xyz in metres. */
     const away = ({ curve, m, points }: CurveRecord): number[] => {
       const at = curve.from === node ? 0 : points.length - 1, next = at === 0 ? 1 : at - 1;
@@ -654,8 +706,9 @@ export class Network {
     const n = c.points.length;
     const found = new Float64Array(n);
     const around = this.around(c);
-    // Sides change slowly enough to be measured at every few points.
-    for (let i = 0; i < n; i = i === n - 1 ? n : Math.min(n - 1, i + BANK_STRIDE)) {
+    // Sides change slowly enough to be measured at every few points; a street's lie far apart already.
+    const stride = hugs(c.curve) ? 1 : BANK_STRIDE;
+    for (let i = 0; i < n; i = i === n - 1 ? n : Math.min(n - 1, i + stride)) {
       // A deck shapes no ground.
       if (c.deck?.[i] && (i === 0 || c.deck[i - 1])) {
         found[i] = half + MIN_ROAD_SIDE;
@@ -669,7 +722,7 @@ export class Network {
       found[i] = half + Math.min(MAX_ROAD_SIDE, run);
     }
     // Between those points, the wider of the two sides.
-    const banks = found.map((v, i) => v || Math.max(found[i - (i % BANK_STRIDE)], found[Math.min(n - 1, i - (i % BANK_STRIDE) + BANK_STRIDE)]));
+    const banks = found.map((v, i) => v || Math.max(found[i - (i % stride)], found[Math.min(n - 1, i - (i % stride) + stride)]));
     const wide = banks.map((v, i) => Math.max(v, banks[Math.max(0, i - 1)], banks[Math.min(n - 1, i + 1)]));
     // A wide side narrows slowly. Where it stops short instead, the round end of
     // its reach covers ground that the road beside no longer does, and the land

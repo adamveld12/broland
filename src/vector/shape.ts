@@ -14,7 +14,7 @@ import { PLOT, type TownGround, type VectorArea, type VectorCurve } from "./type
 
 /** The parts of a resolved curve or area that packing needs; records qualify. */
 export interface PackedCurve extends Pick<CurveRecord, "m" | "z" | "step" | "bounds" | "chunks" | "depth" | "buried" | "banks" | "deck"> {
-  readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind" | "profile">;
+  readonly curve: Pick<VectorCurve, "id" | "width" | "footprintWidth" | "kind" | "profile" | "minor">;
 }
 export interface PackedArea extends Pick<AreaRecord, "m" | "z" | "bounds" | "e1" | "e2" | "buried"> {
   readonly area: Pick<VectorArea, "id" | "island" | "bankWidth" | "height">;
@@ -57,6 +57,8 @@ const PLANT_REACH = 24;
 const CLEARING_EDGE = 15;
 /** Features narrower than a sample spacing over this are left out altogether. */
 export const THINNEST = 8;
+/** Samples this far apart that a tile is this wide, metres, or wider, leave side streets out, which would fill it. */
+const MINOR_SIDE = 776;
 export const SEGMENTS_AT = 4 + MAX_AREAS * STRIDE;
 export const SHAPE_WORDS = SEGMENTS_AT + (MAX_SEGMENTS + MAX_PLOTS) * STRIDE + INDEX_WORDS + LIST_ROOM;
 
@@ -168,6 +170,8 @@ export function pack(
       // Too thin even to tint the ground: the tint stays visible far below the
       // carving limit, as appearance textures are finer than elevation in the paper.
       if (width < spacing / THINNEST) continue;
+      // By the spacing alone, for a tile and for its parent's set, so that neighbours and levels agree.
+      if (c.curve.minor && spacing * TILE_QUADS >= MINOR_SIDE) continue;
       // Coarse levels skip points; the choice depends on the spacing alone, so neighbours agree.
       const stride = 2 ** Math.max(0, Math.floor(Math.log2((1.5 * spacing) / c.step)));
       // Plants are thinned near the water, which may be past a narrow footprint.

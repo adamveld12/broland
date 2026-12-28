@@ -16,7 +16,7 @@ import { ROAD_TOOLS, RoadsTab, type RoadControls, type RoadState, type RoadTool 
 import type { CanvasTool, EditHistory, ToolPointer } from "../studio/types.ts";
 import type { Towns } from "../towns/index.ts";
 import { randomSeed, TOWN_TOOLS, TownsTab, type TownChoices, type TownControls, type TownState, type TownTool } from "../towns/tab.ts";
-import { GROWTH_PRESETS, GROWTH_TREES, RURAL, type Town, type TownDraft } from "../towns/types.ts";
+import { GROWTH_PRESETS, GROWTH_TREES, isField, RURAL, type Town, type TownDraft } from "../towns/types.ts";
 import type {
   CurveKind, FeatureId, ResolvedArea, ResolvedCurve, VectorFeatures, VectorRegion,
 } from "../vector/types.ts";
@@ -841,8 +841,8 @@ export class Editor implements CanvasTool, FeatureControls, RoadControls, TownCo
       made: town
         ? {
           buildings: town.lots.length,
-          houses: town.lots.filter((l) => l.kind === "house" || l.kind === "large").length,
-          fields: town.plots.filter((p) => p.kind !== "lawn" && p.kind !== "garden").length,
+          houses: town.lots.filter((l) => l.kind === "row" || l.kind === "house" || l.kind === "large").length,
+          fields: town.plots.filter((p) => isField(p.kind)).length,
           ...this.towns.status(town.id),
         }
         : null,

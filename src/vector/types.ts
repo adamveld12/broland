@@ -34,6 +34,10 @@ export interface VectorCurve {
   readonly profile?: RoadProfile;
   /** The town whose street this is. */
   readonly town?: number;
+  /** Longest piece it is built in, metres, for a straight street; missing means as its width asks. */
+  readonly step?: number;
+  /** A side street: left out of tiles so large that it would hardly show, for which it keeps close to the ground. */
+  readonly minor?: boolean;
   /** The town whose streets cut this piece from a longer road, which is not one of its streets. */
   readonly cut?: number;
 }

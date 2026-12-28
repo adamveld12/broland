@@ -3,7 +3,7 @@
  * saves with its curve; the terrain's tint and the near mesh both come from it.
  */
 
-export type Surface = "dirt" | "gravel" | "asphalt" | "concrete";
+export type Surface = "dirt" | "gravel" | "asphalt" | "concrete" | "cobbles";
 export type Paint = "white" | "yellow";
 export type Pattern = "solid" | "dashed" | "double" | "none";
 /** Guardrails: "auto" stands them where there is a drop or water below. */
@@ -48,6 +48,7 @@ export const SURFACE: Readonly<Record<Surface, { colour: readonly [number, numbe
   gravel: { colour: [0.23, 0.2, 0.16], wear: 0.3, roughness: 0.9, loose: true },
   asphalt: { colour: [0.05, 0.05, 0.052], wear: -0.3, roughness: 0.75, loose: false },
   concrete: { colour: [0.25, 0.24, 0.215], wear: -0.14, roughness: 0.9, loose: false },
+  cobbles: { colour: [0.15, 0.14, 0.125], wear: -0.12, roughness: 0.8, loose: false },
 };
 export const SURFACES = Object.keys(SURFACE) as Surface[];
 export const PATTERNS: readonly Pattern[] = ["none", "solid", "dashed", "double"];
@@ -77,6 +78,8 @@ export const PRESETS = {
     ...BASE, surface: "concrete", forward: 3, backward: 3, laneWidth: 3.75, shoulder: 2.5, shoulderSurface: "asphalt", median: 4,
     centre: line("yellow", "solid", 0.2), lane: line("white", "dashed", 0.15), edge: line("white", "solid", 0.2),
   },
+  "Cobbled street": { ...BASE, surface: "cobbles", laneWidth: 2.75, shoulderSurface: "cobbles", centre: UNPAINTED, lane: UNPAINTED, edge: UNPAINTED, rails: "none" },
+  "Cobbled lane": { ...BASE, surface: "cobbles", backward: 0, shoulderSurface: "cobbles", centre: UNPAINTED, lane: UNPAINTED, edge: UNPAINTED, rails: "none" },
 } satisfies Record<string, RoadProfile>;
 
 export function totalWidth(p: RoadProfile): number {

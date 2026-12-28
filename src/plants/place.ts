@@ -85,7 +85,7 @@ const WALL_GAP = 0.5;
 /** The tallest shrub or grass between a town's houses, metres. */
 const TOWN_HEIGHT = 1.2;
 /** The tallest shrub or grass on a plot of each kind, metres; 0 where none grows. */
-const PLOT_HEIGHT: Readonly<Record<PlotKind, number>> = { lawn: 0.35, garden: 0.8, meadow: 0.7, wheat: 1, barley: 1, rapeseed: 0, ploughed: 0 };
+const PLOT_HEIGHT: Readonly<Record<PlotKind, number>> = { lawn: 0.35, garden: 0.8, meadow: 0.7, wheat: 1, barley: 1, rapeseed: 0, ploughed: 0, cobbles: 0 };
 /** Wetland ground plants crowd to within this of open water, metres. */
 const REED_BANK = 10;
 /** These also stand this far out into water, metres. */

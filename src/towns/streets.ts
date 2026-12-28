@@ -20,12 +20,12 @@ const AROUND = 1000;
 /** The plan's streets as curves to add; node i of the plan is the number -1 - i. */
 export function placed(_radius: number, id: TownId, plane: Plane, plan: Plan): PlacedCurve[] {
   const at = ([x, y]: Point): Vec3 => plane.from(x, y);
-  return plan.streets.map(({ from, to, controls, profile }) => {
+  return plan.streets.map(({ from, to, controls, profile, step, minor }) => {
     const width = totalWidth(profile);
     return {
       curve: {
         id: 0, kind: "road", from: -1 - from, to: -1 - to, controls: controls.map(at),
-        width, footprintWidth: width + 2 * Math.max(6, width / 4), profile, town: id,
+        width, footprintWidth: width + 2 * Math.max(6, width / 4), profile, town: id, step, minor,
       },
       start: at(plan.nodes[from]!),
       end: at(plan.nodes[to]!),

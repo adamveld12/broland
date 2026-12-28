@@ -13,7 +13,9 @@ import type { Vectors } from "../vector/index.ts";
 import { FOOTPRINT, PLOT, type ChangedRegion, type FeatureId, type TownGround, type VectorCurve, type VectorRegion } from "../vector/types.ts";
 import { Plane } from "./plane.ts";
 import { addStreets, placed, removeStreets } from "./streets.ts";
-import { isFarmland, PLOTS, type FromTowns, type Plan, type Road, type Site, type ToTowns, type Town, type TownDraft, type TownId } from "./types.ts";
+import {
+  isCells, isFarmland, PLOTS, type FromTowns, type Plan, type Road, type Site, type ToTowns, type Town, type TownDraft, type TownId,
+} from "./types.ts";
 
 /** A town is made once nothing about it has changed for this long, milliseconds. */
 const REST = 200;
@@ -21,6 +23,7 @@ const REST = 200;
 const AROUND = 200;
 const FULL = "This town has more streets than the ground here can hold. Draw it smaller, or ask for fewer houses.";
 const FULL_FARMLAND = "This area has more tracks than the ground here can hold. Draw it smaller, or ask for fewer farms.";
+const FULL_CELLS = "This town has more streets than the ground here can hold. Draw it smaller, or ask for larger blocks.";
 const OFF = "Towns are off: the part that lays them out failed.";
 
 /** What a town has been asked to be, until it is. */
@@ -244,7 +247,8 @@ export class Towns {
         outline, layout, seed, settings, looks, trees, origin, roads,
         serial: asked.serial,
         features: this.vectors.snapshot(region, new Set(this.ownStreets(id, region).keys())),
-        taken: this.taken(id, region, plane, isFarmland(settings)),
+        // A village's houses may stand on other towns' plots; fields and old towns keep off them.
+        taken: this.taken(id, region, plane, layout !== "growth"),
       },
     } satisfies ToTowns);
   }
@@ -288,7 +292,10 @@ export class Towns {
     if (farmland && plan.streets.length === 0) this.rooms.delete(id);
     else this.rooms.set(id, room);
     const fits: Plan = plan.streets.length > 0 && room >= 1
-      ? { nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [], problem: farmland ? FULL_FARMLAND : FULL }
+      ? {
+        nodes: [], streets: [], lots: [], plots: [], borders: [], clearing: [],
+        problem: farmland ? FULL_FARMLAND : isCells(view.settings) ? FULL_CELLS : FULL,
+      }
       : plan;
     const removed = before ? removeStreets(R, this.vectors, before) : [];
     const { ops, cuts } = addStreets(R, this.vectors, id, plane, fits);
@@ -367,7 +374,7 @@ export class Towns {
     return own;
   }
 
-  /** Footprints of the other towns near a region, on a town's plane; for farmland their plots too. */
+  /** Footprints of the other towns near a region, on a town's plane, with their plots if asked. */
   private taken(id: TownId, region: VectorRegion, plane: Plane, plots: boolean): Site["taken"] {
     const taken: Site["taken"][number][] = [];
     for (const [other, { of, ground }] of this.grounds) {
@@ -429,6 +436,8 @@ function samePoints(a: readonly Vec3[], b: readonly Vec3[]): boolean {
 function samePlan(a: TownDraft, b: TownDraft): boolean {
   return a.layout === b.layout && a.seed === b.seed
     && a.looks.storeysFrom === b.looks.storeysFrom && a.looks.storeysTo === b.looks.storeysTo
+    // An old town's houses are laid out for what they are built of.
+    && (a.layout !== "cells" || a.looks.wall === b.looks.wall)
     // Of one layout, so of one kind.
     && Object.entries(a.settings).every(([key, value]) => (b.settings as unknown as Record<string, unknown>)[key] === value)
     && samePoints(a.outline, b.outline);

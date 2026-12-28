@@ -67,10 +67,11 @@ interface Box {
   readonly high: readonly number[];
 }
 
-/** The samples of a curve, with a box around each block of its segments. */
+/** The samples of a curve, with a box around all of them and one around each block of its segments. */
 interface Line {
   readonly curve: VectorCurve;
   readonly samples: readonly Sample[];
+  readonly box: Box;
   readonly blocks: readonly Box[];
 }
 
@@ -85,8 +86,8 @@ function boxOf(samples: readonly Sample[]): Box {
   return { low, high };
 }
 
-/** Whether two boxes come within a metre of each other. */
-const overlap = (radius: number, a: Box, b: Box): boolean => a.low.every((v, k) => v <= b.high[k] + 1 / radius && a.high[k] >= b.low[k] - 1 / radius);
+/** Whether two boxes come within `gap` metres of each other. */
+const overlap = (radius: number, a: Box, b: Box, gap = 1): boolean => a.low.every((v, k) => v <= b.high[k] + gap / radius && a.high[k] >= b.low[k] - gap / radius);
 
 /** The first place along `a` where it crosses `b`. */
 function crossing(radius: number, a: Line, b: Line, skip: (p: Vec3, i: number, j: number) => boolean): { a: Sample; b: Sample; i: number; j: number } | null {
@@ -132,6 +133,8 @@ class Joiner {
   private readonly lines = new Map<FeatureId, Line>();
   /** Curves that do not cross themselves. */
   private readonly simple = new Set<FeatureId>();
+  /** Curves that needed no junction, which are not looked at again: hundreds of streets would else be, for every junction made. */
+  private readonly clean = new Set<FeatureId>();
 
   /** `mark` is the town whose streets are being joined, noted on the pieces of other roads. */
   constructor(private readonly radius: number, private readonly features: VectorFeatures, private readonly mark?: TownId) {}
@@ -158,7 +161,7 @@ class Joiner {
       const found = samples(this.radius, controlsOf(this.features, curve));
       const blocks: Box[] = [];
       for (let i = 0; i + 1 < found.length; i += BLOCK) blocks.push(boxOf(found.slice(i, i + BLOCK + 1)));
-      this.lines.set(curve.id, (line = { curve, samples: found, blocks }));
+      this.lines.set(curve.id, (line = { curve, samples: found, box: boxOf(found), blocks }));
     }
     return line;
   }
@@ -208,23 +211,29 @@ class Joiner {
         curve = this.add({ ...data, from, to, controls });
       }
       this.remove(old);
+      // A road that is not looked at itself has moved, maybe across one that was.
+      if (!mine.some((c) => c.id === old.id)) this.clean.clear();
       replace(mine, old.id, curve);
     }
   }
 
-  private others(curve: VectorCurve): Line[] {
+  /** The other roads that come near enough to `line` to join it. */
+  private others(line: Line): Line[] {
+    const { curve } = line;
     const points = controlsOf(this.features, curve);
     const centre = points[points.length >> 1];
     const radius = Math.max(...points.map((p) => apart(this.radius, p, centre))) + 100;
     return this.features.curvesNear({ centre, radius }).map((c) => c.curve)
-      .filter((c) => c.kind === "road" && c.id !== curve.id).map((c) => this.line(c));
+      .filter((c) => c.kind === "road" && c.id !== curve.id).map((c) => this.line(c))
+      .filter((o) => overlap(this.radius, line.box, o.box, (curve.width + o.curve.width) / 2 + 1));
   }
 
   /** Makes one junction of `mine`; returns false when none is left to make. */
   join(mine: VectorCurve[]): boolean {
     for (const curve of mine) {
+      if (this.clean.has(curve.id)) continue;
       const line = this.line(curve);
-      const others = this.others(curve);
+      const others = this.others(line);
 
       // A section that only doubles another road between the same nodes.
       for (const other of others) {
@@ -289,6 +298,7 @@ class Joiner {
         if (atEnd === null) replace(mine, curve.id, ...this.cut(curve, found.a, node));
         return true;
       }
+      this.clean.add(curve.id);
     }
     return false;
   }

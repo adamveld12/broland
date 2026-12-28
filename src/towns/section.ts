@@ -8,7 +8,8 @@ import type { Json, Section, SectionData } from "../studio/types.ts";
 import type { PlacedCurve, VectorCurve } from "../vector/types.ts";
 import type { Towns } from "./index.ts";
 import {
-  BUILDINGS, isFarmland, PLOTS, type Border, type GrowthSettings, type Lot, type Plot, type Point, type Settings, type Town,
+  BUILDINGS, isCells, isFarmland, PLOTS, type Border, type GrowthSettings, type Lot, type Plot, type Point, type Settings,
+  type Town,
 } from "./types.ts";
 
 type SavedCut = { readonly curve: Omit<VectorCurve, "controls"> & { readonly controls: number[] }; readonly start: Vec3; readonly end: Vec3 };
@@ -113,6 +114,14 @@ function settingsOf({ layout, settings: filed }: SavedTown): Settings {
     if (![s.farmsteads, s.tracks, s.woods].every((on) => typeof on === "boolean")) throw new Error("bad switch");
     return s;
   }
+  if (layout === "cells" && isCells(filed)) {
+    const s = filed;
+    finite(
+      s.cellSize, s.disorder, s.gates, s.plotWidth, s.filledMiddle, s.filledEdge, s.steepest, s.gardens, s.fields,
+    );
+    if (typeof s.square !== "boolean") throw new Error("bad switch");
+    return s;
+  }
   if (layout !== "growth") throw new Error("unknown kind of town");
   const old = filed as GrowthSettings;
   // A file may be from before towns had yards, fields and borders.
@@ -147,8 +156,14 @@ function read(data: SectionData): Town[] {
       id, seed, trees,
       looks.storeysFrom, looks.storeysTo, looks.storeyHeight, looks.pitch, looks.variety, ...looks.wallColour, ...looks.roofColour,
     );
-    if (!["none", "fences", "hedges", "both"].includes(settings.borders) || !["boards", "plaster", "stone"].includes(looks.wall)) {
+    if (!["none", "fences", "hedges", "both"].includes(settings.borders)
+      || !["boards", "plaster", "stone", "timber"].includes(looks.wall)) {
       throw new Error("unknown kind of town");
+    }
+    const { palette } = looks;
+    if (palette !== undefined) {
+      if (!Array.isArray(palette) || palette.length > 12 || !palette.every((c) => c.length === 3)) throw new Error("bad palette");
+      finite(...palette.flat());
     }
     const cuts = town.cuts.map(({ curve, start, end }): PlacedCurve => {
       finite(curve.id, curve.from, curve.to, curve.width, curve.footprintWidth);

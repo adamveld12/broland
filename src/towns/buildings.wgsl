@@ -16,6 +16,9 @@ const LARGE = 1u;
 const BARN = 2u;
 const SHED = 3u;
 const CHURCH = 4u;
+const ROW = 5u;
+const BACK = 6u;
+const INN = 7u;
 
 const WALL = 0u;
 const TOWER = 1u;
@@ -34,8 +37,9 @@ struct Instance {
   // Half width, half depth, floor above the foot, wall above the floor.
   @location(4) size: vec4f,
   @location(5) roof: f32,
-  // kind 3 bits, hipped, ridge along the depth, chimney, -, wall material 2,
-  // storeys 3, chimney along 3 and side, square 16; then the lot's seed.
+  // kind 3 bits, hipped, ridge along the depth, chimney, jutting floors (row) or
+  // tall tower (church), wall material 2, storeys 3, chimney along 3 and side,
+  // square 16; then the lot's seed.
   @location(6) code: vec2u,
   @location(7) wallColour: vec4f,
   @location(8) roofColour: vec4f,
@@ -80,17 +84,52 @@ fn shape(i: Instance, corner: vec4f) -> Shape {
   let rise = i.roof;
   let ha = select(w, d, alongDepth);
   let hb = select(d, w, alongDepth);
-  let eave = select(0.4, 0.2, kind == SHED);
+  let extra = (code & 64u) != 0u;
+  // How far the upper floors of a row house stand out over the street.
+  let jut = select(0.0, 0.25, extra && kind == ROW);
+  var eave = select(0.4, 0.2, kind == SHED || kind == BACK);
+  // Past the gable ends.
+  var verge = 0.25;
+  if (kind == ROW) {
+    // Little at the sides, so that neighbours do not run into each other.
+    eave = select(0.4, 0.05, alongDepth);
+    verge = select(0.05, 0.15 + jut, alongDepth);
+  }
+  if (kind == INN) { eave = 0.25; }
   let tower = min(0.45 * w, 2.4);
   // A little proud of the church's front, which it would else flicker against.
   let towerZ = d - tower + 0.15;
-  let towerTop = top + rise + 2.5;
+  let towerTop = top + rise + select(2.5, 8.0, extra);
   var out: Shape;
   out.exists = true;
   let n = side_of(face);
   let t = vec3f(n.z, 0.0, -n.x);
 
-  if (part == WALL || part == TOWER) {
+  if (part == TOWER && kind == ROW) {
+    // The church's tower box serves as the jutting floors: front, the underside
+    // in place of the hidden back, and the two cheeks.
+    out.exists = extra;
+    let low = floorAt + i.size.w / f32((code >> 9u) & 7u);
+    // Under a ridge along the street the roof comes down over the front.
+    let drop = select(rise / d, 0.0, alongDepth);
+    out.normal = n;
+    out.half = w;
+    if (face == 0u) {
+      let y = mix(low, top - jut * drop, v);
+      out.at = vec3f(u * w, y, d + jut);
+      out.uv = vec2f(u * w, y - floorAt);
+    } else if (face == 1u) {
+      out.at = vec3f(u * w, low, d + jut * v);
+      out.normal = vec3f(0.0, -1.0, 0.0);
+      out.uv = vec2f(u * w, low - floorAt);
+    } else {
+      let z = d + 0.5 * jut * (1.0 - u * n.x);
+      let y = mix(low, top - (z - d) * drop, v);
+      out.at = vec3f(n.x * w, y, z);
+      out.uv = vec2f(u * 0.5 * jut, y - floorAt);
+      out.half = 0.5 * jut;
+    }
+  } else if (part == WALL || part == TOWER) {
     let isTower = part == TOWER;
     out.exists = !isTower || kind == CHURCH;
     let half = select(select(d, w, face < 2u), tower, isTower);
@@ -103,7 +142,8 @@ fn shape(i: Instance, corner: vec4f) -> Shape {
   } else if (part == GABLE) {
     out.exists = !hipped;
     let end = select(1.0, -1.0, face == 1u);
-    out.at = turned(vec3f(end * ha, top + v * rise, u * hb), alongDepth);
+    let out_front = select(0.0, jut, face == 0u && alongDepth);
+    out.at = turned(vec3f(end * ha + out_front, top + v * rise, u * hb), alongDepth);
     out.normal = turned(vec3f(end, 0.0, 0.0), alongDepth);
     out.uv = vec2f(u * hb, top + v * rise - floorAt);
     out.half = hb;
@@ -113,7 +153,7 @@ fn shape(i: Instance, corner: vec4f) -> Shape {
     let slope = length(vec2f(hb + eave, rise * (hb + eave) / hb));
     if (face < 2u) {
       let s = select(1.0, -1.0, face == 1u);
-      let low = ha + select(0.25, eave, hipped);
+      let low = ha + select(verge, eave, hipped);
       let high = select(low, ha - hb, hipped);
       let a = u * mix(low, high, v);
       out.at = turned(vec3f(a, y, s * (hb + eave) * (1.0 - v)), alongDepth);
@@ -187,7 +227,11 @@ fn vs_shadow(i: Instance, @location(0) corner: vec4f) -> @builtin(position) vec4
 // src/towns/types.ts, Wall.
 const BOARDS = 0u;
 const PLASTER = 1u;
+const MASONRY = 2u;
+const TIMBER = 3u;
 
+// Dark oak of timber frames.
+const OAK = vec3f(0.045, 0.03, 0.02);
 const TRIM = vec3f(0.66, 0.64, 0.58);
 const WOOD = vec3f(0.12, 0.085, 0.055);
 const STONE = vec3f(0.24, 0.23, 0.21);
@@ -234,6 +278,17 @@ fn hash(p: vec2f) -> f32 {
   var h = (bitcast<u32>(i32(p.x)) * 0x8da6b343u) ^ (bitcast<u32>(i32(p.y)) * 0xd8163841u);
   h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
   return f32(h >> 8u) / 16777216.0;
+}
+
+// A number in [0, 1) of a building, another for every `k`.
+fn chance(seed: u32, k: f32) -> f32 {
+  return hash(vec2f(f32(seed >> 13u), k));
+}
+
+// The painted wood of shop fronts and shutters.
+fn paint(seed: u32) -> vec3f {
+  var paints = array<vec3f, 4>(vec3f(0.05, 0.11, 0.07), vec3f(0.22, 0.035, 0.025), vec3f(0.04, 0.08, 0.17), vec3f(0.35, 0.2, 0.04));
+  return paints[u32(chance(seed, 7.0) * 4.0)];
 }
 
 // Value noise in [-1, 1] on cells of `cell` metres, gone before they shrink to two pixels.
@@ -287,7 +342,7 @@ fn wall_texture(material: u32, p: vec2f, f: vec2f) -> f32 {
     let tint = (hash(vec2f(floor(p.y / 0.18), 7.0)) - 0.5) * (1.0 - smoothstep(0.25, 0.7, f.y / 0.18));
     return 1.04 * (1.0 + 0.16 * tint + 0.1 * grain(p, vec2f(1.2, 0.04), fm)) * (1.0 - 0.4 * lines(p.y, 0.18, 0.022, f.y));
   }
-  if (material == PLASTER) {
+  if (material == PLASTER || material == TIMBER) {
     return 1.0 + 0.07 * grain(p, vec2f(0.7), fm) + 0.05 * grain(p, vec2f(0.07), fm);
   }
   return blocks(p, vec2f(0.5, 0.25), f) * (1.0 + 0.12 * grain(p, vec2f(0.09), fm));
@@ -315,6 +370,8 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   var rough = 0.85;
   var open = 1.0;
   var glass = 0.0;
+  let seed = in.code.y;
+  let up = normalize(frame.camUp * frame.camRadius + in.offset);
 
   if (part == GABLED || part == HIPPED || part == SPIRE) {
     if (dot(n, toEye) < 0.0) {
@@ -329,6 +386,26 @@ fn fs(in: Varyings) -> @location(0) vec4f {
       albedo = in.roofColour * 1.12 * (1.0 + 0.35 * tint + 0.12 * grain(at, vec2f(1.6), fm))
         * (1.0 - 0.45 * lines(v, 0.34, 0.05, f.y)) * (1.0 - 0.25 * lines(tile, 0.26, 0.025, f.x));
       rough = 0.7;
+      // Dormers on the long slopes of the inn and of many rows with the ridge along the street.
+      let dormered = kind == INN || (kind == ROW && (code & 16u) == 0u && chance(seed, 1.0) < 0.65);
+      if (dormered && part != SPIRE && face < 2u) {
+        // Clear of the hips.
+        let span = select(half - 0.3, 0.55 * half, part == HIPPED);
+        let apart = 2.0 * span / max(floor(2.0 * span / 3.2 + 0.5), 1.0);
+        // Metres from the middle of the nearest dormer.
+        let off = abs(fract((u + span) / apart) - 0.5) * apart;
+        let within = box(u, -span, span, f.x) * (1.0 - smoothstep(0.2, 0.6, fm));
+        let under = box(off, -1.0, 0.72, f.x) * box(v, 0.75, 1.05, f.y) * within;
+        let front = box(off, -1.0, 0.55, f.x) * box(v, 1.05, 2.2, f.y) * within;
+        let cap = box(off, -1.0, 0.75 * (1.0 - saturate((v - 2.2) / 0.45)), f.x) * box(v, 2.2, 2.65, f.y) * within;
+        let pane = box(off, -1.0, 0.38, f.x) * box(v, 1.2, 2.05, f.y) * within;
+        albedo *= 1.0 - 0.5 * under;
+        albedo = mix(albedo, in.roofColour * 0.7, cap);
+        albedo = mix(albedo, mix(in.wallColour, TRIM, 0.35), front);
+        glass = pane * (1.0 - box(off, -1.0, 0.04, f.x));
+        // Its front stands upright, whatever the slope.
+        n = normalize(mix(n, normalize(n - up * dot(n, up)), front));
+      }
     }
   } else if (part == CHIMNEY) {
     albedo = BRICK * blocks(at, vec2f(0.22, 0.075), f);
@@ -338,11 +415,20 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     let material = (code >> 7u) & 3u;
     albedo = in.wallColour * wall_texture(material, at, f);
     rough = select(0.85, 0.7, material == BOARDS);
+    // Upper floors that jut out are wall like the rest.
+    let jettied = part == TOWER && kind == ROW;
+    let walled = part == WALL || jettied;
     // Darker under the eaves and at the foot, which see less of the sky.
-    if (part == WALL) { open = 1.0 - 0.3 * smoothstep(wallHeight - 0.6, wallHeight, v); }
+    if (walled) { open = 1.0 - 0.3 * smoothstep(wallHeight - 0.6, wallHeight, v); }
 
     let house = kind == HOUSE || kind == LARGE;
-    if (house && part != GABLE) {
+    // The houses of an old town that face its streets.
+    let town = kind == ROW || kind == INN;
+    if (material == MASONRY && (town || kind == BACK)) {
+      // Courses of varied tone.
+      albedo *= 1.0 + 0.2 * grain(at, vec2f(1.4, 0.25), fm);
+    }
+    if (house && part != GABLE && material != TIMBER) {
       // Corner boards.
       albedo = mix(albedo, TRIM, box(abs(u), half - 0.12, half + 1.0, f.x));
     }
@@ -360,8 +446,32 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     var doorHeight = 0.0;
     // Which bay the door is in, or none.
     var doorBay = false;
-    if (part == WALL) {
-      if (house) {
+    if (walled) {
+      if (town || kind == BACK) {
+        // Side walls of a row are shared with the neighbours.
+        windows = kind == INN || face == 0u || face == select(1u, 2u, kind == BACK);
+        if (kind == ROW) {
+          bayWanted = mix(1.8, 2.8, chance(seed, 2.0));
+          widest = 1.05;
+          sill = mix(0.28, 0.36, chance(seed, 3.0)) * storey;
+          head = sill + min(1.45, mix(0.42, 0.56, chance(seed, 10.0)) * storey);
+        } else if (kind == INN) {
+          bayWanted = 2.6;
+          widest = 1.35;
+          sill = 0.26 * storey;
+          head = sill + min(1.7, 0.56 * storey);
+        } else {
+          bayWanted = 3.4;
+          widest = 0.75;
+          sill = 0.38 * storey;
+          head = sill + 0.35 * storey;
+        }
+        if (face == 0u) {
+          doorHalf = 0.5;
+          doorHeight = min(2.15, 0.85 * storey);
+          doorBay = true;
+        }
+      } else if (house) {
         windows = true;
         if (face == 0u) {
           doorHalf = 0.5;
@@ -395,7 +505,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
       }
     } else if (part == TOWER) {
       // The openings of the belfry.
-      let belfry = wallHeight + in.size.z + 2.5;
+      let belfry = wallHeight + in.size.z + select(2.5, 8.0, (code & 64u) != 0u);
       windows = v > wallHeight;
       bayWanted = 2.0 * half;
       widest = 0.8;
@@ -411,23 +521,97 @@ fn fs(in: Varyings) -> @location(0) vec4f {
 
     let bays = max(floor(2.0 * half / bayWanted + 0.5), 1.0);
     let bay = 2.0 * half / bays;
-    let doorAt = select(half, (floor(0.5 * bays) + 0.5) * bay, doorBay);
+    // A row house has its door in any bay, others in the middle one.
+    let doorIn = select(0.5, chance(seed, 4.0), kind == ROW);
+    let doorAt = select(half, (floor(doorIn * bays) + 0.5) * bay, doorBay);
+    let shop = walled && face == 0u && (kind == INN || (kind == ROW && chance(seed, 5.0) < 0.3));
+
+    if (material == TIMBER) {
+      // Posts at the corners and between the windows, a rail at every floor, and
+      // braces in some panels, under the window where there is one.
+      let panel = floor(vec2f(x / bay, v / storey));
+      let px = x - panel.x * bay;
+      let py = v - panel.y * storey;
+      let lot = hash(panel + vec2f(f32(seed & 0xffffu), f32(seed >> 16u)));
+      let reach = select(storey, sill, windows);
+      let slant = reach / bay;
+      let one = abs(py - px * slant);
+      let other = abs(py - (bay - px) * slant);
+      let away = select(select(one, other, lot < 0.2), min(one, other), lot < 0.08) / sqrt(1.0 + slant * slant);
+      let brace = mix(box(away, -0.09, 0.09, fm) * box(py, -1.0, reach, f.y) * step(lot, 0.4), 0.06, smoothstep(0.15, 0.5, fm));
+      let posts = max(lines(x + 0.1, bay, 0.2, f.x), box(abs(u), half - 0.22, half + 1.0, f.x));
+      let timbers = 1.0 - (1.0 - posts) * (1.0 - lines(v + 0.1, storey, 0.2, f.y)) * (1.0 - brace);
+      albedo = mix(albedo, OAK * (1.0 + 0.2 * grain(at, vec2f(0.15), fm)), timbers);
+      // The ground floor of some is of stone or plastered over.
+      let footing = chance(seed, 8.0);
+      if (footing < 0.45) {
+        var below = vec3f(0.6, 0.56, 0.46) * wall_texture(PLASTER, at, f);
+        if (footing < 0.22) { below = STONE * 1.4 * wall_texture(MASONRY, at, f); }
+        albedo = mix(albedo, below, box(v, -100.0, storey - 0.1, f.y));
+      }
+    }
+
+    // Plaster has light surrounds, stone has stone ones.
+    var trim = TRIM;
+    var rim = 0.09;
+    if (town && material == PLASTER) {
+      trim = mix(in.wallColour, vec3f(0.8, 0.77, 0.68), 0.65);
+      rim = 0.16;
+      if (walled) {
+        // A cornice under the eaves and a string course over the ground floor, each with its shadow.
+        albedo = mix(albedo, trim, saturate(box(v, wallHeight - 0.28, wallHeight, f.y) + box(v, storey - 0.08, storey + 0.1, f.y)));
+        albedo *= 1.0 - 0.4 * saturate(box(v, wallHeight - 0.36, wallHeight - 0.28, f.y) + box(v, storey - 0.15, storey - 0.08, f.y));
+      }
+    } else if (town && material == MASONRY) {
+      trim = STONE * 1.7;
+    }
+
     if (windows) {
       let width = min(widest, 0.55 * bay);
       let lo = 0.5 * (bay - width);
       let hi = lo + width;
       let end = 2.0 * half;
       let rows = courses * course;
+      // A shop's ground floor has windows of its own.
+      let bottom = select(0.0, course, shop);
       var clear = 1.0;
       if (doorBay) { clear = 1.0 - box(x, doorAt - 0.5 * bay, doorAt + 0.5 * bay, f.x) * box(v, -1.0, storey, f.y); }
-      let gy = stripes(v, course, sill, head, f.y, 0.0, rows);
+      let gy = stripes(v, course, sill, head, f.y, bottom, rows);
       let pane = stripes(x, bay, lo, hi, f.x, 0.0, end) * gy;
       let bar = stripes(x, bay, 0.5 * bay - 0.03, 0.5 * bay + 0.03, f.x, 0.0, end) * gy;
-      let framed = stripes(x, bay, lo - 0.09, hi + 0.09, f.x, 0.0, end) * stripes(v, course, sill - 0.09, head + 0.09, f.y, 0.0, rows);
-      let ledge = stripes(x, bay, lo - 0.14, hi + 0.14, f.x, 0.0, end) * stripes(v, course, sill - 0.19, sill - 0.09, f.y, 0.0, rows);
+      let framed = stripes(x, bay, lo - rim, hi + rim, f.x, 0.0, end) * stripes(v, course, sill - rim, head + rim, f.y, bottom, rows);
+      let ledge = stripes(x, bay, lo - rim - 0.05, hi + rim + 0.05, f.x, 0.0, end) * stripes(v, course, sill - rim - 0.1, sill - rim, f.y, bottom, rows);
+      if (town && material == PLASTER && chance(seed, 6.0) < 0.45) {
+        let leaf = max(min(0.5 * width, lo - rim - 0.03), 0.0);
+        let leaves = (stripes(x, bay, lo - rim - leaf, lo - rim, f.x, 0.0, end) + stripes(x, bay, hi + rim, hi + rim + leaf, f.x, 0.0, end)) * gy;
+        albedo = mix(albedo, paint(seed) * (1.0 - 0.35 * lines(v, 0.09, 0.02, f.y)), saturate(leaves) * clear);
+      }
+      if (town && material == MASONRY) {
+        let lintel = stripes(x, bay, lo - 0.2, hi + 0.2, f.x, 0.0, end) * stripes(v, course, head + rim, head + 0.3, f.y, bottom, rows);
+        albedo = mix(albedo, trim, lintel * clear);
+      }
       glass = saturate(pane - bar) * clear;
-      albedo = mix(albedo, TRIM, saturate(framed - pane + bar) * clear);
+      albedo = mix(albedo, trim, saturate(framed - pane + bar) * clear);
       albedo *= 1.0 - 0.55 * ledge * clear;
+    }
+    if (shop) {
+      let width = min(0.78 * bay, 2.2);
+      let lo = 0.5 * (bay - width);
+      let lintel = min(2.25, 0.82 * storey);
+      let beside = 1.0 - box(x, doorAt - 0.5 * bay, doorAt + 0.5 * bay, f.x);
+      let pane = stripes(x, bay, lo, lo + width, f.x, 0.0, 2.0 * half) * box(v, 0.6, lintel, f.y) * beside;
+      let framed = stripes(x, bay, lo - 0.08, lo + width + 0.08, f.x, 0.0, 2.0 * half) * box(v, 0.52, lintel + 0.08, f.y) * beside;
+      let bar = lines(x, 0.6, 0.04, f.x) * pane;
+      albedo = mix(albedo, paint(seed) * 0.5, saturate(framed - pane + bar));
+      albedo = mix(albedo, paint(seed), box(v, lintel + 0.1, lintel + 0.4, f.y));
+      glass = max(glass, saturate(pane - bar));
+    }
+    // A window in the gable that looks on the street.
+    if (part == GABLE && town && face == 0u && (code & 16u) != 0u && in.size.z > 2.5) {
+      let framed = box(u, -0.5, 0.5, f.x) * box(v, wallHeight + 0.4, wallHeight + 1.6, f.y);
+      let pane = box(u, -0.4, 0.4, f.x) * box(v, wallHeight + 0.5, wallHeight + 1.5, f.y) * (1.0 - box(u, -0.03, 0.03, f.x));
+      albedo = mix(albedo, trim, framed);
+      glass = pane;
     }
     if (doorHalf > 0.0) {
       let across = x - doorAt;
@@ -445,10 +629,15 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     rough = mix(rough, 0.9, plinth);
     glass *= 1.0 - plinth;
     open *= mix(0.6, 1.0, smoothstep(0.0, 1.5, in.height));
+    if (jettied && face == 1u) {
+      // The underside of the jutting floors.
+      albedo = OAK;
+      glass = 0.0;
+      open = 0.45;
+    }
   }
 
   // Wet and snowed on as concrete is; what faces the ground stays dry.
-  let up = normalize(frame.camUp * frame.camRadius + in.offset);
   let flatness = dot(n, up);
   let wet = in.weather.x * saturate(1.0 + flatness);
   var film = 0.0;

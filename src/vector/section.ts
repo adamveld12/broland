@@ -17,7 +17,7 @@ interface Saved {
   readonly removed: number[];
   /** id, x, y, z, level, natural level. */
   readonly nodes: (number | null)[][];
-  readonly curves: (Flat<VectorCurve, "controls"> & { flow: number; natural: number | null; excess: number })[];
+  readonly curves: (Flat<VectorCurve, "controls"> & { flow: number; natural: number | null; excess: number; halved?: readonly number[] })[];
   readonly areas: (Flat<VectorArea, "outline"> & { z: number; shore: number; loweredBy?: number })[];
 }
 
@@ -59,7 +59,8 @@ function save(edits: Edits): SectionData {
     removed: [...edits.removed],
     // NaN, a level not solved for, becomes null in JSON.
     nodes: edits.nodes.map((n) => [n.id, ...n.position, n.z, n.natural]),
-    curves: edits.curves.map(({ curve, flow, natural, excess }) => ({ ...curve, controls: curve.controls.flat(), flow, natural, excess })),
+    curves: edits.curves.map(({ curve, flow, natural, excess, halved }) =>
+      ({ ...curve, controls: curve.controls.flat(), flow, natural, excess, ...(halved?.length ? { halved } : undefined) })),
     areas: edits.areas.map(({ area, z, shore, loweredBy }) => ({ ...area, outline: area.outline.flat(), z, shore, loweredBy })),
   };
   return { json: json as unknown as Json, binary: { z: new Uint8Array(z.buffer), deck } };
@@ -81,12 +82,12 @@ function read(vectors: Vectors, data: SectionData): Edits {
   });
   let at = 0;
   const count = z.length / 2;
-  const curves = saved.curves.map(({ flow, natural, excess, controls, ...curve }): CurveRecord => {
+  const curves = saved.curves.map(({ flow, natural, excess, halved, controls, ...curve }): CurveRecord => {
     finite(curve.id, curve.width, curve.footprintWidth, flow, excess);
     if (curve.kind === "road") known(curve.profile!);
     if (!network.nodes.has(curve.from) || !network.nodes.has(curve.to)) throw new Error("curve without its nodes");
     const profile = curve.kind === "road" && !deck ? { ...curve.profile!, bridges: "never" as const } : curve.profile;
-    const record = network.build({ ...curve, ...(profile && { profile }), controls: points(controls) });
+    const record = network.build({ ...curve, ...(profile && { profile }), controls: points(controls) }, halved ?? []);
     const from = at;
     at += record.z.length;
     if (at > count) throw new Error("profile does not fit its curve");

@@ -13,7 +13,7 @@ import type { PlacedCurve } from "../vector/types.ts";
 export type Point = readonly [x: number, y: number];
 export type TownId = number;
 
-export type LayoutId = "growth" | "farmland";
+export type LayoutId = "growth" | "farmland" | "cells";
 
 export type Middle = "none" | "green" | "church";
 
@@ -61,12 +61,34 @@ export interface FarmSettings {
   readonly woodSize: number;
 }
 
-export type Settings = GrowthSettings | FarmSettings;
+/** Settings of the cells layout, an old town. Shares are from 0 to 1. */
+export interface CellSettings {
+  /** Usual width of a block, metres, and how irregular the blocks are. */
+  readonly cellSize: number;
+  readonly disorder: number;
+  readonly square: boolean;
+  /** Main streets that lead in; 0 takes them from the roads that are there, or else two to four. */
+  readonly gates: number;
+  /** Usual width of a house, metres. */
+  readonly plotWidth: number;
+  /** Share of the plots with a house, in the middle of the town and at its edge. */
+  readonly filledMiddle: number;
+  readonly filledEdge: number;
+  /** Steepest ground to build on, rise over run. */
+  readonly steepest: number;
+  /** Share of the houses with a garden behind, and of the land between town and outline that is farmed. */
+  readonly gardens: number;
+  readonly fields: number;
+  readonly borders: Borders;
+}
 
-/** Which settings a town has follows from its layout; this tells the two apart. */
+export type Settings = GrowthSettings | FarmSettings | CellSettings;
+
+/** Which settings a town has follows from its layout; these tell them apart. */
 export const isFarmland = (settings: Settings): settings is FarmSettings => "fieldSize" in settings;
+export const isCells = (settings: Settings): settings is CellSettings => "cellSize" in settings;
 
-export type Wall = "boards" | "plaster" | "stone";
+export type Wall = "boards" | "plaster" | "stone" | "timber";
 
 /** How the buildings of a town look, whatever its layout. Lengths in metres, angles in degrees, colours linear. */
 export interface Looks {
@@ -78,6 +100,8 @@ export interface Looks {
   readonly wall: Wall;
   readonly wallColour: readonly [number, number, number];
   readonly roofColour: readonly [number, number, number];
+  /** Colours that walls take instead of the usual ones where they vary. */
+  readonly palette?: readonly (readonly [number, number, number])[];
   /** How much buildings differ from each other, 0 to 1. */
   readonly variety: number;
 }
@@ -111,7 +135,8 @@ export interface Town extends TownDraft {
   readonly problem: string | null;
 }
 
-export const BUILDINGS = ["house", "large", "barn", "shed", "church"] as const;
+/** The last three are an old town's: a house in a row, what stands behind one, and the inn or hall at the square. */
+export const BUILDINGS = ["house", "large", "barn", "shed", "church", "row", "back", "inn"] as const;
 export type BuildingKind = (typeof BUILDINGS)[number];
 
 /** One building. */
@@ -130,9 +155,10 @@ export interface Lot {
   readonly seed: number;
 }
 
-/** What covers a plot: the first two are yards, the rest fields. */
-export const PLOTS = ["lawn", "garden", "meadow", "wheat", "barley", "rapeseed", "ploughed"] as const;
+/** What covers a plot: the first two are yards, the last the paving of a square, the rest fields. */
+export const PLOTS = ["lawn", "garden", "meadow", "wheat", "barley", "rapeseed", "ploughed", "cobbles"] as const;
 export type PlotKind = (typeof PLOTS)[number];
+export const isField = (kind: PlotKind): boolean => kind !== "lawn" && kind !== "garden" && kind !== "cobbles";
 
 /** A rectangle of worked ground. Its rows run along the depth. */
 export interface Plot extends Pick<Lot, "x" | "y" | "yaw" | "width" | "depth" | "seed"> {
@@ -173,6 +199,9 @@ export interface Street {
   /** As in VectorCurve: two handles per piece, with a joint between pieces. */
   readonly controls: readonly Point[];
   readonly profile: RoadProfile;
+  /** As in VectorCurve. */
+  readonly step?: number;
+  readonly minor?: boolean;
 }
 
 /** What a layout makes. The same site, seed and settings always give the same plan. */
@@ -233,6 +262,33 @@ export const FARM_PRESETS = {
     farmsteads: true, farmDensity: 1, farmsByRoads: 0.8, tracks: true, tracked: 1, woods: true, wooded: 0.05, woodSize: 150,
   },
 } satisfies Record<string, FarmSettings>;
+const OLD_TOWN: CellSettings = {
+  cellSize: 70, disorder: 0.5, square: true, gates: 0, plotWidth: 7.7, filledMiddle: 0.95, filledEdge: 0.5,
+  steepest: 0.15, gardens: 0.6, fields: 0.6, borders: "hedges",
+};
+export const CELL_PRESETS = {
+  Timber: OLD_TOWN,
+  Plaster: { ...OLD_TOWN, cellSize: 80, disorder: 0.4, plotWidth: 9 },
+  Stone: { ...OLD_TOWN, cellSize: 65, disorder: 0.65, plotWidth: 7, filledEdge: 0.65 },
+} satisfies Record<string, CellSettings>;
+/** Looks that come with those presets. */
+export const CELL_LOOKS: Readonly<Record<keyof typeof CELL_PRESETS, Looks>> = {
+  Timber: {
+    storeysFrom: 2, storeysTo: 4, storeyHeight: 2.7, pitch: 52, chimneys: true, wall: "timber",
+    wallColour: [0.68, 0.63, 0.52], roofColour: [0.2, 0.065, 0.035], variety: 0.7,
+    palette: [[0.62, 0.4, 0.16], [0.52, 0.2, 0.12], [0.3, 0.4, 0.3], [0.32, 0.42, 0.52], [0.72, 0.68, 0.58]],
+  },
+  Plaster: {
+    storeysFrom: 3, storeysTo: 4, storeyHeight: 3.1, pitch: 46, chimneys: true, wall: "plaster",
+    wallColour: [0.66, 0.5, 0.26], roofColour: [0.24, 0.075, 0.04], variety: 0.9,
+    palette: [[0.62, 0.3, 0.2], [0.42, 0.52, 0.36], [0.36, 0.46, 0.55], [0.68, 0.6, 0.42], [0.6, 0.42, 0.38], [0.7, 0.67, 0.6]],
+  },
+  Stone: {
+    storeysFrom: 2, storeysTo: 3, storeyHeight: 2.8, pitch: 48, chimneys: true, wall: "stone",
+    wallColour: [0.42, 0.36, 0.26], roofColour: [0.075, 0.078, 0.085], variety: 0.4,
+    palette: [[0.36, 0.32, 0.26], [0.48, 0.42, 0.31], [0.3, 0.29, 0.27]],
+  },
+};
 export const RURAL: Looks = {
   storeysFrom: 1, storeysTo: 2, storeyHeight: 2.8, pitch: 38, chimneys: true,
   wall: "boards", wallColour: [0.55, 0.5, 0.42], roofColour: [0.16, 0.09, 0.07], variety: 0.5,

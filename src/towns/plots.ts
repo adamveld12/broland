@@ -24,7 +24,7 @@ const MOST = 124;
 /** Steepest ground that a village farms. */
 const ARABLE = 0.25;
 /** A village's fields by kind, as shares that add up to 1. */
-const CROPS: readonly (readonly [PlotKind, number])[] = [
+export const CROPS: readonly (readonly [PlotKind, number])[] = [
   ["meadow", 0.4], ["wheat", 0.25], ["barley", 0.15], ["ploughed", 0.15], ["rapeseed", 0.05],
 ];
 /** Sides of a village's field: the longest, and about the shortest where something is in the way. */
@@ -32,6 +32,7 @@ const LONG = 110;
 const SHORT = 16;
 /** Square metres under which two neighbouring fields of a village are made one. */
 const SMALL = 4000;
+const VILLAGE: Sizes = { long: LONG, short: SHORT, small: SMALL };
 
 /** A yard as it grows, in its house's axes: from u0 to u1 across, from v0 to v1 towards the street. */
 export interface Yard {
@@ -336,22 +337,33 @@ export function cutFields(
   return { pieces: pieces.filter((_, i) => !gone.has(i)), span };
 }
 
-/** A village's fields: of one patchwork over the free land, a share is kept, large ones near the middle first. */
-function patchwork(land: PlotLand, seed: number, boxes: Boxes, share: number): Field[] {
+/**
+ * A village's fields: of one patchwork over the free land, a share is kept, large ones near the middle first.
+ * `clear` keeps them off what `boxes` does not tell of.
+ */
+export function patchwork(
+  land: Pick<PlotLand, "outline" | "network" | "dry" | "slope">,
+  seed: number,
+  boxes: Boxes,
+  share: number,
+  sizes: Sizes = VILLAGE,
+  clear?: (b: Box) => boolean,
+): Field[] {
   const { outline, network } = land;
   const yaw = streetYaw(outline, network) ?? longAxis(outline);
   const free = (b: Box): boolean => {
     const r = radiusOf(b) + 1;
     return !boxes.some(b.x - r, b.y - r, b.x + r, b.y + r, (o) => overlap(b, o, 1))
       && !network.touches(b, 1.5)
+      && (!clear || clear(b))
       && everywhere(b, 12, (x, y) => land.dry(x, y) && !(land.slope(x, y) > ARABLE));
   };
-  const { pieces, span: [a0, a1, b0, b1] } = cutFields(outline, yaw, { long: LONG, short: SHORT, small: SMALL }, mix(seed, 100), free);
+  const { pieces, span: [a0, a1, b0, b1] } = cutFields(outline, yaw, sizes, mix(seed, 100), free);
 
   // Far from the middle and small are left out first.
   const radius = Math.hypot(a1 - a0, b1 - b0) / 2;
   const rank = (p: Piece): number =>
-    Math.hypot((p.a0 + p.a1 - a0 - a1) / 2, (p.b0 + p.b1 - b0 - b1) / 2) / radius - Math.sqrt((p.a1 - p.a0) * (p.b1 - p.b0)) / (2 * LONG);
+    Math.hypot((p.a0 + p.a1 - a0 - a1) / 2, (p.b0 + p.b1 - b0 - b1) / 2) / radius - Math.sqrt((p.a1 - p.a0) * (p.b1 - p.b0)) / (2 * sizes.long);
   return pieces.sort((p, q) => rank(p) - rank(q))
     .slice(0, Math.round(clamp(share) * pieces.length))
     .map((p) => ({ box: boxOf(p, yaw), seed: p.seed, kind: "meadow" }));
@@ -406,7 +418,7 @@ export function enclose(
   land: Pick<PlotLand, "network" | "dry">,
   borders: Borders,
   buildings: Boxes,
-  homes: readonly Yard[],
+  homes: readonly Pick<Yard, "rect" | "home" | "farm" | "seed">[],
   fields: readonly Field[],
   fencing: Fencing,
 ): Border[] {
@@ -488,6 +500,16 @@ export function enclose(
 
 export const plotOf = ({ x, y, yaw, width, depth }: Box, kind: PlotKind, seed: number): Plot => ({ x, y, yaw, width, depth, kind, seed });
 
+/** A village's borders: half its meadows fenced all round, and hedges along some sides of the other fields. */
+export function villageFencing(borders: Borders): Fencing {
+  const fences = borders !== "hedges", hedges = borders !== "fences";
+  return {
+    whole: (f) => fences && f.kind === "meadow" && unit(f.seed, 63) < 0.5,
+    side: (f, i) => (hedges && unit(f.seed, 64 + i) < 0.6 ? "hedge" : null),
+    step: 1,
+  };
+}
+
 export function layPlots(land: PlotLand, seed: number, settings: GrowthSettings): { plots: Plot[]; borders: Border[] } {
   const boxes = new Boxes();
   const block = (b: Pick<Lot, "x" | "y" | "yaw" | "width" | "depth">): Box => {
@@ -512,11 +534,6 @@ export function layPlots(land: PlotLand, seed: number, settings: GrowthSettings)
   // Borders last, and only buildings keep them off: a yard's own lines run round it.
   const solid = new Boxes();
   for (const b of buildings.flat()) solid.add(b);
-  const fences = settings.borders !== "hedges", hedges = settings.borders !== "fences";
-  const borders = enclose(land, settings.borders, solid, homes, fields, {
-    whole: (f) => fences && f.kind === "meadow" && unit(f.seed, 63) < 0.5,
-    side: (f, i) => (hedges && unit(f.seed, 64 + i) < 0.6 ? "hedge" : null),
-    step: 1,
-  });
+  const borders = enclose(land, settings.borders, solid, homes, fields, villageFencing(settings.borders));
   return { plots, borders };
 }
