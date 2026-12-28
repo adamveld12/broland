@@ -2,11 +2,34 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 973 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 978 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## One card to fly Bushwhacker from
+
+<p class="h-label"><time datetime="2026-12-28T00:08">Monday 28 December, 00:08</time></p>
+
+The flight readings, navigation, players and controls are now tabs of one card in the corner. A goal airfield is marked in the world, a gear opens the settings with a scale for the interface, and H hides it all. The editor and time controls are gone from the game.
+
+<div class="gallery">
+<figure><a href="../images/log/27-2115-3kb0mi.webp"><img src="../images/log/small/27-2115-3kb0mi.webp" width="640" height="335" alt="A settings panel open in the middle, with interface scale at 150 %, beside the card with switches for assistance and lights."></a><figcaption>Settings at 150 %, beside the controls tab.<details><summary>Settings test · JoinedCheck · 185k tokens · 50 tool calls</summary>27 December, 21:15. Asked: “with real clicks and keys: join, fly; screenshot Flight, Nav, Players tabs; players&#x27; planes and names visible; open settings (own plane frozen, others moving, Close button and Escape restore); Keys card; goal marker and edge arrow; H twice (all UI including names and goal hidden, then back); Plane and airfield returns …”</details></figcaption></figure>
+<figure><a href="../images/log/27-2111-1kihjk.webp"><img src="../images/log/small/27-2111-1kihjk.webp" width="640" height="335" alt="A plane over forest, a marker reading Larch Ridge 13.8 km on a far hill, and a card listing airfields with distance and bearing."></a><figcaption>The navigation tab, with the goal marked on a far ridge.<details><summary>Navigation test · JoinedCheck · 185k tokens · 50 tool calls</summary>27 December, 21:11. Asked: “with real clicks and keys: join, fly; screenshot Flight, Nav, Players tabs; players&#x27; planes and names visible; open settings (own plane frozen, others moving, Close button and Escape restore); Keys card; goal marker and edge arrow; H twice (all UI including names and goal hidden, then back); Plane and airfield returns …”</details></figcaption></figure>
+</div>
+
+## Flying together in Bushwhacker
+
+<p class="h-label"><time datetime="2026-12-28T00:08">Monday 28 December, 00:08</time></p>
+
+The bush planes game is now Bushwhacker, and others can fly in it with you. A lobby takes your name and shows who is on and closest, then turns your plane before you as you pick its gear and airfield. In flight the other players' planes carry their names and distances. Fly with others at [bushwhacker.vdhsn.com](https://bushwhacker.vdhsn.com), where the relay serves the game itself. The players in these pictures are simulated.
+
+<div class="gallery">
+<figure><a href="../images/log/27-2115-3fesd6.webp"><img src="../images/log/small/27-2115-3fesd6.webp" width="640" height="335" alt="A yellow plane on a runway, with other planes ahead and beside it, each marked with a name and a distance."></a><figcaption>Other players&#x27; planes, with their names.<details><summary>Multiplayer test · JoinedCheck · 185k tokens · 50 tool calls</summary>27 December, 21:15. Asked: “with real clicks and keys: join, fly; screenshot Flight, Nav, Players tabs; players&#x27; planes and names visible; open settings (own plane frozen, others moving, Close button and Escape restore); Keys card; goal marker and edge arrow; H twice (all UI including names and goal hidden, then back); Plane and airfield returns …”</details></figcaption></figure>
+<figure><a href="../images/log/27-2108-2lnnft.webp"><img src="../images/log/small/27-2108-2lnnft.webp" width="640" height="335" alt="A table of four players with their planes and distances, beside a yellow bush plane shown turning above choices of landing gear and airfield."></a><figcaption>Who is closest, and the choice of a plane, gear and airfield.<details><summary>Lobby test · JoinedCheck · 185k tokens · 50 tool calls</summary>27 December, 21:08. Asked: “with real clicks and keys: join, fly; screenshot Flight, Nav, Players tabs; players&#x27; planes and names visible; open settings (own plane frozen, others moving, Close button and Escape restore); Keys card; goal marker and edge arrow; H twice (all UI including names and goal hidden, then back); Plane and airfield returns …”</details></figcaption></figure>
+<figure><a href="../images/log/27-2106-34sl03.webp"><img src="../images/log/small/27-2106-34sl03.webp" width="640" height="335" alt="A name field and a Join button over a runway, above an empty table of players."></a><figcaption>The lobby asks for a name.<details><summary>Lobby test · JoinedCheck · 185k tokens · 50 tool calls</summary>27 December, 21:06. Asked: “with real clicks and keys: join, fly; screenshot Flight, Nav, Players tabs; players&#x27; planes and names visible; open settings (own plane frozen, others moving, Close button and Escape restore); Keys card; goal marker and edge arrow; H twice (all UI including names and goal hidden, then back); Plane and airfield returns …”</details></figcaption></figure>
+</div>
 
 ## A fleet for the bush planes
 
