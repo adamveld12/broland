@@ -89,5 +89,8 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 - [Crossing preload: timing](design/crossing-preload-timing.md)
 - [Weather from causes](design/weather-causes.md): heat, pressure and wind
 - [Weather from causes: build plan](design/weather-causes-plan.md)
+- [Towns: growth](design/towns-growth.md): villages that follow the land, and what all towns share
+- [Towns: cells](design/towns-cells.md): compact old towns
+- [Towns: street field](design/towns-street-field.md): planned towns and cities
 
 Procedures for coding agents are in `.agents/skills/`.
