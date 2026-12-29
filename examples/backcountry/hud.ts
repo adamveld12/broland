@@ -28,7 +28,7 @@ export function startCard(ui: HTMLElement, locations: readonly Location[], on: {
   restore(): void;
 }) {
   const { root, body } = card(ui, "start", "Backcountry");
-  element(body, "p", "", "Choose a vehicle and where to start. Drive over anything you like; trees do not give way.");
+  element(body, "p", "", "Choose a vehicle and where to start. Drive over anything you like; trees, fences, hedges and houses do not give way.");
   const home = (vehicle: Spec): Location =>
     (vehicle.id === "dune" ? locations.find((l) => l.biome === "desert") : undefined)
     ?? locations.find((l) => l.vehicle === vehicle.id)

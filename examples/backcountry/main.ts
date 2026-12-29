@@ -28,6 +28,8 @@ async function start(broland: Broland): Promise<void> {
     probe: sim.probe(),
     trees: (at, radius) => sim.trees(at, radius),
     rails: (at, radius) => sim.rails(at, radius),
+    borders: (at, radius) => sim.collision.borders(at, radius),
+    buildings: (at, radius) => sim.collision.buildings(at, radius),
     press: (from, to, width, load) => sim.press(from, to, width, load),
   };
 

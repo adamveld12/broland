@@ -1,10 +1,11 @@
 /**
  * One vehicle as a rigid body in surface axes: a spring and damper and a
  * slipping tire at every wheel, hard points that carry it when it rolls over,
- * and tree trunks as solid cylinders. Fixed substeps over ground read once a
- * frame and carried on by its slope.
+ * tree trunks as solid cylinders, rails, fences and hedges as walls and houses as
+ * upright boxes. Fixed substeps over ground read once a frame and carried on by
+ * its slope.
  */
-import type { Point, Probe, Rail, Sample, SurfaceKind, Tree } from "../../src/sim/index.ts";
+import type { BorderCollider, BuildingBlock, BuildingCollider, Point, Probe, Rail, Sample, SurfaceKind, Tree } from "../../src/sim/index.ts";
 import type { Spec, Vec3 } from "./fleet.ts";
 import { drive, powertrain, type Command, type Powertrain } from "./powertrain.ts";
 import { add, clamp, cross, dot, flat, length, map3, R, scale, sub, unit } from "./vec.ts";
@@ -38,6 +39,8 @@ export interface World {
   probe: Probe;
   trees(at: Vec3, radius: number): readonly Tree[];
   rails(at: Vec3, radius: number): readonly Rail[];
+  borders(at: Vec3, radius: number): readonly BorderCollider[];
+  buildings(at: Vec3, radius: number): readonly BuildingCollider[];
   press(from: Point, to: Point, width: number, load: number): void;
 }
 
@@ -73,7 +76,7 @@ export interface Vehicle {
   surface: SurfaceKind;
   flooded: boolean;
   /** What gave the last blow, its speed, m/s, and seconds since. */
-  blow: { from: "Tree" | "Rail"; speed: number; age: number };
+  blow: { from: "Tree" | "Rail" | "Fence" | "Hedge" | "Building"; speed: number; age: number };
 }
 
 /** The height and fore-and-aft place of the centre of mass in the model. */
@@ -151,7 +154,7 @@ function hardPoints(spec: Spec): { at: Vec3; wheel: number | null }[] {
   }))];
 }
 
-/** The boxes that trees and rails meet: the body's, and one over the wheels. */
+/** The boxes that trees, rails, fences and houses meet: the body's, and one over the wheels. */
 function solids(spec: Spec): Spec["boxes"] {
   const x = Math.max(...spec.wheels.map((w) => Math.abs(w.center[0]))) * 2 + spec.width;
   const z = spec.wheels.map((w) => w.center[2]);
@@ -228,11 +231,50 @@ function strike(v: Vehicle, moments: Vec3, tree: Tree, box: Spec["boxes"][number
   rebound(v, moments, contact, normal, depth, "Tree");
 }
 
+/** Half a box's size as seen along `d`. */
+const halfAlong = (v: Vehicle, { size }: Spec["boxes"][number], d: Vec3): number =>
+  [v.right, v.up, v.back].reduce((sum, axis, i) => sum + Math.abs(dot(axis, d)) * size[i] / 2, 0);
+
+/** The side or corner of a box furthest against `normal`; a side that lies square to it touches at its middle. */
+const touching = (v: Vehicle, { size }: Spec["boxes"][number], middle: Vec3, normal: Vec3): Vec3 =>
+  [v.right, v.up, v.back].reduce((p, axis, i) => add(p, axis, -clamp(5 * dot(axis, normal), -1, 1) * size[i] / 2), middle);
+
+/** A blow from the walls of a house: the body leaves by the shortest way out, level with the ground. */
+function crash(v: Vehicle, moments: Vec3, block: BuildingBlock, box: Spec["boxes"][number], h: number): void {
+  const vertical = unit(v.position);
+  const middle = placed(v, box.center);
+  const from = sub(middle, block.foot);
+  const rise = altitude(middle) - altitude(block.foot), tall = halfAlong(v, box, vertical);
+  if (rise - tall > block.height || rise + tall < 0) return;
+  let depth = Infinity, normal: Vec3 = vertical, corner = false;
+  // Two boxes are apart if a side of either has all of the other in front of it.
+  for (const [i, axis] of [block.right, block.front, v.right, v.up, v.back].entries()) {
+    const level = flat(axis, vertical);
+    // One that points up or down has no side to leave by.
+    if (length(level) < 0.1) continue;
+    const way = unit(level), apart = dot(from, way);
+    const overlap = halfAlong(v, box, way) - Math.abs(apart)
+      + Math.abs(dot(block.right, way)) * block.halfWidth + Math.abs(dot(block.front, way)) * block.halfDepth;
+    if (overlap <= 0) return;
+    if (overlap >= depth) continue;
+    depth = overlap;
+    normal = apart < 0 ? scale(way, -1) : way;
+    corner = i > 1;
+  }
+  // A side of the body met a corner of the house, or the other way round.
+  const contact = corner
+    ? add(add(add(block.foot, vertical, rise),
+      block.right, clamp(5 * dot(block.right, normal), -1, 1) * block.halfWidth),
+      block.front, clamp(5 * dot(block.front, normal), -1, 1) * block.halfDepth)
+    : touching(v, box, middle, normal);
+  rebound(v, moments, contact, normal, Math.min(depth, length(v.velocity) * h + 0.02), "Building");
+}
+
 /**
- * A blow from a rail, a wall with no far side: the body goes back to the side its
- * centre of mass is on, which no substep is long enough to carry across.
+ * A blow from a rail, fence or hedge, a wall with no far side: the body goes back to the
+ * side its centre of mass is on, which no substep is long enough to carry across.
  */
-function scrape(v: Vehicle, moments: Vec3, rail: Rail, box: Spec["boxes"][number], h: number): void {
+function scrape(v: Vehicle, moments: Vec3, rail: Rail, thickness: number, name: Vehicle["blow"]["from"], box: Spec["boxes"][number], h: number): void {
   const vertical = unit(v.position);
   const middle = placed(v, box.center);
   const run = flat(sub(rail.b, rail.a), vertical);
@@ -240,20 +282,16 @@ function scrape(v: Vehicle, moments: Vec3, rail: Rail, box: Spec["boxes"][number
   const along = unit(run);
   let normal = unit(cross(vertical, along));
   if (dot(sub(v.position, rail.a), normal) < 0) normal = scale(normal, -1);
-  const axes = [v.right, v.up, v.back];
-  /** Half the box's size as seen along `d`. */
-  const half = (d: Vec3): number => axes.reduce((sum, axis, i) => sum + Math.abs(dot(axis, d)) * box.size[i] / 2, 0);
+  const half = (d: Vec3): number => halfAlong(v, box, d);
   const from = sub(middle, rail.a);
-  const depth = half(normal) - dot(from, normal);
+  const depth = half(normal) + thickness / 2 - dot(from, normal);
   const at = dot(from, along);
   const rise = altitude(middle) - altitude(rail.a);
   if (depth <= 0 || at + half(along) < 0 || at - half(along) > long) return;
   // A road that passes under a deck passes under its rails.
   if (rise - half(vertical) > rail.height || rise + half(vertical) < -0.3) return;
-  // The side or corner nearest the rail; a side that lies along it touches at its middle.
-  const contact = axes.reduce((p, axis, i) => add(p, axis, -clamp(5 * dot(axis, normal), -1, 1) * box.size[i] / 2), middle);
   // A rail's end struck from the side would otherwise move the body its whole width at once.
-  rebound(v, moments, contact, normal, Math.min(depth, length(v.velocity) * h + 0.02), "Rail");
+  rebound(v, moments, touching(v, box, middle, normal), normal, Math.min(depth, length(v.velocity) * h + 0.02), name);
 }
 
 /** Moves the body `depth` metres out along `normal`, and takes the speed with which it closed. */
@@ -302,8 +340,11 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
   const points = [...feet, ...corners];
   const samples = world.probe.sample(points);
   const land = ground(points, samples, unit(v.position), n);
-  const trees = world.trees(v.position, 12 + length(v.velocity) * dt);
-  const rails = world.rails(v.position, 12 + length(v.velocity) * dt);
+  const about = 12 + length(v.velocity) * dt;
+  const trees = world.trees(v.position, about);
+  const rails = world.rails(v.position, about);
+  const borders = world.borders(v.position, about);
+  const blocks = world.buildings(v.position, about).flatMap((building) => building.blocks);
   const rolling = spec.engine.rolling;
   const loads = new Array<number>(n).fill(0);
   let deepest = 0;
@@ -428,7 +469,13 @@ export function step(v: Vehicle, world: World, input: Input, dt: number): void {
       for (const solid of boxes) strike(v, moments, tree, solid, h);
     }
     for (const rail of rails) {
-      for (const solid of boxes) scrape(v, moments, rail, solid, h);
+      for (const solid of boxes) scrape(v, moments, rail, 0, "Rail", solid, h);
+    }
+    for (const border of borders) {
+      for (const solid of boxes) scrape(v, moments, border, border.thickness, border.kind === "fence" ? "Fence" : "Hedge", solid, h);
+    }
+    for (const block of blocks) {
+      for (const solid of boxes) crash(v, moments, block, solid, h);
     }
   }
 
