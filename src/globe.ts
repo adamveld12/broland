@@ -317,7 +317,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   });
   yield;
   const plants = new Plants(device, body, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
-  const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), townSection(towns), cloudField.weather.section, air.section], navigator });
+  const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), townSection(towns), cloudField.weather.section, air.section], navigator, weather: cloudField.weather });
 
   // Keep the first view of a place clear of trees and shrubs.
   const clearView = (): void => {

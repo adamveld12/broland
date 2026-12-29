@@ -53,7 +53,7 @@ The jet and the transports need long airfields, of 2000 m or more (`LONG` in `ai
 
 ## 9. Choose before you fly
 
-`lobby.ts` is the screen at the start: a name and who is on, then the plane, its gear and the airfield. `net.ts` asks the relay who is closest, joins over WebRTC and sends the plane's state ten times a second; without a relay you fly alone. `turntable.ts` shows the chosen plane turning in a canvas of its own, with the small renderer of `examples/shared/draw.ts` and not the engine's.
+`lobby.ts` is the screen at the start: a name and who is on, then the plane, its gear and the airfield, and, when you fly alone, the weather. `skies.ts` lists the weathers, and `broland.world.sky` shows the chosen one without saving it, so that the next visit and a joined flight have the usual sky. `net.ts` asks the relay who is closest, joins over WebRTC and sends the plane's state ten times a second; without a relay you fly alone. `turntable.ts` shows the chosen plane turning in a canvas of its own, with the small renderer of `examples/shared/draw.ts` and not the engine's.
 
 The lobby is a dialog over the whole view. While it is not hidden, the game keeps every key from the engine, so that they go to the name being typed.
 

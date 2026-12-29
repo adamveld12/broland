@@ -20,7 +20,7 @@ mise exec -- bunx serve dist-examples/bushwhacker
 | Torren T4, four-engine transport | Long airfields that are not snow |
 | Torren T4 Polar, with skis and wheels | Skis: the long snow field. Wheels: the other long airfields |
 
-The lobby asks for a name and shows who is on. After joining, or with **Fly alone** when the server does not answer, it picks the aircraft, its gear, the airfield and whether to start on the runway or in the air (150 m up for the bush plane, 500 m for the others). Airfields that do not suit are greyed out. The bush plane's gear can also be changed on the **Flight** tab while it stands still on an airfield that suits the new gear.
+The lobby asks for a name and shows who is on. After joining, or with **Fly alone**, it picks the aircraft, its gear, the airfield and whether to start on the runway or in the air (150 m up for the bush plane, 500 m for the others). Airfields that do not suit are greyed out. Alone, you also pick the weather: Fair (as always), Windy, Stormy or Night. Those who join fly in the usual weather. The bush plane's gear can also be changed on the **Flight** tab while it stands still on an airfield that suits the new gear.
 
 ## In flight
 

@@ -5,6 +5,7 @@
 import type { Body } from "../bodies/body.ts";
 import type { CameraState, Navigator } from "../nav/index.ts";
 import type { Section, SectionData } from "../studio/types.ts";
+import type { Weather, WeatherSettings } from "../weather/index.ts";
 import { decode, encode, type WorldDocument } from "./file.ts";
 import { readSaved, writeSaved } from "./store.ts";
 
@@ -26,6 +27,16 @@ export interface WorldStatus {
 export interface WorldOptions {
   readonly sections: readonly Section[];
   readonly navigator: Navigator;
+  readonly weather: Weather;
+}
+
+/** A weather and a clock that are shown in place of the world's own, and not saved. */
+export interface Sky {
+  /** Seconds of the clock, as `sim.time`. */
+  readonly time?: number;
+  readonly weather?: Partial<WeatherSettings>;
+  /** Seconds of that weather gone by when it is shown; 0 if left out. */
+  readonly weatherTime?: number;
 }
 
 export class World {
@@ -46,6 +57,8 @@ export class World {
   private pose = "";
   /** Where the camera was when it left for another world. */
   private left: CameraState | null = null;
+  /** The world's own weather and clocks while a passing sky is shown; they are what is saved. */
+  private own: { readonly weather: SectionData; readonly time: number; readonly weatherTime: number } | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
@@ -124,7 +137,29 @@ export class World {
   }
 
   private get camera(): CameraState {
-    return this.left ?? this.options.navigator.saveState();
+    const camera = this.left ?? this.options.navigator.saveState();
+    return this.own ? { ...camera, time: this.own.time, weatherTime: this.own.weatherTime } : camera;
+  }
+
+  /**
+   * Shows another sky without making it the world's; null brings the world's own
+   * back. The weather starts at a set time of its own, so that a seed always gives the same.
+   */
+  async sky(sky: Sky | null): Promise<void> {
+    await this.run(async () => {
+      const { navigator, weather: { section } } = this.options;
+      const state = navigator.saveState();
+      const own = this.own ?? { weather: await section.save(), time: state.time, weatherTime: state.weatherTime };
+      let shown = own.weather, { weatherTime } = own;
+      if (sky) {
+        shown = { json: { ...(own.weather.json as object), ...sky.weather, offset: 0, windShift: 0 } };
+        weatherTime = sky.weatherTime ?? 0;
+      }
+      await section.load(shown);
+      this.own = sky ? own : null;
+      navigator.loadState({ ...state, weatherTime });
+      navigator.setTime(sky?.time ?? own.time);
+    });
   }
 
   private readonly hidden = (): void => {
@@ -154,6 +189,7 @@ export class World {
 
   /** The user chose this world, so it may replace a save that could not be read. */
   private adopt(): void {
+    this.own = null;
     if (this.error !== ELSEWHERE) {
       this.blocked = false;
       this.error = null;
@@ -171,6 +207,7 @@ export class World {
   private async document(): Promise<WorldDocument> {
     const sections = new Map<string, SectionData>();
     for (const section of this.options.sections) sections.set(section.key, await section.save());
+    if (this.own) sections.set(this.options.weather.section.key, this.own.weather);
     return { name: this.title, planets: [{ seed: this.body.seed, sections }], camera: this.camera };
   }
 

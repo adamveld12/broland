@@ -1,14 +1,16 @@
 /**
  * The screen before a flight, over the whole view: first a name and who is on,
- * then the plane, its landing gear and the airfield.
+ * then the plane, its landing gear and the airfield, and alone the weather.
  */
 import type { Vec3 } from "../../../src/contracts.ts";
 import { button, card, element, table } from "../../../src/shell/dom.ts";
 import { choiceRow, selectRow, textRow } from "../../../src/studio/controls.ts";
+import type { Sky } from "../../../src/world/index.ts";
 import type { Airfield } from "./airfields-shared.ts";
 import type { Gear, PlaneId } from "./flight.ts";
 import { describe, GEARS, suits } from "./hud.ts";
 import { join, whoIsOn, type Link, type Player } from "./net.ts";
+import { SKIES } from "./skies.ts";
 import { turntable } from "./turntable.ts";
 
 type Aircraft = "bush" | Exclude<PlaneId, Gear>;
@@ -39,6 +41,8 @@ function starts(plane: PlaneId, skis: boolean, field: Airfield): boolean {
 
 export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
   choose(plane: PlaneId, field: Airfield, air: boolean): void;
+  /** The sky to show: null for the world's own, which all who have joined share. */
+  sky(sky: Sky | null): void;
   fly(): void;
   restore(): void;
   /** The connection ended. */
@@ -114,6 +118,13 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
     on.choose(plane(), field, air);
   });
   from.set("ground");
+  let sky = SKIES[0];
+  const weather = selectRow(body, "Weather", SKIES.map(({ name }) => [name, name] as const), (name) => {
+    sky = SKIES.find((s) => s.name === name)!;
+    on.sky(sky.sky);
+  });
+  weather.set(sky.name);
+  const skies = weather.row.querySelector("select")!;
   const note = element(body, "p");
   note.setAttribute("role", "status");
   const actions = element(body, "div", "actions");
@@ -124,7 +135,7 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
   }, "h-button primary");
   const restore = button(actions, "Restore airfields", on.restore);
   restore.title = "Loads the game's world again, undoing your edits";
-  go.disabled = restore.disabled = true;
+  go.disabled = restore.disabled = skies.disabled = true;
 
   /** Shows the chosen plane and the airfields it may start from. */
   function fill(): void {
@@ -151,14 +162,16 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
   }
 
   let link: Link | null = null;
-  /** Whether the relay answers, whether a join is under way, and whether the last one failed. */
-  let online = false, joining = false, failed = false;
+  /** Whether the relay answers, and whether a join is under way. */
+  let online = false, joining = false;
 
   /** The first step, or the second. */
   function stage(ready: boolean): void {
     root.classList.toggle("choosing", ready);
     entry.parentElement!.hidden = ready;
     hangar.hidden = !ready;
+    weather.row.hidden = link !== null;
+    if (ready) on.sky(link ? null : sky.sky);
     stand.run(ready && !root.hidden);
     update();
     focus();
@@ -173,7 +186,7 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
   function update(): void {
     enter.disabled = !online || joining;
     enter.textContent = joining ? "Joining…" : "Join";
-    solo.hidden = joining || (online && !failed);
+    solo.disabled = joining;
   }
 
   async function submit(): Promise<void> {
@@ -184,7 +197,6 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
       return;
     }
     joining = true;
-    failed = false;
     trouble.textContent = "";
     update();
     try {
@@ -198,7 +210,6 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
       link.plane(plane());
       stage(true);
     } catch (error) {
-      failed = true;
       trouble.textContent = (error as Error).message;
     }
     joining = false;
@@ -250,7 +261,7 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
     /** Once the world is loaded. */
     ready(): void {
       note.textContent = "";
-      go.disabled = restore.disabled = false;
+      go.disabled = restore.disabled = skies.disabled = false;
       pick();
     },
     /** Again, from a flight. */

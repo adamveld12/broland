@@ -20,6 +20,7 @@ import { Simulators } from "./sim/index.ts";
 import { Studio } from "./studio/index.ts";
 import { SettingsTab } from "./studio/settings.ts";
 import { TESTING, TestPage } from "./testing.ts";
+import type { Sky } from "./world/index.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
   // Set once the world exists, which is before the first frame asks.
@@ -129,6 +130,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
       return crossing.globe.world!.name;
     },
     load: (file: Blob) => studio.replace(() => crossing.globe.world!.import(file)),
+    sky: (sky: Sky | null) => crossing.globe.world!.sky(sky),
   };
   Object.defineProperties(broland, {
     world: { get: () => (crossing.globe.world ? world : undefined) },

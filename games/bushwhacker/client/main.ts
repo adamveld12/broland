@@ -4,6 +4,7 @@
  * airfields, and keeps score.
  */
 import type { Vec3 } from "../../../src/contracts.ts";
+import type { Sky } from "../../../src/world/index.ts";
 import type { Broland } from "../../../examples/shared/broland.ts";
 import { loadGlb, painter, type Model } from "../../../examples/shared/model.ts";
 import { discs, type Disc } from "../../../examples/shared/spin.ts";
@@ -93,8 +94,13 @@ async function start(broland: Broland): Promise<void> {
   let message = "";
   let last = performance.now();
   const probe = sim.probe();
+  /** The sky a solo flight has chosen, or null for the world's own. */
+  let shown: Sky | null = null;
   const menu = lobby(ui, AIRFIELDS, {
     choose: (chosen, field, air) => void choose(chosen, field, air),
+    sky(sky) {
+      if (sky !== shown) void broland.world?.sky(shown = sky);
+    },
     fly() {
       flying = flown = true;
       // A plane in the air has flown on by itself under the card.
@@ -217,6 +223,8 @@ async function start(broland: Broland): Promise<void> {
   async function restore(): Promise<void> {
     menu.say("Loading the airfields…");
     await broland.world!.load(await (await fetch("airfields.planet")).blob());
+    // The world's own sky came with it.
+    if (shown) await broland.world!.sky(shown);
     menu.say("");
     startOver();
   }

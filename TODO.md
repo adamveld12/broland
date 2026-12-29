@@ -6,7 +6,7 @@ What BROLAND's API lacks for people who build simulators and games on it, groupe
 
 Also see Any game.
 
-- [ ] Setting the time of day and the weather (also the bush plane game). The sailing game picks a daylight spot with suitable wind from 12 fixed places instead. [`examples/sailing/main.ts`]
+- [x] Setting the time of day and the weather: `broland.world.sky`, which the bush plane game uses. The sailing game still picks a daylight spot with suitable wind from 12 fixed places instead. [`src/world/index.ts`, `examples/sailing/main.ts`]
 - [x] A way to keep the sea out of a hull: `sim.hull`. [`src/ocean/wake.ts`]
 - [ ] A way to tell a camera jump from a clock or weather jump. `step.jumped` covers both, so the game ignores it to avoid restarting the boat (the bush plane game does the same). [`examples/sailing/main.ts`, `src/sim/index.ts`]
 - [ ] A way to turn off the engine's mouse capture and movement keys (also the bush plane game). The game blocks the click itself. [`examples/sailing/main.ts`, `src/nav/input.ts`]
@@ -21,7 +21,7 @@ Also see Any game.
 
 ## Bush plane game
 
-Also see Sailing game (time and weather, mouse capture, shadows, jumps) and Any game.
+Also see Sailing game (mouse capture, shadows, jumps) and Any game.
 
 - [ ] Lights of a game's own that light the ground and things near them. The aircraft's taxi and landing lights only glow. [`examples/shared/model.ts`, `games/bushwhacker/client/rig.ts`]
 - [ ] Runway or road grade set by a game. The world script overwrites the road's height profile itself. [`games/bushwhacker/client/airfields.ts`]
