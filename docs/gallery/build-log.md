@@ -2,11 +2,22 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 992 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 994 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## Lighter buildings and a round of town fixes
+
+<p class="h-label"><time datetime="2026-12-28T19:58">Monday 28 December, 19:58</time></p>
+
+In development: a review of old towns and building collision found twelve faults. Buildings are drawn from one shared mesh again: in a town of 1,757, the median upload for a square fell from 161 KB to 7 KB and their GPU buffers from 5.7 MB to 0.3 MB. Old-town streets now stay out of water and off existing buildings, two towns asked for at once both finish, and placements near the poles face the right way.
+
+<div class="gallery">
+<figure><a href="../images/log/28-1940-2smff6.webp"><img src="../images/log/small/28-1940-2smff6.webp" width="640" height="360" alt="An old town of red roofs around a church, with fields and savanna trees around it."></a><figcaption>An old town made after the fixes.<details><summary>Checking the combined fixes · main agent · 427k tokens · 142 tool calls</summary>28 December, 19:40. Asked: “add a build log entry + update docs for this”</details></figcaption></figure>
+<figure><a href="../images/log/28-1934-23l4fz.webp"><img src="../images/log/small/28-1934-23l4fz.webp" width="640" height="360" alt="Snowy roofs, chimneys and windows of old houses around hedged yards, seen from low over the town."></a><figcaption>From low over a dense town in snow, drawn from the one shared mesh.<details><summary>Checking how the shared mesh looks · main agent · 427k tokens · 142 tool calls</summary>28 December, 19:34. Asked: “add a build log entry + update docs for this”</details></figcaption></figure>
+</div>
 
 ## Collision queries for buildings
 
