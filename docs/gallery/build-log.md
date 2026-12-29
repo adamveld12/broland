@@ -12,11 +12,26 @@ Some sights need the right moment. These pages give exact times: [solar eclipse]
 
 <p class="h-label"><time datetime="2026-12-28T19:58">Monday 28 December, 19:58</time></p>
 
-In development: a review of old towns and building collision found twelve faults. Buildings are drawn from one shared mesh again: in a town of 1,757, the median upload for a square fell from 161 KB to 7 KB and their GPU buffers from 5.7 MB to 0.3 MB. Old-town streets now stay out of water and off existing buildings, two towns asked for at once both finish, and placements near the poles face the right way.
+In development: a review of old towns and building collision found twelve faults. The largest was speed. The collision work had turned every square of a town into its own list of triangles, made on the processor and sent to the GPU in one go. Buildings are instances again: one shared 58 KB mesh, and 144 bytes of measures for each part of a building, from which the vertex shader makes its shape. Collision works from the same formula, and over 4,000 random buildings the drawn faces agree with it to within 2 µm.
+
+Measured on a dense old town of 1,757 buildings:
+
+| | Before collision | With collision | Now |
+|---|---|---|---|
+| Sent for one square, median | 3.2 KB | 161 KB | 7.2 KB |
+| Sent for one square, largest | 7.0 KB | 350 KB | 15.8 KB |
+| Building buffers on the GPU | 115 KB | 5.65 MB | 312 KB |
+| Time to make one square's mesh, mean | 0.3 ms | 1.5 ms | 0.2 ms |
+| Time to make one square's mesh, worst | 1 ms | 5 ms | 1 ms |
+| All GPU memory | 1.437 GB | 1.443 GB | 1.437 GB |
+
+That is 22 times less to send for the median square and 18 times less building memory. Frame time did not change measurably: the shortest GPU frame was 12 to 13 ms in all three, over the 7 ms limit on the test machine even with no town. The largest square is still more than the few KB a frame that is aimed at. Also cheaper, though not timed: asking which buildings are near no longer makes triangles, old-town street heights are read once instead of twice, and a house far from any road is checked with 1 road lookup instead of 9. Near a road it takes more, up to 35 for a building 100 m wide.
+
+The other fixes: old-town streets stay out of water and off existing buildings, two towns asked for at once both finish, and placements near the poles face the right way.
 
 <div class="gallery">
-<figure><a href="../images/log/28-1940-2smff6.webp"><img src="../images/log/small/28-1940-2smff6.webp" width="640" height="360" alt="An old town of red roofs around a church, with fields and savanna trees around it."></a><figcaption>An old town made after the fixes.<details><summary>Checking the combined fixes · main agent · 427k tokens · 142 tool calls</summary>28 December, 19:40. Asked: “add a build log entry + update docs for this”</details></figcaption></figure>
-<figure><a href="../images/log/28-1934-23l4fz.webp"><img src="../images/log/small/28-1934-23l4fz.webp" width="640" height="360" alt="Snowy roofs, chimneys and windows of old houses around hedged yards, seen from low over the town."></a><figcaption>From low over a dense town in snow, drawn from the one shared mesh.<details><summary>Checking how the shared mesh looks · main agent · 427k tokens · 142 tool calls</summary>28 December, 19:34. Asked: “add a build log entry + update docs for this”</details></figcaption></figure>
+<figure><a href="../images/log/28-1940-2smff6.webp"><img src="../images/log/small/28-1940-2smff6.webp" width="640" height="360" alt="An old town of red roofs around a church, with fields and savanna trees around it."></a><figcaption>An old town made after the fixes.<details><summary>Checking the combined fixes · main agent · 33k tokens · 16 tool calls</summary>28 December, 19:40. Asked: “send a subagent to review the PR + code + approach sight unseen and have it make recommendations”</details></figcaption></figure>
+<figure><a href="../images/log/28-1934-23l4fz.webp"><img src="../images/log/small/28-1934-23l4fz.webp" width="640" height="360" alt="Snowy roofs, chimneys and windows of old houses around hedged yards, seen from low over the town."></a><figcaption>From low over a dense town in snow, drawn from the one shared mesh.<details><summary>Checking how the shared mesh looks · main agent · 33k tokens · 16 tool calls</summary>28 December, 19:34. Asked: “send a subagent to review the PR + code + approach sight unseen and have it make recommendations”</details></figcaption></figure>
 </div>
 
 ## Collision queries for buildings
