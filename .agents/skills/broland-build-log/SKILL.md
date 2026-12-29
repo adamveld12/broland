@@ -7,7 +7,7 @@ description: "Add an entry with pictures to BROLAND's build log: which pictures 
 
 `docs/gallery/build-log.md` tells how the engine was built, newest first, with the pictures agents took to check their work. `scripts/build-log.ts` adds to it. Never edit the figures by hand, and never remove old entries.
 
-Add an entry after the work is on `main`, not before: the log says what is there.
+Add an entry after the work is on `main`: the log says what is there. If the user asks for it earlier, begin its text with "In development:".
 
 ## 1. What happened
 
@@ -44,9 +44,27 @@ Write it to a file outside the repository:
 ```
 
 - `at` is when it reached `main`, in local time. The time of a picture is that of its file; give `taken` if it was copied.
-- `text`: one to three plain sentences on what is new for a visitor. Name faults openly. No praise, no numbers of pull requests.
+- `text`: the write-up, in Markdown (see below). Name faults openly. No praise, no numbers of pull requests.
 - `caption`: what the picture shows, only as far as you know it. `context`: what was being tested.
 - `session`: the transcript of the agent that took it. The script counts its tokens (without the cache) and tool calls, and quotes what it was asked.
+
+### The write-up
+
+A reader should learn what is new and how it was done. Use plain words, and a paragraph for each of these that applies:
+
+1. **What is new** for a visitor or for a game, in one to three sentences. It comes first.
+2. **How it works:** the techniques used, by name, and why they were picked over the obvious way. Name the paper or kit, and where the engine differs from it. Say in a few words what a term means.
+3. **Performance:** every change that makes it cheaper or dearer: time per frame or step, data sent to the GPU, memory, number of lookups or draws. For measured numbers give a table with old and new side by side, and say what was measured it on: the scene, its size, and the limit it is held against. Small fixes and work on tools need no table.
+4. **Faults** met on the way, what caused them, and what mended them.
+5. **What is left:** limits, and what was not checked.
+
+Take numbers only from measurements that were made (`broland-measure-performance`, the reports of subagents, commit messages). Never estimate one, and never measure anew just for the log. A gain that was not timed is called "not timed". A small feature may need only the first two paragraphs: do not pad.
+
+A table goes in `text` as Markdown, with a blank line before and after it:
+
+```json
+"text": "What is new.\n\nHow it works.\n\n| | Before | Now |\n|---|---|---|\n| Sent for one square | 161 KB | 7 KB |\n\nWhat that was measured on."
+```
 
 ## 4. Add it and look
 
