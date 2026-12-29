@@ -4,9 +4,7 @@ BROLAND is a planet engine for the browser, in TypeScript and WebGPU. It draws a
 
 ![The planet from orbit](images/planet-orbit.webp)
 
-**[Open the engine](https://broland-docs.surge.sh/engine/)** in a browser with WebGPU: a current Chrome, Edge or Safari. Or play a game built on it: **[Sailing](https://broland-docs.surge.sh/examples/sailing/)**, **[Bush Whacker](https://broland-docs.surge.sh/games/bushwhacker/)** or **[Backcountry](https://broland-docs.surge.sh/examples/backcountry/)**. The **[flight lab](https://broland-docs.surge.sh/examples/flight-lab/)** shows the bush plane game's aircraft and their numbers.
-
-To fly Bush Whacker with others, open **[bushwhacker.vdhsn.com](https://bushwhacker.vdhsn.com)**.
+**[Open the engine](https://broland-docs.surge.sh/engine/)** in a browser with WebGPU: a current Chrome, Edge or Safari. Or play a game built on it: **[Sailing](https://broland-docs.surge.sh/examples/sailing/)**, **[Bush Whacker](https://bushwhacker.vdhsn.com)**, alone or with others, or **[Backcountry](https://broland-docs.surge.sh/examples/backcountry/)**. The **[flight lab](https://broland-docs.surge.sh/examples/flight-lab/)** shows the bush plane game's aircraft and their numbers.
 
 To build on it, import it into [a page of your own](how-to/use-it-in-your-page.md):
 

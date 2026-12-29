@@ -62,7 +62,7 @@ bun run docs
 bunx serve dist-docs
 ```
 
-`scripts/build-docs.ts` makes a page of each file in `docs/`, in the [design system](../reference/design-system.md). The menu is made from the lists in `docs/README.md`. The engine is built into `engine/` and each game of `examples/` into `examples/<name>/`, each `games/<name>/client/` into `games/<name>/`, and the menu links to them.
+`scripts/build-docs.ts` makes a page of each file in `docs/`, in the [design system](../reference/design-system.md). The menu is made from the lists in `docs/README.md`. The engine is built into `engine/` and each game of `examples/` into `examples/<name>/`, and the menu links to them. Bush Whacker is not on the site: the menu links to where its relay serves it.
 
 Each git tag such as `v0.1.0` becomes a version at `engine/<tag>/`, which pages elsewhere [import](use-it-in-your-page.md). To release one, tag a commit of `main`: `git tag -s v0.2.0 -m v0.2.0 && git push origin v0.2.0`. Never move a tag. The build fails when a link leads nowhere or when a page is not in those lists.
 

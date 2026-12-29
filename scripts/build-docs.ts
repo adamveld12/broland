@@ -4,9 +4,8 @@
 // the first page, and its lists of links are the menu. A link that leads
 // nowhere, or a page that the menu leaves out, fails the build. The engine
 // itself goes to engine/, each version of it that has a tag (v1.2.3) to
-// engine/<tag>/, each example in examples/ to examples/<name>/, and each game in
-// games/<name>/client/ to games/<name>/. The site is replaced whole each time,
-// so all versions are built again from their tags.
+// engine/<tag>/, and each example in examples/ to examples/<name>/. The site is
+// replaced whole each time, so all versions are built again from their tags.
 //
 // DOCS_SOURCE: where links to files outside docs/ lead. DOCS_NOTE: shown at the top.
 import { cp, mkdtemp, rm } from "node:fs/promises";
@@ -62,12 +61,13 @@ const files = new Set(new Bun.Glob("images/**").scanSync("docs"));
 
 /** What can be opened and played. */
 const demos = [{ title: "Planet engine", url: "engine/index.html" }];
-const games = ["examples/*/index.html", "games/*/client/index.html"].flatMap((pattern) => [...new Bun.Glob(pattern).scanSync()].sort()).map((file) => posix.dirname(file))
-  .map((source) => ({ source, folder: source.replace(/\/client$/, "") }));
-for (const { source, folder } of games) {
-  const [, title] = (await Bun.file(`${source}/README.md`).text()).match(/^# (.+)/)!;
+const examples = [...new Bun.Glob("examples/*/index.html").scanSync()].sort().map((file) => posix.dirname(file));
+for (const folder of examples) {
+  const [, title] = (await Bun.file(`${folder}/README.md`).text()).match(/^# (.+)/)!;
   demos.push({ title, url: `${folder}/index.html` });
 }
+// Its relay serves the game.
+demos.push({ title: "Bush Whacker", url: "https://bushwhacker.vdhsn.com" });
 
 /** Where a link of a page leads on the site. */
 function resolve(from: string, link: string): string {
@@ -124,7 +124,7 @@ function render(page: Page): string {
     .replaceAll("</table>", "</table></div>");
   const item = (file: string): string =>
     `<li><a href="${root}/${pages.get(file)!.url}"${file === page.file ? ' aria-current="page"' : ""}>${pages.get(file)!.title}</a></li>`;
-  const play = `<section><h2 class="h-label">Open it</h2><ul>${demos.map(({ title, url }) => `<li><a href="${root}/${url}">${title}</a></li>`).join("")}</ul></section>`;
+  const play = `<section><h2 class="h-label">Open it</h2><ul>${demos.map(({ title, url }) => `<li><a href="${/^https:/.test(url) ? url : `${root}/${url}`}">${title}</a></li>`).join("")}</ul></section>`;
   const nav = play + menu.map(({ title, groups }) => `<section><h2 class="h-label">${title}</h2>${groups.map((g) =>
     `${g.title && `<h3>${g.title}</h3>`}<ul>${g.files.map(item).join("")}</ul>`).join("")}</section>`).join("");
   const log = page.sections.some(({ at }) => at);
@@ -194,5 +194,5 @@ for (const [tag] of versions) {
 }
 // Surge then lets pages on other sites load the engine.
 await Bun.write(`${out}/CORS`, "*");
-for (const { folder } of games) await $`bun scripts/build-example.ts ${posix.basename(folder)} ${out}/${folder}`.quiet();
-console.log(`${rendered.length} pages, the engine, ${versions.length} versions of it and ${games.length} games in ${out}`);
+for (const folder of examples) await $`bun scripts/build-example.ts ${posix.basename(folder)} ${out}/${folder}`.quiet();
+console.log(`${rendered.length} pages, the engine, ${versions.length} versions of it and ${examples.length} examples in ${out}`);

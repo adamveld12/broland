@@ -31,7 +31,7 @@ go run .
 
 `curl localhost:8080/healthz` answers `ok`, and `curl 'localhost:8080/lobby?x=0&y=0&z=0'` tells who is on.
 
-To have it serve the game too, build the game (`mise exec -- bun run example bushwhacker /tmp/bushwhacker` in the repository root) and start it with `WEB_DIR=/tmp/bushwhacker`. A page that the relay serves calls that relay. A copy served elsewhere, as on the documentation site, uses `https://bushwhacker.vdhsn.com`, named in `games/bushwhacker/client/net.ts`; `?relay=http://localhost:8080` in its address uses another.
+To have it serve the game too, build the game (`mise exec -- bun run example bushwhacker /tmp/bushwhacker` in the repository root) and start it with `WEB_DIR=/tmp/bushwhacker`. A page that the relay serves calls that relay. A copy served elsewhere uses `https://bushwhacker.vdhsn.com`, named in `games/bushwhacker/client/net.ts`; `?relay=http://localhost:8080` in its address uses another.
 
 ## Settings
 

@@ -1,6 +1,6 @@
 # Build a bush plane game
 
-`games/bushwhacker/client/` is a game beside the engine, and the start of [Bushwhacker](../explanation/bushwhacker.md): a bush plane on wheels, floats or skis, a jet and two transports, airfields in every biome and hops between them. [Play it](https://broland-docs.surge.sh/games/bushwhacker/); its keys and limits are in [its README](https://git.vdhsn.com/adam/planet-engine/src/branch/main/games/bushwhacker/client/README.md), and the [flight lab](https://broland-docs.surge.sh/examples/flight-lab/) shows the aircraft and their numbers. This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
+`games/bushwhacker/client/` is a game beside the engine, and the start of [Bushwhacker](../explanation/bushwhacker.md): a bush plane on wheels, floats or skis, a jet and two transports, airfields in every biome and hops between them. [Play it](https://bushwhacker.vdhsn.com); its keys and limits are in [its README](https://git.vdhsn.com/adam/planet-engine/src/branch/main/games/bushwhacker/client/README.md), and the [flight lab](https://broland-docs.surge.sh/examples/flight-lab/) shows the aircraft and their numbers. This page goes through it in the order you would build it. The calls it uses are in the [simulator API](../reference/simulator-api.md).
 
 ![From the pilot's seat of a yellow bush plane: the gauges, and a runway in the forest ahead](../images/bush-planes.webp)
 
