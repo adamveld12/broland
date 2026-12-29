@@ -24,5 +24,10 @@
   { "name": "Far Ice", "biome": "snow", "surface": "snow", "lat": -69.12449, "lon": -151.87936, "heading": 80, "length": 500, "width": 30 },
   { "name": "Granite Flats", "biome": "shrubland", "surface": "asphalt", "lat": -35.07703, "lon": -165.68138, "heading": 134, "length": 2100, "width": 45 },
   { "name": "Longreach International", "biome": "steppe", "surface": "asphalt", "lat": -33.94393, "lon": -165.56347, "heading": 15, "length": 2400, "width": 45 },
-  { "name": "Polar Station", "biome": "snow", "surface": "snow", "lat": -63.77355, "lon": -165.64294, "heading": 0, "length": 2500, "width": 60 }
+  { "name": "Polar Station", "biome": "snow", "surface": "snow", "lat": -63.77355, "lon": -165.64294, "heading": 0, "length": 2500, "width": 60 },
+  { "name": "Juniper Flat", "biome": "temperateForest", "surface": "dirt", "lat": -35.09685, "lon": -165.63074, "heading": 327, "length": 550, "width": 20 },
+  { "name": "Juniper Lake", "biome": "temperateForest", "surface": "water", "lat": -34.89866, "lon": -165.63735, "heading": 42, "length": 650, "width": 60 },
+  { "name": "Wheatear Strip", "biome": "steppe", "surface": "gravel", "lat": -33.93312, "lon": -165.57867, "heading": 0, "length": 550, "width": 22 },
+  { "name": "Wheatear Lake", "biome": "desert", "surface": "water", "lat": -33.93132, "lon": -165.52981, "heading": 300, "length": 650, "width": 60 },
+  { "name": "Skua Camp", "biome": "snow", "surface": "snow", "lat": -63.74112, "lon": -165.63886, "heading": 274, "length": 550, "width": 22 }
 ]

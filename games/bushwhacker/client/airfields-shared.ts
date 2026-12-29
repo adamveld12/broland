@@ -19,7 +19,7 @@ export interface Airfield {
 export const LONG = 2000;
 
 /** The name of the game's world, by which it knows whether the stored world is its own. */
-export const WORLD_NAME = "Bush Planes airfields 2";
+export const WORLD_NAME = "Bush Planes airfields 3";
 
 /** The unit direction `metres` along the runway from its middle and `side` metres to the right. */
 export function along(radius: number, { lat, lon, heading }: Airfield, metres: number, side = 0): Vec3 {
