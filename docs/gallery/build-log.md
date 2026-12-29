@@ -2,11 +2,29 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 994 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 997 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## Fences, hedges and houses that stop you
+
+<p class="h-label"><time datetime="2026-12-28T21:37">Monday 28 December, 21:37</time></p>
+
+In development: vehicles in the Backcountry game stop at fences, hedges and houses, and the State line says what was hit. Before, they drove through all three.
+
+Games can now ask for fences and hedges as short straight pieces, cut and left out near roads by the same rules that draw them. They act on a vehicle like guardrails. Each building also gives upright boxes along its real walls, turned with it, and the game tests its own boxes against them. The older bounds follow the planet's axes and are too loose for a vehicle.
+
+Asking for both took about 0.015 ms in a village of 37 buildings.
+
+Fences and hedges never break. Roofs, church towers, jutting upper floors and the trees in hedges do not block, and the chase camera still goes through houses.
+
+<div class="gallery">
+<figure><a href="../images/log/28-2121-1cnt9g.webp"><img src="../images/log/small/28-2121-1cnt9g.webp" width="640" height="360" alt="An orange off-road buggy stopped against a wooden rail fence in the desert."></a><figcaption>Stopped at a fence.<details><summary>Backcountry collision · main agent · 218k tokens · 41 tool calls</summary>28 December, 21:21. Asked: “the fences and hedges do not have collision in the back country game 2. the houses do not have collision in the back country game new branch &amp; PR (do not use agit) fix it please”</details></figcaption></figure>
+<figure><a href="../images/log/28-2121-2jjme1.webp"><img src="../images/log/small/28-2121-2jjme1.webp" width="640" height="360" alt="An orange buggy stopped in front of a two-storey grey house with a brown roof."></a><figcaption>Stopped at the wall of a house.<details><summary>Backcountry collision · main agent · 218k tokens · 41 tool calls</summary>28 December, 21:21. Asked: “the fences and hedges do not have collision in the back country game 2. the houses do not have collision in the back country game new branch &amp; PR (do not use agit) fix it please”</details></figcaption></figure>
+<figure><a href="../images/log/28-2121-3eeypr.webp"><img src="../images/log/small/28-2121-3eeypr.webp" width="640" height="360" alt="An orange buggy in a lawn against a white picket fence, between white wooden houses."></a><figcaption>Held by a picket fence in a generated village.<details><summary>Backcountry collision · main agent · 218k tokens · 41 tool calls</summary>28 December, 21:21. Asked: “the fences and hedges do not have collision in the back country game 2. the houses do not have collision in the back country game new branch &amp; PR (do not use agit) fix it please”</details></figcaption></figure>
+</div>
 
 ## Lighter buildings and a round of town fixes
 

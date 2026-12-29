@@ -43,6 +43,15 @@ Also see Any game.
 - [ ] Lights of a game's own, such as headlights, and glowing surfaces. A game's meshes get the engine's sun and sky, and it cannot add a light. [`src/scene.ts`]
 - [ ] Traffic signs, signals, crossings, roundabouts and parking. Roads have none. [`docs/reference/roads.md`]
 
+## Backcountry game
+
+Also see Any game.
+
+- [ ] Fences and hedges that break. They stop every vehicle, the heaviest truck too. [`examples/backcountry/physics.ts`]
+- [ ] Roofs, church towers and jutting upper floors that can be hit. A building's `blocks` reach only along its walls to the eaves. [`src/collision/index.ts`, `examples/backcountry/physics.ts`]
+- [ ] Trees in hedges that can be hit. The hedge stops a vehicle, but not the parts of a tree that stand outside it. [`src/sim/collision.ts`, `src/towns/borders.ts`]
+- [ ] A chase camera that stays out of houses. It goes through them. [`examples/backcountry/camera.ts`]
+
 ## Airplane from the tutorial
 
 Also see Any game.
