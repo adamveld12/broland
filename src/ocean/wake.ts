@@ -90,7 +90,7 @@ export class WakeHull {
   readonly heading: [number, number, number] = [1, 0, 0];
   speed = 0;
   /** Height of the rings that its rolling and heaving make, m. */
-  stir = 0.012;
+  stir = 0;
   /** Waves' time of the last move. */
   time = 0;
   /** Newest first. */
@@ -127,6 +127,7 @@ export class WakeHull {
       this.position = null;
       this.trail.length = 0;
       this.speed = 0;
+      this.stir = 0;
     }
     const radius = Math.hypot(position[0], position[1], position[2]);
     const vertical: [number, number, number] = [position[0] / radius, position[1] / radius, position[2] / radius];
@@ -147,7 +148,9 @@ export class WakeHull {
         const share = 1 - Math.exp(-dt / SMOOTHING);
         this.speed += (distance / dt - this.speed) * share;
         const roll = Math.hypot(top[0] - this.up[0], top[1] - this.up[1], top[2] - this.up[2]) / dt;
-        const stir = 0.012 + Math.min(0.05, 0.12 * roll + 0.05 * Math.abs(heave / dt));
+        const motion = 0.12 * roll + 0.05 * Math.abs(heave / dt);
+        // None from a hull that neither rolls nor heaves.
+        const stir = Math.min(0.012, motion) + Math.min(0.05, motion);
         this.stir += (stir - this.stir) * share;
       }
       copy(this.heading, this.speed > 0.3 && distance > 0 ? unit(level, bow) : bow);

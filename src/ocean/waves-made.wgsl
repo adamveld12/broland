@@ -100,16 +100,18 @@ fn made_trail(behind: f32, abeam: f32, v: f32, age: f32, length: f32, beam: f32,
 }
 
 // Around a hull, `local` metres forward and to starboard of its middle: the bow wave of one under
-// way, and the rings of one that rolls, heaves or drifts. `time` is the rings' phase.
+// way, and the rings of one that rolls or heaves. `time` is the rings' phase.
 // Returns height, its slopes forward and to starboard, and foam.
 fn made_near(local: vec2f, v: f32, stir: f32, time: f32, length: f32, beam: f32, strength: vec2f) -> vec4f {
   let size = 0.5 * vec2f(length, beam);
+  // Metres outside the waterline, taken as rounded off along its longer side, and the way out.
+  let half = min(size.x, size.y);
+  let off = local - clamp(local, half - size, size - half);
+  let gap = sqrt(dot(off, off));
+  let d = gap - half;
+  let out = off / max(gap, 1e-5);
   let q = local / size;
-  let reach = max(sqrt(dot(q, q)), 1e-3);
-  // Metres outside the ellipse of the waterline, and the way out.
-  let d = (reach - 1.0) * min(size.x / max(abs(q.x), 0.5), size.y * 2.0);
-  let out = normalize(q / size + vec2f(1e-5, 0.0));
-  let fore = smoothstep(-0.1, 0.9, q.x / reach);
+  let fore = smoothstep(-0.1, 0.9, q.x / max(sqrt(dot(q, q)), 1e-3));
 
   let hump = min(0.018 * v * v, 0.1 * beam) * fore;
   let w = (d - 0.5) / 0.9;
