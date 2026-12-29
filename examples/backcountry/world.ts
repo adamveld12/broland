@@ -16,6 +16,7 @@ import { PaintStore } from "../../src/paint/store.ts";
 import { Stroke, type Brush } from "../../src/paint/stroke.ts";
 import { faceOf, project } from "../../src/cube.ts";
 import { CpuHeightField } from "../../src/planet/terrain.ts";
+import { closest, joinRoads, samples } from "../../src/roads/join.ts";
 import { PRESETS, type RoadProfile } from "../../src/roads/profile.ts";
 import { Vectors } from "../../src/vector/index.ts";
 import { BASINS, generateBasin, type Basin } from "../../src/vector/procedural.ts";
@@ -156,7 +157,8 @@ const node = (key: string, position: Vec3): number => {
   return id;
 };
 
-const roads: { name: string; id: number }[] = [];
+/** The roads as drawn, to name their pieces by once junctions have split them. */
+const roads: { name: string; points: Vec3[] }[] = [];
 /** A smooth road through the points, ending on nodes that other roads can share. */
 function road(name: string, anchor: Anchor, profile: RoadProfile, points: readonly Point[]): void {
   const width = (profile.forward + profile.backward) * profile.laneWidth + 2 * profile.shoulder + profile.median;
@@ -167,10 +169,10 @@ function road(name: string, anchor: Anchor, profile: RoadProfile, points: readon
   };
   const controls = at.slice(1).flatMap((_, i) => [handle(i, 1), handle(i + 1, -1), ...(i + 2 < at.length ? [at[i + 1]] : [])]);
   const end = (i: number): number => node(`${anchor.lat},${points[i]}`, at[i]);
-  const id = vectors.addCurve({
+  vectors.addCurve({
     kind: "road", from: end(0), to: end(points.length - 1), controls, width, footprintWidth: width + 4, profile,
   });
-  roads.push({ name, id });
+  roads.push({ name, points: [at[0], ...controls, at[at.length - 1]] });
 }
 
 const highway: RoadProfile = { ...PRESETS["Two-lane with shoulders"], bridges: "auto" };
@@ -187,25 +189,37 @@ road("Coast highway north", LAKE, highway, [
 ]);
 road("Desert motorway east", LAKE, { ...PRESETS.Motorway, bridges: "auto" }, MOTORWAY_EAST);
 road("Desert motorway north", LAKE, { ...PRESETS.Motorway, bridges: "auto" }, MOTORWAY_NORTH);
-road("Lookout track", LAKE, track, [[720, 400], [1100, 350], [1600, 500], [2100, 300], [2500, -200], [2300, -800], [1800, -900]]);
-road("Cove track", LAKE, track, [[380, -500], [100, -700], [-300, -880], [-700, -850], [-1100, -950], [-1150, -1250]]);
+// Both tracks leave the highway near its ground, at wide angles, and well before the junction of the
+// highways: a short stretch between two junctions cannot climb between their heights without a step.
+road("Lookout track", LAKE, track, [[600, -252], [850, -300], [1100, -50], [1100, 350], [1600, 500], [2100, 300], [2500, -200], [2300, -800], [1800, -900]]);
+road("Cove track", LAKE, track, [[455, -392], [280, -380], [100, -700], [-300, -880], [-700, -850], [-1100, -950], [-1150, -1250]]);
 
 road("Dune track", DUNES, track, [[0, -900], [100, -450], [0, 0], [-150, 400], [0, 900], [300, 1200]]);
 road("Mesa track", MESAS, track, [[-1600, -300], [-1100, -100], [-800, 300], [-850, 800], [-1200, 1200]]);
 road("Wash track", WASH, track, [[-500, -900], [-450, -300], [-500, 200], [-200, 600], [-300, 1100]]);
 
+// The tracks leave the highway partway along it. Roads that meet share a node there, and so one height.
+joinRoads(TERRA.radius, vectors, vectors.edits().curves.map((c) => c.curve));
+
 // The finished grade, on the ground as the world now shapes it.
 const shaped = new CpuHeightField(TERRA, vectors, paint);
-for (const { name, id } of roads) {
-  const record = vectors.edits().curves.find((c) => c.curve.id === id)!;
-  const { u, z, deck } = record;
-  let bridged = 0, steepest = 0;
+const grades = new Map(roads.map(({ name }) => [name, { length: 0, bridged: 0, steepest: 0 }]));
+const drawn = roads.map((r) => samples(TERRA.radius, r.points));
+for (const { curve, u, z, deck } of vectors.edits().curves) {
+  if (curve.kind !== "road") continue;
+  const line = samples(TERRA.radius, [vectors.node(curve.from)!.position, ...curve.controls, vectors.node(curve.to)!.position]);
+  const middle = line[line.length >> 1].p;
+  const away = drawn.map((r) => closest(TERRA.radius, r, middle).distance);
+  const grade = grades.get(roads[away.indexOf(Math.min(...away))].name)!;
+  grade.length += u[u.length - 1];
   for (let i = 1; i < u.length; i++) {
-    if (deck?.[i - 1]) bridged += u[i] - u[i - 1];
-    if (u[i] > u[i - 1]) steepest = Math.max(steepest, Math.abs(z[i] - z[i - 1]) / (u[i] - u[i - 1]));
+    if (deck?.[i - 1]) grade.bridged += u[i] - u[i - 1];
+    if (u[i] > u[i - 1]) grade.steepest = Math.max(grade.steepest, Math.abs(z[i] - z[i - 1]) / (u[i] - u[i - 1]));
   }
+}
+for (const [name, { length, bridged, steepest }] of grades) {
   console.log(
-    `${name.padEnd(24)} ${u[u.length - 1].toFixed(0).padStart(5)} m, ${bridged.toFixed(0).padStart(4)} m bridged, ` +
+    `${name.padEnd(24)} ${length.toFixed(0).padStart(5)} m, ${bridged.toFixed(0).padStart(4)} m bridged, ` +
     `steepest ${(100 * steepest).toFixed(1)} %`,
   );
 }
