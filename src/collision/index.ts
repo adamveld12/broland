@@ -8,7 +8,7 @@ import type { Point, Standing, Town } from "../towns/types.ts";
 import { BUCKET, bucketKey, enter } from "../vector/buckets.ts";
 import type { ChangedRegion } from "../vector/types.ts";
 import type { Box, BuildingShape, LocalContact } from "./geometry.ts";
-import { overlapBoxes, overlapSphere, sweepBoxes, sweepSphere } from "./narrow.ts";
+import { overlapBoxes, overlapSphere, sweepBoxes, sweepSphere, touchesBoxes } from "./narrow.ts";
 import type { BuildingCollider, BuildingRef, CollisionQueries, Contact, Impact, SphereRequest, SweepRequest, TownArea } from "./types.ts";
 export type { BuildingCollider, BuildingRef, CollisionQueries, Contact, Detail, Impact, SphereRequest, SweepRequest, TownArea } from "./types.ts";
 
@@ -168,7 +168,7 @@ export class Collision implements CollisionQueries {
     out.length = 0;
     for (const { index, lot } of this.collect(at, radius)) {
       const shape = this.prepare(index, lot);
-      if (!shape || overlapBoxes(offset(at, shape.origin), radius, shape.bounds, this.contacts).length === 0) continue;
+      if (!shape || !touchesBoxes(offset(at, shape.origin), radius, shape.bounds)) continue;
       out.push(lot.collider!);
     }
     return out;
@@ -180,8 +180,8 @@ export class Collision implements CollisionQueries {
       const shape = this.prepare(index, lot);
       if (!shape) continue;
       const atLocal = offset(at, shape.origin);
-      if (overlapBoxes(atLocal, radius, shape.bounds, this.contacts).length === 0) continue;
-      const local = detail === "bounds" ? this.contacts
+      if (!touchesBoxes(atLocal, radius, shape.bounds)) continue;
+      const local = detail === "bounds" ? overlapBoxes(atLocal, radius, shape.bounds, this.contacts)
         : overlapSphere(atLocal, radius, this.surface(lot).solids, this.contacts);
       for (const contact of local) out.push({
         ...contact, building: lot.ref,

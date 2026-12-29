@@ -18,6 +18,11 @@ const DUG = 1.2;
 const WALL_COLOURS = [[0.28, 0.05, 0.03], [0.5, 0.31, 0.1], [0.72, 0.7, 0.64], [0.19, 0.25, 0.3], [0.23, 0.2, 0.16]] as const;
 const ROOF_COLOURS = [[0.05, 0.055, 0.065], [0.2, 0.06, 0.035], [0.09, 0.09, 0.08]] as const;
 
+/** The storeys a building may have. Barns, sheds and churches have a height of their own. */
+export const STOREYS: Readonly<Record<BuildingKind, readonly [least: number, most: number]>> = {
+  house: [1, 7], large: [1, 7], barn: [1, 7], shed: [1, 7], church: [1, 7], row: [1, 7], back: [1, 2], inn: [3, 4],
+};
+
 /** A lot found fit to build on. */
 interface Stood {
   readonly lot: Lot;
@@ -60,7 +65,7 @@ function partsOf(plane: Plane, looks: Looks, { lot, foot, floor }: Stood, out: P
   const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
   const { east, north } = plane;
   const front: Vec3 = [east[0] * c + north[0] * s, east[1] * c + north[1] * s, east[2] * c + north[2] * s];
-  const least = kind === "inn" ? 3 : 1, most = kind === "inn" ? 4 : kind === "back" ? 2 : 7;
+  const [least, most] = STOREYS[kind];
   const storeys = house || old ? Math.max(least, Math.min(most, Math.round(lot.storeys))) : 1;
   const tall: Record<BuildingKind, number> = { house: storeys, large: storeys, barn: 1.6, shed: 0.85, church: 2.2, row: storeys, back: storeys, inn: storeys };
   // Neighbours in an old row differ a little in the height of their floors.
@@ -122,17 +127,39 @@ function partsOf(plane: Plane, looks: Looks, { lot, foot, floor }: Stood, out: P
 }
 
 
-/** The same nine grounding samples for drawing and camera-independent queries. */
+/** A piece of a footprint this small, by half its diagonal, is judged by its middle. */
+const FINE = 0.5;
+/** The features around a point tell of roads only this far from it, metres. */
+const TOLD = 20;
+
+/**
+ * Whether no part of a lot's footprint is nearer to a road than it may be. A
+ * piece is halved until the way from its middle to the road settles all of it.
+ */
+function offRoads(plane: Plane, lot: Lot, ground: Ground, stepped: boolean): boolean {
+  const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
+  /** A piece `dz` metres towards the front of the lot's middle and `dx` to the side, by its half sizes. */
+  const clear = (dz: number, dx: number, deep: number, wide: number): boolean => {
+    const { road, roadway } = ground.edges(plane.from(lot.x + c * dz - s * dx, lot.y + s * dz + c * dx));
+    const spare = stepped ? roadway : road - 0.5;
+    if (spare < 0) return false;
+    const reach = Math.hypot(deep, wide);
+    if (reach <= FINE || (reach <= TOLD && spare >= reach)) return true;
+    if (deep > wide) return clear(dz - deep / 2, dx, deep / 2, wide) && clear(dz + deep / 2, dx, deep / 2, wide);
+    return clear(dz, dx - wide / 2, deep, wide / 2) && clear(dz, dx + wide / 2, deep, wide / 2);
+  };
+  return clear(0, 0, lot.depth / 2, lot.width / 2);
+}
+
+/** The same road check and nine height samples for drawing and camera-independent queries. */
 export function groundedParts(plane: Plane, looks: Looks, lot: Lot, ground: Ground): Part[] | null {
   const c = Math.cos(lot.yaw), s = Math.sin(lot.yaw);
   const stepped = lot.kind === "row" || lot.kind === "back" || lot.kind === "inn";
+  if (!offRoads(plane, lot, ground, stepped)) return null;
   let low = Infinity, high = -Infinity, door = 0;
   for (let k = 0; k < 9; k++) {
     const dz = ((k % 3) - 1) * (lot.depth / 2), dx = (Math.floor(k / 3) - 1) * (lot.width / 2);
-    const dir = plane.from(lot.x + c * dz - s * dx, lot.y + s * dz + c * dx);
-    const { road, roadway } = ground.edges(dir);
-    if (stepped ? roadway < 0 : road < 0.5) return null;
-    const h = ground.heightAt(dir);
+    const h = ground.heightAt(plane.from(lot.x + c * dz - s * dx, lot.y + s * dz + c * dx));
     low = Math.min(low, h); high = Math.max(high, h);
     if (k === 5) door = h;
   }
@@ -149,8 +176,8 @@ export interface PartGeometry {
   readonly front: Vec3;
   readonly pieces: readonly Piece[];
 }
-/** Retains the old packed frame, including its normalised snorm16 axes. */
-export function partGeometry(radius: number, part: Part): PartGeometry {
+/** Where a part stands and its axes. Retains the old packed frame, including its normalised snorm16 axes. */
+export function partFrame(radius: number, part: Part): Omit<PartGeometry, "pieces"> {
   const { dir, front } = part;
   const forward = normalize(cross(cross(dir, front), dir));
   const packed = (v: Vec3): Vec3 => [
@@ -162,7 +189,10 @@ export function partGeometry(radius: number, part: Part): PartGeometry {
   const dot = f[0] * up[0] + f[1] * up[1] + f[2] * up[2];
   const facing = normalize([f[0] - up[0] * dot, f[1] - up[1] * dot, f[2] - up[2] * dot]);
   return { origin: [dir[0] * (radius + part.foot), dir[1] * (radius + part.foot), dir[2] * (radius + part.foot)],
-    right: cross(up, facing), up, front: facing, pieces: pieces(part) };
+    right: cross(up, facing), up, front: facing };
+}
+export function partGeometry(radius: number, part: Part): PartGeometry {
+  return { ...partFrame(radius, part), pieces: pieces(part) };
 }
 export function orient(g: PartGeometry, p: Vec3): Vec3 {
   return [g.right[0] * p[0] + g.up[0] * p[1] + g.front[0] * p[2],

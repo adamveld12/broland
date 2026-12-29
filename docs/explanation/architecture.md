@@ -114,7 +114,7 @@ The alternative is to compute only on the GPU and read back. That costs a few fr
 
 Where tuning constants are shared, one side can generate them for the other: `iceConstants` in `ice.ts` writes the WGSL constants.
 
-Buildings do not keep two shape formulas. `src/towns/shape.ts` constructs the faces on the CPU; the renderer uploads those faces once per changed square, and `src/collision/` queries the same geometry. The collision index shares the vector system's 16 m bucket helper. It grounds only the buildings a query reaches and is independent of visibility.
+Buildings do not keep two shape formulas. The one in `src/towns/shape.ts` is linear in a few measures of a building: `src/collision/` evaluates it on the CPU, and the renderer draws every building from one shared mesh made from it, whose vertex shader only weighs those measures. Each body or wing is 144 bytes, sent once per changed square, so that distant towns are cheap to keep. The collision index shares the vector system's 16 m bucket helper. It grounds only the buildings a query reaches and is independent of visibility.
 
 ## Workers
 

@@ -102,7 +102,7 @@ What matters to all layouts is in [growth](towns-growth.md#what-the-engine-has-t
 
 ### 2. Which cells are town
 
-A cell belongs to the town if its middle and most of its corners are inside the outline, none of it is in water, and it is no steeper than allowed. With fields asked for, a ring inside the outline is left for them. The largest connected part gets the square.
+A cell belongs to the town if its middle and most of its corners are inside the outline, it is dry along the whole of every side, no building or plot of another town is in the way of a street along its sides, and it is no steeper than allowed. With fields asked for, a ring inside the outline is left for them. The largest connected part gets the square.
 
 ### 3. Streets
 

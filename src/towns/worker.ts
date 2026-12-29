@@ -19,8 +19,6 @@ const ABOVE_SEA = 1.5;
 /** The world, from the first message. */
 let body: Body;
 const paint = new PaintStore();
-/** The newest request that has not been started. */
-let waiting: PlanRequest | null = null;
 
 /** The spline as a closed line of points about `STEP` apart. */
 function outlineOf(points: readonly Vec3[], plane: Plane): Point[] {
@@ -69,21 +67,8 @@ function make(request: PlanRequest): Plan {
   return MAKERS[layout]!(site, seed, settings, looks);
 }
 
-function work(): void {
-  // Null if an earlier turn has already answered for this one.
-  const request = waiting;
-  if (!request) return;
-  waiting = null;
-  const message: FromTowns = { serial: request.serial, plan: make(request) };
-  postMessage(message);
-}
-
 onmessage = ({ data }: MessageEvent<ToTowns>): void => {
   if (data.type === "init") body = data.body;
   else if (data.type === "paint") paint.apply(data.delta);
-  else {
-    waiting = data.request;
-    // Behind whatever is queued, so that only the newest of several is made.
-    setTimeout(work);
-  }
+  else postMessage({ serial: data.request.serial, plan: make(data.request) } satisfies FromTowns);
 };

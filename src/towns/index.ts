@@ -35,8 +35,6 @@ interface Asked {
   at: number;
   /** Of the last change. */
   serial: number;
-  /** Of the request the worker has, 0 if it has none. */
-  sent: number;
 }
 
 /** A town's streets as they were made, to tell whether they were changed by hand. */
@@ -55,6 +53,8 @@ interface Bounds {
 
 export class Towns {
   version = 0;
+  /** The planet was left: nothing is made any more. */
+  destroyed = false;
   private readonly made = new Map<TownId, Town>();
   private readonly asked = new Map<TownId, Asked>();
   /** What each made town with buildings or plots does to the ground, and each stand with buildings, and what it was built from. */
@@ -73,6 +73,11 @@ export class Towns {
   private readonly bounds = new WeakMap<readonly Vec3[], Bounds>();
   private nextId = 1;
   private serial = 0;
+  /**
+   * Of the request the worker has, 0 if it has none. It has one at a time, so
+   * that each plan is made with the streets and buildings of those before it.
+   */
+  private planning = 0;
   private worker: Worker | null = null;
   /** The worker failed. */
   private off = false;
@@ -110,7 +115,7 @@ export class Towns {
     for (let i = 0; i < draft.outline.length; i += 3) for (let c = 0; c < 3; c++) mean[c] += draft.outline[i][c];
     const view: Town = { ...draft, id, origin: normalize(mean), lots: [], plots: [], borders: [], clearing: [], cuts: [], problem: null };
     // Not being dragged yet, so there is nothing to wait for.
-    this.asked.set(id, { view, at: -Infinity, serial: ++this.serial, sent: 0 });
+    this.asked.set(id, { view, at: -Infinity, serial: ++this.serial });
     this.version++;
     return id;
   }
@@ -119,7 +124,7 @@ export class Towns {
     let asked = this.asked.get(id);
     const view = asked?.view ?? this.made.get(id);
     if (!view) return;
-    if (!asked) this.asked.set(id, (asked = { view, at: 0, serial: 0, sent: 0 }));
+    if (!asked) this.asked.set(id, (asked = { view, at: 0, serial: 0 }));
     asked.view = { ...view, ...change };
     asked.at = performance.now();
     asked.serial = ++this.serial;
@@ -224,7 +229,7 @@ export class Towns {
     if (this.asked.size === 0) return;
     const now = performance.now();
     for (const [id, asked] of this.asked) {
-      if (asked.sent === 0 && now - asked.at >= REST) this.act(id, asked);
+      if (now - asked.at >= REST) this.act(id, asked);
     }
   }
 
@@ -263,6 +268,7 @@ export class Towns {
   }
 
   destroy(): void {
+    this.destroyed = true;
     this.worker?.terminate();
     this.stands.clear();
     for (const id of this.waiting.keys()) this.resolve(id, undefined);
@@ -283,7 +289,7 @@ export class Towns {
       else this.commit(id, { ...made, looks: view.looks, trees: view.trees }, []);
       return;
     }
-    if (this.off) return;
+    if (this.off || this.planning !== 0) return;
     const worker = (this.worker ??= this.start());
     if (this.repaintedTiles.size > 0) {
       worker.postMessage({ type: "paint", delta: this.paint.delta(this.repaintedTiles) } satisfies ToTowns);
@@ -296,7 +302,7 @@ export class Towns {
     for (const { curve, points } of this.vectors.curvesNear(region)) {
       if (curve.kind === "road" && curve.town !== id) roads.push({ points: points.map((p) => plane.to(p)), width: curve.width });
     }
-    asked.sent = asked.serial;
+    this.planning = asked.serial;
     worker.postMessage({
       type: "make",
       request: {
@@ -326,10 +332,9 @@ export class Towns {
 
   /** A plan has arrived; it is dropped if its town has changed or gone since. */
   private answer({ serial, plan }: FromTowns): void {
+    this.planning = 0;
     for (const [id, asked] of this.asked) {
-      if (asked.sent !== serial) continue;
-      asked.sent = 0;
-      if (asked.serial !== serial) return;
+      if (asked.serial !== serial) continue;
       this.asked.delete(id);
       this.make(id, asked.view, plan);
       return;

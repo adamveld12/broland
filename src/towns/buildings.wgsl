@@ -1,22 +1,47 @@
-// Geometry is built once on the CPU by shape.ts, also used for collision.
+// All buildings share one mesh, and have their shape from src/towns/shape.ts,
+// which collision uses too: each of a vertex's numbers is a sum of four of the
+// building's measures, so there is no second formula here.
 @group(1) @binding(0) var<storage, read> squares: array<vec4f>;
+// A building, packed by buildings.ts.
 struct Instance {
-  code: vec2u,
+  // From its square's origin to the foot of the plinth, under the middle.
+  foot: vec3f,
+  // Kind, roof and material, and in the upper half its square.
+  code: u32,
+  up: vec3f,
+  seed: u32,
+  front: vec3f,
+  // Which groups of the mesh it has, a bit each.
+  groups: u32,
   wallColour: u32,
   roofColour: u32,
-  wall: f32,
-  roof: f32,
+  // `measures` of shape.ts.
+  measures: array<f32, 22>,
 }
 @group(1) @binding(1) var<storage, read> instances: array<Instance>;
+// `template` of shape.ts.
 struct Vertex {
-  @location(0) at: vec3f,
-  @location(1) normal: vec3f,
-  @location(2) uv: vec2f,
-  // Half-face and metres above the foot of the plinth.
-  @location(3) size: vec2f,
-  // Part * 8 + face; material descriptor index.
-  @location(4) code: vec2u,
+  @builtin(instance_index) instance: u32,
+  // Weights of the position, normal, UV and half face.
+  @location(0) x: vec4f,
+  @location(1) y: vec4f,
+  @location(2) z: vec4f,
+  @location(3) nx: vec4f,
+  @location(4) ny: vec4f,
+  @location(5) nz: vec4f,
+  @location(6) u: vec4f,
+  @location(7) v: vec4f,
+  @location(8) half: vec4f,
+  // Which measures they weigh, a place in each byte.
+  @location(9) places: vec4u,
+  @location(10) morePlaces: vec4u,
+  // The places of the half face, part * 8 + face, and the group.
+  @location(11) last: vec3u,
 }
+// Places among the measures.
+const FLOOR = 3u;
+const TOP = 4u;
+const RISE = 5u;
 // src/towns/types.ts, BUILDINGS.
 const HOUSE = 0u;
 const LARGE = 1u;
@@ -36,12 +61,39 @@ const CHIMNEY = 5u;
 const SPIRE = 6u;
 
 
+fn sum(i: u32, weights: vec4f, places: u32) -> f32 {
+  return dot(weights, vec4f(instances[i].measures[places & 255u], instances[i].measures[(places >> 8u) & 255u],
+    instances[i].measures[(places >> 16u) & 255u], instances[i].measures[places >> 24u]));
+}
+
+// A direction of the building's own axes, in the planet's.
+fn orient(i: u32, p: vec3f) -> vec3f {
+  let up = instances[i].up;
+  let front = instances[i].front;
+  return cross(up, front) * p.x + up * p.y + front * p.z;
+}
+
+fn has(v: Vertex) -> bool {
+  return ((instances[v.instance].groups >> v.last.z) & 1u) != 0u;
+}
+
+// Metres from the foot along the building's own axes, and from the camera.
+fn local_position(v: Vertex) -> vec3f {
+  let i = v.instance;
+  return vec3f(sum(i, v.x, v.places.x), sum(i, v.y, v.places.y), sum(i, v.z, v.places.z));
+}
+
+fn world_position(i: u32, local: vec3f) -> vec3f {
+  return squares[instances[i].code >> 16u].xyz + instances[i].foot + orient(i, local);
+}
+
 //#shadow
 @group(0) @binding(0) var<uniform> viewProj: mat4x4f;
 @vertex
 fn vs_shadow(v: Vertex) -> @builtin(position) vec4f {
-  let i = instances[v.code.y];
-  return viewProj * vec4f(squares[i.code.x >> 16u].xyz + v.at, 1.0);
+  // Parts that a building has not shrink to nothing.
+  if (!has(v)) { return vec4f(0.0); }
+  return viewProj * vec4f(world_position(v.instance, local_position(v)), 1.0);
 }
 
 //#scene
@@ -80,19 +132,22 @@ struct Varyings {
 
 @vertex
 fn vs(v: Vertex) -> Varyings {
-  let i = instances[v.code.y];
-  let at = squares[i.code.x >> 16u].xyz + v.at;
   var out: Varyings;
+  if (!has(v)) { return out; }
+  let i = v.instance;
+  let local = local_position(v);
+  let at = world_position(i, local);
   out.position = frame.viewProj * vec4f(at, 1.0);
   out.offset = at;
-  out.normal = v.normal;
-  out.uv = v.uv;
-  out.size = vec3f(v.size.x, i.wall, i.roof);
-  out.code = vec3u(i.code, v.code.x);
-  out.wallColour = unpack4x8unorm(i.wallColour).rgb;
-  out.roofColour = unpack4x8unorm(i.roofColour).rgb;
+  out.normal = orient(i, vec3f(sum(i, v.nx, v.places.w), sum(i, v.ny, v.morePlaces.x), sum(i, v.nz, v.morePlaces.y)));
+  out.uv = vec2f(sum(i, v.u, v.morePlaces.z), sum(i, v.v, v.morePlaces.w));
+  let wall = instances[i].measures[TOP] - instances[i].measures[FLOOR];
+  out.size = vec3f(sum(i, v.half, v.last.x), wall, instances[i].measures[RISE]);
+  out.code = vec3u(instances[i].code, instances[i].seed, v.last.y);
+  out.wallColour = unpack4x8unorm(instances[i].wallColour).rgb;
+  out.roofColour = unpack4x8unorm(instances[i].roofColour).rgb;
   out.weather = sky_weather(at);
-  out.height = v.size.y;
+  out.height = local.y;
   return out;
 }
 

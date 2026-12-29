@@ -340,7 +340,7 @@ const town = await broland.towns.make({
 if (town.problem) console.warn(town.problem);
 ```
 
-`place` takes `at` and `buildings`, and optionally `borders` and `looks`. A building has a `kind` (`house`, `large`, `barn`, `shed`, `church`, `row`, `back`, `inn`), and may have `east` and `north` of `at`, `heading` (the way its front looks), `width` and `depth` (1 to 100 m), `storeys` (1 to 7; barns, sheds and churches have a fixed height) and `seed`. A border is `{ from: [east, north], to: [east, north], kind: "fence" | "hedge" }`. Plants keep off the buildings, and a building that would stand on a road is not shown.
+`place` takes `at` and `buildings`, and optionally `borders` and `looks`. A building has a `kind` (`house`, `large`, `barn`, `shed`, `church`, `row`, `back`, `inn`), and may have `east` and `north` of `at`, `heading` (the way its front looks), `width` and `depth` (1 to 100 m), `storeys` (1 to 7, but 1 or 2 for `back` and 3 or 4 for `inn`; barns, sheds and churches have a fixed height) and `seed`. A border is `{ from: [east, north], to: [east, north], kind: "fence" | "hedge" }`. Plants keep off the buildings, and a building that would stand on a road is not shown.
 
 ```js
 const camp = broland.towns.place({
@@ -351,7 +351,9 @@ const camp = broland.towns.place({
 camp.remove();
 ```
 
-**Saved.** A made town is part of the world, like a drawn one: it is saved, and can be edited and undone. What `place` stands is not saved and not undone. It stays when a world is loaded, until you remove it or leave the page.
+**Saved.** A made town is part of the world, like a drawn one: it is saved, and can be edited and undone. What `place` stands is not saved and not undone. It stays when a world is loaded, until you remove it, leave Terra or leave the page.
+
+**Leaving Terra.** `broland.towns` belongs to the Terra you are at. After a flight to another world and back, take it again: calls on the one you kept throw, and a `make` that was not finished rejects.
 
 **Errors.** A wrong name or a number out of range throws, in `make` as a rejected promise, with a message that says what is allowed. So does an id with no town. `make` also rejects if the town is removed before it is made. A town that could not be laid out is not an error: it is kept with no buildings, and `problem` says why.
 

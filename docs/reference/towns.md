@@ -172,7 +172,7 @@ A building stands only where the ground falls by at most 2.5 m under it and is n
 
 1. Points on a grid, shaken by Disorder, make irregular cells (a Voronoi diagram), evened out once or twice.
 2. Corners near a road are moved onto it. Corners under 8 m apart become one, sharp ones are drawn in, and cells that stay sharp are left out.
-3. A cell is town where it is inside the outline, dry and no steeper than asked. With Fields above 0 the cells near the outline are left out.
+3. A cell is town where it is inside the outline, dry along all its sides and no steeper than asked. A cell whose streets would run into another town's buildings or plots is left out. With Fields above 0 the cells near the outline are left out.
 4. The square is a cell near the middle that has room for the church. It is paved.
 5. Main streets run along the sides of cells from the square to the gates and on, to the road or the outline. The other sides are lanes. A side along a road gets no street.
 6. Each cell is shrunk to where the fronts stand, and cut in two where a road runs through it. A row of houses is built along each side, the square and the main streets first.
@@ -265,7 +265,7 @@ Before the town is made again or deleted, its streets are removed and the road i
 
 ## How it works
 
-1. **Towns** (`src/towns/index.ts`): keeps each town as made and what has been asked of it since. When a change has rested, it sends the outline, the settings and the features around to a worker. An answer older than the last request is dropped.
+1. **Towns** (`src/towns/index.ts`): keeps each town as made and what has been asked of it since. When a change has rested, it sends the outline, the settings and the features around to a worker, one town at a time, so that each is planned around those before it. An answer for a town that has changed since is dropped.
 2. **Layouts** (`src/towns/worker.ts`, `layouts/`): work in metres on the plane that touches the planet at the town's origin (`plane.ts`). What they share is in `land/`: the grid of the land, paths, plots, street networks and shapes. Paths are found by an A* search, after Galin and others 2010. The growth follows Emilien and others 2012.
 3. **Plots** (`src/towns/land/plots.ts`): yards grow side by side, fields are cut from rectangles, and lines are laid once along shared sides.
 4. **Streets** (`src/towns/streets.ts`): adds them as roads and joins them, and takes them away again.

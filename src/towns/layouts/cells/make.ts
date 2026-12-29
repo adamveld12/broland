@@ -13,7 +13,7 @@ import { CELL, Grid } from "../../land/grid.ts";
 import { nothing } from "../../land/plan.ts";
 import { CROPS, enclose, everywhere, patchwork, plotOf, sow, villageFencing, type Yard } from "../../land/plots.ts";
 import { apart, areaOf, centroidOf, cut, holds, hull, inset, type Corner } from "../../land/polygon.ts";
-import { Network, type Node } from "../../land/streets.ts";
+import { clearOf, Network, type Node } from "../../land/streets.ts";
 import { PLOTS, type BuildingKind, type Looks, type Lot, type Plan, type Plot, type PlotKind, type Point, type Site, type Street } from "../../types.ts";
 import type { Layout } from "../layout.ts";
 import type { CellSettings } from "./index.ts";
@@ -50,6 +50,8 @@ const CLEARING_POINTS = 48;
 
 const LANE = PRESETS["Cobbled lane"];
 const MAIN = PRESETS["Cobbled street"];
+/** Half the roadway of the wider kind of street, for which other buildings are kept clear. */
+const WIDEST = totalWidth(MAIN) / 2;
 
 interface Vertex {
   x: number;
@@ -327,6 +329,8 @@ class OldTown {
   private readonly edges = new Map<number, Edge>();
   /** Other towns' buildings. */
   private readonly taken = new Boxes();
+  /** Whether a street keeps off them. */
+  private readonly clear = clearOf(this.taken);
   private readonly lots: Lot[] = [];
   private readonly solid = new Boxes();
   private readonly paving: Plot[] = [];
@@ -384,7 +388,24 @@ class OldTown {
     }));
   }
 
-  /** Whether a cell can be built on: inside the outline by `ring` metres, dry and not too steep. */
+  /** Whether the way from a to b is dry all along, sampled closely enough that no stream slips between. */
+  private dryAlong(ax: number, ay: number, bx: number, by: number): boolean {
+    const steps = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / (CELL / 2)));
+    for (let k = 0; k <= steps; k++) {
+      if (!this.grid.dry(ax + ((bx - ax) * k) / steps, ay + ((by - ay) * k) / steps)) return false;
+    }
+    return true;
+  }
+
+  /** Whether a road that was there runs along the side from a to b, so that it gets no street. */
+  private roadAlong(a: Vertex, b: Vertex): boolean {
+    return [a, b, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }].every((p) => this.network.nearby(p.x, p.y, 5));
+  }
+
+  /**
+   * Whether a cell can be built on: inside the outline by `ring` metres, not too
+   * steep, dry, and with no building that was there in the way of its streets.
+   */
   private fit(cell: Cell, ring: number): boolean {
     const { grid, outline, settings } = this;
     const poly = this.polygon(cell);
@@ -394,9 +415,9 @@ class OldTown {
     let lowest = Infinity, highest = -Infinity, across = 1;
     for (let i = 0; i < poly.length; i++) {
       const v = poly[i]!, w = poly[(i + 1) % poly.length]!;
-      for (const [px, py] of [[v.x, v.y], [(v.x + w.x) / 2, (v.y + w.y) / 2], [(v.x + x) / 2, (v.y + y) / 2]] as const) {
-        if (grid.at(px, py) < 0 || !grid.dry(px, py)) return false;
-      }
+      const px = (v.x + x) / 2, py = (v.y + y) / 2;
+      if (grid.at(v.x, v.y) < 0 || !this.dryAlong(v.x, v.y, w.x, w.y) || !grid.dry(px, py)) return false;
+      if (!this.roadAlong(v, w) && !this.clear(v.x, v.y, w.x, w.y, WIDEST)) return false;
       const h = grid.sample(grid.height, v.x, v.y);
       lowest = Math.min(lowest, h);
       highest = Math.max(highest, h);
@@ -444,7 +465,7 @@ class OldTown {
     }
     for (const edge of this.edges.values()) {
       const a = vertices[edge.a]!, b = vertices[edge.b]!;
-      const along = [a, b, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }].every((p) => network.nearby(p.x, p.y, 5));
+      const along = this.roadAlong(a, b);
       const sharp = [[a, b], [b, a]].some(([from, to]) => {
         if (!from!.pinned) return false;
         const near = network.nearest(from!.x, from!.y, 1);
@@ -633,7 +654,7 @@ class OldTown {
     gates: readonly { v: number; entry: Point | null }[],
     beside: ReadonlyMap<number, readonly Edge[]>,
   ): { nodes: Point[]; streets: Street[] } {
-    const { vertices, grid, outline, network } = this;
+    const { vertices, outline, network } = this;
     const nodes: Point[] = [], streets: Street[] = [];
     const numbers = new Map<number, { n: number; node: Node }>();
     const nodeAt = (x: number, y: number): { n: number; node: Node } => ({ n: nodes.push([x, y]) - 1, node: network.node(x, y) });
@@ -678,10 +699,10 @@ class OldTown {
         if (length === 0) while (length < 400 && inPolygon(outline, x + cos * (length + 4), y + sin * (length + 4))) length += 4;
         if (length < SHORTEST) continue;
         const tx = x + cos * length, ty = y + sin * length;
-        let clear = true;
+        let clear = this.dryAlong(x, y, tx, ty) && this.clear(x, y, tx, ty, WIDEST);
         for (let d = 4; clear && d < length; d += 4) {
           const px = x + cos * d, py = y + sin * d;
-          clear = !grid.wetAt(px, py) && !this.cells.some((cell) => holds(this.polygon(cell), px, py, -0.5));
+          clear = !this.cells.some((cell) => holds(this.polygon(cell), px, py, -0.5));
         }
         for (const e of this.edges.values()) {
           if (!clear) break;

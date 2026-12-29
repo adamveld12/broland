@@ -7,6 +7,7 @@ import { through } from "../editor/spline.ts";
 import { normalize } from "../nav/math.ts";
 import type { Point, Simulators } from "../sim/index.ts";
 import type { Vec3 } from "../contracts.ts";
+import { STOREYS } from "./geometry.ts";
 import type { Towns } from "./index.ts";
 import { LAYOUTS, presetOf } from "./layouts/index.ts";
 import type { Row } from "./layouts/layout.ts";
@@ -106,8 +107,8 @@ export interface TownsApi {
   /**
    * Stands buildings, fences and hedges without a town. Plants keep off the
    * buildings, and one that would stand on a road is not shown. They are not
-   * saved and not undone, and go on `remove` or with the planet; a world loaded
-   * into the same planet leaves them.
+   * saved and not undone, and go on `remove` or on leaving Terra; a world loaded
+   * meanwhile leaves them.
    */
   place(placing: Placing): { remove(): void };
 }
@@ -122,6 +123,7 @@ const ROUND = 8;
 const MAX_SEED = 0xffffffff;
 const WALLS: readonly Wall[] = ["boards", "plaster", "stone", "timber"];
 const BORDER_KINDS: readonly Border["kind"][] = ["fence", "hedge"];
+const LEFT = "the planet was left: take broland.towns again";
 /** Width, depth and storeys of a placed building that does not say. */
 const SIZES: Readonly<Record<BuildingKind, readonly [width: number, depth: number, storeys: number]>> = {
   house: [9, 8, 2], large: [13, 9, 2], barn: [12, 18, 1], shed: [5, 4, 1], church: [12, 24, 1],
@@ -204,7 +206,15 @@ export function townsApi(towns: Towns, sim: Pick<Simulators, "frame">, radius: n
       number(`${name}.lat`, at.lat, -90, 90);
       number(`${name}.lon`, at.lon, -360, 360);
     }
-    return normalize(sim.frame(at).origin);
+    const { origin } = sim.frame(at);
+    const length = Math.hypot(...origin);
+    if (!(length > 0 && length < Infinity)) throw new Error(`${name} must be a place, in finite numbers and away from the planet's centre`);
+    return normalize(origin);
+  };
+  /** East and north at a direction as `broland.sim` has them, which near the poles a town's plane has not. */
+  const compass = (dir: Vec3) => sim.frame([dir[0] * radius, dir[1] * radius, dir[2] * radius]);
+  const here = (): void => {
+    if (towns.destroyed) throw new Error(LEFT);
   };
 
   const outlineOf = (request: TownRequest): Vec3[] => {
@@ -239,6 +249,7 @@ export function townsApi(towns: Towns, sim: Pick<Simulators, "frame">, radius: n
     })),
 
     async make(request) {
+      here();
       const spec = LAYOUTS.find(({ id }) => id === request.kind);
       if (!spec) throw new Error(`kind must be one of ${LAYOUTS.map(({ id }) => id).join(", ")}, not ${request.kind}`);
       const names = Object.keys(spec.presets);
@@ -257,53 +268,67 @@ export function townsApi(towns: Towns, sim: Pick<Simulators, "frame">, radius: n
         trees: number("trees", request.trees ?? preset.trees, 0, 1),
       });
       const town = await towns.whenMade(id);
-      if (!town) throw new Error(towns.status(id).problem ?? "the town was removed before it was made");
+      if (!town) throw new Error(towns.destroyed ? LEFT : towns.status(id).problem ?? "the town was removed before it was made");
       return { id, buildings: town.lots.length, plots: town.plots.length, problem: town.problem };
     },
 
     remove(id) {
+      here();
       townOf(id);
       towns.remove(id);
     },
 
-    list: () => towns.all().map((town) => ({
-      id: town.id, kind: town.layout, preset: presetOf(town) || null, ...latLon(town.origin),
-      buildings: town.lots.length, problem: town.problem,
-    })),
+    list() {
+      here();
+      return towns.all().map((town) => ({
+        id: town.id, kind: town.layout, preset: presetOf(town) || null, ...latLon(town.origin),
+        buildings: town.lots.length, problem: town.problem,
+      }));
+    },
 
     buildings(id) {
+      here();
       const { origin, lots } = townOf(id);
       const plane = new Plane(radius, origin);
       return lots.map(({ kind, x, y, yaw, width, depth, storeys }) => {
-        const dir = plane.from(x, y);
+        const dir = plane.from(x, y), ahead = plane.from(x + Math.cos(yaw), y + Math.sin(yaw));
         // Away from the town's origin, its north is not quite the north of the place.
-        const [east, north] = new Plane(radius, dir).to(plane.from(x + Math.cos(yaw), y + Math.sin(yaw)));
+        const [east, north] = compass(dir).local(ahead);
         return { kind, ...latLon(dir), heading: (Math.atan2(east, north) / DEG + 360) % 360, width, depth, storeys };
       });
     },
 
     place({ at, buildings, borders = [], looks }) {
+      here();
+      const origin = dirOf("at", at);
+      // The town's plane, on which all is kept, may be turned from east and north here.
+      const [ex, ey] = new Plane(radius, origin).to(compass(origin).east);
+      const turn = Math.atan2(ey, ex), cos = Math.cos(turn), sin = Math.sin(turn);
+      const onPlane = (name: string, east: number, north: number): [number, number] => {
+        number(`${name}east`, east, -SPAN, SPAN);
+        number(`${name}north`, north, -SPAN, SPAN);
+        return [east * cos - north * sin, east * sin + north * cos];
+      };
       const lots = buildings.map((building): Lot => {
         const kind = oneOf("kind", building.kind, BUILDINGS);
         const [width, depth, storeys] = SIZES[kind];
+        const [x, y] = onPlane("", building.east ?? 0, building.north ?? 0);
         return {
-          kind,
-          x: number("east", building.east ?? 0, -SPAN, SPAN),
-          y: number("north", building.north ?? 0, -SPAN, SPAN),
-          yaw: (90 - number("heading", building.heading ?? 0, -360, 360)) * DEG,
+          kind, x, y,
+          yaw: (90 - number("heading", building.heading ?? 0, -360, 360)) * DEG + turn,
           width: number("width", building.width ?? width, 1, 100),
           depth: number("depth", building.depth ?? depth, 1, 100),
-          storeys: number("storeys", building.storeys ?? storeys, 1, 7, true),
+          storeys: number(`storeys of kind ${kind}`, building.storeys ?? storeys, ...STOREYS[kind], true),
           seed: number("seed", building.seed ?? Math.floor(Math.random() * MAX_SEED), 0, MAX_SEED, true),
         };
       });
-      const end = (name: string, [east, north]: Border["from"]): Border["from"] =>
-        [number(`${name} east`, east, -SPAN, SPAN), number(`${name} north`, north, -SPAN, SPAN)];
       return {
         remove: towns.stand({
-          origin: dirOf("at", at),
+          origin,
           lots,
-          borders: borders.map(({ from, to, kind }) => ({ from: end("from", from), to: end("to", to), kind: oneOf("kind", kind, BORDER_KINDS) })),
+          borders: borders.map(({ from, to, kind }) => ({
+            from: onPlane("from ", ...from), to: onPlane("to ", ...to), kind: oneOf("kind", kind, BORDER_KINDS),
+          })),
           looks: looksOf(RURAL, looks),
         }),
       };

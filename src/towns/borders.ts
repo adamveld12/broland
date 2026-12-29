@@ -471,7 +471,7 @@ export class BorderLines extends Squares<Square, Mesh> {
       }
     }
 
-    return { ...this.frame(town.origin, [origin], [...squares.values()]), plane, origin, blocks: [...blocks.values()] };
+    return { ...this.frame([origin], [...squares.values()]), plane, origin, blocks: [...blocks.values()] };
   }
 
   /** The point of the ground there, from the planet's centre; null within `clear` of a road. */

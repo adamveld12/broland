@@ -6,7 +6,7 @@
  */
 import { bodyWgsl, type Body } from "../bodies/body.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, SCENE_SAMPLES, type Lighting, type ShadowCascade, type ShadowCaster, type Vec3, type ViewState } from "../contracts.ts";
-import { rotate } from "../nav/math.ts";
+import { normalize, rotate } from "../nav/math.ts";
 import type { VectorRegion } from "../vector/types.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import type { Plane } from "./plane.ts";
@@ -29,14 +29,14 @@ export interface Tile {
   /** What is culled: a ball from the planet's centre, round its middle until what stands there is known. */
   centre: Vec3;
   radius: number;
+  /** How far the ground under what stands there reaches from `dir`, metres. */
+  reach: number;
   /** From the camera, at the last update. */
   distance: number;
   seen: boolean;
 }
 
 export interface TileMesh<S extends Tile> {
-  /** Of the town's origin. */
-  readonly dir: Vec3;
   /** A ball around all squares. */
   readonly centre: Vec3;
   readonly radius: number;
@@ -54,7 +54,7 @@ export interface TileMesh<S extends Tile> {
 /** The square at `i`, `j` of a town's plane, `height` metres from the planet's centre. */
 export function tile(plane: Plane, i: number, j: number, height: number): Tile {
   const dir = plane.from((i + 0.5) * SQUARE, (j + 0.5) * SQUARE);
-  return { dir, centre: [dir[0] * height, dir[1] * height, dir[2] * height], radius: SQUARE, distance: Infinity, seen: false };
+  return { dir, centre: [dir[0] * height, dir[1] * height, dir[2] * height], radius: SQUARE, reach: SQUARE, distance: Infinity, seen: false };
 }
 
 export function mean(points: readonly Vec3[]): Vec3 {
@@ -202,9 +202,10 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
       Math.hypot(dir[0] - centre[0], dir[1] - centre[1], dir[2] - centre[2]) * R < radius + reach);
     for (const entry of this.towns.values()) {
       const mesh = entry.next ?? entry.mesh;
-      if (!mesh || !touched(mesh.dir, mesh.radius)) continue;
+      // Round the middle of what stands, which of placed buildings may lie far from their origin.
+      if (!mesh || !touched(normalize(mesh.centre), mesh.radius)) continue;
       for (const square of mesh.squares) {
-        if (!touched(square.dir, SQUARE)) continue;
+        if (!touched(square.dir, square.reach)) continue;
         this.spoil(square);
         if (this.job?.square === square) this.job = null;
         this.pending = true;
@@ -282,7 +283,7 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
   }
 
   /** The buffers and bounds of a mesh, for `plan`. */
-  protected frame(dir: Vec3, origins: readonly Vec3[], squares: readonly S[]): TileMesh<S> {
+  protected frame(origins: readonly Vec3[], squares: readonly S[]): TileMesh<S> {
     const centre = mean(squares.map((s) => s.centre));
     let radius = 0;
     for (const s of squares) radius = Math.max(radius, Math.hypot(s.centre[0] - centre[0], s.centre[1] - centre[1], s.centre[2] - centre[2]) + s.radius);
@@ -293,7 +294,7 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
     this.meshBytes += buffer.size;
     // Buildings bind each square's descriptors together with these origins at draw time.
     const bindGroup = this.kind.descriptors ? null : this.device.createBindGroup({ layout: this.originLayout, entries: [{ binding: 0, resource: { buffer } }] });
-    return { dir, centre, radius, squares, origins, data, buffer, bindGroup, near: false };
+    return { centre, radius, squares, origins, data, buffer, bindGroup, near: false };
   }
 
   /** Where the camera is from a mesh's squares, and whether they are in sight. */

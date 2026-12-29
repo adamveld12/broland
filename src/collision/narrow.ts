@@ -278,6 +278,17 @@ function boxes(solids: readonly Box[]): readonly Solid[] {
   return result;
 }
 
+/** Whether a sphere reaches any box; no contacts are worked out. */
+export function touchesBoxes(at: Vec3, radius: number, boxes: readonly Box[]): boolean {
+  const reach = radius + tolerance(at, radius);
+  return boxes.some(({ min, max }) => {
+    const x = Math.max(min[0] - at[0], 0, at[0] - max[0]);
+    const y = Math.max(min[1] - at[1], 0, at[1] - max[1]);
+    const z = Math.max(min[2] - at[2], 0, at[2] - max[2]);
+    return x * x + y * y + z * z <= reach * reach;
+  });
+}
+
 export function overlapBoxes(at: Vec3, radius: number, solids: readonly Box[], out: LocalContact[]): LocalContact[] {
   return overlapSphere(at, radius, boxes(solids), out);
 }

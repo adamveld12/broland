@@ -98,6 +98,8 @@ export class Vectors implements VectorFeatures {
   private batched: Map<FeatureId, VectorCurve> | null = null;
   /** What towns do to the ground; not a feature, and not saved with them. */
   private towns: readonly TownGround[] = [];
+  /** Streets that `room` built on the terrain, by where they run, for a `swapCurves` that lays them at once. */
+  private readonly tried = new Map<string, CurveRecord>();
 
   constructor(readonly body: Body, private readonly paint: PaintStore) {
     const finest = finestSpacing(body.radius);
@@ -456,17 +458,24 @@ export class Vectors implements VectorFeatures {
    */
   room(centre: Vec3, radius: number, add: readonly PlacedCurve[], without: ReadonlySet<FeatureId>): number {
     const R = this.body.radius;
-    // Nothing is solved, but the ground says into how many pieces a street falls.
-    const trial = this.scratch();
-    for (const { curve, start, end } of add) {
-      trial.nodes.set(curve.from, { id: curve.from, position: start, z: NaN, natural: NaN });
-      trial.nodes.set(curve.to, { id: curve.to, position: end, z: NaN, natural: NaN });
-    }
+    // Nothing is solved, so only where the curves run matters and flat ground will do, except for
+    // streets given a `step`: there the ground says into how many pieces they fall.
+    const flat = new Network(this.body, () => 0), trial = this.scratch();
     const near: CurveRecord[] = [];
     const coarsest = (2 * R) / 2 ** ROOM_LEVELS.from / TILE_QUADS;
     this.near(seaPoint(R, centre), radius + TILE_REACH * coarsest, near, []);
     const curves = near.filter((c) => !without.has(c.curve.id));
-    add.forEach(({ curve }, i) => curves.push(trial.build({ ...curve, id: -1 - i })));
+    add.forEach((placed, i) => {
+      const { curve, start, end } = placed;
+      const network = curve.step === undefined ? flat : trial;
+      network.nodes.set(curve.from, { id: curve.from, position: start, z: NaN, natural: NaN });
+      network.nodes.set(curve.to, { id: curve.to, position: end, z: NaN, natural: NaN });
+      const record = network.build({ ...curve, id: -1 - i });
+      if (network === trial) this.tried.set(whereabouts(placed), record);
+      curves.push(record);
+    });
+    // Not for later, when the ground may have been painted.
+    if (this.tried.size > 0) queueMicrotask(() => this.tried.clear());
     const plane = new Plane(R, centre);
     const out = new Float32Array(SHAPE_WORDS);
     let most = 0;
@@ -573,7 +582,15 @@ export class Vectors implements VectorFeatures {
     const added = add.map(({ curve, start, end }): VectorCurve =>
       ({ ...curve, id: this.nextId++, from: node(curve.from, start), to: node(curve.to, end) }));
     if (regions.length === 0 && added.length === 0) return added;
-    for (const curve of added) this.network.put(this.network.build(curve));
+    added.forEach((curve, i) => {
+      let record: CurveRecord | undefined;
+      if (this.tried.size > 0) {
+        const key = whereabouts(add[i]!);
+        record = this.tried.get(key);
+        this.tried.delete(key);
+      }
+      this.network.put(record ? { ...record, curve } : this.network.build(curve));
+    });
     const dirty = added.map((c) => c.id);
     for (const end of ends) for (const c of this.network.curvesAt(end)) dirty.push(c.curve.id);
     // Roads that forded a river no longer have to.
@@ -778,4 +795,9 @@ function areaWidth(a: AreaRecord): number {
 function region(sphere: Float64Array, width: number): ChangedRegion {
   const l = Math.hypot(sphere[0], sphere[1], sphere[2]);
   return { centre: [sphere[0] / l, sphere[1] / l, sphere[2] / l], radius: sphere[3], width };
+}
+
+/** What tells one laid street from another: the points it runs through, its width and its pieces. */
+function whereabouts({ curve: { controls, width, step }, start, end }: PlacedCurve): string {
+  return `${[start, ...controls, end]} ${width} ${step}`;
 }
