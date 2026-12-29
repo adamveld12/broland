@@ -44,7 +44,7 @@ Why levels are solved this way: [water levels](../explanation/water-levels.md).
 | Hand-made rivers, lakes, islands | Same behaviour as generated ones | [Editor](editor.md): river defaults 30 m wide, 20 m banks; lakes and islands 30 m banks; island height 2 m unless set. See [draw roads and rivers](../how-to/draw-roads-and-rivers.md) |
 | Carved beds | Parabolic river channels, lake basins down to 6 m, gentle banks | Width, level, terrain |
 | Moving water | Ripples and waves that follow the current around bends and islands | Flow; stops with the planet's clock |
-| Still water | A fixed wave pattern with drifting ripples | |
+| Still water | The [ocean's](ocean.md) wind waves: short and steep, with a few whitecaps in strong wind. Things that float ride them | The wind at the camera |
 | White water | Foam on fast, steep reaches | Slope and speed |
 | Reflections | Sky, clouds and sun | Time of day, weather |
 | Ice | Freezing from shallows; thick ice can be walked on | Air temperature, depth, flow |
@@ -161,7 +161,16 @@ Departures: a new particle's position comes from intersecting its view ray with 
 | Flow ripples | 5 m | 0.007 | Carried by the current |
 | Wind waves | 11 m | 0.008 | Travel; repeat every 64 s |
 
-Where water moves slower than 0.6 m/s or no sprite reaches, a shared pattern fixed to the ground takes over (fully below 0.1 m/s). It repeats every 550 m and its ripples drift at 0.1 m/s. The wind waves always point as for a wind from the west; they do not follow the weather's wind.
+The wind waves of the sprites' texture point as for a wind from the west; they do not follow the weather's wind.
+
+**Still water.** Where water moves slower than 0.6 m/s or no sprite reaches, it has the waves of the [ocean's](ocean.md) simulation (fully below 0.1 m/s): grids 2 to 4, so nothing longer than about 43 m and no swell. They are shaded by the sea's own code (`ocean_water`), with whitecaps in water from 0.3 to 2 m deep and up, no shore wash, and a height that falls to nothing at the edge (tanh(2πd/4 m)). The camera's sea over a lake has a fetch of 2 km:
+
+| Wind | Significant height | Period | Length |
+|---|---|---|---|
+| Calm to 4 m/s | 10 cm | 1.25 s | 2.4 m |
+| 8 m/s | 19 cm | 1.6 s | 3.9 m |
+| 15 m/s | 34 cm | 1.9 s | 5.9 m |
+| 20 m/s | 60 cm | 2.6 s | 10 m |
 
 ## Rapids and foam
 
@@ -245,8 +254,9 @@ Frame cost has not been measured here. CPU work is budgeted per frame: 2 ms for 
 
 - No river crosses a basin border, so none is longer than a basin allows.
 - Flow is steady. No floods, seasons, seepage or evaporation.
-- Waves are normals on a flat surface; there is no wave geometry.
+- Waves are normals on a flat surface; there is no wave geometry. What floats on a lake rides waves that are not in the drawn surface, so the two can be up to about half a wave height apart: some 17 cm in 15 m/s of wind.
+- One wind sea for all water in view, the camera's: no calm strip under the upwind shore.
 - Speed is one section mean per curve for foam and ice; only the drawn motion varies across the channel.
-- Simulators see inland water as flat and still.
+- Simulators see flowing rivers as level and still; lakes have their waves, none under ice.
 - No terrain reflections, no refraction distortion of the bed.
 - Distant terrain may be too coarse to carve a channel.

@@ -10,7 +10,7 @@ const STRIDE = 8;
 const PERIOD = 64;
 
 /**
- * Layer 0: flow ripples, carried along. Layer 1: wind waves, which also travel.
+ * Of flowing water. Layer 0: flow ripples, carried along. Layer 1: wind waves, which also travel.
  * Together about half the slope variance of the open sea: inland water is sheltered.
  */
 export const WAVE_LAYERS = [
@@ -68,7 +68,7 @@ export class WaveTextures {
     }
   }
 
-  /** Writes the travelling layer for `seconds`, and the still one once. */
+  /** Writes the travelling layer for `seconds`, and the other once. */
   update(encoder: GPUCommandEncoder, seconds: number): void {
     this.data[0] = seconds % PERIOD;
     this.device.queue.writeBuffer(this.time, 0, this.data);

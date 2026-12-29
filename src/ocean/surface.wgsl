@@ -1,4 +1,4 @@
-// The Ocean class prepends ocean_N, ocean_TRAINS and ocean_MAP.
+// The Ocean class prepends ocean_N, ocean_TRAINS, ocean_MAP, ocean_HULLS and ocean_LEAST_ROUGHNESS.
 // Contract: see OceanSurface in contracts.ts. Wave displacement, slopes and slope
 // variance follow ocean.glsl of Bruneton, Neyret and Holzschuch 2010 (see LICENSE).
 
@@ -163,15 +163,22 @@ fn ocean_shallow(grid: i32, depth: f32) -> f32 {
   return shelter * tanh(clamp(ocean_TAU * depth / wavelength, 0.0, 10.0));
 }
 
-fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f {
-  // The spacing of the terrain's vertices; it must depend on the arguments only.
-  let spacing = max(0.75, distance * 0.01);
+// Wave height kept in grid `grid`. A lake's waves are a few metres long, so that only its edge
+// is shallow to them; the sea's shelter and longer waves are not theirs.
+fn ocean_kept(grid: i32, depth: f32, lake: bool) -> f32 {
+  if (lake) { return tanh(clamp(ocean_TAU * depth / 4.0, 0.0, 10.0)); }
+  return ocean_shallow(grid, depth);
+}
+
+// Displacement along the pattern's axes and upwards, for points `spacing` metres apart. A lake
+// has no first grid, which holds the swell and all waves over about 43 m.
+fn ocean_sum(offset: vec3f, spacing: f32, depth: f32, lake: bool) -> vec3f {
   let top = log2(f32(ocean_N));
   var d = vec3f(0.0);
-  for (var g = 0; g < 4; g++) {
+  for (var g = i32(lake); g < 4; g++) {
     // The reference samples with gradients twice the vertex spacing. The last mip is the mean, zero.
     let lod = max(log2(2.0 * spacing * f32(ocean_N) / ocean_params.grid[g].z), 0.0);
-    let weight = ocean_shallow(g, depth) * ocean_params.e1.w;
+    let weight = ocean_kept(g, depth, lake) * ocean_params.e1.w;
     if (lod >= top || weight <= 0.0) { continue; }
     let uv = ocean_uv(offset, g);
     let height = textureSampleLevel(ocean_waves, ocean_repeat, uv, 0, lod)[g];
@@ -180,6 +187,21 @@ fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> 
     let lift = select(0.0, ocean_params.drift.w, g == 0);
     d += weight * vec3f(select(chop.xy, chop.zw, g % 2 == 1), height + lift);
   }
+  return d;
+}
+
+// The movement of a point on a lake, for what floats on it: its surface is drawn flat.
+fn ocean_lake(offset: vec3f, vertical: vec3f, depth: f32) -> vec3f {
+  // Fine enough for waves of two metres.
+  let d = ocean_sum(offset, 0.25, depth, true);
+  let basis = ocean_basis(vertical);
+  return basis.x * d.x + basis.y * d.y + vertical * d.z;
+}
+
+fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f {
+  // The spacing of the terrain's vertices; it must depend on the arguments only.
+  let spacing = max(0.75, distance * 0.01);
+  let d = ocean_sum(offset, spacing, depth, false);
   let basis = ocean_basis(vertical);
   let bound = ocean_params.more.x;
   var height = clamp(d.z, -bound, bound);
@@ -306,7 +328,9 @@ fn ocean_churned(offset: vec3f, left: f32, footprint: f32) -> f32 {
   return ocean_torn(uv, patchy, patchy, footprint, true).x;
 }
 
-fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f32) -> ocean_Surface {
+// The water's surface over a pixel, of the sea or of a lake. A lake's wake is drawn by
+// rivers.wgsl, and it has no wash, which is made for beaches.
+fn ocean_water(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f32, lake: bool) -> ocean_Surface {
   let ux = ocean_plane(dx);
   let uy = ocean_plane(dy);
 
@@ -328,9 +352,9 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
   var grain = 0.0;
   // Share of the slope variance that the depth leaves.
   var kept = 0.0;
-  for (var g = 0; g < 4; g++) {
+  for (var g = i32(lake); g < 4; g++) {
     let grid = ocean_params.grid[g];
-    let shallow = ocean_shallow(g, depth);
+    let shallow = ocean_kept(g, depth, lake);
     kept += grid.w * shallow * shallow;
     if (ocean_params.e1.w > 0.0) {
       let texel = textureSampleGrad(ocean_waves, ocean_repeat, ocean_uv(offset, g), 1 + g / 2, ux / grid.z, uy / grid.z);
@@ -345,9 +369,9 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
   if (ocean_params.e1.w > 0.0) {
     let g0 = ocean_params.grid[0];
     let g1 = ocean_params.grid[1];
-    fold0 = textureSampleGrad(ocean_waves, ocean_repeat, ocean_uv(offset, 0), 6, ux / g0.z, uy / g0.z).xyz;
+    if (!lake) { fold0 = textureSampleGrad(ocean_waves, ocean_repeat, ocean_uv(offset, 0), 6, ux / g0.z, uy / g0.z).xyz; }
     let fold1 = textureSampleGrad(ocean_waves, ocean_repeat, ocean_uv(offset, 1), 5, ux / g1.z, uy / g1.z).xyz;
-    let fold = ocean_shallow(0, depth) * fold0 + ocean_shallow(1, depth) * fold1;
+    let fold = ocean_shallow(0, depth) * fold0 + ocean_kept(1, depth, lake) * fold1;
     let j = vec3f(1.0 + fold.x, 1.0 + fold.y, fold.z);
     slope = vec2f(j.y * slope.x - j.z * slope.y, j.x * slope.y - j.z * slope.x) / max(j.x * j.y - j.z * j.z, 0.35);
   }
@@ -360,7 +384,7 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
   let c = dot(sy, sy);
   let at = vec3f(pow(a / 10.0, 0.25), 0.5 + 0.5 * b * inverseSqrt(max(a * c, 1e-20)), pow(c / 10.0, 0.25));
   // The table is for 5 m/s, scaled to the whole variance of each sea.
-  let far_scale = ocean_roughness(speed) / ocean_roughness(5.0);
+  let far_scale = max(ocean_roughness(speed), ocean_LEAST_ROUGHNESS) / ocean_roughness(5.0);
   let scale = mix(far_scale, kept * ocean_params.sea.w, near);
   // The table stops at pixels of a few metres, where the longest waves still count as drawn: far
   // beyond that, its last entry is brought up to the whole variance.
@@ -375,7 +399,7 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
   var churned = 0.0;
   // Height of the wake here, on which the shore's wash rides.
   var lift = 0.0;
-  if (ocean_WAKE) {
+  if (ocean_WAKE && !lake) {
     let at = ocean_wakeAt(offset, 0.0);
     let shore = at.z * ocean_wakeShore(depth);
     let wake = ocean_wakeTexel(at, dx, dy);
@@ -415,7 +439,7 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     caps = mix(drawn, coverage, beyond);
   }
   var foam = 0.0;
-  if (depth < 1.2) {
+  if (depth < 1.2 && !lake) {
     // The wash runs up and draws back, out of step along the shore.
     let uv = ocean_uv(offset, 1);
     let phase = ocean_TAU * (fract(ocean_params.e2.w * 0.17) + ocean_noise(fract(uv) * 30.0, vec2i(30)));
@@ -428,9 +452,15 @@ fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f3
     let behind = 0.3 * (1.0 - smoothstep(0.0, reach, run));
     foam = clamp(max(front + behind, 0.0) * max(torn, 0.0), 0.0, 1.0);
   }
-  foam = max(max(foam, churned), caps * smoothstep(4.0, 30.0, depth));
+  // No whitecaps in the shallows, which on a lake are only its edge.
+  let open = select(smoothstep(4.0, 30.0, depth), smoothstep(0.3, 2.0, depth), lake);
+  foam = max(max(foam, churned), caps * open);
 
   let basis = ocean_basis(vertical);
   let normal = normalize(vertical - basis.x * slope.x - basis.y * slope.y);
   return ocean_Surface(normal, axis, variance, foam);
+}
+
+fn ocean_surface(offset: vec3f, vertical: vec3f, dx: vec3f, dy: vec3f, depth: f32) -> ocean_Surface {
+  return ocean_water(offset, vertical, dx, dy, depth, false);
 }

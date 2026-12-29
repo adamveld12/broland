@@ -29,6 +29,7 @@ import type { Air } from "../sky/air.ts";
 import type { Weather } from "../weather/index.ts";
 import { newPlace, vapourPressure, type LocalAir, type Place } from "../weather/local.ts";
 import type { Wind } from "../wind/index.ts";
+import { smoothstep } from "../planet/biomes.ts";
 import probeSource from "./probe.wgsl" with { type: "text" };
 import { rutIn, surfaceAt, type Land, type landAt, type Surface } from "./surface.ts";
 import { collisionApi } from "./collision.ts";
@@ -208,6 +209,8 @@ interface Slot {
   ground: number;
   deck: number;
   inland: number;
+  /** Share of the wind's waves on a lake or river there; unused on the sea. */
+  waves: number;
   road: number;
   shore: number;
   pond: number;
@@ -221,7 +224,7 @@ interface Slot {
 const newSlot = (): Slot => ({
   asked: new Float64Array(3), next: new Float64Array(3), at: new Float64Array(3), time: -Infinity, height: 0, rise: 0, index: -1,
   normal: [0, 0, 0], velocity: [0, 0, 0], dispatched: -Infinity, camera: new Float64Array(3),
-  ground: 0, deck: -Infinity, inland: 0, road: Infinity, shore: Infinity, pond: 0, loose: 0, groundAt: new Float64Array([NaN, 0, 0]),
+  ground: 0, deck: -Infinity, inland: 0, waves: 0, road: Infinity, shore: Infinity, pond: 0, loose: 0, groundAt: new Float64Array([NaN, 0, 0]),
   land: { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 }, landAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
 });
 
@@ -259,6 +262,8 @@ export interface Surroundings {
   readonly tracks: TrackStore;
   readonly landAt: typeof landAt;
   iceAt(dir: Vec3): number;
+  /** m/s of the current of a river at `dir`. */
+  currentAt(dir: Vec3): number;
   treesAt(at: Vec3, radius: number): Tree[];
   railsAt(at: Vec3, radius: number): Rail[];
   readonly collision: CollisionQueries | null;
@@ -620,12 +625,15 @@ export class Simulators {
       const onDeck = slot.deck > -Infinity && altitude >= slot.deck - DECK_STEP;
       sample.track = onDeck ? 0 : tracks.sinkAt(dir);
       sample.ground = onDeck ? slot.deck : slot.ground - sample.track;
+      const inland = !onDeck && slot.inland > Math.max(slot.ground, 0);
+      const ice = inland ? this.at.iceAt(dir) : -Infinity;
+      // As drawn: rivers.wgsl gives water that hardly moves the waves of the wind.
+      slot.waves = inland ? (1 - smoothstep(0.1, 0.6, this.at.currentAt(dir))) * (1 - iceCover(ice)) : 0;
       if (onDeck) {
         sample.water = null;
         sample.ready = true;
         sample.depth = 0;
       } else this.fillWater(slot, sample, p, dir, probe.options.wakes === true);
-      const ice = !onDeck && slot.inland > Math.max(slot.ground, 0) ? this.at.iceAt(dir) : -Infinity;
       sample.ice = iceCover(ice);
       surfaceAt(slot.land, {
         road: onDeck ? -1 : slot.road, water: onDeck ? Infinity : slot.shore,
@@ -677,8 +685,9 @@ export class Simulators {
     const inland = slot.inland > Math.max(slot.ground, 0);
     sample.depth = Math.max(0, (inland ? slot.inland : this.still) - slot.ground);
     const age = this.waveTime - slot.time;
-    // Lakes and rivers are level and still but for wakes, so only they are worth a reading.
-    const read = (!inland || wakes) && sample.depth > 0 && age <= STALE && distance(p, slot.at) < FAR / 10;
+    // Flowing and frozen water is level but for wakes, so only they are worth a reading there.
+    // Until a lake has been read it is level too.
+    const read = (!inland || slot.waves > 0 || wakes) && sample.depth > 0 && age <= STALE && distance(p, slot.at) < FAR / 10;
     sample.ready = inland || sample.depth === 0 || read;
     if (!inland && !read) {
       sample.water = null;
@@ -745,7 +754,7 @@ export class Simulators {
         const surface = this.current.radius + level;
         data.set(
           [x * surface - camera[0], y * surface - camera[1], z * surface - camera[2], depth, x, y, z, kept ? span : -1,
-            ...shift, feels, level, inland ? slot.inland - slot.ground : 0, 0, 0],
+            ...shift, feels, level, inland ? slot.inland - slot.ground : 0, inland ? slot.waves : 0, 0],
           i * POINT_FLOATS,
         );
         slots.push(slot);

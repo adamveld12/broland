@@ -68,6 +68,16 @@ const SHORTER = 1.45;
 const SHORTER_WINDS = [10, 20] as const;
 /** Height over length past which no sea is shortened: about the steepest that storms were measured to have. */
 const STEEPEST = 0.05;
+/**
+ * A wind sea is never less than what a breeze of this speed, m/s at 10 m, raises over this much
+ * water, m: about 9 cm high and 1.25 s. In calm air the formulas give waves of a hand's breadth,
+ * which leaves a mirror by which no height can be judged.
+ */
+const LEAST_WIND = 4;
+const LEAST_FETCH = 2000;
+/** Metres of open water upwind taken for a lake, and how far from the camera one counts as at hand. */
+const LAKE_FETCH = 2000;
+const LAKE_NEAR = 200;
 const FETCH_LIMIT = 1_000_000;
 /** Far ends of the stretches of the upwind ray, metres: short near the place, where the wind changes the sea most. */
 const STRETCHES = [20_000, 50_000, 100_000, 175_000, 275_000, 425_000, 650_000, FETCH_LIMIT];
@@ -84,6 +94,13 @@ const periodOf = (gravity: number, x: number, u: number) => (0.286 * Math.cbrt(x
 const heightOf = (gravity: number, x: number, u: number) => (0.0016 * Math.sqrt(x) * u * u) / gravity;
 
 const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+
+/** The least wind sea of a body: its inverse wave age and variances. */
+export function leastSea(body: Body): { readonly age: number; readonly bands: Bands } {
+  const G = gravityOf(body);
+  const age = (2 * Math.PI * LEAST_WIND) / (G * periodOf(G, (G * LEAST_FETCH) / LEAST_WIND ** 2, LEAST_WIND));
+  return { age, bands: bands(body, LEAST_WIND, age) };
+}
 
 /** Unit vector along the ground at `from` towards `to`, both unit directions. */
 function bearing(from: Vec3, to: Vec3): Vec3 {
@@ -112,6 +129,30 @@ function openWater(radius: number, field: HeightField, dir: Vec3, upwind: Vec3):
   return FETCH_LIMIT;
 }
 
+/**
+ * The camera is over a lake or river, or beside one and away from the sea: the one sea is then
+ * that lake's. The rays of `openWater` know only the sea, and would find it behind a hill.
+ */
+function atLake(radius: number, field: HeightField, dir: Vec3): boolean {
+  const east = bearing(dir, [-dir[1], dir[0], 0]);
+  const north: Vec3 = [
+    dir[1] * east[2] - dir[2] * east[1],
+    dir[2] * east[0] - dir[0] * east[2],
+    dir[0] * east[1] - dir[1] * east[0],
+  ];
+  let found = false;
+  for (let i = -1; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const at = i < 0 ? dir : along(radius, dir, [0, 1, 2].map((k) => east[k] * Math.cos(a) + north[k] * Math.sin(a)) as unknown as Vec3, LAKE_NEAR);
+    const ground = field.heightAt(at);
+    if ((field.waterAt?.(at) ?? -Infinity) > Math.max(ground, 0)) {
+      if (i < 0) return true;
+      found = true;
+    } else if (ground <= 0) return false;
+  }
+  return found;
+}
+
 /** Computes the sea at unit direction `dir`, yielding between pieces of about a millisecond or less. */
 export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, field: HeightField): Generator<undefined, Sea> {
   const G = gravityOf(body), R = body.radius;
@@ -127,34 +168,39 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
   };
 
   const now = windAt(dir, 0);
-  const upwind: Vec3 = [-now.to[0], -now.to[1], -now.to[2]];
-  const side: Vec3 = [
-    dir[1] * upwind[2] - dir[2] * upwind[1],
-    dir[2] * upwind[0] - dir[0] * upwind[2],
-    dir[0] * upwind[1] - dir[1] * upwind[0],
-  ];
-  const open: number[] = [];
-  for (const turn of [-0.35, 0, 0.35]) {
-    const c = Math.cos(turn), s = Math.sin(turn);
-    open.push(openWater(R, field, dir, [upwind[0] * c + side[0] * s, upwind[1] * c + side[1] * s, upwind[2] * c + side[2] * s]));
-    yield;
-  }
-  // The fetch ends where the wind that raises this sea ends: each stretch of open water
-  // counts by how much its wind blows towards the place, compared with the wind here.
-  let fetch = 0;
-  let start = 0;
-  for (const end of STRETCHES) {
-    let water = 0;
-    for (const reach of open) water += Math.max(0, Math.min(reach, end) - start) / open.length;
-    if (water > 0) {
-      const point = along(R, dir, upwind, (start + end) / 2);
-      const look = windAt(point, 0);
-      const helps = (Math.max(0, dot(look.to, bearing(point, dir))) * look.speed) / Math.max(now.speed, 0.5);
-      fetch += water * Math.min(1, helps * helps);
+  const lake = atLake(R, field, dir);
+  yield;
+  let fetch = LAKE_FETCH;
+  if (!lake) {
+    const upwind: Vec3 = [-now.to[0], -now.to[1], -now.to[2]];
+    const side: Vec3 = [
+      dir[1] * upwind[2] - dir[2] * upwind[1],
+      dir[2] * upwind[0] - dir[0] * upwind[2],
+      dir[0] * upwind[1] - dir[1] * upwind[0],
+    ];
+    const open: number[] = [];
+    for (const turn of [-0.35, 0, 0.35]) {
+      const c = Math.cos(turn), s = Math.sin(turn);
+      open.push(openWater(R, field, dir, [upwind[0] * c + side[0] * s, upwind[1] * c + side[1] * s, upwind[2] * c + side[2] * s]));
+      yield;
     }
-    start = end;
+    // The fetch ends where the wind that raises this sea ends: each stretch of open water
+    // counts by how much its wind blows towards the place, compared with the wind here.
+    fetch = 0;
+    let start = 0;
+    for (const end of STRETCHES) {
+      let water = 0;
+      for (const reach of open) water += Math.max(0, Math.min(reach, end) - start) / open.length;
+      if (water > 0) {
+        const point = along(R, dir, upwind, (start + end) / 2);
+        const look = windAt(point, 0);
+        const helps = (Math.max(0, dot(look.to, bearing(point, dir))) * look.speed) / Math.max(now.speed, 0.5);
+        fetch += water * Math.min(1, helps * helps);
+      }
+      start = end;
+    }
+    fetch = Math.max(500, fetch);
   }
-  fetch = Math.max(500, fetch);
   yield;
 
   // The local sea, hour by hour: it grows with the time the wind has blown, up to the fetch.
@@ -187,10 +233,19 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
   // The same height on shorter waves: they are as tall, and steeper.
   const steep = (height * G * grownAge ** 2) / (2 * Math.PI * speed ** 2);
   const shorter = Math.max(1, Math.min(1 + (SHORTER - 1) * smoothstep(...SHORTER_WINDS, speed), STEEPEST / steep));
-  const waveAge = grownAge * Math.sqrt(shorter);
-  const gain = usual.height / bands(body, speed, waveAge).height;
-  const local = bands(body, speed, waveAge, gain);
-  const windSea: WaveTrain = { height, period: (2 * Math.PI * speed) / (G * waveAge), direction: to };
+  const age = grownAge * Math.sqrt(shorter);
+  // By the height that comes out of the spectrum, so that a higher sea is left as it is.
+  const least = leastSea(body);
+  const calm = usual.height < least.bands.height;
+  const windSpeed = calm ? LEAST_WIND : speed;
+  const waveAge = calm ? least.age : age;
+  const gain = calm ? 1 : usual.height / bands(body, speed, age).height;
+  const local = calm ? least.bands : bands(body, speed, age, gain);
+  const windSea: WaveTrain = {
+    height: calm ? 4 * Math.sqrt(local.height) : height,
+    period: (2 * Math.PI * windSpeed) / (G * waveAge),
+    direction: to,
+  };
   // Whitecaps go with the wind's friction squared times the waves' period (Zhao and Toba 2001),
   // so the small waves near a coast that the wind blows off break less. The coverage in
   // surface.wgsl goes with the power 3.41 of this.
@@ -202,7 +257,8 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
   const best: (Swell | null)[] = new Array(LOWS).fill(null);
   const centres: Vec3[] = [];
   const radii: number[] = [];
-  for (let step = 1; step <= SWELL_STEPS && strength > 0; step++) {
+  // No swell of the ocean runs on a lake.
+  for (let step = 1; step <= SWELL_STEPS && strength > 0 && !lake; step++) {
     const age = step * SWELL_STEP * HOUR;
     weather.systems.state(states, seed, weather.driftAt(time - age), temperature, weather.season);
     // Copied first, as looking up the wind may move the systems to another time.
@@ -283,7 +339,7 @@ export function* seaAt(body: Body, dir: Vec3, wind: Wind, weather: SeaWeather, f
     gain,
     breaking,
     state: {
-      windSpeed: speed,
+      windSpeed,
       waveAge,
       fetch,
       significantHeight: Math.hypot(windSea.height, ...swells.map((s) => s.height)),

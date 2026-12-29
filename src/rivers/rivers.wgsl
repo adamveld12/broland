@@ -1,7 +1,7 @@
-// River and lake surfaces, with waves from the sprites of Yu, Neyret, Bruneton
-// and Holzschuch 2009, section 5.2 (algorithm 3). Sky's lighting, sprites.wgsl and
-// the ocean's surface.wgsl are prepended; with its `ocean_WAKE` set they show the
-// wakes of hulls.
+// River and lake surfaces. Flowing water has waves from the sprites of Yu, Neyret,
+// Bruneton and Holzschuch 2009, section 5.2 (algorithm 3), still water those that the
+// wind raises, from the ocean's surface.wgsl. Sky's lighting, sprites.wgsl and
+// surface.wgsl are prepended; with its `ocean_WAKE` set they show the wakes of hulls.
 
 @group(1) @binding(0) var<uniform> params: Params;
 @group(1) @binding(1) var<storage, read> sprites: array<Sprite>;
@@ -22,7 +22,7 @@ struct Vertex {
   @location(3) shape: vec4f,
   // flow speed, white water
   @location(4) flow: vec2f,
-  // Where the mesh's origin lies on the still-water pattern, metres, and its cube face.
+  // Where the mesh's origin lies on the ice's pattern, metres, and its cube face.
   @location(6) anchor: vec3f,
 }
 
@@ -33,7 +33,7 @@ struct Varyings {
   // depth, share of the drawn width that is water, speed, foam
   @location(1) water: vec4f,
   @location(2) height: f32,
-  // On the still-water pattern, metres along the axes of a cube face.
+  // On the ice's pattern, metres along the axes of a cube face.
   @location(3) still: vec2f,
   @location(4) @interpolate(flat) face: u32,
   // The day's mean temperature at the surface, C, and fresh snow lying, cm.
@@ -116,24 +116,6 @@ fn sprite_waves(fragment: vec2f, offset: vec3f, a: vec3f, b: vec3f, ddx: vec3f, 
   return Waves(slope * (amount / sqrt(squares)), amount);
 }
 
-// One pattern for all still water, fixed to the ground: sprites cannot keep
-// their outlines from showing where nothing moves them. Two scales, one turned,
-// so that neither tile's repeats line up.
-fn still_waves(at: vec2f, ddx: vec2f, ddy: vec2f, keep: vec2f) -> vec2f {
-  // 37 degrees, with a rational cosine so that all three samples share a period
-  // (see PERIOD in index.ts).
-  let turn = mat2x2f(0.8, 0.6, -0.6, 0.8);
-  let back = transpose(turn);
-  let second = params.tiles.y;
-  let wide = second * 2.0;
-  let near = textureSampleGrad(waves, waveSampler, at / second, 1, ddx / second, ddy / second).xy;
-  let far = back * textureSampleGrad(waves, waveSampler, turn * at / wide, 1, turn * ddx / wide, turn * ddy / wide).xy;
-  let first = params.tiles.x;
-  let drifted = at - vec2f(params.drift, 0.0);
-  let ripples = textureSampleGrad(waves, waveSampler, turn * drifted / first, 0, turn * ddx / first, turn * ddy / first).xy;
-  return (near + far) * (0.707 * keep.y) + back * ripples * keep.x;
-}
-
 // The sea takes over where the river reaches its level. Water above the eye is
 // seen from below, past a bank too low or too coarse to hide it, unless it
 // slopes down towards the eye. `ddx` and `ddy` are the derivatives of the offset.
@@ -184,35 +166,27 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     }
   }
 
-  // A wind from the west, along the ground.
+  // A wind from the west, along the ground, by which the sprites lie.
   let wind = normalize(vec3f(-up.y, up.x, 1e-6));
   let cross_wind = cross(up, wind);
 
-  // A layer is left to the roughness before its tile is small enough on screen
-  // to show that it repeats.
+  // A layer of sprites is left to the roughness before its tile is small enough on
+  // screen to show that it repeats.
   let keep = 1.0 - smoothstep(params.tiles / 96.0, params.tiles / 24.0, vec2f(footprint));
-  var slope = vec2f(0.0);
-  if (keep.x + keep.y > 0.0) {
-    // Advected sprites where the water flows, the shared pattern where it
-    // hardly moves or no sprite reaches. One strength for all water: a change
-    // at a join would show as a seam.
-    var moving = Waves(vec2f(0.0), 0.0);
-    let flowing = smoothstep(0.1, 0.6, in.water.z);
-    if (flowing > 0.0) { moving = sprite_waves(in.position.xy, in.offset, wind, cross_wind, ddx, ddy, keep); }
-    let share = flowing * moving.amount;
-    if (share < 1.0) {
-      let u = FACE_U[in.face];
-      let v = FACE_V[in.face];
-      let still = still_waves(in.still, vec2f(dot(ddx, u), dot(ddx, v)), vec2f(dot(ddy, u), dot(ddy, v)), keep);
-      let tilt = u * still.x + v * still.y;
-      slope = vec2f(dot(tilt, wind), dot(tilt, cross_wind)) * (1.0 - share);
-    }
-    slope += moving.slope * flowing;
-    // Two unrelated patterns lose contrast when mixed.
-    slope /= sqrt(share * share + (1.0 - share) * (1.0 - share));
-  }
+  // Advected sprites where the water flows, the waves of the wind where it
+  // hardly moves or no sprite reaches.
+  var moving = Waves(vec2f(0.0), 0.0);
+  let flowing = smoothstep(0.1, 0.6, in.water.z);
+  if (flowing > 0.0 && keep.x + keep.y > 0.0) { moving = sprite_waves(in.position.xy, in.offset, wind, cross_wind, ddx, ddy, keep); }
+  let share = flowing * moving.amount;
+  var still = ocean_Surface(up, wind, vec2f(0.0), 0.0);
+  if (share < 1.0) { still = ocean_water(in.offset, up, ddx, ddy, depth, true); }
+  let tilt = up - still.normal / dot(still.normal, up);
+  var slope = vec2f(dot(tilt, wind), dot(tilt, cross_wind)) * (1.0 - share) + moving.slope * flowing;
+  // Two unrelated patterns lose contrast when mixed.
+  slope /= sqrt(share * share + (1.0 - share) * (1.0 - share));
   // Broken up by the steeper waves.
-  var foam = in.water.w * smoothstep(0.06, 0.22, length(slope) + 0.08 * in.water.w);
+  var foam = max(in.water.w * smoothstep(0.06, 0.22, length(slope) + 0.08 * in.water.w), still.foam * (1.0 - share));
 
   // The wakes of hulls and splashes, as on the sea. Inland water is not calmed by the sea's waves.
   if (ocean_WAKE) {
@@ -226,30 +200,35 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   var normal = normalize(up - wind * slope.x - cross_wind * slope.y);
 
   // What the normal does not show, whether faded or shorter than a few pixels,
-  // is in the roughness. Each layer has four octaves, from 1/32 to 1/2 of its
-  // tile, of equal slope variance.
+  // is in the roughness. Each layer of sprites has four octaves, from 1/32 to 1/2
+  // of its tile, of equal slope variance.
   let lost = clamp(log2(max(4.0 * footprint, 1e-6) * 32.0 / params.tiles) / 4.0, vec2f(0.0), vec2f(1.0));
   let drawn = keep * keep * (1.0 - lost);
-  let variance = dot(params.variance, 1.0 - drawn);
+  // A little rougher along the wind than across it, as the sea is.
+  let carried = vec2f(0.55, 0.45) * dot(params.variance, 1.0 - drawn);
+  let variance = mix(still.variance, carried, share);
+  // Slopes spread alike both ways along an axis.
+  let axis = normalize(mix(still.wind * select(-1.0, 1.0, dot(still.wind, wind) >= 0.0), wind, share));
 
   // The surface is flat: a facet that would mirror the eye's ray downwards, or
   // face away, is in reality hidden behind other waves. Bend the normal so that
   // the mirrored ray stays above the horizon, clear of the sky map's dark rim.
-  // Far water, whose waves are all roughness, keeps its flat normal.
+  // Far water, whose waves are all roughness, keeps its flat normal. Sprites only:
+  // the wind's waves are lit as the sea's are.
   let toEye = -normalize(in.offset);
   let mirrored = reflect(-toEye, normal);
   let rise = dot(mirrored, up);
   let least = 1e-3 + 0.14 * max(keep.x, keep.y);
   let lifted = min(0.5 * (rise + least + sqrt((rise - least) * (rise - least) + 0.25 * least * least)), 0.99);
   let level = mirrored - up * rise;
-  normal = normalize(toEye + level * sqrt((1.0 - lifted * lifted) / max(dot(level, level), 1e-6)) + up * lifted);
+  let bent = normalize(toEye + level * sqrt((1.0 - lifted * lifted) / max(dot(level, level), 1e-6)) + up * lifted);
+  normal = normalize(mix(normal, bent, share));
 
   // Inland water carries silt and is no deeper than a few metres, but its own
   // colour should be that of deep water, not of a sunlit shallow: tint as if
   // the deeper parts were much deeper. The bed below still uses the true depth.
   let tint = depth * (1.0 + 0.45 * depth);
-  // A little rougher along the wind than across it, as the sea is.
-  let color = shade_water(normal, up, wind, max(vec2f(0.55, 0.45) * variance, vec2f(2e-5)), foam, tint, in.offset);
+  let color = shade_water(normal, up, axis, max(variance, vec2f(2e-5)), foam, tint, in.offset);
 
   // The bed under shallow water shows through the blend.
   let cosine = clamp(dot(normal, toEye), 0.0, 1.0);

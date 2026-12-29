@@ -459,7 +459,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       navigator.iceAt = (dir) => rivers.iceAt(dir);
       sim.enter({
         device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts, landAt,
-        iceAt: (dir) => rivers.iceAt(dir), treesAt: (at, radius) => plants.trees(at, radius), railsAt: (at, radius) => roads.rails(at, radius),
+        iceAt: (dir) => rivers.iceAt(dir), currentAt: (dir) => rivers.currentAt(dir), treesAt: (at, radius) => plants.trees(at, radius), railsAt: (at, radius) => roads.rails(at, radius),
         collision,
       });
       scene.enter(body, lighting);
@@ -675,7 +675,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       sim.enter({
         device, body, ocean: sea, wind: weather?.wind ?? noWind, weather: clock, air, field, localAir: weather?.air ?? noAir,
         precipitation: { here: null }, tracks: ruts, landAt: dustOn(land),
-        iceAt: () => -Infinity, treesAt: () => [], railsAt: () => [], collision: null,
+        iceAt: () => -Infinity, currentAt: () => 0, treesAt: () => [], railsAt: () => [], collision: null,
       });
       scene.enter(body, lighting);
       if (controls) {

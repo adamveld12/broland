@@ -19,8 +19,6 @@ struct Params {
   // Tile side and mean square slope of each wave layer.
   tiles: vec2f,
   variance: vec2f,
-  // Metres the ripples of still water have drifted.
-  drift: f32,
   // Seconds the water has flowed, and the clock of the sprites' fades.
   clock: f32,
   now: f32,

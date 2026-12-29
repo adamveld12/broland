@@ -23,12 +23,10 @@ import spriteSource from "./sprites.wgsl" with { type: "text" };
 import { WAVE_LAYERS, WaveTextures } from "./waves.ts";
 
 const MAX_MESHES = 1024;
-/** Metres after which the still-water pattern of rivers.wgsl repeats exactly. */
+/** Metres after which the ice's pattern repeats exactly. */
 const PERIOD = 550;
 /** Words per mesh instance: origin in whole metres and the rest with the depth rank, pattern anchor. */
 const INSTANCE = 12;
-/** Drift of the ripples on still water, m/s. */
-const DRIFT = 0.1;
 /** Milliseconds of mesh building per frame. */
 const BUILD_BUDGET = 4;
 /** Water narrower than this share of the altitude is not drawn. */
@@ -279,11 +277,9 @@ export class Rivers {
     uints[3] = particles.count > 0 ? PER_CELL : 0;
     floats.set([WAVE_LAYERS[0].tile, WAVE_LAYERS[1].tile, WAVE_LAYERS[0].variance, WAVE_LAYERS[1].variance], 4);
     this.waveTime += dt;
-    // Wrapped where the turned ripples repeat, five tiles, so that no jump shows.
-    floats[8] = (this.waveTime * DRIFT) % (5 * WAVE_LAYERS[0].tile);
-    floats[9] = particles.clock;
-    floats[10] = this.fadeTime;
-    uints[11] = particles.count;
+    floats[8] = particles.clock;
+    floats[9] = this.fadeTime;
+    uints[10] = particles.count;
     splitPosition(this.paramInts, floats, 12, camera[0], camera[1], camera[2]);
     floats[15] = focal;
     floats[19] = width;
@@ -328,6 +324,19 @@ export class Rivers {
    * and white water are those of the meshes: see mesh.ts.
    */
   iceAt(dir: Vec3): number {
+    const water = this.surfaceAt(dir);
+    if (!water) return -Infinity;
+    const { depth, level, speed, foam } = water;
+    return iceExcess(this.body.radius, iceFrost(this.precipitation.temperatureAt(dir, level), speed, foam), depth, dir);
+  }
+
+  /** m/s of the current at `dir`; 0 on a lake and where there is no water. */
+  currentAt(dir: Vec3): number {
+    return this.surfaceAt(dir)?.speed ?? 0;
+  }
+
+  /** The river or lake at `dir`, as its mesh has it; null where there is none. */
+  private surfaceAt(dir: Vec3): { depth: number; level: number; speed: number; foam: number } | null {
     const x = dir[0] * this.body.radius, y = dir[1] * this.body.radius, z = dir[2] * this.body.radius;
     let lakeDepth = 0, lakeLevel = 0;
     for (const feature of this.shaping) {
@@ -340,7 +349,7 @@ export class Rivers {
       }
       const depth = pool.lakeAt(x, y, z).depth;
       if (depth <= 0) continue;
-      if (feature.area.island) return -Infinity;
+      if (feature.area.island) return null;
       if (depth > lakeDepth) {
         lakeDepth = depth;
         lakeLevel = feature.z;
@@ -369,8 +378,7 @@ export class Rivers {
       foam = smoothstep(0.012, 0.08, slope) * smoothstep(0.6, 2.5, own)
         * smoothstep(r, 4 * r, Math.min(u[i], u[u.length - 1] - u[i])) * moving;
     }
-    if (best <= 0) return -Infinity;
-    return iceExcess(this.body.radius, iceFrost(this.precipitation.temperatureAt(dir, level), speed, foam), best, dir);
+    return best > 0 ? { depth: best, level, speed, foam } : null;
   }
 
   private lineOf(feature: Feature): Segments {
@@ -604,7 +612,7 @@ export class Rivers {
   }
 }
 
-/** A point on the still-water pattern: along the axes of the cube face it is on, wrapped. */
+/** A point on the ice's pattern: along the axes of the cube face it is on, wrapped. */
 function patternAnchor(p: Vec3): number[] {
   const face = faceOf(p[0], p[1], p[2]);
   const along = (a: Vec3): number => (p[0] * a[0] + p[1] * a[1] + p[2] * a[2]) % PERIOD;

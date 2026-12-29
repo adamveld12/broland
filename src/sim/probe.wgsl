@@ -1,6 +1,6 @@
 // The water at many points, from the same waves and displacement that draw it.
 // Appended to Ocean.wgsl. Offsets are metres from the camera in surface axes.
-// Lakes and rivers are level and still, so only the made waves move them.
+// Lakes have the waves of the wind (`ocean_lake`); flowing rivers are level.
 // The waves of hulls and splashes (waves-made.wgsl, prepended) are felt only by points that
 // ask, and never a hull's own by its own points: it would shake itself.
 
@@ -11,7 +11,8 @@ struct sim_Point {
   up: vec4f,
   // xyz: how far the camera has moved since then, w: 0 to feel no wakes, 1 all, 2 + i all but hull i's
   shift: vec4f,
-  // x: height of a lake's or river's surface above the sea, y: its depth, 0 on the sea
+  // x: height of a lake's or river's surface above the sea, y: its depth, 0 on the sea,
+  // z: share of the wind's waves it has: none where it flows or is frozen
   inland: vec4f,
 }
 
@@ -97,9 +98,16 @@ fn sim_made(offset: vec3f, feels: f32, water: vec2f) -> f32 {
   return height * water.y;
 }
 
+// The wind's waves at a point of the flat water. `lake`: its depth and share of them.
+fn sim_waves(source: vec3f, vertical: vec3f, depth: f32, lake: vec2f) -> vec3f {
+  var d = ocean_displace(source, vertical, 0.0, depth);
+  if (lake.y > 0.0) { d += ocean_lake(source, vertical, lake.x) * lake.y; }
+  return d;
+}
+
 // The displacement of a point of the flat water, with the made waves where they are felt.
-fn sim_displace(source: vec3f, vertical: vec3f, depth: f32, feels: f32, water: vec2f) -> vec3f {
-  return ocean_displace(source, vertical, 0.0, depth) + vertical * sim_made(source, feels, water);
+fn sim_displace(source: vec3f, vertical: vec3f, depth: f32, feels: f32, water: vec2f, lake: vec2f) -> vec3f {
+  return sim_waves(source, vertical, depth, lake) + vertical * sim_made(source, feels, water);
 }
 
 @compute @workgroup_size(1)
@@ -111,20 +119,21 @@ fn sim_probe(@builtin(global_invocation_id) id: vec3u) {
   // The sea's high waves swallow a wake; inland water has none.
   var water = vec2f(point.inland.x, ocean_wakeShore(point.inland.y));
   if (point.inland.y <= 0.0) { water = vec2f(0.0, ocean_calm() * ocean_wakeShore(depth)); }
+  let lake = point.inland.yz;
   // Waves move water sideways: find the point of the flat sea that ends up at the place.
   var source = point.at.xyz;
   var moved = vec3f(0.0);
   for (var i = 0; i < 5; i++) {
-    moved = ocean_displace(source, vertical, 0.0, depth);
+    moved = sim_waves(source, vertical, depth, lake);
     source = point.at.xyz - (moved - vertical * dot(moved, vertical));
   }
-  moved = sim_displace(source, vertical, depth, feels, water);
+  moved = sim_displace(source, vertical, depth, feels, water, lake);
 
   let basis = ocean_basis(vertical);
   let x = basis.x * sim_REACH;
   let y = basis.y * sim_REACH;
-  let along = 2.0 * x + sim_displace(source + x, vertical, depth, feels, water) - sim_displace(source - x, vertical, depth, feels, water);
-  let across = 2.0 * y + sim_displace(source + y, vertical, depth, feels, water) - sim_displace(source - y, vertical, depth, feels, water);
+  let along = 2.0 * x + sim_displace(source + x, vertical, depth, feels, water, lake) - sim_displace(source - x, vertical, depth, feels, water, lake);
+  let across = 2.0 * y + sim_displace(source + y, vertical, depth, feels, water, lake) - sim_displace(source - y, vertical, depth, feels, water, lake);
   let normal = normalize(cross(along, across));
 
   // The same water as last time, followed to now.
@@ -132,7 +141,7 @@ fn sim_probe(@builtin(global_invocation_id) id: vec3u) {
   let dt = point.up.w;
   if (dt > 0.0) {
     let last = sim_states[id.x];
-    velocity = (sim_displace(last.source.xyz - point.shift.xyz, vertical, depth, feels, water) - last.moved.xyz) / dt;
+    velocity = (sim_displace(last.source.xyz - point.shift.xyz, vertical, depth, feels, water, lake) - last.moved.xyz) / dt;
   }
   sim_states[id.x] = sim_State(vec4f(source, 0.0), vec4f(moved, 0.0));
   sim_results[id.x] = sim_Result(vec4f(velocity, dot(moved, vertical)), vec4f(normal, 0.0));

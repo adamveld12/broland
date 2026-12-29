@@ -88,11 +88,11 @@ This simple step is good for minutes to hours near a body. Far from it the turni
 
 | Field | Meaning |
 |---|---|
-| `ready` | False until the sea at this point has been read, a few steps. Always true on land and on rivers and lakes; wakes there arrive a few steps later. |
+| `ready` | False until the sea at this point has been read, a few steps. Always true on land and on rivers and lakes, which are level until their waves and wakes have been read, a few steps later. |
 | `water` | `null` over dry land and while not ready. |
 | `water.height` | Height of the surface at the point's horizontal place, m. |
 | `water.normal` | Unit normal of the surface. |
-| `water.velocity` | Velocity of the water at the surface, m/s. Zero on rivers and lakes, but for wakes and splashes on a probe that asks for them. |
+| `water.velocity` | Velocity of the water at the surface, m/s. Zero on flowing rivers, but for wakes and splashes on a probe that asks for them. |
 | `water.rise` | How fast the surface rises at this fixed place, m/s. |
 | `ground` | Height of the ground, river bed, lake bed or sea bed, m. Roads, rivers, lakes, painting and ruts are included. For a point on or above a bridge, or up to 0.8 m below its road, the deck. |
 | `track` | How far the ground is pressed down at the point, m. 0 on a bridge deck and where nothing has been pressed. Already taken off `ground`. |
@@ -382,7 +382,7 @@ camp.remove();
 
 A lasting snow field needs cold (the climate's temperature, made ragged by noise, around −9 °C or lower, −7 °C on high mountains) and gentle ground, under about 36°, or 30° on high mountains.
 
-**Water.** The sea is read from the GPU by the code that draws it (`src/sim/probe.wgsl` with the ocean's functions). A reading is 1 or 2 frames old, at times 3, and is carried forward with the surface's rise and slope. A moving point is asked for ahead of its path. A new point is ready after about 4 steps, and one that jumps more than 10 m is not ready again for a few steps. Rivers and lakes are flat and come from the CPU at once; a probe with `wakes` adds the GPU's reading of the wakes and splashes to them, as late as on the sea. Whether ice carries follows `src/rivers/ice.ts`, the rule that lets the player walk on it.
+**Water.** The sea is read from the GPU by the code that draws it (`src/sim/probe.wgsl` with the ocean's functions). A reading is 1 or 2 frames old, at times 3, and is carried forward with the surface's rise and slope. A moving point is asked for ahead of its path. A new point is ready after about 4 steps, and one that jumps more than 10 m is not ready again for a few steps. Lakes and water slower than 0.6 m/s have the wind's waves, read in the same way; their drawn surface stays flat. Flowing rivers and ice are level and come from the CPU at once; a probe with `wakes` adds the GPU's reading of the wakes and splashes to them, as late as on the sea. Whether ice carries follows `src/rivers/ice.ts`, the rule that lets the player walk on it.
 
 **Air.** Temperature and humidity are those of `src/weather/local.ts` at the point: the climate's temperature, the Sky tab's offset, 6.5 K per kilometre up to 11 km, and near the ground a swing over the day. Pressure is 101,325 Pa times the air's density setting, falling exponentially with height; weather systems do not change it. Density follows from pressure, temperature and vapour. Wind is `Wind.at` of `src/wind/index.ts` ([wind](wind.md)).
 
@@ -502,7 +502,7 @@ The drawn triangles differ from the smooth surface that is read by another 1 cm 
 
 - One sea state, that of the camera. Use points within a few kilometres of it. High above the sea no waves are made and the surface reads flat.
 - Waves are made for wind up to about 20 m/s.
-- No surf or breaking waves, and no currents. Rivers and lakes are flat and still but for wakes and splashes.
+- No surf or breaking waves, and no currents. Flowing rivers are flat and still but for wakes and splashes.
 - Surface kinds are an approximation of the picture: see [sample the ground](../how-to/sample-the-ground.md#where-it-differs-from-the-picture).
 - Roads are roads whatever they are made of: a dirt track and a motorway both read `"road"`, median included. There are no tunnels.
 - The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.

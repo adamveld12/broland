@@ -6,7 +6,7 @@ import heightSource from "./height.wgsl" with { type: "text" };
 import mipsSource from "./mips.wgsl" with { type: "text" };
 import simulateSource from "./simulate.wgsl" with { type: "text" };
 import { bands, buildReference, CHOP, GRIDS, K_MIN, N, type Reference } from "./spectrum.ts";
-import { seaAt, TRAINS, type Sea, type SeaState, type SeaWeather, type WaveTrain } from "./state.ts";
+import { leastSea, seaAt, TRAINS, type Sea, type SeaState, type SeaWeather, type WaveTrain } from "./state.ts";
 import surfaceSource from "./surface.wgsl" with { type: "text" };
 import variancesSource from "./variances.wgsl" with { type: "text" };
 import { MAX_HULLS, Wake } from "./wake.ts";
@@ -42,7 +42,7 @@ const READBACKS = 3;
 const RIDE_ALTITUDE = 100;
 
 export class Ocean implements OceanSurface {
-  readonly wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_MAP = ${MAP}u;\nconst ocean_HULLS = ${MAX_HULLS};\n${surfaceSource}`;
+  readonly wgsl: string;
   readonly layout: GPUBindGroupLayout;
   /** Hulls in the water, their wakes and what keeps the sea out of them. */
   readonly wake: Wake;
@@ -123,6 +123,8 @@ export class Ocean implements OceanSurface {
     private readonly wind: Wind,
     private readonly weather: SeaWeather,
   ) {
+    const roughness = leastSea(body).bands.slopes.reduce((a, b) => a + b);
+    this.wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_MAP = ${MAP}u;\nconst ocean_HULLS = ${MAX_HULLS};\nconst ocean_LEAST_ROUGHNESS = ${roughness};\n${surfaceSource}`;
     this.eased.slopes = bands(body, 5, 0.84).slopes;
     this.wanted.slopes = [...this.eased.slopes];
     const reference = buildReference(body);

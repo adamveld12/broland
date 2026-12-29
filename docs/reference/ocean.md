@@ -13,11 +13,11 @@ Waves on the sea, computed from the planet's wind and drawn as part of the terra
 
 ## What it does
 
-Water lies wherever the terrain is below 0 m. There is one sea level.
+Water lies wherever the terrain is below 0 m. There is one sea level. [Lakes](rivers-and-lakes.md) show and carry the same wind waves, without the swell.
 
 | Feature | What you see | What controls it |
 |---|---|---|
-| Wind sea | Waves that grow with the wind speed, how long it has blown, and the open water upwind | The weather at the camera; the weather's time and seed |
+| Wind sea | Waves that grow with the wind speed, how long it has blown, and the open water upwind. Never less than about 10 cm high and 2.4 m long, also in calm air | The weather at the camera; the weather's time and seed |
 | Swell | Up to three longer wave trains from distant storms, or left by a wind that turned | Storms of the last four days; land in the way |
 | Shallow water | Long waves shrink in shallows and are flat at the shoreline | Water depth |
 | Whitecaps | Breaking crests from about 4 m/s of wind, with lace-like foam that fades; lines of old foam along the wind above 11 m/s | Wind speed and wave period |
@@ -43,8 +43,10 @@ The sea is computed once, for the camera's place. Waves far away use the same wa
 
 `seaAt` is a function of place, weather time, seed and the weather settings.
 
+- **Lakes:** with the camera over a lake or river, or within 200 m of one and no sea that near, the fetch is 2 km and there is no storm swell. The rays below know only the sea.
 - **Fetch:** three rays upwind (0 and ±0.35 rad) are walked until they meet land, at most 1000 km, and averaged. Land within 5 km of a camera ashore is stepped over. The fetch ends where the storm's wind ends: each stretch of open water counts by how much its own wind blows towards the place, compared with the wind there.
 - **Wind sea:** the local wind at 10 m is looked up for each 3 h of the last 48 h. The sea grows by the JONSWAP duration and fetch relations, outlasts a dropping wind, and, where the wind turns away (cosine below 0.7), the old sea is kept as a swell. The result is a wind speed and an inverse wave age between 0.84 (fully grown) and 5. Above 10 m/s the sea stops short of fully grown, as strong winds seldom last long enough. From 10 to 20 m/s of wind its waves are made up to 1.45 times shorter at the same height, so that storms are steep, but never by so much that their height passes 0.05 of their length.
+- **Least sea:** if the wind sea comes out lower than a 4 m/s breeze raises over 2 km (about 10 cm, 1.25 s), it is that sea, so that water is never a mirror by which no height can be judged. `windSpeed` and `waveAge` then give that sea. Whitecaps, foam and spray still go by the real wind. Far water is as rough as this at least.
 - **Storm swell:** for each low, every 6 h over the last 96 h, the strongest wind towards the camera on a ring at 0.6 of its radius gives a height and period (at least 8 m/s). The height falls with distance from a source of the storm's size and arrives at the group speed of its period. Land on the great circle to the storm removes the swell, or cuts it to 0.4 if only one sample of 24 is land.
 - At most three swells of at least 0.15 m are kept, highest first.
 
@@ -165,6 +167,7 @@ With hulls or splashes in sight, the window and its mips add about 11 MiB and ar
 - One sea state at a time, the camera's.
 - No swell from tropical storms.
 - No breaking surf as geometry, no refraction or diffraction around coasts, no currents, no tides.
+- Lakes share the camera's sea: by the coast a lake can carry the sea's waves of grids 2 to 4, and over a lake the sea nearby has the lake's.
 - Wakes and splashes are not reflected from shores or hulls, and are drawn only near one hull: see [make waves](../how-to/make-waves.md#limits).
 - The sea does not freeze.
 - No underwater rendering. Navigation keeps the camera above the water; a camera taken with `sim.look` is not kept above it.
