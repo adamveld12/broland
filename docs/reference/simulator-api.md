@@ -195,12 +195,13 @@ sim.look(null)
 
 ### Structure collision
 
-`sim.collision` has three levels. The precise queries run their own broad phase; a game need not call the first two first.
+`sim.collision` has three levels for buildings, and one query for fences and hedges. The precise queries run their own broad phase; a game need not call the first two first.
 
 | Call | Result |
 |---|---|
 | `collision.towns(at, radius, out?)` | Town outlines overlapped by a horizontal circle. Height is ignored; a radius of zero tests whether the point is inside. |
-| `collision.buildings(at, radius, out?)` | Building bounds intersected by a 3D sphere, including individually placed buildings. Each result has a `building` reference, `kind`, `origin` and compound `bounds`. Bounds are axis-aligned in surface axes, in metres from `origin`. |
+| `collision.buildings(at, radius, out?)` | Building bounds intersected by a 3D sphere, including individually placed buildings. Each result has a `building` reference, `kind`, `origin`, compound `bounds` and `blocks`. Bounds are axis-aligned in surface axes, in metres from `origin`. Blocks are [upright boxes](#blocks) along the walls. |
+| `collision.borders(at, radius, out?)` | Fences and hedges within `radius` metres of `at`, measured along the ground: straight pieces of at most about 3.8 m as `{ kind, a, b, height, thickness }`, with `kind` `"fence"` or `"hedge"`, and `a` and `b` at the foot in the middle of the thickness. |
 | `collision.overlapSphere({ at, radius, detail? }, out?)` | Contacts of the sphere with buildings. `detail` is `"surface"` by default, or `"bounds"` for conservative boxes. |
 | `collision.sweepSphere({ from, to, radius, detail? })` | The first impact along the whole move, or `null`. A high-speed move does not skip a thin wall. |
 
@@ -224,13 +225,17 @@ if (hit) {
 }
 ```
 
+<a id="blocks"></a>**Blocks** are for vehicles and other boxes, which do not fit in a sphere. A building has one, and a second for its wing: `{ foot, right, front, halfWidth, halfDepth, height }`. `foot` is the middle of the bottom of the plinth, `right` and `front` are level unit vectors along the width and depth, and `height` reaches from the foot to the eaves. Roofs, a church's tower and upper floors that jut out are not in them. `examples/backcountry/physics.ts` tests a vehicle's boxes against them.
+
+**Borders** are cut and left out near roads as they are drawn, but stay when the camera is far. Fences are 1.1 m high and 0.1 m thick, hedges 1.3 m and 1.1 m, and hedges of lines under 30 m 0.9 m and 0.9 m. The lumps of a hedge and the bushes and small trees in it are left out.
+
 Town outlines are flattened to within 0.05 m on their tangent plane. Town membership is an area query, not proof of a building collision.
 
 The surface level uses the same geometric shapes as the buildings that are drawn: pitched and hipped roofs, overhangs, wings, projecting floors, church towers, spires and chimneys. Windows, timbers and roof tiles drawn only by the fragment shader have no thickness. Bounds are deliberately conservative and are not suitable for rolling down a roof.
 
 Building queries are independent of town membership. A roof may reach outside the drawn outline; an individual building has no outline at all. They also do not depend on the camera or on GPU loading: nearby descriptors are grounded on the CPU when first queried, then cached. Only a precise query that passes the bounds test builds and caches the detailed collision surfaces. Editing, undo, loading and changes to the ground invalidate it. A planet without buildings returns no contacts.
 
-The engine reports collisions; it does not respond to them. Gravity, friction, restitution, angular motion and a fixed-step solver belong to the game. A rolling sphere needs repeated contacts and sweeps, not only one ray down to a height. Fences, hedges, bridge supports, terrain, trees and vehicles are not included in these building queries. Use terrain sampling, `sim.trees` and `sim.rails` for the existing queries.
+The engine reports collisions; it does not respond to them. Gravity, friction, restitution, angular motion and a fixed-step solver belong to the game. A rolling sphere needs repeated contacts and sweeps, not only one ray down to a height. Fences and hedges are in `borders` alone, not in the sphere queries. Bridge supports, terrain, trees and vehicles are in none. Use terrain sampling, `sim.trees` and `sim.rails` for the existing queries.
 
 ### Drawing into the scene
 
@@ -502,4 +507,4 @@ The drawn triangles differ from the smooth surface that is read by another 1 cm 
 - The planet's own rivers and lakes exist only near the camera: they load within 60 to 150 km, and from high up the narrow ones are left out. Sample near the camera.
 - Fresh snow and wetness are the camera's, and so is rain.
 - No visibility distance and no cloud data.
-- Nothing automatically blocks you. Games use `sim.collision` for buildings, `sim.trees` for trunks and `sim.rails` for guardrails, and apply their own response. Shrubs, grass, fences, hedges, and bridges' supports and abutments are not reported by the building queries.
+- Nothing automatically blocks you. Games use `sim.collision` for buildings, fences and hedges, `sim.trees` for trunks and `sim.rails` for guardrails, and apply their own response. Shrubs, grass, and bridges' supports and abutments are not reported.

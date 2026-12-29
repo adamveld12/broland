@@ -323,7 +323,7 @@ The layout runs in a worker. Standing buildings and borders on the ground is lim
 
 ## Limits
 
-- Games detect building collisions through [`sim.collision`](simulator-api.md#structure-collision), then supply their own response. Fences and hedges are not included.
+- Games detect building collisions through [`sim.collision`](simulator-api.md#structure-collision), then supply their own response. It reports fences and hedges too, but not the bushes and trees in a hedge.
 - Three layouts, for villages, farmland and old towns, not cities.
 - No town walls, gates, towers or castles.
 - Only on Terra.

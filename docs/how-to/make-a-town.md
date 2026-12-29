@@ -132,4 +132,4 @@ The world is saved in the browser. To keep a copy, see [Save and share a world](
 ## Notes
 
 - A road you drew through the outline is used as the village's first road. See [Roads a town cuts](../reference/towns.md#roads-a-town-cuts).
-- Vehicles go through buildings, fences and hedges.
+- Buildings, fences and hedges stop a vehicle only in a game that asks for them, as the [backcountry game](https://broland-docs.surge.sh/examples/backcountry/) does. See [structure collision](../reference/simulator-api.md#structure-collision).

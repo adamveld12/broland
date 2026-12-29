@@ -33,7 +33,7 @@ import probeSource from "./probe.wgsl" with { type: "text" };
 import { rutIn, surfaceAt, type Land, type landAt, type Surface } from "./surface.ts";
 import { collisionApi } from "./collision.ts";
 export type { CollisionApi, SphereQuery, SphereSweep } from "./collision.ts";
-export type { BuildingCollider, BuildingRef, Contact, Detail, Impact, TownArea } from "./collision.ts";
+export type { BorderCollider, BuildingBlock, BuildingCollider, BuildingRef, Contact, Detail, Impact, TownArea } from "./collision.ts";
 
 export type { BodyWorld, State, World } from "../bodies/worlds.ts";
 export type { HullShape, SplashShape } from "../ocean/wake.ts";

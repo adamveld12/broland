@@ -1,16 +1,17 @@
 /** Camera-independent town and building queries. No renderer or GPU resources. */
 import type { Vec3 } from "../contracts.ts";
-import { describeBuilding, shapeOfBuilding, type BuildingDescription } from "../towns/geometry.ts";
+import { describeBuilding, partFrame, shapeOfBuilding, type BuildingDescription } from "../towns/geometry.ts";
 import type { Towns } from "../towns/index.ts";
+import { CLEAR, piecesIn, SHORTEST, SIZES, YARD } from "../towns/lines.ts";
 import { Plane } from "../towns/plane.ts";
 import type { Ground } from "../towns/squares.ts";
-import type { Point, Standing, Town } from "../towns/types.ts";
+import type { Border, Point, Standing, Town } from "../towns/types.ts";
 import { BUCKET, bucketKey, enter } from "../vector/buckets.ts";
 import type { ChangedRegion } from "../vector/types.ts";
 import type { Box, BuildingShape, LocalContact } from "./geometry.ts";
 import { overlapBoxes, overlapSphere, sweepBoxes, sweepSphere, touchesBoxes } from "./narrow.ts";
-import type { BuildingCollider, BuildingRef, CollisionQueries, Contact, Impact, SphereRequest, SweepRequest, TownArea } from "./types.ts";
-export type { BuildingCollider, BuildingRef, CollisionQueries, Contact, Detail, Impact, SphereRequest, SweepRequest, TownArea } from "./types.ts";
+import type { BorderCollider, BuildingCollider, BuildingRef, CollisionQueries, Contact, Impact, SphereRequest, SweepRequest, TownArea } from "./types.ts";
+export type { BorderCollider, BuildingBlock, BuildingCollider, BuildingRef, CollisionQueries, Contact, Detail, Impact, SphereRequest, SweepRequest, TownArea } from "./types.ts";
 
 /** The largest rendered lateral addition is the roof eave (0.4 m). This also
  * covers jetties, church spires, chimneys, and small differences of radial axes. */
@@ -29,10 +30,19 @@ interface LotEntry {
   candidate: { index: Index; lot: LotEntry } | undefined;
 }
 
+interface LineEntry {
+  readonly border: Border;
+  readonly pieces: number;
+  readonly size: { readonly height: number; readonly thickness: number };
+  /** The ground at the ends of the pieces, null where a road leaves the line out; empty until asked for. */
+  feet: (Vec3 | null)[];
+}
+
 interface Index {
   readonly standing: Standing;
   readonly plane: Plane;
   readonly lots: LotEntry[];
+  readonly lines: readonly LineEntry[];
   readonly buckets: Map<number, number[]>;
   readonly centre: Point;
   readonly reach: number;
@@ -52,6 +62,15 @@ function distance2(x: number, y: number, a: Point, b: Point): number {
   const dx = b[0] - a[0], dy = b[1] - a[1], length = dx * dx + dy * dy;
   const t = length === 0 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / length));
   return (x - a[0] - t * dx) ** 2 + (y - a[1] - t * dy) ** 2;
+}
+
+/** Whether a line comes within `radius` metres of a direction, along the ground. */
+function near(plane: Plane, dir: Vec3, radius: number, { from, to }: Border): boolean {
+  const { origin } = plane;
+  // The far side of the planet has the same map.
+  if (dir[0] * origin[0] + dir[1] * origin[1] + dir[2] * origin[2] <= 0) return false;
+  const [x, y] = plane.to(dir);
+  return distance2(x, y, from, to) <= radius * radius;
 }
 
 /** De Casteljau subdivision: the control hull is within tolerance of its chord. */
@@ -140,6 +159,11 @@ export class Collision implements CollisionQueries {
       lot.shape = undefined;
       lot.collider = undefined;
     }
+    for (const index of this.indexes.values()) {
+      for (const line of index.lines) {
+        if (line.feet.length > 0 && regions.some(({ centre, radius }) => near(index.plane, centre, radius * this.footprintScale, line.border))) line.feet = [];
+      }
+    }
   }
 
   towns(at: Vec3, radius: number, out: TownArea[] = []): TownArea[] {
@@ -172,6 +196,33 @@ export class Collision implements CollisionQueries {
       out.push(lot.collider!);
     }
     return out;
+  }
+
+  borders(at: Vec3, radius: number, out: BorderCollider[] = []): BorderCollider[] {
+    out.length = 0;
+    const dir = direction(at);
+    for (const { plane, lines } of this.indexes.values()) {
+      for (const line of lines) {
+        const { border: { kind, from, to }, pieces, size } = line;
+        if (!near(plane, dir, radius, line.border)) continue;
+        const [x, y] = plane.to(dir), point = (k: number): Point => [from[0] + ((to[0] - from[0]) * k) / pieces, from[1] + ((to[1] - from[1]) * k) / pieces];
+        for (let k = 0; k < pieces; k++) {
+          if (distance2(x, y, point(k), point(k + 1)) > radius * radius) continue;
+          const a = this.foot(plane, line, k, point(k)), b = this.foot(plane, line, k + 1, point(k + 1));
+          if (a && b) out.push({ kind, a, b, height: size.height, thickness: size.thickness });
+        }
+      }
+    }
+    return out;
+  }
+
+  private foot(plane: Plane, { feet }: LineEntry, k: number, [x, y]: Point): Vec3 | null {
+    const known = feet[k];
+    if (known !== undefined) return known;
+    const dir = plane.from(x, y);
+    if (this.ground.edges(dir).road < CLEAR) return (feet[k] = null);
+    const r = this.radius + this.ground.heightAt(dir);
+    return (feet[k] = [dir[0] * r, dir[1] * r, dir[2] * r]);
   }
 
   overlapSphere({ at, radius, detail = "surface" }: SphereRequest, out: Contact[] = []): Contact[] {
@@ -221,8 +272,14 @@ export class Collision implements CollisionQueries {
       maxX = Math.max(maxX, lot.x + reach); maxY = Math.max(maxY, lot.y + reach);
       return { at, dir: plane.from(lot.x, lot.y), reach, ref: { id: `${id}:${at}`, town: id < 0 ? null : id, revision: ++this.revision }, description: undefined, shape: undefined, collider: undefined, stamp: 0, candidate: undefined };
     });
+    const lines = standing.borders.flatMap((border): LineEntry[] => {
+      const length = Math.hypot(border.to[0] - border.from[0], border.to[1] - border.from[1]);
+      if (length < SHORTEST) return [];
+      const size = SIZES[border.kind === "hedge" && length < YARD ? "lowHedge" : border.kind];
+      return [{ border, pieces: piecesIn(border.kind, length), size, feet: [] }];
+    });
     const index: Index = {
-      standing, plane, lots, buckets,
+      standing, plane, lots, lines, buckets,
       centre: lots.length ? [(minX + maxX) / 2, (minY + maxY) / 2] : [0, 0],
       reach: lots.length ? Math.hypot(maxX - minX, maxY - minY) / 2 : 0,
       area: town ? areaOf(town, plane) : null,
@@ -237,6 +294,10 @@ export class Collision implements CollisionQueries {
       if (lot.description) lot.collider = {
         building: lot.ref, kind: index.standing.lots[lot.at].kind, origin: lot.description.origin,
         bounds: lot.description.bounds,
+        blocks: lot.description.parts.map((part) => {
+          const { origin, right, front } = partFrame(this.radius, part);
+          return { foot: origin, right, front, halfWidth: part.halfWidth, halfDepth: part.halfDepth, height: part.floor + part.wall };
+        }),
       };
     }
     return lot.description;

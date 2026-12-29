@@ -8,6 +8,7 @@ import type { Body } from "../bodies/body.ts";
 import type { Lighting, ShadowCascade, Vec3 } from "../contracts.ts";
 import { random } from "../flora/builder.ts";
 import source from "./borders.wgsl" with { type: "text" };
+import { CLEAR, PIECE, piecesIn, SHORTEST, YARD } from "./lines.ts";
 import { Plane } from "./plane.ts";
 import { SQUARE, Squares, tile, type Ground, type Tile, type TileMesh } from "./squares.ts";
 import type { Border, Standing } from "./types.ts";
@@ -25,12 +26,7 @@ const BLOCK = 4;
 const SAMPLES = 8;
 /** Bytes of `Instance` in borders.wgsl. */
 const STRIDE = 44;
-/** Lengths of pieces at each level, metres, stretched so that a whole number fits; 0 where there are none. */
-const PIECE = { fence: [2.5, 5, 0], hedge: [2, 8, 20] };
-/** Lines shorter than this are round yards: low hedges, and some painted pickets. */
-const YARD = 30;
-/** Nothing stands nearer to a road than this, metres; bushes keep their crowns off it. */
-const CLEAR = 0.3;
+/** Bushes stand no nearer to a road than this, metres, to keep their crowns off it. */
 const BUSH_CLEAR = 2.5;
 
 /** The types of instance, which lie in this order in a square. */
@@ -410,14 +406,14 @@ export class BorderLines extends Squares<Square, Mesh> {
       const [x0, y0] = border.from;
       const dx = border.to[0] - x0, dy = border.to[1] - y0;
       const length = Math.hypot(dx, dy);
-      if (length < 0.5) continue;
+      if (length < SHORTEST) continue;
       const seed = seedOf(border);
       const next = random(seed);
       const hedge = border.kind === "hedge";
       const yard = length < YARD;
       const type = hedge ? HEDGEROW : yard && next() < 0.5 ? PICKET_FENCE : RAIL_FENCE;
       const line: Line = {
-        x: x0, y: y0, dx, dy, length, pieces: Math.max(1, Math.round(length / PIECE[border.kind][0])), type,
+        x: x0, y: y0, dx, dy, length, pieces: piecesIn(border.kind, length), type,
         code: type | (hedge && yard ? LOW : 0), seed: Math.floor(next() * 0x100000000), up: plane.from(x0 + dx / 2, y0 + dy / 2),
       };
       let square: Square | null = null, run: Run | null = null;
