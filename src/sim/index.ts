@@ -200,8 +200,9 @@ interface Slot {
   rise: number;
   readonly normal: [number, number, number];
   readonly velocity: [number, number, number];
-  /** When it was last dispatched, and from where the camera. */
+  /** When it was last dispatched, from where the camera, and at which place among the points. */
   dispatched: number;
+  index: number;
   readonly camera: Float64Array;
   /** Cached lookups, and where they were made. */
   ground: number;
@@ -218,7 +219,7 @@ interface Slot {
 }
 
 const newSlot = (): Slot => ({
-  asked: new Float64Array(3), next: new Float64Array(3), at: new Float64Array(3), time: -Infinity, height: 0, rise: 0,
+  asked: new Float64Array(3), next: new Float64Array(3), at: new Float64Array(3), time: -Infinity, height: 0, rise: 0, index: -1,
   normal: [0, 0, 0], velocity: [0, 0, 0], dispatched: -Infinity, camera: new Float64Array(3),
   ground: 0, deck: -Infinity, inland: 0, road: Infinity, shore: Infinity, pond: 0, loose: 0, groundAt: new Float64Array([NaN, 0, 0]),
   land: { kind: "grass", flat: 1, snowfield: false, soil: 0, thaw: 1 }, landAt: new Float64Array([NaN, 0, 0]), place: newPlace(),
@@ -718,8 +719,9 @@ export class Simulators {
     const camera = this.camera;
     const { device, ocean } = this.at;
     let felt = false;
+    // Every probe's points, also of one not asked this frame, so that each keeps its place among
+    // them, and with it its history on the GPU.
     for (const probe of this.probes) {
-      if (!probe.pending) continue;
       probe.pending = false;
       const { wakes, except } = probe.options;
       // 0: no wakes; 1: all of them; 2 and up: all but those of the hull so many places on.
@@ -732,8 +734,9 @@ export class Simulators {
         const x = slot.next[0] / radius, y = slot.next[1] / radius, z = slot.next[2] / radius;
         const span = this.waveTime - slot.dispatched;
         const shift = [camera[0] - slot.camera[0], camera[1] - slot.camera[1], camera[2] - slot.camera[2]];
-        const kept = this.owners[i] === slot && span <= STALE && Math.hypot(...shift) < FAR;
+        const kept = this.owners[i] === slot && slot.index === i && span <= STALE && Math.hypot(...shift) < FAR;
         this.owners[i] = slot;
+        slot.index = i;
         slot.dispatched = this.waveTime;
         slot.camera.set(camera);
         const inland = slot.inland > Math.max(slot.ground, 0);
