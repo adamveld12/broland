@@ -2,11 +2,55 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 997 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 1004 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## Solo flights in chosen weather, and new places to land
+
+<p class="h-label"><time datetime="2026-12-29T11:07">Tuesday 29 December, 11:07</time></p>
+
+In development: in Bush Whacker you can now fly alone at any time, also when the multiplayer server answers, and pick the weather: Fair, Windy, Stormy or Night. Five new places to land lie near the three large airports: three strips of dirt, gravel and snow, and two take-off lanes on lakes. The game has moved to [its own address](https://bushwhacker.vdhsn.com), and this site links there and no longer carries a copy.
+
+The weather is not a painted sky. A seed decides where the planet's highs, lows and fronts lie, and wind, cloud and rain follow from them, so each choice is a seed that was searched for, with a time to start at. A game shows it through a new call, `broland.world.sky`, which saves nothing: those who join others get the usual weather, also after a stormy flight alone.
+
+| Choice | At the start |
+|---|---|
+| Fair | The weather the game always had |
+| Windy | About 6 m/s in the open, scattered cloud |
+| Stormy | About 13 m/s in the open, overcast, rain |
+| Night | 23:00, full moon, clear, light wind |
+
+The storm was dry at first, as its rain only arrived later. It now starts when the rain is there.
+
+The airfield by the start lies among trees, so on its runway the storm blows at only 2 to 4 m/s. The landing lights light nothing yet. The large airport in the snow has no lake lane, as the one lake that fits is frozen. Bush Whacker is alpha software: its new world replaces a saved one, with any edits made to it. The new places were looked at, but not flown from.
+
+<div class="gallery">
+<figure><a href="../images/log/29-1057-2c5fas.webp"><img src="../images/log/small/29-1057-2c5fas.webp" width="640" height="360" alt="A yellow bush plane on a wet runway in the rain under a grey sky."></a><figcaption>Stormy, once it started with its rain.<details><summary>Solo flight in the storm · main agent · 532k tokens · 104 tool calls</summary>29 December, 10:57. Asked: “I accept changing the seed to a windier one. I would like you to change the plane example game to list the seeds and have one stormy seed and a night time seed. Also update the example UI to be similar to the bushwhacker game for the example plane game”</details></figcaption></figure>
+<figure><a href="../images/log/29-1057-zoll45.webp"><img src="../images/log/small/29-1057-zoll45.webp" width="640" height="360" alt="Orange buoys mark a lane on a dark blue lake in dry grassland."></a><figcaption>Wheatear Lake, a lane for planes on floats.<details><summary>New strips and lake lanes · WindySeed · 267k tokens · 118 tool calls</summary>29 December, 10:57. Asked: “Worktree ~/code/planet-engine/.worktrees/windier-seed, branch feat/windier-seed. Files: games/bushwhacker/client/airfields.ts, the regenerated games/bushwhacker/client/airfields.planet, airfields-shared.ts (only WORLD_NAME), and docs that become untrue. Cause The world&#x27;s weather is { seed: 0, humidity: -0.2, …”</details></figcaption></figure>
+<figure><a href="../images/log/29-1041-1gcumq.webp"><img src="../images/log/small/29-1041-1gcumq.webp" width="640" height="360" alt="A short dirt strip in a forest clearing, with a lake beyond its far end."></a><figcaption>Juniper Flat, a dirt strip 5 km from a large airport.<details><summary>New strips and lake lanes · WindySeed · 267k tokens · 118 tool calls</summary>29 December, 10:41. Asked: “Worktree ~/code/planet-engine/.worktrees/windier-seed, branch feat/windier-seed. Files: games/bushwhacker/client/airfields.ts, the regenerated games/bushwhacker/client/airfields.planet, airfields-shared.ts (only WORLD_NAME), and docs that become untrue. Cause The world&#x27;s weather is { seed: 0, humidity: -0.2, …”</details></figcaption></figure>
+<figure><a href="../images/log/29-0944-1owkgu.webp"><img src="../images/log/small/29-0944-1owkgu.webp" width="640" height="360" alt="The plane on a runway under a starry sky, with forest lit by the moon."></a><figcaption>Night, by the light of a full moon.<details><summary>Solo flight at night · SoloSeeds · 217k tokens · 81 tool calls</summary>29 December, 09:44. Asked: “Worktree ~/code/planet-engine/.worktrees/solo-seeds, branch feat/solo-seeds. Files: games/bushwhacker/client/lobby.ts, main.ts, style.css, a new small skies.ts for the list, the game&#x27;s README; docs where they become untrue (docs/tutorials/bush-planes.md, docs/explanation/bushwhacker.md, TODO.md line about setting the …”</details></figcaption></figure>
+</div>
+
+## Tracks that meet the highway
+
+<p class="h-label"><time datetime="2026-12-29T11:06">Tuesday 29 December, 11:06</time></p>
+
+In development: by the lake in the Backcountry game, two dirt tracks now leave the highway at proper junctions. Before, a wall of rock stood in the road at one, and soil came through the asphalt at the other.
+
+Both tracks began on the highway but had never been joined to it. The engine gives each road its own height, smoothed along its length, and only roads that share a point share a height there. One track started 12.9 m above the asphalt and the other 5.6 m below it, and the ground was shaped to fit both at once. The tracks now share a point with the highway, by the engine's own way of joining roads.
+
+Joined at the old places, the highway had too short a stretch left to climb and became far too steep. So the starts of the tracks moved to where it lies near the ground, one by about 660 m and the other by about 130 m. The highway keeps its course.
+
+A junction is asphalt for some metres before the dirt begins. A Backcountry world saved earlier keeps the old roads until it is restored. The junctions were looked at, but not driven.
+
+<div class="gallery">
+<figure><a href="../images/log/29-0945-x8utau.webp"><img src="../images/log/small/29-0945-x8utau.webp" width="640" height="360" alt="A forest highway with a paved side road leaving it smoothly to the left."></a><figcaption>The same track at its new junction. The blue line is the editor&#x27;s.<details><summary>Road forks, after the fix · RoadForks2 · 247k tokens · 53 tool calls</summary>29 December, 09:45. Asked: “Read history://FixRoadForks?detail=user:full,result:normal, then finish it in ~/code/planet-engine/.worktrees/mirage-forks. The earlier agent was looking into a 144 % grade when it stopped. Find out where it is (which road, how far along, by its lat/lon), whether the old world.planet had it as well, and what causes …”</details></figcaption></figure>
+<figure><a href="../images/log/29-0944-lvc80e.webp"><img src="../images/log/small/29-0944-lvc80e.webp" width="640" height="360" alt="A highway through tall forest with a side road leaving it to the right."></a><figcaption>The second track, where the wall of rock was.<details><summary>Road forks, after the fix · RoadForks2 · 247k tokens · 53 tool calls</summary>29 December, 09:44. Asked: “Read history://FixRoadForks?detail=user:full,result:normal, then finish it in ~/code/planet-engine/.worktrees/mirage-forks. The earlier agent was looking into a 144 % grade when it stopped. Find out where it is (which road, how far along, by its lat/lon), whether the old world.planet had it as well, and what causes …”</details></figcaption></figure>
+<figure><a href="../images/log/29-0002-36go38.webp"><img src="../images/log/small/29-0002-36go38.webp" width="640" height="360" alt="A highway above a lake with patches of brown soil lying on the asphalt where a dirt track meets it."></a><figcaption>Before: soil comes through the asphalt where a track starts below the highway.<details><summary>Finding the cause of the broken forks · main agent · 472k tokens · 100 tool calls</summary>29 December, 00:02. Asked: “There are road sections that fork with really messed up trrain. Looks like when it&#x27;s graval from an asphalt road. This is by mirage lake in the back country sample The water ski bushplane waves are both in front and behind, this image was taken at 0 speed and no movement too. The waves are in front with movement as …”</details></figcaption></figure>
+</div>
 
 ## Fences, hedges and houses that stop you
 
