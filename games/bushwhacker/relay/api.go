@@ -31,6 +31,8 @@ type scenario struct {
 	Airfield    string `json:"airfield"`
 	Clock       struct {
 		Time float64 `json:"time"`
+		// 0, when left out, keeps the length of the day that there is.
+		SecondsPerDay float64 `json:"secondsPerDay,omitempty"`
 	} `json:"clock"`
 	Weather scenarioWeather `json:"weather"`
 }
@@ -51,6 +53,11 @@ func loadScenarios() ([]scenario, error) {
 		}
 		if math.Abs(s.Clock.Time) > maxTimestamp {
 			return nil, fmt.Errorf("scenarios.json: %s: clock time out of range", s.ID)
+		}
+		if s.Clock.SecondsPerDay != 0 {
+			if err := checkSecondsPerDay(s.Clock.SecondsPerDay); err != nil {
+				return nil, fmt.Errorf("scenarios.json: %s: %w", s.ID, err)
+			}
 		}
 	}
 	return list, nil
@@ -73,6 +80,10 @@ func (s weatherSettings) check() error {
 		within("wind", s.Wind, 0, 3),
 		within("speed", s.Speed, 0.25, 2),
 	)
+}
+
+func checkSecondsPerDay(seconds float64) error {
+	return within("secondsPerDay", seconds, 10, 1e9)
 }
 
 // apiHandler serves /admin/. Without ADMIN_SECRET there is none.
@@ -179,7 +190,7 @@ func (c clockRequest) target() (int, error) {
 		errs = append(errs, errors.New("timeOfDay must be at least 0 and less than 24"))
 	}
 	if c.SecondsPerDay != nil {
-		errs = append(errs, within("secondsPerDay", *c.SecondsPerDay, 10, 1e9))
+		errs = append(errs, checkSecondsPerDay(*c.SecondsPerDay))
 	}
 	target := -1
 	if c.DayOfYear != nil {
@@ -366,8 +377,10 @@ func (s *server) postScenario(w http.ResponseWriter, r *http.Request) {
 	chosen := s.scenarios[i]
 	var clock clockResponse
 	s.world.change(func(state *shared, now int64) {
-		// The length of the day stays as it is.
 		state.clock.Time, state.clock.At = chosen.Clock.Time, now
+		if chosen.Clock.SecondsPerDay != 0 {
+			state.clock.Rate = solarDay / chosen.Clock.SecondsPerDay
+		}
 		state.weather = weatherState{weatherSettings: chosen.Weather.weatherSettings, Time: chosen.Weather.Time, At: now}
 		clock = clockAt(state.clock, now)
 	})

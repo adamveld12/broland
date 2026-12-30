@@ -89,6 +89,8 @@ A scenario is a time and a weather prepared in advance, listed in [`scenarios.js
 |---|---|
 | `GET /admin/scenarios` | Lists them: `id`, `name`, `description`, `airfield` (where to see it), `clock` and `weather` |
 | `HEAD /admin/scenarios` | The same, headers only |
-| `POST /admin/scenarios/{id}` | Sets the clock's time and the whole weather, its clock too. The length of a day and the allowed planes stay. 404 for an unknown `id` |
+| `POST /admin/scenarios/{id}` | Sets the clock's time and the whole weather, its clock too, and the length of a day if the scenario's `clock` has `secondsPerDay`; without it the length stays. The allowed planes stay. 404 for an unknown `id` |
+
+`eclipse`, `dawn-alder` and `dusk-alder` set `secondsPerDay` to 86400, so that the sky takes its real time: the eclipse's middle comes 5 minutes after it is applied. The other scenarios keep the day length there is. `DELETE /admin/clock` returns to 1800.
 
 The reply to a `POST` is `{"clock":…,"weather":…}`, as `GET` gives them. It needs no body.

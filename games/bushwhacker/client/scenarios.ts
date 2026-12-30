@@ -195,8 +195,12 @@ if (process.argv.includes("--candidates")) {
   process.exit(0);
 }
 
-const scenario = (id: string, name: string, description: string, airfield: string, time: number, weather: Weather) =>
-  ({ id, name, description, airfield, clock: { time: Math.round(time) }, weather });
+/** A day of real length, for skies that the usual short day would rush past. */
+const REAL_DAY = DAY;
+
+/** Without `secondsPerDay` the day keeps the length that the relay has. */
+const scenario = (id: string, name: string, description: string, airfield: string, time: number, weather: Weather, secondsPerDay?: number) =>
+  ({ id, name, description, airfield, clock: { time: Math.round(time), secondsPerDay }, weather });
 
 const scenarios = STORMS.map(({ id, airfield, pick }) => {
   const found = storms(field(airfield), pick + 1)[pick]!;
@@ -208,13 +212,13 @@ const found = eclipse();
 const share = Math.floor(found.covered * 100);
 scenarios.push(scenario("eclipse", `Solar eclipse over ${found.field.name}`,
   `${share === 100 ? "A total eclipse" : `${share} % of the sun covered`}, the sun ${found.sun.toFixed(0)} degrees up. Starts five minutes before the middle of it.`,
-  found.field.name, found.time - 300, CLEAR));
+  found.field.name, found.time - 300, CLEAR, REAL_DAY));
 
 const alder = field("Alder Field"), home = upOf(alder);
 const night = atHour(home, 0, 0);
 scenarios.push(
-  scenario("dawn-alder", "Dawn at Alder Field", "The sun is about to rise.", alder.name, sunPasses(home, -2, true, night), USUAL),
-  scenario("dusk-alder", "Dusk at Alder Field", "The sun is setting.", alder.name, sunPasses(home, 2, false, atHour(home, 12, 0)), USUAL),
+  scenario("dawn-alder", "Dawn at Alder Field", "The sun is about to rise.", alder.name, sunPasses(home, -2, true, night), USUAL, REAL_DAY),
+  scenario("dusk-alder", "Dusk at Alder Field", "The sun is setting.", alder.name, sunPasses(home, 2, false, atHour(home, 12, 0)), USUAL, REAL_DAY),
 );
 
 const full = fullMoon(home);
