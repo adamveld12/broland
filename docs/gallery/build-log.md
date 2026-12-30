@@ -38,11 +38,13 @@ The airfield by the start lies among trees, so on its runway the storm blows at 
 
 <p class="h-label"><time datetime="2026-12-29T11:06">Tuesday 29 December, 11:06</time></p>
 
-In development: by the lake in the Backcountry game, two dirt tracks now leave the highway at proper junctions. Before, a wall of rock stood in the road at one, and soil came through the asphalt at the other.
+By the lake in the Backcountry game, two dirt tracks now leave the highway at proper junctions. Before, a wall of rock stood in the road at one, and soil came through the asphalt at the other.
 
 Both tracks began on the highway but had never been joined to it. The engine gives each road its own height, smoothed along its length, and only roads that share a point share a height there. One track started 12.9 m above the asphalt and the other 5.6 m below it, and the ground was shaped to fit both at once. The tracks now share a point with the highway, by the engine's own way of joining roads.
 
 Joined at the old places, the highway had too short a stretch left to climb and became far too steep. So the starts of the tracks moved to where it lies near the ground, one by about 660 m and the other by about 130 m. The highway keeps its course.
+
+So that it does not come back, agents have a written procedure for laying roads, with a check that reads a saved world. It lists roads that touch without a junction, ends that stop short of a road, junctions whose arms differ in height, and steps. It was tried on maps with known faults: it finds both broken forks in the old world, the step in the one joined at the old places, and a track made to end 8 m off the highway. It finds none in the two games' worlds as they are now. No map had arms of different heights, so that part is untried.
 
 A junction is asphalt for some metres before the dirt begins. A Backcountry world saved earlier keeps the old roads until it is restored. The junctions were looked at, but not driven.
 
