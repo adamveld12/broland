@@ -1,0 +1,39 @@
+name: go
+
+# Format, vet and build of the Go code. Only pull requests that change Go run it.
+on:
+  pull_request:
+    paths: ["**/*.go", "**/go.mod", "**/go.sum", ".gitea/workflows/go.yml"]
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: games/bushwhacker/relay
+    steps:
+      # Not actions/checkout: it cannot fetch from a repository with SHA-256 object names.
+      - name: Check out
+        working-directory: .
+        run: |
+          git clone --no-checkout "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
+          git fetch origin "$GITHUB_REF"
+          git checkout --detach "$GITHUB_SHA"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: games/bushwhacker/relay/go.mod
+          cache-dependency-path: games/bushwhacker/relay/go.sum
+
+      - name: Format
+        run: |
+          files=$(gofmt -l .)
+          if [ -n "$files" ]; then echo "Run gofmt on: $files"; exit 1; fi
+
+      - name: Vet
+        run: go vet ./...
+
+      # With the race detector, so that it also shows that such a build can be made.
+      - name: Build
+        run: go build -race -o /dev/null .
