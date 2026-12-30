@@ -1,13 +1,89 @@
 // River and lake surfaces. Flowing water has waves from the sprites of Yu, Neyret,
 // Bruneton and Holzschuch 2009, section 5.2 (algorithm 3), still water those that the
-// wind raises, from the ocean's surface.wgsl. Sky's lighting, sprites.wgsl and
-// surface.wgsl are prepended; with its `ocean_WAKE` set they show the wakes of hulls.
+// wind raises, from the ocean's surface.wgsl: near by, they move the surface of a lake
+// (lakes.ts) as the sea's move the sea's. Sky's lighting, sprites.wgsl, surface.wgsl and
+// ice.wgsl are prepended; with `ocean_WAKE` set they show the wakes of hulls.
 
 @group(1) @binding(0) var<uniform> params: Params;
 @group(1) @binding(1) var<storage, read> sprites: array<Sprite>;
 @group(1) @binding(2) var<storage, read> cells: array<u32>;
 @group(1) @binding(3) var waves: texture_2d_array<f32>;
 @group(1) @binding(4) var waveSampler: sampler;
+
+// A lake drawn with waves: its plane, tangent to the water at its middle.
+struct Lake {
+  // The plane's middle from the camera, and its distance from the planet's centre.
+  centre: vec3f,
+  radius: f32,
+  east: vec3f,
+  // Height of the water above the sea.
+  level: f32,
+  north: vec3f,
+  // One over the side of the square that the map covers.
+  perMetre: f32,
+  up: vec3f,
+  tie: f32,
+  // Corner of that square in the plane.
+  origin: vec2f,
+  // As Vertex.anchor: where `centre` at sea level lies on the ice's pattern, and its face.
+  anchor: vec2f,
+  face: f32,
+  // Of the map.
+  layer: f32,
+}
+
+struct Lakes {
+  count: u32,
+  items: array<Lake, 16>,
+}
+
+@group(1) @binding(5) var<uniform> lakes: Lakes;
+// r: metres inside the shore, negative outside; g: depth of the rivers there (lakemap.wgsl).
+@group(1) @binding(6) var lakeMaps: texture_2d_array<f32>;
+@group(1) @binding(7) var lakeSampler: sampler;
+
+// Metres past its outline to which a lake's water reaches, under the bank.
+const LAKE_MARGIN = 0.5;
+
+// The point of a lake's water at `at` in its plane, from the camera.
+fn lake_point(lake: Lake, at: vec2f) -> vec3f {
+  let square = dot(at, at);
+  return lake.centre + (lake.east * at.x + lake.north * at.y) * (1.0 - square / (2.0 * lake.radius * lake.radius))
+    - lake.up * (square / (2.0 * lake.radius));
+}
+
+fn lake_map(lake: Lake, at: vec2f) -> vec2f {
+  return textureSampleLevel(lakeMaps, lakeSampler, (at - lake.origin) * lake.perMetre, i32(lake.layer), 0.0).xy;
+}
+
+// Depth of the lake's bed this far inside its shore: lakeDepth of flow.ts.
+fn lake_bed(shore: f32) -> f32 {
+  let t = saturate(shore / 40.0);
+  return 6.0 * t * (2.0 - t);
+}
+
+// x: depth of the water, rivers' channels included, 0 outside; y: the depth by which
+// its waves die out towards the shore, the lake's own.
+fn lake_water(lake: Lake, at: vec2f) -> vec2f {
+  let map = lake_map(lake, at);
+  if (map.x <= -LAKE_MARGIN) { return vec2f(0.0); }
+  return vec2f(max(lake_bed(map.x + LAKE_MARGIN), map.y), lake_bed(map.x));
+}
+
+// Whether a lake drawn with waves is over this point of a river or of another mesh.
+fn under_lake(offset: vec3f) -> bool {
+  for (var i = 0u; i < lakes.count; i++) {
+    let lake = lakes.items[i];
+    let from_it = offset - lake.centre;
+    let height = dot(from_it, lake.up);
+    let at = vec2f(dot(from_it, lake.east), dot(from_it, lake.north)) * (lake.radius / (lake.radius + height));
+    // At the lake's level.
+    if (abs(height + dot(at, at) / (2.0 * lake.radius)) > 1.0) { continue; }
+    let uv = (at - lake.origin) * lake.perMetre;
+    if (all(uv > vec2f(0.0)) && all(uv < vec2f(1.0)) && lake_map(lake, at).x > 0.0) { return true; }
+  }
+  return false;
+}
 
 // Light lost per metre of water: rivers carry silt, so they are murkier than the sea.
 const EXTINCTION = 0.75;
@@ -38,6 +114,10 @@ struct Varyings {
   @location(4) @interpolate(flat) face: u32,
   // The day's mean temperature at the surface, C, and fresh snow lying, cm.
   @location(5) climate: vec2f,
+  // The surface without its waves, camera to point.
+  @location(6) sea: vec3f,
+  // On a lake with waves, the place in its plane and its number; -1 elsewhere.
+  @location(7) lake: vec3f,
 }
 
 // FACE_U and FACE_V of src/contracts.ts.
@@ -65,6 +145,8 @@ fn vs(in: Vertex) -> Varyings {
   // own colour: pulled forward, it would show through hills.
   out.position = frame.viewProj * vec4f(p * (1.0 - 1e-4 * in.shape.w + in.fraction.w), 1.0);
   out.offset = p;
+  out.sea = p;
+  out.lake = vec3f(0.0, 0.0, -1.0);
   out.water = vec4f(in.shape.w, 1.0 / widen, in.flow);
   let base = frame.camUp * frame.camRadius;
   // Relative to the mesh and then to the planet, so that meshes agree where they
@@ -75,6 +157,53 @@ fn vs(in: Vertex) -> Varyings {
   out.height = frame.camAltitude + dot(p, 2.0 * base + p) / (length(base + p) + frame.camRadius);
   let d = normalize(base + p);
   out.climate = vec2f(precip_temperature(d, out.height), precip_ground(d, out.height).y);
+  return out;
+}
+
+// A vertex of a node of a lake's quadtree: `node` is its corner in the lake's plane, its
+// side and the lake. lake_QUADS and lake_RANGE are those of lakes.ts.
+@vertex
+fn vs_lake(@builtin(vertex_index) vertex: u32, @location(0) node: vec4f) -> Varyings {
+  let lake = lakes.items[u32(node.w)];
+  let side = lake_QUADS + 1u;
+  let cell = vec2f(f32(vertex % side), f32(vertex / side));
+  let step = node.z / f32(lake_QUADS);
+  var at = node.xy + cell * step;
+  // Odd vertices move onto the coarser grid before the next level takes over: no cracks.
+  let range = lake_RANGE * node.z;
+  let morph = saturate((length(lake_point(lake, at)) - 0.8 * range) / (0.2 * range));
+  at -= fract(cell * 0.5) * 2.0 * step * morph;
+
+  let flat_point = lake_point(lake, at);
+  let base = frame.camUp * frame.camRadius;
+  let up = normalize(base + flat_point);
+  let water = lake_water(lake, at);
+  let climate = vec2f(precip_temperature(up, lake.level), precip_ground(up, lake.level).y);
+  let frost = ice_frost(climate.x, 0.0, 0.0);
+  // Ice is flat.
+  var share = 1.0;
+  if (frost > 0.0) { share = ice_still(ice_excess(frost, water.x, up)); }
+  var wave = vec3f(0.0);
+  if (share > 0.0) {
+    if (water.y > 0.0) { wave = ocean_lake(flat_point, up, water.y); }
+    if (ocean_WAKE) {
+      wave += up * (ocean_wakeRise(flat_point, lake.level, ocean_lakeSpacing(length(flat_point))) * ocean_wakeShore(water.x));
+    }
+  }
+  let p = flat_point + wave * share;
+
+  var out: Varyings;
+  out.position = frame.viewProj * vec4f(p * (1.0 - 1e-4 * water.x + lake.tie), 1.0);
+  out.offset = p;
+  out.sea = flat_point;
+  out.lake = vec3f(at, node.w);
+  out.water = vec4f(water.x, 1.0, 0.0, 0.0);
+  out.height = lake.level;
+  out.face = u32(lake.face);
+  // From the point at sea level under the middle, as a mesh's vertices are.
+  let local = lake.up * lake.level + lake.east * at.x + lake.north * at.y;
+  out.still = lake.anchor + vec2f(dot(local, FACE_U[out.face]), dot(local, FACE_V[out.face]));
+  out.climate = climate;
   return out;
 }
 
@@ -116,32 +245,42 @@ fn sprite_waves(fragment: vec2f, offset: vec3f, a: vec3f, b: vec3f, ddx: vec3f, 
   return Waves(slope * (amount / sqrt(squares)), amount);
 }
 
+// x: depth of the water here, y: the depth by which its waves die out. A lake with
+// waves reads them from its map, which is finer than its far nodes.
+fn depths_of(in: Varyings) -> vec2f {
+  if (in.lake.z < 0.0) { return in.water.xx; }
+  return lake_water(lakes.items[u32(in.lake.z + 0.5)], in.lake.xy);
+}
+
 // The sea takes over where the river reaches its level. Water above the eye is
 // seen from below, past a bank too low or too coarse to hide it, unless it
-// slopes down towards the eye. `ddx` and `ddy` are the derivatives of the offset.
-fn coverage_of(in: Varyings, ddx: vec3f, ddy: vec3f) -> f32 {
-  let up = frame.camUp * frame.camRadius + in.offset;
-  if (dot(in.offset, up) > 0.0) {
+// slopes down towards the eye. `ddx` and `ddy` are the derivatives of the
+// surface without its waves.
+fn coverage_of(in: Varyings, depth: f32, ddx: vec3f, ddy: vec3f) -> f32 {
+  let up = frame.camUp * frame.camRadius + in.sea;
+  if (dot(in.sea, up) > 0.0) {
     let facet = cross(ddx, ddy);
-    if (dot(facet, in.offset) * dot(facet, up) >= 0.0) { return 0.0; }
+    if (dot(facet, in.sea) * dot(facet, up) >= 0.0) { return 0.0; }
   }
-  return smoothstep(0.02, 0.5, in.height) * smoothstep(0.0, 0.12, in.water.x)
+  if (in.lake.z < 0.0 && under_lake(in.sea)) { return 0.0; }
+  return smoothstep(0.02, 0.5, in.height) * smoothstep(0.0, 0.12, depth)
     * in.water.y * smoothstep(0.2, 0.5, in.water.y);
 }
 
 @fragment
 fn depth_fs(in: Varyings) {
-  if (coverage_of(in, dpdx(in.offset), dpdy(in.offset)) <= 0.002) { discard; }
+  if (coverage_of(in, depths_of(in).x, dpdx(in.sea), dpdy(in.sea)) <= 0.002) { discard; }
   // The colour pass tests for this depth, so it draws nothing here either.
   if (ocean_WAKE && ocean_inHull(in.offset)) { discard; }
 }
 
 @fragment
 fn fs(in: Varyings) -> @location(0) vec4f {
-  let ddx = dpdx(in.offset);
-  let ddy = dpdy(in.offset);
-  let depth = max(in.water.x, 0.0);
-  let coverage = coverage_of(in, ddx, ddy);
+  let ddx = dpdx(in.sea);
+  let ddy = dpdy(in.sea);
+  let depths = max(depths_of(in), vec2f(0.0));
+  let depth = depths.x;
+  let coverage = coverage_of(in, depth, ddx, ddy);
   if (coverage <= 0.002) { discard; }
 
   let base = frame.camUp * frame.camRadius;
@@ -154,11 +293,14 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   var ice = vec4f(0.0);
   var frozen = 0.0;
   let frost = ice_frost(in.climate.x, in.water.z, in.water.w);
+  // Share of the wind's waves that the ice leaves, as the surface has them.
+  var open = 1.0;
   if (frost > 0.0) {
     var excess = ice_excess(frost, depth, up);
+    open = ice_still(excess);
     // Ragged at the edge of open water.
     let ragged = 0.7 * ice_noise(in.still, 220.0, in.face) + 0.3 * ice_noise(in.still, 1100.0, in.face) - 0.5;
-    excess += 0.9 * ragged * (1.0 - smoothstep(0.5, 1.5, footprint));
+    excess += 2.0 * ice_RAGGED * ragged * (1.0 - smoothstep(0.5, 1.5, footprint));
     frozen = ice_cover(excess);
     if (frozen > 0.0) {
       ice = ice_surface(excess, depth, in.climate.y, up, in.still, in.face, footprint, in.offset) * coverage;
@@ -180,8 +322,8 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   if (flowing > 0.0 && keep.x + keep.y > 0.0) { moving = sprite_waves(in.position.xy, in.offset, wind, cross_wind, ddx, ddy, keep); }
   let share = flowing * moving.amount;
   var still = ocean_Surface(up, wind, vec2f(0.0), 0.0);
-  if (share < 1.0) { still = ocean_water(in.offset, up, ddx, ddy, depth, true); }
-  let tilt = up - still.normal / dot(still.normal, up);
+  if (share < 1.0) { still = ocean_water(in.sea, up, ddx, ddy, depth, true); }
+  let tilt = (up - still.normal / dot(still.normal, up)) * open;
   var slope = vec2f(dot(tilt, wind), dot(tilt, cross_wind)) * (1.0 - share) + moving.slope * flowing;
   // Two unrelated patterns lose contrast when mixed.
   slope /= sqrt(share * share + (1.0 - share) * (1.0 - share));
@@ -190,7 +332,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
 
   // The wakes of hulls and splashes, as on the sea. Inland water is not calmed by the sea's waves.
   if (ocean_WAKE) {
-    let at = ocean_wakeAt(in.offset, in.height);
+    let at = ocean_wakeAt(in.sea, in.height);
     let shore = at.z * ocean_wakeShore(depth);
     let wake = ocean_wakeTexel(at, ddx, ddy);
     let gradient = ocean_wake.east.xyz * wake.g + ocean_wake.north.xyz * wake.b;
@@ -210,7 +352,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   // Slopes spread alike both ways along an axis.
   let axis = normalize(mix(still.wind * select(-1.0, 1.0, dot(still.wind, wind) >= 0.0), wind, share));
 
-  // The surface is flat: a facet that would mirror the eye's ray downwards, or
+  // A river is flat: a facet that would mirror the eye's ray downwards, or
   // face away, is in reality hidden behind other waves. Bend the normal so that
   // the mirrored ray stays above the horizon, clear of the sky map's dark rim.
   // Far water, whose waves are all roughness, keeps its flat normal. Sprites only:

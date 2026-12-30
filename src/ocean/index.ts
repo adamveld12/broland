@@ -40,9 +40,13 @@ const PARAMS_BYTES = 192 + 16 * TRAINS;
 const READBACKS = 3;
 /** Above this the camera cannot be riding the waves. */
 const RIDE_ALTITUDE = 100;
+/** Metres from the camera within which a lake's waves move its surface (rivers/lakes.ts). */
+export const LAKE_WAVE_RANGE = 600;
 
 export class Ocean implements OceanSurface {
   readonly wgsl: string;
+  /** Height of the camera over the level of the nearest lake, which may lie high above the sea; rivers set it. */
+  lakeBelow = Infinity;
   readonly layout: GPUBindGroupLayout;
   /** Hulls in the water, their wakes and what keeps the sea out of them. */
   readonly wake: Wake;
@@ -124,7 +128,7 @@ export class Ocean implements OceanSurface {
     private readonly weather: SeaWeather,
   ) {
     const roughness = leastSea(body).bands.slopes.reduce((a, b) => a + b);
-    this.wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_MAP = ${MAP}u;\nconst ocean_HULLS = ${MAX_HULLS};\nconst ocean_LEAST_ROUGHNESS = ${roughness};\n${surfaceSource}`;
+    this.wgsl = `const ocean_N = ${N};\nconst ocean_TRAINS = ${TRAINS};\nconst ocean_MAP = ${MAP}u;\nconst ocean_HULLS = ${MAX_HULLS};\nconst ocean_LEAST_ROUGHNESS = ${roughness};\nconst ocean_LAKE_RANGE = ${LAKE_WAVE_RANGE}.0;\n${surfaceSource}`;
     this.eased.slopes = bands(body, 5, 0.84).slopes;
     this.wanted.slopes = [...this.eased.slopes];
     const reference = buildReference(body);
@@ -377,7 +381,7 @@ export class Ocean implements OceanSurface {
     // No wave is resolved once a pixel spans half of the longest, taking a screen to be at most
     // 2000 pixels tall.
     const altitude = view.altitudeSea ?? Infinity;
-    const active = (altitude * view.fovY) / 2000 < this.eased.longest / 2;
+    const active = (Math.min(altitude, this.lakeBelow) * view.fovY) / 2000 < this.eased.longest / 2;
 
     const p = this.params;
     // High up the sea is not looked at, and jumps to what it has become on the way down.

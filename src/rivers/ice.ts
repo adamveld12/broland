@@ -18,6 +18,8 @@ const SHALLOW = 4;
 const EDGE = 0.4;
 /** Degrees past freezing over at which the ice is thick: grey-white, and it carries a walker. */
 const THICK = 1.5;
+/** Degrees either way by which the picture's edge of the ice is ragged. */
+const RAGGED = 0.45;
 /** Sizes of the patches that freeze early or late, metres. */
 const PATCHES = [220, 55] as const;
 
@@ -29,6 +31,7 @@ const ice_PER_FOAM: f32 = ${PER_FOAM};
 const ice_SHALLOW: f32 = ${SHALLOW};
 const ice_EDGE: f32 = ${EDGE};
 const ice_THICK: f32 = ${THICK};
+const ice_RAGGED: f32 = ${RAGGED};
 const ice_PATCHES = vec2f(${PATCHES[0]}, ${PATCHES[1]});`;
 
 /** Degrees of frost the water feels: the day's mean at its surface, C, less what its flow holds off. */
@@ -50,6 +53,9 @@ export function iceExcess(radius: number, frost: number, depth: number, [x, y, z
 
 /** Share of the water under ice, 0 to 1. */
 export const iceCover = (excess: number): number => smoothstep(0, EDGE, excess);
+
+/** Share of a lake's waves at a spot: none wherever the ragged edge of the ice may reach. */
+export const iceStill = (excess: number): number => 1 - iceCover(excess + RAGGED);
 
 /** Whether the ice carries a walker. */
 export const iceCarries = (excess: number): boolean => excess > THICK;

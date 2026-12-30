@@ -48,6 +48,7 @@ fn ocean_inHull(offset: vec3f) -> bool { return false; }`,
     heightAtCamera: 0,
     maxHeight: 0,
     hulls: false,
+    lakeBelow: Infinity,
     state: null,
     wake: new Wake(device, body, () => {}),
   };

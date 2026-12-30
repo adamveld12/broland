@@ -44,7 +44,7 @@ Why levels are solved this way: [water levels](../explanation/water-levels.md).
 | Hand-made rivers, lakes, islands | Same behaviour as generated ones | [Editor](editor.md): river defaults 30 m wide, 20 m banks; lakes and islands 30 m banks; island height 2 m unless set. See [draw roads and rivers](../how-to/draw-roads-and-rivers.md) |
 | Carved beds | Parabolic river channels, lake basins down to 6 m, gentle banks | Width, level, terrain |
 | Moving water | Ripples and waves that follow the current around bends and islands | Flow; stops with the planet's clock |
-| Still water | The [ocean's](ocean.md) wind waves: short and steep, with a few whitecaps in strong wind. Things that float ride them | The wind at the camera |
+| Still water | The [ocean's](ocean.md) wind waves, which move a lake's surface near the camera: short and steep, with a few whitecaps in strong wind. Things that float ride them | The wind at the camera |
 | White water | Foam on fast, steep reaches | Slope and speed |
 | Reflections | Sky, clouds and sun | Time of day, weather |
 | Ice | Freezing from shallows; thick ice can be walked on | Air temperature, depth, flow |
@@ -129,16 +129,17 @@ The terrain height is z = b·ze + (1 − b)·zo, with ze the enforced height, zo
 
 The bed is never above the channel or lake floor. Channels are padded by a sample diagonal (√2 × spacing), and on the finest tiles modified heights pass a 3 × 3 filter. A river with a half width under the sample spacing only tints the ground; under an eighth of the spacing in full width it is left out.
 
-## The surface (`src/rivers/index.ts`, `mesh.ts`)
+## The surface (`src/rivers/index.ts`, `mesh.ts`, `lakes.ts`)
 
-One mesh per river curve or lake, built on the CPU for water near the camera.
+One mesh per river curve or lake, built on the CPU for water near the camera. A lake within 600 m is drawn as a grid in its place, whose vertices the waves move.
 
 - **Rivers:** a strip along the spline with seven columns across (three from far off). The outer columns reach under the banks. The ends are rounded. The inner side of a sharp bend is narrowed so the strip does not fold.
-- **Lakes:** the outline is triangulated by ear clipping, pushed up to 3 m under the bank, and subdivided towards the shore and river mouths. Vertex depths are averaged over 10 m.
-- **Overlaps:** each mesh samples the water around it. Depth is the deepest of the overlapping waters, and a surface over lower water comes down to it. A depth prepass draws one surface per pixel, the deeper winning. Up to 2.5 m of lake depth both a river and the lake are drawn; past 4 m only the lake is.
+- **Lakes, far:** the outline is triangulated by ear clipping, pushed up to 3 m under the bank, and subdivided towards the shore and river mouths. Vertex depths are averaged over 10 m.
+- **Lakes, near** (`lakes.ts`, after Strugar 2009, "Continuous distance-dependent level of detail"): a quadtree of 32 × 32 grids in the plane that touches the lake at its middle. The finest vertices are 0.25 m apart, up to some 30 m from the camera, and the spacing doubles with the distance, as the sea's grows; odd vertices move onto the coarser grid before the next level takes over, so there are no cracks. A map of each such lake, 512 texels a side and drawn once (`lakemap.wgsl`), holds the distance inside the shore, islands' shores included, and the depth of the rivers that run in. The water reaches 0.5 m past the outline. At most 16 lakes at once, the nearest, are drawn so; one map is drawn a frame.
+- **Overlaps:** each mesh samples the water around it. Depth is the deepest of the overlapping waters, and a surface over lower water comes down to it. A depth prepass draws one surface per pixel, the deeper winning. Inside the outline of a lake drawn with waves, only the lake is drawn; elsewhere, up to 2.5 m of lake depth both a river and the lake are, and past 4 m only the lake.
 - Meshes are rebuilt when a neighbour changes or the camera comes much closer, at most 2 ms per frame, nearest and largest first, up to 1024.
 
-The vertex shader keeps a river at least 1.4 pixels wide and reduces its alpha to match. The fragment fades out at the edges of the water and where the river reaches sea level, where the [ocean](ocean.md) takes over.
+The mesh vertex shader keeps a river at least 1.4 pixels wide and reduces its alpha to match. The fragment fades out at the edges of the water and where the river reaches sea level, where the [ocean](ocean.md) takes over.
 
 ## Flow and waves
 
@@ -163,7 +164,11 @@ Departures: a new particle's position comes from intersecting its view ray with 
 
 The wind waves of the sprites' texture point as for a wind from the west; they do not follow the weather's wind.
 
-**Still water.** Where water moves slower than 0.6 m/s or no sprite reaches, it has the waves of the [ocean's](ocean.md) simulation (fully below 0.1 m/s): grids 2 to 4, so nothing longer than about 43 m and no swell. They are shaded by the sea's own code (`ocean_water`), with whitecaps in water from 0.3 to 2 m deep and up, no shore wash, and a height that falls to nothing at the edge (tanh(2πd/4 m)). The camera's sea over a lake has a fetch of 2 km:
+**Still water.** Where water moves slower than 0.6 m/s or no sprite reaches, it has the waves of the [ocean's](ocean.md) simulation (fully below 0.1 m/s): grids 2 to 4, so nothing longer than about 43 m and no swell. They are shaded by the sea's own code (`ocean_water`), with whitecaps in water from 0.3 to 2 m deep and up and no shore wash.
+
+On a lake they also move the surface, height and sideways chop, and so do the wakes and splashes of [hulls](../how-to/make-waves.md) (`ocean_lake`, `ocean_wakeRise`). The waves fall to nothing at the shore (tanh(2πd/4 m), d the depth of the lake's bed by the distance from the shore), and fade out between 390 and 600 m from the camera. Where ice forms, the surface stays flat at the lake's level. A river is level, whatever its speed. A lake's level may lie anywhere above the sea: the waves are simulated by the camera's height over the water.
+
+The camera's sea over a lake has a fetch of 2 km:
 
 | Wind | Significant height | Period | Length |
 |---|---|---|---|
@@ -248,15 +253,16 @@ A terrain tile holds at most 2048 segments and 128 areas (`src/vector/shape.ts`)
 
 ## Cost
 
-Frame cost has not been measured here. CPU work is budgeted per frame: 2 ms for meshes, 1 ms for flow boundary values, 1 ms for re-levelling.
+Frame cost has not been measured here. The maps of the near lakes take 16 MB. CPU work is budgeted per frame: 2 ms for meshes, 1 ms for flow boundary values, 1 ms for re-levelling.
 
 ## Limits
 
 - No river crosses a basin border, so none is longer than a basin allows.
 - Flow is steady. No floods, seasons, seepage or evaporation.
-- Waves are normals on a flat surface; there is no wave geometry. What floats on a lake rides waves that are not in the drawn surface, so the two can be up to about half a wave height apart: some 17 cm in 15 m/s of wind.
+- Rivers are flat: their waves are normals only.
+- Lakes further than 600 m from the camera are flat, and so is what floats on them. A seventeenth lake within 600 m is drawn flat too, although what floats on it rides its waves.
 - One wind sea for all water in view, the camera's: no calm strip under the upwind shore.
 - Speed is one section mean per curve for foam and ice; only the drawn motion varies across the channel.
-- Simulators see flowing rivers as level and still; lakes have their waves, none under ice.
+- Simulators see rivers as level and still; lakes have their waves, none under ice.
 - No terrain reflections, no refraction distortion of the bed.
 - Distant terrain may be too coarse to carve a channel.

@@ -12,7 +12,8 @@ struct sim_Point {
   // xyz: how far the camera has moved since then, w: 0 to feel no wakes, 1 all, 2 + i all but hull i's
   shift: vec4f,
   // x: height of a lake's or river's surface above the sea, y: its depth, 0 on the sea,
-  // z: share of the wind's waves it has: none where it flows or is frozen
+  // z: share of its waves that ice leaves it, w: the depth by which the wind's die out,
+  // 0 on a river, which is level
   inland: vec4f,
 }
 
@@ -98,10 +99,10 @@ fn sim_made(offset: vec3f, feels: f32, water: vec2f) -> f32 {
   return height * water.y;
 }
 
-// The wind's waves at a point of the flat water. `lake`: its depth and share of them.
+// The wind's waves at a point of the flat water. `lake`: its share of them and their depth.
 fn sim_waves(source: vec3f, vertical: vec3f, depth: f32, lake: vec2f) -> vec3f {
   var d = ocean_displace(source, vertical, 0.0, depth);
-  if (lake.y > 0.0) { d += ocean_lake(source, vertical, lake.x) * lake.y; }
+  if (lake.x > 0.0 && lake.y > 0.0) { d += ocean_lake(source, vertical, lake.y) * lake.x; }
   return d;
 }
 
@@ -117,9 +118,9 @@ fn sim_probe(@builtin(global_invocation_id) id: vec3u) {
   let depth = point.at.w;
   let feels = point.shift.w;
   // The sea's high waves swallow a wake; inland water has none.
-  var water = vec2f(point.inland.x, ocean_wakeShore(point.inland.y));
+  var water = vec2f(point.inland.x, ocean_wakeShore(point.inland.y) * point.inland.z);
   if (point.inland.y <= 0.0) { water = vec2f(0.0, ocean_calm() * ocean_wakeShore(depth)); }
-  let lake = point.inland.yz;
+  let lake = point.inland.zw;
   // Waves move water sideways: find the point of the flat sea that ends up at the place.
   var source = point.at.xyz;
   var moved = vec3f(0.0);

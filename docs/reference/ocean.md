@@ -13,7 +13,7 @@ Waves on the sea, computed from the planet's wind and drawn as part of the terra
 
 ## What it does
 
-Water lies wherever the terrain is below 0 m. There is one sea level. [Lakes](rivers-and-lakes.md) show and carry the same wind waves, without the swell.
+Water lies wherever the terrain is below 0 m. There is one sea level. [Lakes](rivers-and-lakes.md) have the same wind waves, without the swell: near the camera they move the lake's surface as they do the sea's.
 
 | Feature | What you see | What controls it |
 |---|---|---|
@@ -26,7 +26,7 @@ Water lies wherever the terrain is below 0 m. There is one sea level. [Lakes](ri
 | Colour | Dark blue deep water, green shallows, visible sea bed down to 80 m depth | Depth, sun, sky, cloud |
 | Reflections | Sky, clouds and sun glitter; wider and duller where waves are smaller than a pixel | Wind speed, view distance |
 | Rain rings | Raindrops tilt the normal near the camera | [Rain and snow](rain-and-snow.md) |
-| Wakes and splashes | Bow and stern waves, the V, foam astern; rings from what strikes the water. Also on rivers and lakes, whose surface stays level | [`sim.hull` and `sim.splash`](../how-to/make-waves.md) |
+| Wakes and splashes | Bow and stern waves, the V, foam astern; rings from what strikes the water. Also on lakes, whose surface they raise, and on rivers, whose surface stays level | [`sim.hull` and `sim.splash`](../how-to/make-waves.md) |
 
 Controls:
 

@@ -168,6 +168,11 @@ export interface OceanSurface {
   readonly maxHeight: number;
   /** Hulls are in the water and in sight: draw it with `ocean_WAKE` set, which adds their wakes. */
   readonly hulls: boolean;
+  /**
+   * Height of the camera over the level of the nearest lake, Infinity without one. Waves are
+   * simulated near it as near the sea.
+   */
+  lakeBelow: number;
 }
 
 /** Clouds exist only between these heights above sea level, in metres. */

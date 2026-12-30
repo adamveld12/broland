@@ -190,12 +190,28 @@ fn ocean_sum(offset: vec3f, spacing: f32, depth: f32, lake: bool) -> vec3f {
   return d;
 }
 
-// The movement of a point on a lake, for what floats on it: its surface is drawn flat.
+// Metres between the points whose waves are told apart on a lake, at this distance.
+fn ocean_lakeSpacing(distance: f32) -> f32 {
+  return max(0.25, distance * 0.01);
+}
+
+// The movement of a point of a lake at `offset` on its level, both as drawn and for what
+// floats on it. It dies out before the distance from which a lake is drawn flat.
 fn ocean_lake(offset: vec3f, vertical: vec3f, depth: f32) -> vec3f {
-  // Fine enough for waves of two metres.
-  let d = ocean_sum(offset, 0.25, depth, true);
+  let distance = length(offset);
+  let d = ocean_sum(offset, ocean_lakeSpacing(distance), depth, true)
+    * (1.0 - smoothstep(0.65 * ocean_LAKE_RANGE, ocean_LAKE_RANGE, distance));
   let basis = ocean_basis(vertical);
   return basis.x * d.x + basis.y * d.y + vertical * d.z;
+}
+
+// Height of the waves of hulls and splashes at a point `level` above the sea, for points
+// `spacing` metres apart.
+fn ocean_wakeRise(offset: vec3f, level: f32, spacing: f32) -> f32 {
+  let at = ocean_wakeAt(offset, level);
+  // Two texels of the window between vertices, as for the grids.
+  let lod = max(log2(2.0 * spacing * ocean_wake.east.w * f32(textureDimensions(ocean_wakeMap).x)), 0.0);
+  return textureSampleLevel(ocean_wakeMap, ocean_clamp, at.xy, lod).r * at.z;
 }
 
 fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> vec3f {
@@ -205,12 +221,7 @@ fn ocean_displace(offset: vec3f, vertical: vec3f, distance: f32, depth: f32) -> 
   let basis = ocean_basis(vertical);
   let bound = ocean_params.more.x;
   var height = clamp(d.z, -bound, bound);
-  if (ocean_WAKE) {
-    let at = ocean_wakeAt(offset, 0.0);
-    // Two texels of the window between vertices, as for the grids.
-    let lod = max(log2(2.0 * spacing * ocean_wake.east.w * f32(textureDimensions(ocean_wakeMap).x)), 0.0);
-    height += textureSampleLevel(ocean_wakeMap, ocean_clamp, at.xy, lod).r * at.z * ocean_calm() * ocean_wakeShore(depth);
-  }
+  if (ocean_WAKE) { height += ocean_wakeRise(offset, 0.0, spacing) * ocean_calm() * ocean_wakeShore(depth); }
   return basis.x * d.x + basis.y * d.y + vertical * height;
 }
 

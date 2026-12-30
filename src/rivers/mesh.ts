@@ -3,6 +3,7 @@ import type { Vec3 } from "../contracts.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { ResolvedArea, ResolvedCurve } from "../vector/types.ts";
 import { lakeDepth, Segments, tangentBasis, toMetres, type Flow } from "./flow.ts";
+import { inside } from "./lakes.ts";
 
 /** Floats per vertex: centre 3, across 3, side, extension, half width, depth, speed, foam. */
 export const VERTEX = 12;
@@ -168,7 +169,7 @@ export function* riverMesh(curve: ResolvedCurve, others: Flow, error: number): G
 }
 
 /** Indices of the points to keep so that none lies further than `error` from the line, sideways, or a tenth as far in height. */
-function simplify(points: number[][], z: ArrayLike<number>, error: number, buried?: Uint8Array): number[] {
+export function simplify(points: number[][], z: ArrayLike<number>, error: number, buried?: Uint8Array): number[] {
   const kept = [0];
   let from = 0;
   for (let to = 2; to < points.length; to++) {
@@ -315,15 +316,6 @@ export function* lakeMesh(area: ResolvedArea, others: Flow, error: number): Gene
     radius = Math.max(radius, Math.hypot(at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]));
   });
   return { origin, radius, vertices, indices: new Uint32Array(triangles) };
-}
-
-function inside(p: number[][], x: number, y: number): boolean {
-  let odd = false;
-  for (let i = 0, j = p.length - 1; i < p.length; j = i++) {
-    const [ax, ay] = p[i], [bx, by] = p[j];
-    if (ay > y !== by > y && x < ((bx - ax) * (y - ay)) / (by - ay) + ax) odd = !odd;
-  }
-  return odd;
 }
 
 /** Triangles of a simple counterclockwise polygon. */

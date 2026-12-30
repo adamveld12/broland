@@ -14,6 +14,7 @@ import type { ResolvedArea, ResolvedCurve, VectorFeatures } from "../vector/type
 import { Flow, Segments, toMetres } from "./flow.ts";
 import { iceConstants, iceExcess, iceFrost } from "./ice.ts";
 import iceSource from "./ice.wgsl" with { type: "text" };
+import { Lakes, QUADS, RANGE } from "./lakes.ts";
 import { lakeMesh, riverMesh, VERTEX, type MeshData } from "./mesh.ts";
 import { Particles, PER_CELL } from "./particles.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
@@ -53,6 +54,9 @@ interface Mesh {
   readonly feature: Feature;
   readonly origin: Vec3;
   readonly radius: number;
+  /** Its origin on the ice's pattern, and the share of depth that breaks ties between meshes. */
+  readonly anchor: number[];
+  readonly tie: number;
   readonly vertices: GPUBuffer;
   readonly indices: GPUBuffer;
   readonly count: number;
@@ -76,7 +80,9 @@ export class Rivers {
    */
   private readonly pipelines = new Map<string, readonly GPURenderPipeline[]>();
   private readonly compile: (wakes: boolean, samples: number) => readonly GPURenderPipeline[];
-  private readonly bindGroup: GPUBindGroup;
+  private bindGroup!: GPUBindGroup;
+  /** Lakes near enough for their waves to move them. */
+  private readonly lakes: Lakes;
   private readonly waves: WaveTextures;
   private readonly params: Mirror;
   private readonly paramData = new ArrayBuffer(128);
@@ -138,30 +144,43 @@ export class Rivers {
     this.grid = new SpriteGrid(device, body, this.params.buffer);
     this.particles = new Particles(body, this.grid.sources);
     this.instances = device.createBuffer({ size: MAX_MESHES * INSTANCE * 4, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+    this.lakes = new Lakes(device, body);
 
-    const F = GPUShaderStage.FRAGMENT;
+    const V = GPUShaderStage.VERTEX, F = GPUShaderStage.FRAGMENT;
     const layout = device.createBindGroupLayout({
       entries: [
-        { binding: 0, visibility: GPUShaderStage.VERTEX | F, buffer: {} },
+        { binding: 0, visibility: V | F, buffer: {} },
         { binding: 1, visibility: F, buffer: { type: "read-only-storage" } },
         { binding: 2, visibility: F, buffer: { type: "read-only-storage" } },
         { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 4, visibility: F, sampler: {} },
+        { binding: 5, visibility: V | F, buffer: {} },
+        { binding: 6, visibility: V | F, texture: { viewDimension: "2d-array" } },
+        { binding: 7, visibility: V | F, sampler: {} },
       ],
     });
-    this.bindGroup = device.createBindGroup({
-      layout,
-      entries: [
-        { binding: 0, resource: { buffer: this.params.buffer } },
-        { binding: 1, resource: { buffer: this.grid.sprites } },
-        { binding: 2, resource: { buffer: this.grid.cells } },
-        { binding: 3, resource: this.waves.view },
-        { binding: 4, resource: device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4, addressModeU: "repeat", addressModeV: "repeat" }) },
-      ],
-    });
+    const repeat = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4, addressModeU: "repeat", addressModeV: "repeat" });
+    const clamp = device.createSampler({ magFilter: "linear", minFilter: "linear" });
+    const bind = (): void => {
+      this.bindGroup = device.createBindGroup({
+        layout,
+        entries: [
+          { binding: 0, resource: { buffer: this.params.buffer } },
+          { binding: 1, resource: { buffer: this.grid.sprites } },
+          { binding: 2, resource: { buffer: this.grid.cells } },
+          { binding: 3, resource: this.waves.view },
+          { binding: 4, resource: repeat },
+          { binding: 5, resource: { buffer: this.lakes.uniform } },
+          { binding: 6, resource: this.lakes.view },
+          { binding: 7, resource: clamp },
+        ],
+      });
+    };
+    bind();
+    this.lakes.onView = bind;
 
     const ice = `${iceConstants()}\nconst ice_PERIOD: f32 = ${PERIOD};\n${iceSource}`;
-    const module = device.createShaderModule({ label: "rivers", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${ocean.wgsl}\n${spriteSource}\n${ice}\n${source}` });
+    const module = device.createShaderModule({ label: "rivers", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${ocean.wgsl}\n${spriteSource}\n${ice}\nconst lake_QUADS = ${QUADS}u;\nconst lake_RANGE = ${RANGE}.0;\n${source}` });
     const blend: GPUBlendComponent = { srcFactor: "one", dstFactor: "one-minus-src-alpha" };
     const descriptor: GPURenderPipelineDescriptor = {
       label: "rivers",
@@ -195,26 +214,35 @@ export class Rivers {
     };
     this.compile = (wakes, samples) => {
       const constants = { ocean_WAKE: wakes ? 1 : 0 };
-      const either = { ...descriptor, multisample: { count: samples } };
-      return [
-        device.createRenderPipeline({
-          ...either,
-          label: "rivers depth",
-          fragment: { module, entryPoint: "depth_fs", constants, targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
-          depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
-        }),
-        device.createRenderPipeline({
-          ...either,
-          fragment: { module, entryPoint: "fs", constants, targets: [{ format: HDR_FORMAT, blend: { color: blend, alpha: blend } }] },
-          depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "equal" },
-        }),
-      ];
+      // The meshes, and the grids of the lakes near by.
+      const meshes: GPURenderPipelineDescriptor = { ...descriptor, multisample: { count: samples } };
+      const grids: GPURenderPipelineDescriptor = {
+        ...meshes,
+        vertex: {
+          module,
+          entryPoint: "vs_lake",
+          constants,
+          buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
+        },
+      };
+      const depth = (of: GPURenderPipelineDescriptor) => device.createRenderPipeline({
+        ...of,
+        label: "rivers depth",
+        fragment: { module, entryPoint: "depth_fs", constants, targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+      });
+      const color = (of: GPURenderPipelineDescriptor) => device.createRenderPipeline({
+        ...of,
+        fragment: { module, entryPoint: "fs", constants, targets: [{ format: HDR_FORMAT, blend: { color: blend, alpha: blend } }] },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: false, depthCompare: "equal" },
+      });
+      return [depth(meshes), depth(grids), color(meshes), color(grids)];
     };
     this.pipelines.set("false 1", this.compile(false, 1));
   }
 
   get gpuBytes(): number {
-    return this.grid.gpuBytes + this.instances.size + this.gpuMeshBytes;
+    return this.grid.gpuBytes + this.instances.size + this.gpuMeshBytes + this.lakes.gpuBytes;
   }
 
   /** The water found around the camera has its meshes. */
@@ -233,6 +261,7 @@ export class Rivers {
     const altitude = radius - this.body.radius;
     if (altitude > CEILING) {
       if (this.found.length > 0) this.release();
+      this.ocean.lakeBelow = Infinity;
       return;
     }
     const ground: Vec3 = [camera[0] / radius, camera[1] / radius, camera[2] / radius];
@@ -252,6 +281,8 @@ export class Rivers {
       }
       this.drawn.push(mesh);
     }
+    this.ocean.lakeBelow = this.lakes.update(camera, forward, cone, this.meshes.values(),
+      (centre, reach) => this.touching(centre, reach), encoder);
     if (this.drawn.length === 0) {
       this.particles.clear();
       return;
@@ -306,14 +337,23 @@ export class Rivers {
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.setBindGroup(3, this.ocean.bindGroup);
-    pass.setVertexBuffer(0, this.instances);
-    for (const pipeline of pipelines) {
-      pass.setPipeline(pipeline);
-      for (let i = 0; i < this.drawn.length; i++) {
-        const mesh = this.drawn[i];
+    const { lakes } = this;
+    // All depths first, then all colour.
+    for (let i = 0; i < pipelines.length; i += 2) {
+      pass.setPipeline(pipelines[i]);
+      pass.setVertexBuffer(0, this.instances);
+      for (const mesh of this.drawn) {
+        if (lakes.has(mesh)) continue;
         pass.setVertexBuffer(1, mesh.vertices);
         pass.setIndexBuffer(mesh.indices, "uint32");
         pass.drawIndexed(mesh.count, 1, 0, 0, mesh.slot);
+      }
+      if (lakes.draws.length === 0) continue;
+      pass.setPipeline(pipelines[i + 1]);
+      pass.setVertexBuffer(0, lakes.nodes);
+      pass.setIndexBuffer(lakes.indices, "uint16");
+      for (const { first, count } of lakes.draws) {
+        if (count > 0) pass.drawIndexed(lakes.indexCount, count, 0, 0, first);
       }
     }
   }
@@ -330,9 +370,33 @@ export class Rivers {
     return iceExcess(this.body.radius, iceFrost(this.precipitation.temperatureAt(dir, level), speed, foam), depth, dir);
   }
 
-  /** m/s of the current at `dir`; 0 on a lake and where there is no water. */
-  currentAt(dir: Vec3): number {
-    return this.surfaceAt(dir)?.speed ?? 0;
+  /**
+   * Metres from `dir` to the shore of the lake it is on, islands' shores included;
+   * 0 off the lakes. The lake's waves grow with the depth that goes with it.
+   */
+  shoreAt(dir: Vec3): number {
+    const x = dir[0] * this.body.radius, y = dir[1] * this.body.radius, z = dir[2] * this.body.radius;
+    let inside = 0, island = 40;
+    for (const feature of this.shaping) {
+      if ("curve" in feature || !this.near(feature, x, y, z)) continue;
+      const depth = this.poolOf(feature).lakeAt(x, y, z).depth;
+      const distance = this.lineOf(feature).distance(x, y, z, 40);
+      if (feature.area.island) {
+        if (depth > 0) return 0;
+        island = Math.min(island, distance);
+      } else if (depth > 0) inside = Math.max(inside, distance);
+    }
+    return Math.min(inside, island);
+  }
+
+  /** A lake alone, or an island as the lake it would be. */
+  private poolOf(feature: ResolvedArea): Flow {
+    let pool = this.pools.get(feature);
+    if (!pool) {
+      const area = { ...feature.area, island: false };
+      this.pools.set(feature, (pool = new Flow(this.body, [], [{ ...feature, area }])));
+    }
+    return pool;
   }
 
   /** The river or lake at `dir`, as its mesh has it; null where there is none. */
@@ -341,13 +405,7 @@ export class Rivers {
     let lakeDepth = 0, lakeLevel = 0;
     for (const feature of this.shaping) {
       if ("curve" in feature || !this.near(feature, x, y, z)) continue;
-      let pool = this.pools.get(feature);
-      if (!pool) {
-        // An island is looked up as the lake it would be.
-        const area = { ...feature.area, island: false };
-        this.pools.set(feature, (pool = new Flow(this.body, [], [{ ...feature, area }])));
-      }
-      const depth = pool.lakeAt(x, y, z).depth;
+      const depth = this.poolOf(feature).lakeAt(x, y, z).depth;
       if (depth <= 0) continue;
       if (feature.area.island) return null;
       if (depth > lakeDepth) {
@@ -387,6 +445,8 @@ export class Rivers {
       line = new Segments();
       const points = feature.points.map((p) => toMetres(this.body.radius, p));
       for (let i = 1; i < points.length; i++) line.add(points[i - 1], points[i]);
+      // An outline is closed.
+      if (!("curve" in feature)) line.add(points[points.length - 1], points[0]);
       this.lines.set(feature, line);
     }
     return line;
@@ -400,6 +460,7 @@ export class Rivers {
   /** Frees everything that is kept for the water in view. */
   private release(): void {
     for (const [id, mesh] of this.meshes) this.destroy(id, mesh);
+    this.lakes.draws.length = 0;
     this.found = this.wanted = this.shaping = [];
     this.queried = this.chosenAt = this.flowAt = this.next = this.work = null;
     this.flow = new Flow(this.body, [], []);
@@ -569,12 +630,16 @@ export class Rivers {
     const floats = new Float32Array(this.instanceData);
     splitPosition(new Int32Array(this.instanceData), floats, 0, data.origin[0], data.origin[1], data.origin[2]);
     // Breaks depth ties between meshes.
-    floats[7] = (slot % 16) * 2e-6;
-    floats.set(patternAnchor(data.origin), 8);
+    const tie = (slot % 16) * 2e-6;
+    const anchor = patternAnchor(data.origin);
+    floats[7] = tie;
+    floats.set(anchor, 8);
     this.device.queue.writeBuffer(this.instances, slot * INSTANCE * 4, this.instanceData);
     return {
       feature,
       origin: data.origin,
+      anchor,
+      tie,
       slot,
       radius: data.radius,
       vertices: buffer(data.vertices, GPUBufferUsage.VERTEX),
@@ -586,6 +651,7 @@ export class Rivers {
   }
 
   private destroy(id: number, mesh: Mesh): void {
+    this.lakes.forget(mesh);
     this.gpuMeshBytes -= mesh.vertices.size + mesh.indices.size;
     mesh.vertices.destroy();
     mesh.indices.destroy();

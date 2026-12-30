@@ -17,6 +17,11 @@ fn ice_cover(excess: f32) -> f32 {
   return smoothstep(0.0, ice_EDGE, excess);
 }
 
+// Share of a lake's waves at a spot: none wherever the ragged edge of the ice may reach.
+fn ice_still(excess: f32) -> f32 {
+  return 1.0 - ice_cover(excess + ice_RAGGED);
+}
+
 // Fine detail lies on the still-water pattern, which keeps its precision near
 // the camera and repeats every ice_PERIOD metres: `cells` of noise fit into that.
 fn ice_noise(at: vec2f, cells: f32, face: u32) -> f32 {
