@@ -276,6 +276,25 @@ export class Weather {
     this.changed();
   }
 
+  /**
+   * Shows the weather at a time that a game keeps, `simulated` being the clock
+   * it runs by. The winds have carried it as far as if it had always been so,
+   * so that all who are told the same see the same. Not a change to the world's.
+   */
+  drive(change: Partial<WeatherSettings>, time: number, simulated: number): void {
+    const before = this.settingsNow;
+    let key: keyof WeatherSettings;
+    for (key in change) {
+      if (change[key] === before[key]) continue;
+      this.apply({ ...before, ...change });
+      if (Object.keys(change).some((k) => !CLOCK.includes(k as keyof WeatherSettings) && this.settingsNow[k as keyof WeatherSettings] !== before[k as keyof WeatherSettings])) this.queued = 3;
+      break;
+    }
+    this.simulated = simulated;
+    this.offset = time - this.rate * simulated;
+    this.windShift = 0;
+  }
+
   /** Reads the ground's moisture again; the map follows. */
   sampleClimate(): void {
     let at = 0;

@@ -20,7 +20,7 @@ import { Simulators } from "./sim/index.ts";
 import { Studio } from "./studio/index.ts";
 import { SettingsTab } from "./studio/settings.ts";
 import { TESTING, TestPage } from "./testing.ts";
-import type { Sky } from "./world/index.ts";
+import type { Driven, Sky } from "./world/index.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
   // Set once the world exists, which is before the first frame asks.
@@ -131,6 +131,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     },
     load: (file: Blob) => studio.replace(() => crossing.globe.world!.import(file)),
     sky: (sky: Sky | null) => crossing.globe.world!.sky(sky),
+    drive: (source: Driven | null) => crossing.globe.world!.drive(source),
   };
   Object.defineProperties(broland, {
     world: { get: () => (crossing.globe.world ? world : undefined) },
@@ -176,10 +177,12 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     // Waves keep real time: at the planet's time scales they would only flicker.
     const waveStep = timeControl.timeScale === 0 ? 0 : Math.max(0, Math.min(elapsed / 1000, 0.1));
     const tick = { waveStep, elapsed };
-    crossing.update(elapsed, timeControl.timeScale);
+    // A game that drives the sky sets the clocks itself, paused or not.
+    const clockScale = crossing.globe.world?.advance() ? 0 : timeControl.timeScale;
+    crossing.update(elapsed, clockScale);
     const { globe } = crossing;
     globe.simulate(tick);
-    const view = navigator.update(elapsed / 1000, timeControl.timeScale);
+    const view = navigator.update(elapsed / 1000, clockScale);
     const { body } = globe.placed;
     globe.follow(view);
     uniforms.write(view, body.radius + airFloor(body), globe.light, targets.width, targets.height);

@@ -22,6 +22,8 @@ export * from "./math";
 export * from "./frames";
 
 const MAX_DT = 0.1;
+/** A driven clock that moved further than this in one frame (s) has jumped. */
+const DRIVE_JUMP = 1800;
 const FOV_Y = Math.PI / 3;
 const MOUSE_SENSITIVITY = 0.002;
 const PITCH_LIMIT = 1.55;
@@ -507,6 +509,25 @@ export class Navigator {
    * planet nor inside the sun.
    */
   setTime(time: number): void {
+    this.turnClock(time);
+    this.jumps++;
+    this.publish();
+  }
+
+  /**
+   * The clock as a game drives it, each frame, in place of `update`'s time scale.
+   * A small step is time gone by and no jump: the weather's clock goes with it,
+   * so that the two keep their distance.
+   */
+  driveTime(time: number): void {
+    const step = time - this.time;
+    if (Math.abs(step) > DRIVE_JUMP) this.jumps++;
+    else this.weatherTime += step;
+    if (step !== 0) this.turnClock(time);
+    this.publish();
+  }
+
+  private turnClock(time: number): void {
     const { q, pos, vel, orient } = this;
     if (this.frame !== "surface") {
       if (this.frame === "planet") {
@@ -519,8 +540,6 @@ export class Navigator {
       quatMul(q, orient, orient);
     }
     this.time = time;
-    this.jumps++;
-    this.publish();
   }
 
   private rest(): void {

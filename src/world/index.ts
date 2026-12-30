@@ -39,6 +39,9 @@ export interface Sky {
   readonly weatherTime?: number;
 }
 
+/** What a game that drives the clock and weather gives each frame; `weather` is laid over what is shown. */
+export type Driven = () => Required<Sky>;
+
 export class World {
   private title = UNTITLED;
   private saved: number | null = null;
@@ -59,6 +62,9 @@ export class World {
   private left: CameraState | null = null;
   /** The world's own weather and clocks while a passing sky is shown; they are what is saved. */
   private own: { readonly weather: SectionData; readonly time: number; readonly weatherTime: number } | null = null;
+  private driver: Driven | null = null;
+  /** Another world is being put in place, which the driver must not write into. */
+  private swapping = false;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly listeners = new Set<() => void>();
 
@@ -146,20 +152,53 @@ export class World {
    * back. The weather starts at a set time of its own, so that a seed always gives the same.
    */
   async sky(sky: Sky | null): Promise<void> {
+    await this.run(() => this.show(sky));
+  }
+
+  /**
+   * Takes the clock and weather from `source` every frame, without saving them;
+   * null gives the world's own back.
+   */
+  async drive(source: Driven | null): Promise<void> {
     await this.run(async () => {
-      const { navigator, weather: { section } } = this.options;
-      const state = navigator.saveState();
-      const own = this.own ?? { weather: await section.save(), time: state.time, weatherTime: state.weatherTime };
-      let shown = own.weather, { weatherTime } = own;
-      if (sky) {
-        shown = { json: { ...(own.weather.json as object), ...sky.weather, offset: 0, windShift: 0 } };
-        weatherTime = sky.weatherTime ?? 0;
-      }
-      await section.load(shown);
-      this.own = sky ? own : null;
-      navigator.loadState({ ...state, weatherTime });
-      navigator.setTime(sky?.time ?? own.time);
+      if (source) {
+        this.own ??= await this.capture();
+        this.driver = source;
+      } else if (this.driver) await this.show(null);
     });
+  }
+
+  /** Call once a frame before the camera moves. True while the clocks are driven, and are not to run by themselves. */
+  advance(): boolean {
+    if (!this.driver) return false;
+    if (!this.swapping) {
+      const { navigator, weather } = this.options;
+      const { time, weather: settings, weatherTime } = this.driver();
+      navigator.driveTime(time);
+      weather.drive(settings, weatherTime, navigator.view.weatherTime);
+    }
+    return true;
+  }
+
+  private async capture(): Promise<NonNullable<World["own"]>> {
+    const { navigator, weather: { section } } = this.options;
+    const { time, weatherTime } = navigator.saveState();
+    return { weather: await section.save(), time, weatherTime };
+  }
+
+  private async show(sky: Sky | null): Promise<void> {
+    const { navigator, weather: { section } } = this.options;
+    const own = this.own ?? await this.capture();
+    this.driver = null;
+    let shown = own.weather, { weatherTime } = own;
+    if (sky) {
+      shown = { json: { ...(own.weather.json as object), ...sky.weather, offset: 0, windShift: 0 } };
+      weatherTime = sky.weatherTime ?? 0;
+    }
+    await section.load(shown);
+    this.own = sky ? own : null;
+    navigator.loadState({ ...navigator.saveState(), weatherTime });
+    navigator.setTime(sky?.time ?? own.time);
   }
 
   private readonly hidden = (): void => {
@@ -167,12 +206,11 @@ export class World {
   };
 
   async newWorld(): Promise<void> {
-    await this.run(async () => {
+    await this.run(() => this.swap(async () => {
       await this.load(new Map());
       this.options.navigator.reset();
       this.title = UNTITLED;
-      this.adopt();
-    });
+    }));
   }
 
   async export(): Promise<Blob> {
@@ -182,14 +220,21 @@ export class World {
   /** Replaces the world with the file's, or rejects with a message for the user and changes nothing. */
   async import(file: Blob): Promise<void> {
     await this.run(async () => {
-      await this.replace(await decode(file));
-      this.adopt();
+      const document = await decode(file);
+      await this.swap(() => this.replace(document));
     });
   }
 
-  /** The user chose this world, so it may replace a save that could not be read. */
-  private adopt(): void {
-    this.own = null;
+  /** Puts in a world the user chose, so it may replace a save that could not be read. */
+  private async swap(put: () => Promise<void>): Promise<void> {
+    this.swapping = true;
+    try {
+      await put();
+      // A driven sky stays, over the new world's own.
+      this.own = this.driver ? await this.capture() : null;
+    } finally {
+      this.swapping = false;
+    }
     if (this.error !== ELSEWHERE) {
       this.blocked = false;
       this.error = null;
