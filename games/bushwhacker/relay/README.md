@@ -1,6 +1,6 @@
 # Bushwhacker relay
 
-The multiplayer server for Bushwhacker: browsers connect over WebRTC data channels, and it passes each player's state to the players near them. It also tells the game's lobby who is on, and its image serves the game itself at `/`.
+The multiplayer server for Bushwhacker: browsers connect over WebRTC data channels, and it passes each player's state to the players near them. It also tells the game's lobby who is on, and its image serves the game itself at `/`. It holds the clock, weather and allowed planes that all players share, which a [REST API](../../../docs/reference/bushwhacker-api.md) changes when `ADMIN_SECRET` is set. `scenarios.json` is built into it.
 
 ```sh
 mise install

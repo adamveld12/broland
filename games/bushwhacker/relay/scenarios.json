@@ -1,0 +1,164 @@
+[
+  {
+    "id": "storm-alder",
+    "name": "Storm over Alder Field",
+    "description": "A deep low in the early afternoon: strong wind, an overcast sky and passing showers.",
+    "airfield": "Alder Field",
+    "clock": {
+      "time": 230
+    },
+    "weather": {
+      "humidity": 0.8,
+      "temperature": 0,
+      "stability": -0.7,
+      "wind": 0.7,
+      "speed": 1,
+      "seed": 451,
+      "time": 93600
+    }
+  },
+  {
+    "id": "storm-steppe",
+    "name": "Storm over Steppe Airfield",
+    "description": "A deep low in the early afternoon: strong wind, an overcast sky and passing showers.",
+    "airfield": "Steppe Airfield",
+    "clock": {
+      "time": 246
+    },
+    "weather": {
+      "humidity": 0.8,
+      "temperature": 0,
+      "stability": -0.7,
+      "wind": 0.7,
+      "speed": 1,
+      "seed": 612,
+      "time": 200571
+    }
+  },
+  {
+    "id": "storm-boreal",
+    "name": "Storm over Boreal Base",
+    "description": "A deep low in the early afternoon: strong wind, an overcast sky and passing showers.",
+    "airfield": "Boreal Base",
+    "clock": {
+      "time": -467
+    },
+    "weather": {
+      "humidity": 0.8,
+      "temperature": 0,
+      "stability": -0.7,
+      "wind": 0.7,
+      "speed": 1,
+      "seed": 408,
+      "time": 307543
+    }
+  },
+  {
+    "id": "eclipse",
+    "name": "Solar eclipse over Rainforest Landing",
+    "description": "A total eclipse, the sun 65 degrees up. Starts five minutes before the middle of it.",
+    "airfield": "Rainforest Landing",
+    "clock": {
+      "time": 141742350
+    },
+    "weather": {
+      "seed": 2839,
+      "humidity": -0.8,
+      "temperature": 0,
+      "stability": 0.3,
+      "wind": 0.5,
+      "speed": 1,
+      "time": 0
+    }
+  },
+  {
+    "id": "dawn-alder",
+    "name": "Dawn at Alder Field",
+    "description": "The sun is about to rise.",
+    "airfield": "Alder Field",
+    "clock": {
+      "time": 61049
+    },
+    "weather": {
+      "seed": 0,
+      "humidity": -0.2,
+      "temperature": 0,
+      "stability": 0.3,
+      "wind": 0.35,
+      "speed": 1,
+      "time": 0
+    }
+  },
+  {
+    "id": "dusk-alder",
+    "name": "Dusk at Alder Field",
+    "description": "The sun is setting.",
+    "airfield": "Alder Field",
+    "clock": {
+      "time": 17681
+    },
+    "weather": {
+      "seed": 0,
+      "humidity": -0.2,
+      "temperature": 0,
+      "stability": 0.3,
+      "wind": 0.35,
+      "speed": 1,
+      "time": 0
+    }
+  },
+  {
+    "id": "full-moon",
+    "name": "Full moon at Alder Field",
+    "description": "Eleven at night under a full moon, with little cloud.",
+    "airfield": "Alder Field",
+    "clock": {
+      "time": 5060741
+    },
+    "weather": {
+      "seed": 2839,
+      "humidity": -0.8,
+      "temperature": 0,
+      "stability": 0.3,
+      "wind": 0.5,
+      "speed": 1,
+      "time": 0
+    }
+  },
+  {
+    "id": "midnight-sun",
+    "name": "Midnight sun at Far Ice",
+    "description": "Midnight in high summer: the sun stays 2.6 degrees up.",
+    "airfield": "Far Ice",
+    "clock": {
+      "time": 23688512
+    },
+    "weather": {
+      "seed": 2839,
+      "humidity": -0.8,
+      "temperature": 0,
+      "stability": 0.3,
+      "wind": 0.5,
+      "speed": 1,
+      "time": 0
+    }
+  },
+  {
+    "id": "polar-night",
+    "name": "Polar night at Far Ice",
+    "description": "Noon in midwinter: the sun stays 2.6 degrees below the horizon.",
+    "airfield": "Far Ice",
+    "clock": {
+      "time": 7877215
+    },
+    "weather": {
+      "seed": 2839,
+      "humidity": -0.8,
+      "temperature": 0,
+      "stability": 0.3,
+      "wind": 0.5,
+      "speed": 1,
+      "time": 0
+    }
+  }
+]

@@ -75,10 +75,13 @@ type world struct {
 	joins    uint64
 	sessions []session // a ring once full
 	oldest   int
+	shared   shared
 }
 
 func newWorld(max int, m *metrics) *world {
-	return &world{max: max, metrics: m, started: time.Now(), players: make(map[uint16]*player)}
+	started := time.Now()
+	return &world{max: max, metrics: m, started: started, players: make(map[uint16]*player),
+		shared: shared{clock: defaultClock(started), weather: defaultWeatherState(started)}}
 }
 
 // join adds a player and welcomes them, or returns nil if there is no room.
@@ -104,6 +107,7 @@ func (w *world) join(p *peer, name string) *player {
 	w.metrics.joined()
 	// Sent under the lock so that no tick can write to this player first.
 	p.send(welcomeMessage{Type: "welcome", ID: pl.id, Players: len(w.players)})
+	p.send(w.message())
 	slog.Info("join", "id", pl.id, "name", name, "players", len(w.players))
 	return pl
 }
@@ -111,6 +115,10 @@ func (w *world) join(p *peer, name string) *player {
 func (w *world) choose(pl *player, plane string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// A player who flies a plane that has since been disabled keeps it.
+	if w.shared.disabled[planeIndex(plane)] && pl.plane != plane {
+		return
+	}
 	pl.plane = plane
 }
 

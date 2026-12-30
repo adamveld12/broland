@@ -39,15 +39,28 @@ All are environment variables.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PUBLIC_ADDR` | `:8080` | Players: the game, `POST /offer`, `GET /lobby` and `/healthz` |
+| `PUBLIC_ADDR` | `:8080` | Players: the game, `POST /offer`, `GET /lobby` and `/healthz`. With `ADMIN_SECRET`, `/admin/*` too |
 | `ADMIN_ADDR` | `:9090` | Operators: `/api/*`, `/metrics` and `/healthz` |
 | `UDP_PORT` | `50000` | The one UDP port for all players' data. Publish it under the same number |
 | `PUBLIC_IP` | none | IPv4 address to give browsers instead of the machine's own |
-| `ALLOWED_ORIGIN` | `*` | The web origin that may call `/offer` and `/lobby`, such as `https://example.org` |
+| `ALLOWED_ORIGIN` | `*` | The web origin that may call `/offer`, `/lobby` and `/admin/*`, such as `https://example.org` |
 | `MAX_PLAYERS` | `3000` | Joins beyond this are refused, up to 65535 |
+| `ADMIN_SECRET` | none | Turns on the [REST API](../reference/bushwhacker-api.md) under `/admin/` and is its password. Without it `/admin/*` is 404 |
 | `WEB_DIR` | none; `/web` in the image | A build of the game to serve at `/`, read into memory at start. Without it `/` is 404 |
 
 A connection that has not joined within 10 s is closed, as is a player silent for 30 s. At most 512 connections can be waiting to join. The relay speaks IPv4 only.
+
+## Set the time, weather and planes
+
+Everyone who has joined has the same clock and weather: by default a day of 30 minutes, from 10:00 at Alder Field when the relay starts, and the usual weather of the game's world. Start the relay with `ADMIN_SECRET` to change them, the length of a day, the planes that may be chosen, or to apply a scenario:
+
+```sh
+ADMIN_SECRET=change-me go run .
+curl -H 'Authorization: change-me' -d '{"timeOfDay":18.5,"secondsPerDay":3600}' localhost:8080/admin/clock
+curl -H 'Authorization: change-me' -X POST localhost:8080/admin/scenarios/storm-alder
+```
+
+Nothing of this outlives a restart. All routes are in the [API reference](../reference/bushwhacker-api.md).
 
 ## See who is playing
 
@@ -129,6 +142,7 @@ Ids start again from 1 after a restart. Each player adds a series, so with many 
 - **One replica.** All state is in memory, and two copies would not see each other's players. Use the `Recreate` strategy. A restart disconnects everyone.
 - **UDP.** Expose `UDP_PORT` with a `LoadBalancer` service (`protocol: UDP`, `externalTrafficPolicy: Local`) or a `hostPort`, and set `PUBLIC_IP` to the load balancer's or node's external address. There is no TURN server, so browsers must be able to reach that port.
 - **HTTPS.** Browsers run the game only over HTTPS or from `localhost`, and a page served over HTTPS calls `/offer` only over HTTPS: put an ingress or a proxy with a certificate in front of port 8080. To let only one page served elsewhere use the relay, set `ALLOWED_ORIGIN` to its origin; the game that the relay serves needs no setting. The UDP traffic is encrypted by WebRTC and does not pass through the ingress.
+- **The secret.** Give `ADMIN_SECRET` from a `Secret`, long and random. The API is on the public port, so use it over HTTPS.
 - **Keep 9090 private.** It has no authentication and shows players' names. Give it no ingress and no load balancer.
 - **Probes.** `GET /healthz` on either port. It answers 503 while the relay shuts down.
 

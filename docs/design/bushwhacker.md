@@ -9,12 +9,12 @@ A multiplayer version of the bush plane game. Status: the relay server (`games/b
 - The six aircraft of the bush plane game: `kestrel`, `osprey`, `lynx`, `veyra`, `torren` and `torrenpolar`.
 - Positions, attitude, speed and lamps over UDP, as few bytes and packets as is practical.
 - A list at the bottom right: the number of players, and the 10 nearest within 150 km.
+- One clock and weather for all who have joined, set by whoever runs the relay.
 
 ## Not goals
 
 - Plane collisions.
 - The world editor: it is disabled, so that everyone flies the same world.
-- Shared time of day, weather or wind. Each browser has its own.
 - Preventing cheating. The relay checks the shape and rate of packets, not whether a flight is possible.
 
 ## Parts
@@ -99,10 +99,31 @@ The browser makes an offer with two data channels, waits for its ICE candidates 
 | server | `{"type":"enter","players":[{"id":3,"name":"Bo","plane":"lynx"}]}`: now near you, or near you and now in another plane |
 | server | `{"type":"leave","ids":[3]}`: gone, or no longer near |
 | server | `{"type":"count","players":43}`, every 2 s |
+| server | `{"type":"world",…}`, after `welcome` and on every change: see below |
 
 `plane` is `kestrel`, `osprey`, `lynx`, `veyra`, `torren` or `torrenpolar`. States sent before a plane is chosen are dropped.
 
 A name has 1 to 24 characters and no control characters. The relay refuses names with a blocked word (`names.go`), also with digits or signs for letters, letters repeated or set apart. It is a basic check, in the relay alone so that no browser can skip it.
+
+### Clock, weather and planes
+
+The relay is the authority for what everyone shares, and sends all of it each time:
+
+```json
+{"type":"world","now":1798590000000,
+ "clock":{"time":-10582,"at":1798590000000,"rate":48.132},
+ "weather":{"seed":0,"humidity":-0.2,"temperature":0,"stability":0.3,"wind":0.35,"speed":1,"paused":false,"time":0,"at":1798590000000},
+ "disabled":["veyra"]}
+```
+
+`now`, and each `at`, is the server's time in Unix milliseconds. With `serverNow` the browser's estimate of it:
+
+- Sim time, the engine's `sim.time`, is `clock.time + (serverNow - clock.at) / 1000 * clock.rate`. Only the sun, moon and sky follow `rate`; flight, waves and weather run at real speed.
+- The weather's time is `weather.time + (serverNow - weather.at) / 1000 * speed`, with a speed of 0 when paused.
+
+A choice of a plane in `disabled` is ignored, unless it is the plane the player has: one who flies it finishes the flight.
+
+The defaults are a day of 30 minutes, from 10:00 at Alder Field (sim time -10582) when the relay starts, and the weather of the game's world. They are changed through the [REST API](../reference/bushwhacker-api.md), and nothing outlives a restart. A solo flight ignores them.
 
 ### Lobby
 
@@ -160,7 +181,7 @@ Upload is 230 bytes/s for each player. These are worked out, not measured: nothi
 
 ### Watching it
 
-Players use port 8080. A second port, 9090, holds the names of who is playing and the metrics, and is meant to stay inside the cluster. Both are described in [Run the Bushwhacker relay](../how-to/run-the-bushwhacker-relay.md).
+Players use port 8080, where the REST API is too, behind a password. A second port, 9090, holds the names of who is playing and the metrics, and is meant to stay inside the cluster. Both are described in [Run the Bushwhacker relay](../how-to/run-the-bushwhacker-relay.md).
 
 ## Order of work
 

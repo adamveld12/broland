@@ -60,6 +60,7 @@ To build on it, import it into [a page of your own](how-to/use-it-in-your-page.m
 | Group | Pages |
 |---|---|
 | Simulators | [Simulator API](reference/simulator-api.md) |
+| Multiplayer | [Bushwhacker relay API](reference/bushwhacker-api.md) |
 | Sky | [Sky and atmosphere](reference/sky-and-atmosphere.md), [clouds](reference/clouds.md), [shadows and relief](reference/shadows-and-relief.md) |
 | Weather | [Weather](reference/weather.md), [rain and snow](reference/rain-and-snow.md), [lightning](reference/lightning.md), [wind](reference/wind.md) |
 | Water | [Ocean](reference/ocean.md), [rivers, lakes and ice](reference/rivers-and-lakes.md) |

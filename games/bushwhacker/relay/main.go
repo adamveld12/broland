@@ -24,6 +24,8 @@ type config struct {
 	publicIP      string
 	allowedOrigin string
 	maxPlayers    int
+	// Guards /admin/ on the public port. Empty to have none.
+	adminSecret string
 	// The game's build, served at /. Empty to serve none.
 	webDir string
 }
@@ -50,6 +52,7 @@ func loadConfig() (config, error) {
 		publicIP:      env("PUBLIC_IP", ""),
 		allowedOrigin: env("ALLOWED_ORIGIN", "*"),
 		webDir:        env("WEB_DIR", ""),
+		adminSecret:   env("ADMIN_SECRET", ""),
 	}
 	if cfg.publicIP != "" && net.ParseIP(cfg.publicIP).To4() == nil {
 		return cfg, fmt.Errorf("PUBLIC_IP must be an IPv4 address, not %q", cfg.publicIP)
@@ -109,7 +112,8 @@ func run() error {
 	go w.run(ctx)
 	go srv.sweep(ctx)
 	slog.Info("relay started", "publicAddr", cfg.publicAddr, "adminAddr", cfg.adminAddr,
-		"udpPort", cfg.udpPort, "publicIP", cfg.publicIP, "maxPlayers", cfg.maxPlayers, "webDir", cfg.webDir)
+		"udpPort", cfg.udpPort, "publicIP", cfg.publicIP, "maxPlayers", cfg.maxPlayers, "webDir", cfg.webDir,
+		"adminAPI", cfg.adminSecret != "")
 
 	select {
 	case <-ctx.Done():

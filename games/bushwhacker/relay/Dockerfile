@@ -12,7 +12,7 @@ ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY games/bushwhacker/relay/go.mod games/bushwhacker/relay/go.sum ./
 RUN go mod download
-COPY games/bushwhacker/relay/*.go ./
+COPY games/bushwhacker/relay/*.go games/bushwhacker/relay/scenarios.json ./
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /relay .
 
 # Nothing else is needed: the relay makes no outbound TLS connections.

@@ -47,6 +47,8 @@ type server struct {
 
 	// Serves the game, or nil.
 	web http.HandlerFunc
+
+	scenarios []scenario
 }
 
 func newServer(cfg config, w *world, m *metrics) (*server, error) {
@@ -56,6 +58,10 @@ func newServer(cfg config, w *world, m *metrics) (*server, error) {
 		if web, err = loadWeb(cfg.webDir); err != nil {
 			return nil, err
 		}
+	}
+	scenarios, err := loadScenarios()
+	if err != nil {
+		return nil, err
 	}
 	// Loopback lets a browser on the same machine connect with no network. Not with a public address: the rewrite
 	// gives the loopback and the real candidate the same address, and then no check is answered.
@@ -92,12 +98,13 @@ func newServer(cfg config, w *world, m *metrics) (*server, error) {
 		}
 	}
 	return &server{
-		cfg:     cfg,
-		world:   w,
-		metrics: m,
-		api:     webrtc.NewAPI(webrtc.WithSettingEngine(settings)),
-		peers:   make(map[*peer]struct{}),
-		web:     web,
+		cfg:       cfg,
+		world:     w,
+		metrics:   m,
+		api:       webrtc.NewAPI(webrtc.WithSettingEngine(settings)),
+		peers:     make(map[*peer]struct{}),
+		web:       web,
+		scenarios: scenarios,
 	}, nil
 }
 
@@ -131,15 +138,23 @@ func (s *server) publicHandler() http.Handler {
 	if s.web != nil {
 		mux.HandleFunc("GET /", s.web)
 	}
-	return mux
+	api := s.apiHandler()
+	// Apart from the rest: the game's "GET /" would answer other methods on these paths with 405.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/admin/") {
+			api.ServeHTTP(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) cors(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", s.cfg.allowedOrigin)
-		h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		h.Set("Access-Control-Allow-Headers", "Content-Type")
+		h.Set("Access-Control-Allow-Methods", "GET, HEAD, POST, DELETE, OPTIONS")
+		h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
 		h.Set("Access-Control-Max-Age", "86400")
 		next(w, r)
 	}
@@ -355,6 +370,16 @@ func (p *peer) onState(msg webrtc.DataChannelMessage) {
 // send writes a control message. A peer that lets them pile up is closed,
 // since dropping one would leave its view of the world wrong.
 func (p *peer) send(message any) {
+	data, err := json.Marshal(message)
+	if err != nil {
+		slog.Error("encode control message", "error", err.Error())
+		return
+	}
+	p.sendData(data)
+}
+
+// sendData is send for a message already encoded.
+func (p *peer) sendData(data []byte) {
 	dc := p.control.Load()
 	if dc == nil || dc.ReadyState() != webrtc.DataChannelStateOpen {
 		return
@@ -362,11 +387,6 @@ func (p *peer) send(message any) {
 	if dc.BufferedAmount() > maxControlBuffered {
 		p.server.metrics.drop("control_backpressure")
 		go p.close("slow")
-		return
-	}
-	data, err := json.Marshal(message)
-	if err != nil {
-		slog.Error("encode control message", "error", err.Error())
 		return
 	}
 	if dc.SendText(string(data)) == nil {
