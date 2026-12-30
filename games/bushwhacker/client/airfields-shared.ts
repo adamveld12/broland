@@ -5,7 +5,8 @@ export interface Airfield {
   readonly name: string;
   /** The biome it lies in, or "snow" for the lasting snow fields. */
   readonly biome: string;
-  readonly surface: "asphalt" | "gravel" | "dirt" | "water" | "snow";
+  /** "ice" is a strip on a frozen lake. */
+  readonly surface: "asphalt" | "gravel" | "dirt" | "water" | "snow" | "ice";
   /** The middle of the runway or water lane, degrees. */
   readonly lat: number;
   readonly lon: number;

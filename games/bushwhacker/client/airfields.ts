@@ -104,8 +104,8 @@ const level = (field: Airfield): void => {
 };
 
 for (const field of airfields as Airfield[]) {
-  // Water lanes are the land as it is.
-  if (field.surface === "water") continue;
+  // Water lanes and ice strips are the land as it is.
+  if (field.surface === "water" || field.surface === "ice") continue;
   // A road would not read as snow: the snow field itself is levelled. A long road is solved
   // again in the game and follows the land, so its land is levelled too.
   if (field.surface === "snow" || field.length >= LONG) level(field);
@@ -153,7 +153,7 @@ vectors.restore({ next: id, removed: [], nodes, curves, areas: [] });
 // The finished grade, on the ground as the world now shapes it.
 const shaped = new CpuHeightField(TERRA, vectors, paint);
 for (const field of airfields as Airfield[]) {
-  if (field.surface === "water") continue;
+  if (field.surface === "water" || field.surface === "ice") continue;
   const heights: number[] = [];
   for (let a = -field.length / 2 + 10; a <= field.length / 2 - 10; a += 10) heights.push(shaped.heightAt(along(TERRA.radius, field, a)));
   const grades = heights.slice(5).map((h, i) => Math.abs(h - heights[i]) / 50);

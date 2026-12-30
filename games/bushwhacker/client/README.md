@@ -13,12 +13,14 @@ mise exec -- bunx serve dist-examples/bushwhacker
 
 | Aircraft | Where it flies from |
 |---|---|
-| Bush plane on wheels (Kestrel) | Land airfields |
+| Bush plane on wheels (Kestrel) | Land airfields and ice strips |
 | Bush plane on floats (Osprey) | Water lanes |
-| Bush plane on skis (Lynx) | Snow fields |
+| Bush plane on skis (Lynx) | Snow fields and ice strips |
 | Veyra S2, twin jet | Long airfields (2000 m or more) that are not snow |
 | Torren T4, four-engine transport | Long airfields that are not snow |
 | Torren T4 Polar, with skis and wheels | Skis: the long snow field. Wheels: the other long airfields |
+
+Petrel Ice, on a tundra lake 28 km from Polar Station, and Fulmar Ice, on a lake 18 km from Far Ice, are strips on frozen lakes. On bare ice the brakes and the sideways grip hold a quarter of what they hold elsewhere, so allow a long roll to stop and turn gently. The ice carries in the game's own weather; with a much warmer setting or another time of year it is open water, and a plane put there crashes.
 
 The lobby asks for a name and shows who is on. After joining, or with **Fly alone**, it picks the aircraft, its gear, the airfield and whether to start on the runway or in the air (150 m up for the bush plane, 500 m for the others). Airfields that do not suit are greyed out. Alone, you also pick the weather: Fair (as always), Windy, Stormy or Night. Those who join fly in the usual weather. The bush plane's gear can also be changed on the **Flight** tab while it stands still on an airfield that suits the new gear.
 
@@ -63,6 +65,7 @@ In the pilot's view, a click on a cockpit switch works it; Shift-click steps fla
 | `index.html`, `style.css` | The page: the engine's script, the kit, the game. |
 | `main.ts` | The game: loading the world, keys, score, readouts. |
 | `flight.ts` | Flies one plane with the kit: start on a runway, in the air or, once it is there, on water; no reset after jumps. |
+| `ice.ts` | Stands a plane on a frozen lake, and makes bare ice slippery. |
 | `pilot.ts` | The switches, and from keys to the kit's stick: the assistance and the gentle descent. |
 | `rig.ts`, `airframe.d.ts` | Moves the surfaces, gear, ramp, stick and levers, and lights the lamps. |
 | `floats.ts` | The floats' wakes and splashes. |

@@ -33,10 +33,10 @@ const planeName = (id: PlaneId | ""): string => {
 };
 const away = (metres: number | null): string => (metres === null ? "Choosing" : `${(metres / 1000).toFixed(1)} km`);
 
-/** Whether a flight may start there: on skis only from snow, and the Polar on its wheels only off it. */
+/** Whether a flight may start there: on skis only from snow and ice, and the Polar on its wheels only off snow. */
 function starts(plane: PlaneId, skis: boolean, field: Airfield): boolean {
   if (!suits(plane, field)) return false;
-  return skis ? field.surface === "snow" : plane !== "torrenpolar" || field.surface !== "snow";
+  return skis ? field.surface === "snow" || field.surface === "ice" : plane !== "torrenpolar" || field.surface !== "snow";
 }
 
 export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
@@ -144,7 +144,7 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
     const kind = AIRCRAFT.find((a) => a.id === aircraft)!;
     about.textContent = kind.title;
     airfields.forEach((f, i) => (options[i].disabled = !allowed(f)));
-    rule.textContent = onSkis() ? "Skis start from snow only." : plane() === "osprey" ? "Floats start from water only."
+    rule.textContent = onSkis() ? "Skis start from snow and ice only." : plane() === "osprey" ? "Floats start from water only."
       : aircraft === "bush" ? "Wheels cannot start from water." : "It needs a long runway on land.";
     fields.set(field.name);
     stand.show(plane(), onSkis());

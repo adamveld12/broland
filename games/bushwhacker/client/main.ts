@@ -12,7 +12,7 @@ import airfieldList from "./airfields.json";
 import { along, WORLD_NAME, type Airfield } from "./airfields-shared.ts";
 import { Camera, VIEWS } from "./camera.ts";
 import { cockpits, type Cockpit } from "./cockpit.ts";
-import { isBush, modelFile, mount, otherGear, threshold, type Controls, type Flight, type Gear, type Place, type PlaneId, type PlaneState, type Pose } from "./flight.ts";
+import { isBush, modelFile, mount, onWater, otherGear, threshold, type Controls, type Flight, type Gear, type Place, type PlaneId, type PlaneState, type Pose } from "./flight.ts";
 import { Floats } from "./floats.ts";
 import { goalMark } from "./goal.ts";
 import { flightTabs, keysCard, suits } from "./hud.ts";
@@ -209,7 +209,7 @@ async function start(broland: Broland): Promise<void> {
     home = field;
     set.skisDown = field.surface === "snow";
     dress(look!);
-    put({ point, heading: state.yaw, water: field.surface === "water" }, false);
+    put({ point, heading: state.yaw, water: onWater(field) }, false);
     plane!.setFuel(state.fuelL);
     menu.show(gear, field);
   }
@@ -368,11 +368,13 @@ async function start(broland: Broland): Promise<void> {
       touchdown = sink;
       sink = 0;
       const { kind } = samples[0].surface;
+      const runway = fieldAt(direction(position))?.surface;
       // A snow runway is snow, also where the land under it shows through.
-      const snowy = kind === "snow" || kind === "ice" || fieldAt(direction(position))?.surface === "snow";
+      const snowy = kind === "snow" || kind === "ice" || runway === "snow";
       const skis = id === "lynx" || (!!state.p.physics.skiGear && state.skiLift <= 0.16);
+      // An ice strip takes tires and skis alike.
       if (skis && !snowy) message = `Wrong surface: skis on ${kind}, not snow.`;
-      else if (!skis && snowy && id !== "osprey") message = `Wrong surface: tires on ${kind}.`;
+      else if (!skis && snowy && runway !== "ice" && id !== "osprey") message = `Wrong surface: tires on ${kind}.`;
     }
     if (!still(now)) return;
     descending = false;

@@ -6,6 +6,7 @@
 import type { Vec3 } from "../../../src/contracts.ts";
 import type { LocalFrame, Point, Sample, Simulators, Step } from "../../../src/sim/index.ts";
 import { along, type Airfield } from "./airfields-shared.ts";
+import { slide, solidIce } from "./ice.ts";
 import { treeStrikes } from "./trees.ts";
 
 /** The bush plane, by the landing gear it is on: tires, floats, skis. */
@@ -57,6 +58,8 @@ export interface PlaneState {
   fuelL: number; mass: number;
   /** Where the controls are, which takes them a moment. */
   stick: { roll: number; pitch: number; yaw: number; flaps: number };
+  /** What the switches were at in the last step. */
+  switches: { brake: boolean };
   contact: boolean; crashed: boolean; status: string;
   /** East, north and up, m/s. */
   wind: [number, number, number];
@@ -66,7 +69,7 @@ export interface PlaneState {
     /** What moves on the model, by the name of its node. */
     rig: Record<string, { pivot: [number, number, number]; light?: string }>;
     area: number;
-    physics: { tankL: number; cl0: number; slope: number; stallDeg: number; jet?: boolean; transport?: boolean; skiGear?: boolean };
+    physics: { tankL: number; cl0: number; slope: number; stallDeg: number; inertia: [number, number, number]; jet?: boolean; transport?: boolean; skiGear?: boolean };
   };
 }
 
@@ -78,8 +81,12 @@ export interface Pose {
 }
 
 /** What bush-planes.js, loaded before the game, offers; see assets/START-HERE.md. */
-declare const BushPlanes: {
+declare global {
+  const BushPlanes: {
   fleet: readonly (PlaneState["p"] & { id: PlaneId; gearNodes?: string[] })[];
+  /** Forward, right and up of a plane, and where its points are, all east, north and up. */
+  axes(state: PlaneState): [[number, number, number], [number, number, number], [number, number, number]];
+  offsets(state: PlaneState): [number, number, number][];
   mount(options: {
     sim: Pick<Simulators, "frame" | "probe" | "onStep">;
     id: PlaneId;
@@ -90,7 +97,8 @@ declare const BushPlanes: {
     render(pose: Pose): void;
   }): { readonly state: PlaneState; setFuel(litres: number): void; close(): void };
   rigInputs(state: PlaneState): object;
-};
+  };
+}
 
 /** What the kit's airframe needs to know of a state. */
 export const rigInputs = (state: PlaneState): object => BushPlanes.rigInputs(state);
@@ -109,8 +117,11 @@ export const otherGear = (id: Gear): string[] =>
 const vector = ({ east, north, up }: LocalFrame, e: number, n: number, u: number): Vec3 =>
   [0, 1, 2].map((c) => east[c] * e + north[c] * n + up[c] * u) as unknown as Vec3;
 
-/** Where a plane is put down: on the planet's surface, with its heading in radians. */
+/** Where a plane is put down: on the planet's surface, with its heading in radians, and whether on water or its ice. */
 export interface Place { point: Point; heading: number; water: boolean }
+
+/** Whether an airfield is a lake or the sea, open or frozen. */
+export const onWater = ({ surface }: Airfield): boolean => surface === "water" || surface === "ice";
 
 /** Metres in from the end of a runway where a plane stands before takeoff. */
 const START = 50;
@@ -119,7 +130,7 @@ const START = 50;
 export const threshold = (radius: number, field: Airfield): Place => ({
   point: along(radius, field, START - field.length / 2).map((c) => c * radius) as unknown as Vec3,
   heading: (field.heading * Math.PI) / 180,
-  water: field.surface === "water",
+  water: onWater(field),
 });
 
 /** The kit's flight of one plane; `close` ends it. */
@@ -146,7 +157,7 @@ export function mount(
         return {
           sample(points) {
             const samples = probe.sample(points);
-            if ((there ||= samples[0].water !== null)) return samples;
+            if ((there ||= samples[0].water !== null)) return solidIce(samples);
             const from = sim.frame(point);
             sim.look({ position: from.point(-30 * Math.sin(heading), -30 * Math.cos(heading), samples[0].ground + 30), forward: vector(from, Math.sin(heading), Math.cos(heading), -0.4) });
             return samples.map((sample) => ({ ...sample, ready: false }));
@@ -165,6 +176,7 @@ export function mount(
     heading,
     controls: hooks.controls,
     render(pose) {
+      slide(pose);
       trees.check(pose);
       hooks.render(pose);
     },

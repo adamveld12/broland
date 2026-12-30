@@ -63,9 +63,9 @@ A lobby lies over the whole view, without a backdrop.
 
 | Plane | May start from |
 |---|---|
-| `kestrel` | any land, snow included |
+| `kestrel` | any land, snow and ice strips included |
 | `osprey` | water |
-| `lynx` | snow |
+| `lynx` | snow and ice |
 | `veyra`, `torren` | long fields on land (at least `LONG`, from `airfields-shared.ts`) that are not snow |
 | `torrenpolar` | the long snow field with its skis down; on its wheels, as `torren` |
 
