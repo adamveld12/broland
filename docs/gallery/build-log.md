@@ -2,17 +2,78 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 1004 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 1012 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
 
+## Lakes with real waves
+
+<p class="h-label"><time datetime="2026-12-29T18:41">Tuesday 29 December, 18:41</time></p>
+
+Lakes now have waves that the wind raises, in the surface itself, and planes on floats and buoys ride them. They are shorter and steeper than the sea's and have no ocean swell. Sea and lakes also keep the waves of a light breeze in calm air, so that a pilot can judge the height over the water. No water here is a mirror any more.
+
+It began with a complaint that the water looked too fine from a cockpit. The air at that place was still, which left waves 6 mm high and 23 cm long. Lakes had one fixed pattern, as for a wind from the west, whatever the weather.
+
+| Wind on a lake | Height of the waves | Length |
+|---|---|---|
+| Calm to 4 m/s | 10 cm | 2.4 m |
+| 8 m/s | 19 cm | 3.9 m |
+| 15 m/s | 34 cm | 5.9 m |
+
+The first version only shaded the waves onto a flat lake. Floats rode waves that were not in the picture, up to 17 cm off, and it was sent back. The sea is drawn on a fine grid whose points the waves move, but a lake was one mesh of triangles 16 m long and more, too coarse to bend. A lake within 600 m is now a quadtree of grids, as the terrain is: squares that split into four towards the camera, down to points 0.25 m apart. Each level slides into the next, which leaves no cracks (Strugar 2009, continuous distance-dependent level of detail). The terrain's own tiles, which carry the sea, stop at 0.76 m, too coarse for these short waves.
+
+Two things keep it together. A map of each near lake, drawn once on the GPU, holds the distance to the shore and the depth of the rivers that run in: it cuts the water to its outline and lets the waves die out there. And the drawing and the simulators ask one function for the waves. The heights were read back from the finished picture at 120 points in 15.6 m/s of wind, and were at most 1 cm from what a float feels.
+
+| At a lake | Flat | Moving |
+|---|---|---|
+| GPU time a frame, 3 m up | 16.1 ms | 16.8 ms |
+| GPU time a frame, 60 m up | 15.6 ms | 16.4 ms |
+| GPU memory | 1.431 GB | 1.448 GB |
+
+Those are medians at half resolution on a 1920 by 1079 canvas, while other programs used the same GPU, so all are over the 7 ms limit, the old build too. The sea, which did not change, differed by about 0.4 ms between the same runs. A first round of measurements was thrown away, as the load from outside had doubled every time in it.
+
+Two older faults went with it. A floatplane at rest had bands of waves ahead of it and behind it: the distance from the hull stopped growing past bow and stern, so that 16 m ahead counted as 1.85 m, and every hull made rings for ever. Rings now need a hull that rolls, heaves or moves, and stay within some 10 to 12 m of it. And the water under a simulator could jump for a frame when another one left out a reading.
+
+The waves flatten out from 390 m, and past 600 m a lake is flat. At most 16 lakes move at once. Rivers and solid ice are level. Islands in a lake and several lakes close together were not checked.
+
+<div class="gallery">
+<figure><a href="../images/log/29-1839-2wxo8g.webp"><img src="../images/log/small/29-1839-2wxo8g.webp" width="640" height="360" alt="A yellow plane on floats among dark, steep waves on a lake in the rain, with orange buoys ahead."></a><figcaption>A lake in 12 m/s of wind, with everything of the day in one build.<details><summary>Lakes, storm and solo flight together · main agent · 1.1M tokens · 222 tool calls</summary>29 December, 18:39. Asked: “I want floats to bob as well in high winds - look up the behavior of lake waves”</details></figcaption></figure>
+<figure><a href="../images/log/29-1820-1kt78w.webp"><img src="../images/log/small/29-1820-1kt78w.webp" width="640" height="360" alt="Two striped test blocks in a lake; the waterline on them rises and falls with the waves."></a><figcaption>The waves move the surface: the waterline on the test blocks follows them.<details><summary>Lake surface moved by its waves · LakeGeometry · 527k tokens · 136 tool calls</summary>29 December, 18:20. Asked: “Draw lakes as a surface whose vertices are moved by the same wave displacement as the sea (height and sideways chop), on a mesh whose spacing follows the distance to the camera as the sea&#x27;s does, fine enough for these short waves near the camera. Read the code, then pick the mesh. Candidates, in the order I would …”</details></figcaption></figure>
+<figure><a href="../images/log/29-1819-1ewwt5.webp"><img src="../images/log/small/29-1819-1ewwt5.webp" width="640" height="360" alt="The same two striped blocks in a lake with a perfectly straight waterline."></a><figcaption>The version that was sent back: waves are shaded on, and the waterline is straight.<details><summary>Lake surface before · LakeGeometry · 527k tokens · 136 tool calls</summary>29 December, 18:19. Asked: “Draw lakes as a surface whose vertices are moved by the same wave displacement as the sea (height and sideways chop), on a mesh whose spacing follows the distance to the camera as the sea&#x27;s does, fine enough for these short waves near the camera. Read the code, then pick the mesh. Candidates, in the order I would …”</details></figcaption></figure>
+<figure><a href="../images/log/29-0917-2rxhld.webp"><img src="../images/log/small/29-0917-2rxhld.webp" width="640" height="360" alt="The same hull on dark water with sun glitter beside it and no bands."></a><figcaption>The same hull after the fix.<details><summary>Waves of a hull at rest · FloatWaves2 · 70k tokens · 24 tool calls</summary>29 December, 09:17. Asked: “Read history://FixFloatWaves?detail=user:full,result:normal, then finish it in ~/code/planet-engine/.worktrees/float-wakes. The earlier agent had edited the code and was taking pictures. Do its numeric checks again on the code as it now stands unless its transcript shows them passing on the same code, then take the …”</details></figcaption></figure>
+<figure><a href="../images/log/29-0003-20ttp5.webp"><img src="../images/log/small/29-0003-20ttp5.webp" width="640" height="360" alt="A wide bay with very fine ripples that fade to a flat sheen, and orange buoys far off."></a><figcaption>Where it began: waves of 6 mm in still air.<details><summary>Finding out why the water looked too fine · main agent · 472k tokens · 100 tool calls</summary>29 December, 00:03. Asked: “The water&#x27;s waves look really small from the cock pit and this is strange, I would expect the scale to be larger for lakes (this also makes it really really hard to see how close the water is when flying the play at speed at low altitude cut as 3 separate PRs here. First review the code and RCA each one, then propose …”</details></figcaption></figure>
+<figure><a href="../images/log/29-0003-13936g.webp"><img src="../images/log/small/29-0003-13936g.webp" width="640" height="360" alt="Dark water from above with a small hull and long light bands ahead of it and behind it."></a><figcaption>A hull that lies still, with bands of waves ahead and behind.<details><summary>Finding the cause of the bands · main agent · 472k tokens · 100 tool calls</summary>29 December, 00:03. Asked: “The water ski bushplane waves are both in front and behind, this image was taken at 0 speed and no movement too. The waves are in front with movement as well The water&#x27;s waves look really small from the cock pit and this is strange, I would expect the scale to be larger for lakes (this also makes it really really hard …”</details></figcaption></figure>
+</div>
+
+## Airstrips on frozen lakes
+
+<p class="h-label"><time datetime="2026-12-29T18:40">Tuesday 29 December, 18:40</time></p>
+
+Bush Whacker has two airstrips on lake ice: Petrel Ice, 28 km from the airport in the snow, and Fulmar Ice, 18 km from the southern snow fields. The bush plane can use both, on wheels or on skis. Bare ice is slippery, so allow a long roll to stop.
+
+The engine already knew where ice is thick enough to stand on, from the temperature, the depth and the current. The model of the planes knew only ground and water, and a frozen lake is water over its bed. The game now hands it solid ground at the top of the ice, and gives back three quarters of the braking and sideways grip where the ice is bare. Snow on the ice grips as usual.
+
+| Full brake from 17.5 m/s | Ice | Hard runway |
+|---|---|---|
+| On wheels | 127 m | 54 m, asphalt |
+| On skis | 134 m | 67 m, snow |
+
+The places were searched for: every point of a strip, and 50 m past its ends, must carry in the usual weather and in the four of the solo flights. The nearest lake, 9.5 km from the airport, looked frozen but would not have held a plane in the middle, where it is deep. A mountain lake was dropped as it lay in cloud at every look.
+
+Both strips were flown on wheels and on skis: start, brake, take off, land and stop. A full approach was not flown. Take off and land straight ahead, and the plane ends some 25 to 55 m past the strip. A plane on floats that comes down on solid ice breaks up, on any lake. In a much warmer world these lakes are open water.
+
+<div class="gallery">
+<figure><a href="../images/log/29-1830-2hm08t.webp"><img src="../images/log/small/29-1830-2hm08t.webp" width="640" height="360" alt="A yellow bush plane on wheels on grey lake ice with cracks, between orange cones."></a><figcaption>Fulmar Ice, on wheels.<details><summary>Ice strips · IceStrips · 324k tokens · 129 tool calls</summary>29 December, 18:30. Asked: “1. Add the surface &quot;ice&quot; and two fields on two different frozen lakes: the one near Polar Station, and one in another cold region (boreal, tundra or alpine) that looks different and is within reach of an existing field if possible. Append them to airfields.json, so that the home field and first choices do not change. …”</details></figcaption></figure>
+<figure><a href="../images/log/29-1830-9dikn5.webp"><img src="../images/log/small/29-1830-9dikn5.webp" width="640" height="360" alt="A frozen lake in brown tundra with a small plane between markers, seen from the air."></a><figcaption>Petrel Ice from the approach.<details><summary>Ice strips · IceStrips · 324k tokens · 129 tool calls</summary>29 December, 18:30. Asked: “1. Add the surface &quot;ice&quot; and two fields on two different frozen lakes: the one near Polar Station, and one in another cold region (boreal, tundra or alpine) that looks different and is within reach of an existing field if possible. Append them to airfields.json, so that the home field and first choices do not change. …”</details></figcaption></figure>
+</div>
+
 ## Solo flights in chosen weather, and new places to land
 
 <p class="h-label"><time datetime="2026-12-29T11:07">Tuesday 29 December, 11:07</time></p>
 
-In development: in Bush Whacker you can now fly alone at any time, also when the multiplayer server answers, and pick the weather: Fair, Windy, Stormy or Night. Five new places to land lie near the three large airports: three strips of dirt, gravel and snow, and two take-off lanes on lakes. The game has moved to [its own address](https://bushwhacker.vdhsn.com), and this site links there and no longer carries a copy.
+In Bush Whacker you can now fly alone at any time, also when the multiplayer server answers, and pick the weather: Fair, Windy, Stormy or Night. Five new places to land lie near the three large airports: three strips of dirt, gravel and snow, and two take-off lanes on lakes. The game has moved to [its own address](https://bushwhacker.vdhsn.com), and this site links there and no longer carries a copy.
 
 The weather is not a painted sky. A seed decides where the planet's highs, lows and fronts lie, and wind, cloud and rain follow from them, so each choice is a seed that was searched for, with a time to start at. A game shows it through a new call, `broland.world.sky`, which saves nothing: those who join others get the usual weather, also after a stormy flight alone.
 
@@ -25,7 +86,7 @@ The weather is not a painted sky. A seed decides where the planet's highs, lows 
 
 The storm was dry at first, as its rain only arrived later. It now starts when the rain is there.
 
-The airfield by the start lies among trees, so on its runway the storm blows at only 2 to 4 m/s. The landing lights light nothing yet. The large airport in the snow has no lake lane, as the one lake that fits is frozen. Bush Whacker is alpha software: its new world replaces a saved one, with any edits made to it. The new places were looked at, but not flown from.
+The airfield by the start lies among trees, so on its runway the storm blows at only 2 to 4 m/s. The landing lights light nothing yet. The large airport in the snow has no lake lane, as the one lake that fits is frozen over. Bush Whacker is alpha software: its new world replaces a saved one, with any edits made to it. The new places were looked at, but not flown from.
 
 <div class="gallery">
 <figure><a href="../images/log/29-1057-2c5fas.webp"><img src="../images/log/small/29-1057-2c5fas.webp" width="640" height="360" alt="A yellow bush plane on a wet runway in the rain under a grey sky."></a><figcaption>Stormy, once it started with its rain.<details><summary>Solo flight in the storm · main agent · 532k tokens · 104 tool calls</summary>29 December, 10:57. Asked: “I accept changing the seed to a windier one. I would like you to change the plane example game to list the seeds and have one stormy seed and a night time seed. Also update the example UI to be similar to the bushwhacker game for the example plane game”</details></figcaption></figure>
