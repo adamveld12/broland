@@ -2,7 +2,7 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 1018 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 1020 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
@@ -228,6 +228,19 @@ Draw an outline in the editor and a village grows inside it: tracks, houses, far
 <figure><a href="../images/log/28-1055-3nm5eb.webp"><img src="../images/log/small/28-1055-3nm5eb.webp" width="640" height="360" alt="A village from the air, with a pale main track and smaller tracks between about seventy houses."></a><figcaption>The same village from the air. The main track passes the church.<details><summary>First village test · main agent · 208k tokens · 73 tool calls</summary>28 December, 10:55. Asked: “ok let&#x27;s go with growth - first plan out how you will orchestrate with subagents and split the work for parallel and speed gains. Present that heere for my approval”</details></figcaption></figure>
 <figure><a href="../images/log/28-1055-2czl16.webp"><img src="../images/log/small/28-1055-2czl16.webp" width="640" height="360" alt="The world editor with a closed outline around a village seen from above."></a><figcaption>The outline as drawn, in the new Towns tab.<details><summary>First village test · main agent · 208k tokens · 73 tool calls</summary>28 December, 10:55. Asked: “ok let&#x27;s go with growth - first plan out how you will orchestrate with subagents and split the work for parallel and speed gains. Present that heere for my approval”</details></figcaption></figure>
 <figure><a href="../images/log/28-1054-3m8ync.webp"><img src="../images/log/small/28-1054-3m8ync.webp" width="640" height="360" alt="A long white wooden church with tall windows on a stone plinth, in a forest."></a><figcaption>A church in the forest. Its plinth makes up for the slope.<details><summary>First village test · main agent · 208k tokens · 73 tool calls</summary>28 December, 10:54. Asked: “ok let&#x27;s go with growth - first plan out how you will orchestrate with subagents and split the work for parallel and speed gains. Present that heere for my approval”</details></figcaption></figure>
+</div>
+
+## One image for the relay and the game
+
+<p class="h-label"><time datetime="2026-12-28T00:10">Monday 28 December, 00:10</time></p>
+
+The relay now comes as one container image that also serves the built game at `/`, so the server that joins the players also hands out the page. A CI workflow builds it, with tags that sort by time, `main-<commit time>-<short hash>`. The relay tells the lobby who is on and who is closest (`GET /lobby`), refuses names with blocked words, a basic check that other spellings pass, and drops a player who has been silent for 30 s.
+
+One fault showed only once it was deployed: with a public IP set, the relay read every connection check and never answered, so nobody could join. The extra loopback address, meant for a browser on the same machine with no network, was the cause; it is now on only when `PUBLIC_IP` is empty. After the fix a player joined and played. The players listed in the lobby picture below are simulated.
+
+<div class="gallery">
+<figure><a href="../images/log/27-2230-2fna1f.webp"><img src="../images/log/small/27-2230-2fna1f.webp" width="640" height="360" alt="The lobby over a runway: an empty list of players and a card with a yellow bush plane, its gear, airfield and a Fly button."></a><figcaption>The game as a relay on the developer&#x27;s machine serves it, with one player joined.<details><summary>Game served by the relay · ServeGame · 133k tokens · 38 tool calls</summary>27 December, 22:30.</details></figcaption></figure>
+<figure><a href="../images/log/27-2116-29j2x8.webp"><img src="../images/log/small/27-2116-29j2x8.webp" width="640" height="335" alt="A list of seven players with their planes and distances, beside a yellow bush plane and the choice of landing gear."></a><figcaption>The lobby&#x27;s list from the relay: who is on, and how far from the airfield.<details><summary>Lobby test · JoinedCheck · 185k tokens · 50 tool calls</summary>27 December, 21:16. Asked: “screenshot Flight, Nav, Players tabs; players&#x27; planes and names visible; open settings (own plane frozen, others moving, Close button and Escape restore); Keys card; goal marker and edge arrow; H twice (all UI including names and goal hidden, then back); Plane and airfield returns to the plane choice without asking …”</details></figcaption></figure>
 </div>
 
 ## One card to fly Bushwhacker from
