@@ -6,7 +6,7 @@ Bushwhacker is a planned multiplayer version of the [bush plane game](../tutoria
 
 The game runs flight for the player's own plane and receives the others' position, attitude, speed and lamps. Other planes are drawn a moment in the past, moving between the states received, and use none of the engine's probes. Their models are merged, without cockpits' controls, and instanced, so that their number costs few draw calls. Parts that others can see change, such as retracting gear, skis and the transports' cargo ramp, stay separate.
 
-There are no plane collisions, accounts or rooms. The editor is off, so that everyone flies the same world. Time of day, weather and wind are each browser's own. A solo flight can choose its weather; it is not saved, and joining the others brings back the usual one. Nothing prevents cheating: the relay checks the shape and rate of packets, not whether a flight is possible.
+There are no plane collisions, accounts or rooms. The editor is off, so that everyone flies the same world. All who have joined share one time of day, weather and wind, which the relay keeps: they start at ten in the morning with the usual fair weather, and a day takes 30 minutes, while the waves, the weather and the flight run at real speed. Whoever runs the relay can [change them, shorten the day and take planes out of the picker](../how-to/run-the-bushwhacker-relay.md); a plane taken out in flight finishes its flight. Flying alone keeps a sky of its own, and can choose its weather; it is not saved. Nothing prevents cheating: the relay checks the shape and rate of packets, not whether a flight is possible.
 
 ## Why a relay over WebRTC
 

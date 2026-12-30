@@ -4,7 +4,7 @@
  * airfields, and keeps score.
  */
 import type { Vec3 } from "../../../src/contracts.ts";
-import type { Sky } from "../../../src/world/index.ts";
+import type { Driven, Sky } from "../../../src/world/index.ts";
 import type { Broland } from "../../../examples/shared/broland.ts";
 import { loadGlb, painter, type Model } from "../../../examples/shared/model.ts";
 import { discs, type Disc } from "../../../examples/shared/spin.ts";
@@ -94,12 +94,18 @@ async function start(broland: Broland): Promise<void> {
   let message = "";
   let last = performance.now();
   const probe = sim.probe();
-  /** The sky a solo flight has chosen, or null for the world's own. */
-  let shown: Sky | null = null;
+  /** The sky the lobby has asked for: the relay's, a solo flight's choice, or null for the world's own. */
+  let shown: Sky | Driven | null = null;
+  const apply = async (): Promise<void> => {
+    if (typeof shown === "function") await broland.world?.drive(shown);
+    else await broland.world?.sky(shown);
+  };
   const menu = lobby(ui, AIRFIELDS, {
     choose: (chosen, field, air) => void choose(chosen, field, air),
     sky(sky) {
-      if (sky !== shown) void broland.world?.sky(shown = sky);
+      if (sky === shown) return;
+      shown = sky;
+      void apply();
     },
     fly() {
       flying = flown = true;
@@ -224,7 +230,7 @@ async function start(broland: Broland): Promise<void> {
     menu.say("Loading the airfields…");
     await broland.world!.load(await (await fetch("airfields.planet")).blob());
     // The world's own sky came with it.
-    if (shown) await broland.world!.sky(shown);
+    if (shown) await apply();
     menu.say("");
     startOver();
   }
@@ -423,7 +429,7 @@ async function start(broland: Broland): Promise<void> {
     cards.gear(jet || transport ? `${state.gear > 0.99 ? "Down" : state.gear < 0.01 ? "Up" : "Moving"}${skiGear ? (state.skiLift > 0.16 ? ", wheels" : ", skis") : ""}` : null);
     cards.spoilers(fitted("spoilersArmed", state) ? (state.spoilers > 0.05 ? "Out" : set.spoilersArmed ? "Armed" : "Off") : null);
     cards.ramp(fitted("rampOpen", state) ? (state.ramp === 1 ? "Open" : state.door === 0 ? "Closed" : "Moving") : null);
-    cards.change(isBush(id) && !state.crashed && still(now) ? id : null, still(now) ? fieldAt(here) : null);
+    cards.change(isBush(id) && !state.crashed && still(now) ? id : null, still(now) ? fieldAt(here) : null, menu.link?.disabled);
     const [e, n] = state.wind;
     cards.wind(`${Math.hypot(e, n).toFixed(0)} m/s from ${degrees(Math.atan2(-e, -n))}`);
     const status = now.step.paused ? "Paused" : state.crashed ? "Crashed: R" : down(now) ? (still(now) ? "Landed" : "Rolling") : state.status;
@@ -485,6 +491,8 @@ async function start(broland: Broland): Promise<void> {
   menu.say("Waiting for the world…");
   while (!broland.world) await new Promise((done) => setTimeout(done, 100));
   if (broland.world.name !== WORLD_NAME) await restore();
+  // A sky may have been asked for while the world was loading.
+  else if (shown) await apply();
   menu.ready();
 }
 

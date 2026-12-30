@@ -1,5 +1,7 @@
 /** The relay: who is on, joining, and telling the others about one's own plane. See docs/design/bushwhacker.md. */
 import type { Vec3 } from "../../../src/contracts.ts";
+import type { WeatherSettings } from "../../../src/weather/index.ts";
+import type { Driven } from "../../../src/world/index.ts";
 import type { PlaneId, Pose } from "./flight.ts";
 import { local, Other, TICK } from "./others.ts";
 import type { Switches } from "./pilot.ts";
@@ -28,6 +30,15 @@ export interface Player {
   distance: number | null;
 }
 
+/** The relay's clock, weather and planes: each clock was at `time` at the server's `at`, ms. */
+interface World {
+  type: "world";
+  now: number;
+  clock: { time: number; at: number; rate: number };
+  weather: WeatherSettings & { time: number; at: number };
+  disabled: PlaneId[];
+}
+
 /** How many players have joined, and the 10 closest to a place, without the one whose id is `except`. */
 export async function whoIsOn([x, y, z]: Vec3, except = 0): Promise<{ players: number; nearest: Player[] }> {
   const reply = await fetch(`${RELAY}/lobby?${new URLSearchParams({ x: x.toFixed(), y: y.toFixed(), z: z.toFixed(), except: String(except) })}`, { signal: AbortSignal.timeout(5000) });
@@ -42,19 +53,42 @@ export interface Link {
   readonly players: number;
   /** The players near enough to be told of, by id. */
   readonly others: ReadonlyMap<number, Other>;
+  /** The clock and weather that all who have joined share; null until the relay has told of them. */
+  readonly sky: Driven | null;
+  /** The planes that may not be chosen. Another set after each change. */
+  readonly disabled: ReadonlySet<PlaneId>;
   plane(id: PlaneId): void;
   /** Call each frame that the plane is flown: it sends ten times a second. */
   state(pose: Pose, set: Switches): void;
 }
 
-/** Joins under a name. Fails with a reason to show; `lost` is called with one if the connection ends later. */
-export async function join(name: string, lost: (reason: string) => void): Promise<Link> {
+/**
+ * Joins under a name. Fails with a reason to show; `lost` is called with one if
+ * the connection ends later, `changed` when the relay tells of its world.
+ */
+export async function join(name: string, lost: (reason: string) => void, changed: () => void): Promise<Link> {
   const connection = new RTCPeerConnection();
   const control = connection.createDataChannel("control");
   const states = connection.createDataChannel("state", { ordered: false, maxRetransmits: 0 });
   states.binaryType = "arraybuffer";
   const others = new Map<number, Other>();
   let players = 0;
+  let disabled: ReadonlySet<PlaneId> = new Set();
+  let sky: Driven | null = null;
+  /** The server's ms less the page's. A message's delay only lessens it, so the greatest is the closest. */
+  let ahead = -Infinity;
+  const world = ({ now, clock, weather: { time, at, ...weather }, disabled: banned }: World): void => {
+    ahead = Math.max(ahead, now - performance.now());
+    const shown = { time: 0, weather, weatherTime: 0 };
+    sky = () => {
+      const server = performance.now() + ahead;
+      shown.time = clock.time + ((server - clock.at) / 1000) * clock.rate;
+      shown.weatherTime = time + ((server - at) / 1000) * (weather.paused ? 0 : weather.speed);
+      return shown;
+    };
+    disabled = new Set(banned);
+    changed();
+  };
   states.onmessage = ({ data }) => {
     const records = new DataView(data as ArrayBuffer), now = performance.now();
     for (let at = 0; at + RECORD <= records.byteLength; at += RECORD) others.get(records.getUint16(at, true))?.receive(records, at + 2, now);
@@ -71,6 +105,7 @@ export async function join(name: string, lost: (reason: string) => void): Promis
         resolve(message.id);
       } else if (message.type === "error") end((reason = `The server says: ${message.reason}.`));
       else if (message.type === "count") players = message.players;
+      else if (message.type === "world") world(message);
       else if (message.type === "leave") for (const id of message.ids) others.delete(id);
       else if (message.type === "enter") {
         for (const { id, name, plane } of message.players) {
@@ -111,6 +146,12 @@ export async function join(name: string, lost: (reason: string) => void): Promis
         return players;
       },
       others,
+      get sky() {
+        return sky;
+      },
+      get disabled() {
+        return disabled;
+      },
       plane(id) {
         plane = id;
         tell();

@@ -5,7 +5,7 @@
 import type { Vec3 } from "../../../src/contracts.ts";
 import { button, card, element, table } from "../../../src/shell/dom.ts";
 import { choiceRow, selectRow, textRow } from "../../../src/studio/controls.ts";
-import type { Sky } from "../../../src/world/index.ts";
+import type { Driven, Sky } from "../../../src/world/index.ts";
 import type { Airfield } from "./airfields-shared.ts";
 import type { Gear, PlaneId } from "./flight.ts";
 import { describe, GEARS, suits } from "./hud.ts";
@@ -41,8 +41,8 @@ function starts(plane: PlaneId, skis: boolean, field: Airfield): boolean {
 
 export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
   choose(plane: PlaneId, field: Airfield, air: boolean): void;
-  /** The sky to show: null for the world's own, which all who have joined share. */
-  sky(sky: Sky | null): void;
+  /** The sky to show: the relay's for all who have joined, a solo flight's choice, or null for the world's own. */
+  sky(sky: Sky | Driven | null): void;
   fly(): void;
   restore(): void;
   /** The connection ended. */
@@ -118,6 +118,9 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
     on.choose(plane(), field, air);
   });
   from.set("ground");
+  /** Whether the server allows the plane no longer, and so an aircraft none of whose planes it allows. */
+  const banned = (id: PlaneId): boolean => link?.disabled.has(id) ?? false;
+  const grounded = (id: Aircraft): boolean => (id === "bush" ? GEARS.every((g) => banned(g.id)) : banned(id));
   let sky = SKIES[0];
   const weather = selectRow(body, "Weather", SKIES.map(({ name }) => [name, name] as const), (name) => {
     sky = SKIES.find((s) => s.name === name)!;
@@ -136,6 +139,8 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
   const restore = button(actions, "Restore airfields", on.restore);
   restore.title = "Loads the game's world again, undoing your edits";
   go.disabled = restore.disabled = skies.disabled = true;
+  /** Whether the world is in. */
+  let loaded = false;
 
   /** Shows the chosen plane and the airfields it may start from. */
   function fill(): void {
@@ -144,11 +149,29 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
     const kind = AIRCRAFT.find((a) => a.id === aircraft)!;
     about.textContent = kind.title;
     airfields.forEach((f, i) => (options[i].disabled = !allowed(f)));
-    rule.textContent = onSkis() ? "Skis start from snow and ice only." : plane() === "osprey" ? "Floats start from water only."
+    rule.textContent = banned(plane()) ? "The server allows no plane just now." : onSkis() ? "Skis start from snow and ice only." : plane() === "osprey" ? "Floats start from water only."
       : aircraft === "bush" ? "Wheels cannot start from water." : "It needs a long runway on land.";
     fields.set(field.name);
     stand.show(plane(), onSkis());
-    link?.plane(plane());
+    planes.row.querySelectorAll("option").forEach((option, i) => (option.disabled = grounded(AIRCRAFT[i].id)));
+    gears.row.querySelectorAll("input").forEach((input, i) => (input.disabled = banned(GEARS[i].id)));
+    go.disabled = !loaded || banned(plane());
+    if (!banned(plane())) link?.plane(plane());
+  }
+
+  /** Takes another plane if the one chosen may not be flown. */
+  function allow(): void {
+    if (!banned(plane())) return fill();
+    const other = GEARS.find((g) => !banned(g.id));
+    if (aircraft === "bush" && other) gear = other.id;
+    else {
+      aircraft = AIRCRAFT.find((a) => !grounded(a.id))?.id ?? aircraft;
+      if (aircraft === "bush") gear = other!.id;
+    }
+    if (banned(plane())) return fill();
+    planes.set(aircraft);
+    gears.set(gear);
+    pick();
   }
 
   /** After a change of plane or gear. */
@@ -171,7 +194,10 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
     entry.parentElement!.hidden = ready;
     hangar.hidden = !ready;
     weather.row.hidden = link !== null;
-    if (ready) on.sky(link ? null : sky.sky);
+    if (ready) {
+      on.sky(link ? link.sky : sky.sky);
+      allow();
+    }
     stand.run(ready && !root.hidden);
     update();
     focus();
@@ -203,11 +229,16 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
       link = await join(chosen, (reason) => {
         link = null;
         trouble.textContent = reason;
+        on.sky(sky.sky);
         on.lost(reason);
         if (!root.hidden) stage(false);
+      }, () => {
+        // A change in flight leaves the plane in the air alone: the lobby looks when it opens.
+        if (!link) return;
+        on.sky(link.sky);
+        if (!root.hidden) allow();
       });
       localStorage.setItem(NAME, chosen);
-      link.plane(plane());
       stage(true);
     } catch (error) {
       trouble.textContent = (error as Error).message;
@@ -261,8 +292,10 @@ export function lobby(ui: HTMLElement, airfields: readonly Airfield[], on: {
     /** Once the world is loaded. */
     ready(): void {
       note.textContent = "";
-      go.disabled = restore.disabled = skies.disabled = false;
+      loaded = true;
+      restore.disabled = skies.disabled = false;
       pick();
+      allow();
     },
     /** Again, from a flight. */
     open(): void {

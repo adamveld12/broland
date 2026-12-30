@@ -141,7 +141,7 @@ export function flightTabs(ui: HTMLElement, on: Actions, airfields: readonly Air
   };
   const gears = choiceRow<Gear>(Flight, "Change landing gear", GEARS, on.gear);
   gears.row.hidden = true;
-  let offered = "";
+  let offered = "", grounded: ReadonlySet<PlaneId> | undefined;
 
   const goal = selectRow(Nav, "Goal", [["", "None"], ...airfields.map((f) => [f.name, describe(f)] as const)], on.goal);
   const target = readouts(Nav, "small")("To goal");
@@ -167,14 +167,15 @@ export function flightTabs(ui: HTMLElement, on: Actions, airfields: readonly Air
       time(now.time);
     },
     /** Offers another gear while the bush plane stands on an airfield; null otherwise. */
-    change(id: Gear | null, field: Airfield | null): void {
+    change(id: Gear | null, field: Airfield | null, disabled: ReadonlySet<PlaneId> | undefined): void {
       const key = id && field ? `${id} ${field.name}` : "";
-      if (key === offered) return;
+      if (key === offered && disabled === grounded) return;
       offered = key;
+      grounded = disabled;
       gears.row.hidden = !key;
       if (!id || !field) return;
       gears.set(id);
-      gears.row.querySelectorAll("input").forEach((input, i) => (input.disabled = !suits(GEARS[i].id, field)));
+      gears.row.querySelectorAll("input").forEach((input, i) => (input.disabled = !suits(GEARS[i].id, field) || !!disabled?.has(GEARS[i].id)));
     },
     say: writer(message),
     /** Name, distance and bearing of the nearest airfields. */
