@@ -45,6 +45,9 @@ struct sky_Uniforms {
   night: vec3f, // light on the ground at night
   absorptionReach: f32,
   shafts: f32, // 1 while mountains and clouds shade the air
+  seconds: f32, // of real time, wrapped to one hour
+  twinkle: f32, // 0 for those who want things to keep still
+  aurora: f32, // 1 while some may be in view
   // Up to four lightning flashes: metres from the camera, and brightness 0 to 1,
   // the lit ones first.
   flashX: vec4f,
@@ -57,6 +60,7 @@ struct sky_Uniforms {
   // The main light, the sun or at night a moon: what reaches a face turned to it
   // and what the air scatters of it, as shares of the sun's.
   light: vec3f,
+  cityGlow: f32, // 1 while lights of cities may show in the air
   airLight: vec3f,
   // A body that may be hiding the sun: from the camera to it, and its radius,
   // metres, 0 for none; and what is left of the light in the middle of its shadow.

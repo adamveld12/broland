@@ -103,7 +103,7 @@ Each sample with cloud is lit by `radiance` in `march.wgsl`.
 1. **Single and double scattering.** Two octaves in the manner of Wrenninge 2013: the second has 0.55 of the light, 0.4 of the extinction and a rounder phase function. The phase function is three Henyey-Greenstein lobes: 0.5 at g = 0.8, 0.45 at g = −0.25, 0.05 at g = 0.95 (the silver lining). The depth towards the sun comes from 3 steps of 90 to 180 m, each three times the last. Above 150 km altitude the sample's own density over 600 m stands in.
 2. **Higher orders.** The column is treated as a flat layer whose optical depth d lets 1 / (1 + 0.085 d) of the light through and sends the rest back. d comes from the shadow maps, or from the sun march and local density outside them. A sample's share depends on how far it lies from the lit face.
 3. **Heaps.** Where coverage is broken and the air unstable, up to 0.8 of the light that would pass leaks out of the sides instead.
-4. **Sky, ground and night** light, and [lightning](lightning.md).
+4. **Sky, ground and night** light, [lightning](lightning.md), and the lamps of [cities](cities.md#light-in-the-air-glowts-glowwgsl) from below.
 
 The flat-layer law is from Bouthors, Neyret and Lefebvre 2006, *Real-time realistic illumination and shading of stratiform clouds*. The constant 0.085 matches their multiple-scattering transmittance for their example droplets. The departures:
 

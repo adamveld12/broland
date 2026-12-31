@@ -112,6 +112,10 @@ A movement key (W A S D, Q, E, Space, C), F, 1, 2 or 3 ends any of the three at 
 | Temperate forest, Rainforest, Savanna, Shrubland, Steppe, Desert, Wetland, Boreal forest, Tundra, Mountains | Stand at a fixed place of that kind |
 | City | Stand on a street of a [city](cities.md), looking to its towers, in the afternoon if it is dark there |
 | City lights | Fly 450 km up at 23:00 and look down on the lights of a coast |
+| City glow | Fly 700 m up at 22:00 beside one of the largest cities and look to the light it throws into the air |
+| Aurora | Stand 40 m up at 23:00 near the [oval](auroras.md) of the pole that has winter, where the sky is clearest, on the next night with a strong one |
+| Aurora from orbit | The same from 400 km up |
+| Milky Way | Fly 13 km up where its brightest part rises from the horizon, on the next night of the year when it does |
 | Storm at sea | Ride the waves near a deep low, about 3 m above them |
 | Rain | Stand where it rains on land |
 | Thunderstorm | Fly 15 km from the tower with the most flashes, looking at it |

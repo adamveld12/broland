@@ -1,11 +1,13 @@
 /** Everything that belongs to one body: made as a whole, a system at a time, and freed as a whole. */
 import { noAir, noRain, noSea, noTrees, noWind } from "./absent.ts";
+import { activityAt, Aurora } from "./aurora/index.ts";
 import { Balls } from "./bodies/balls.ts";
 import type { Placed, System } from "./bodies/body.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
 import { bodyRotation } from "./bodies/system.ts";
 import { Cities } from "./cities/index.ts";
 import { FarCities } from "./cities/afar.ts";
+import { CityGlow } from "./cities/glow.ts";
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
 import { SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
@@ -14,8 +16,10 @@ import { Fall } from "./fall/index.ts";
 import { Spray } from "./fall/spray.ts";
 import type { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Lightning } from "./lightning/index.ts";
+import { Meteors } from "./meteors/index.ts";
 import { normalize, type Navigator } from "./nav/index.ts";
-import { addScaled, cross, dot, quatFromBasis, rotate, scale } from "./nav/math.ts";
+import { addScaled, cross, dot, quatConjugate, quatFromBasis, rotate, scale } from "./nav/math.ts";
+import { GALAXY_CENTRE, GALAXY_NORTH } from "./sky/galaxy.ts";
 import type { SpawnFilter } from "./nav/spawn.ts";
 import { Ocean } from "./ocean/index.ts";
 import { Owned } from "./owned.ts";
@@ -255,7 +259,14 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const balls = new Balls(device, sky.composing, neighbours, body);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   yield;
-  const clouds = new CloudRenderer(device, body, uniforms.layout, cloudField, lighting);
+  const farCities = new FarCities(device, body, uniforms.layout, lighting, vectors.cities, CITY_CENSUS_URL);
+  const cityGlow = new CityGlow(device, body, farCities);
+  sky.cityGlow = cityGlow;
+  const aurora = new Aurora(device, body, uniforms.layout);
+  sky.aurora = aurora;
+  const meteors = new Meteors(device, body, sky.composing);
+  yield;
+  const clouds = new CloudRenderer(device, body, uniforms.layout, cloudField, lighting, cityGlow);
   yield;
   const fall = new Fall(device, body, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
@@ -320,7 +331,6 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   });
   yield;
   const cities = new Cities(device, body, vectors.cities, heightField, uniforms.layout, lighting, shadows.casterLayout);
-  const farCities = new FarCities(device, body, uniforms.layout, lighting, vectors.cities, CITY_CENSUS_URL);
   vectors.onChange((regions) => cities.invalidate(regions));
   paint.onChange(({ regions }) => cities.invalidate(regions));
   yield;
@@ -403,7 +413,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const overlook = (spot: Spot, above: number): void => {
     navigator.goTo(spot);
     if (spot.hour !== undefined) navigator.setLocalTime(spot.hour);
-    const up = normalize(navigator.view.surfacePos), turn = ((spot.facing ?? 0) * Math.PI) / 180, down = (42 * Math.PI) / 180;
+    const up = normalize(navigator.view.surfacePos), turn = ((spot.facing ?? 0) * Math.PI) / 180, down = ((spot.tilt ?? 42) * Math.PI) / 180;
     const north = normalize([-up[2] * up[0], -up[2] * up[1], 1 - up[2] * up[2]]);
     const level = addScaled(scale(north, Math.cos(turn)), cross(north, up), Math.sin(turn));
     const forward = normalize(addScaled(scale(level, Math.cos(down)), up, -Math.sin(down)));
@@ -413,6 +423,70 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       ...navigator.saveState(), walking: false, position: [up[0] * height, up[1] * height, up[2] * height],
       orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
     });
+  };
+  /**
+   * A clear winter night just off the oval, at the height of a storm: under it on
+   * land, or `above` metres up in space.
+   */
+  const goToAurora = async (above: number): Promise<void> => {
+    // The sun as it stands to longitude 0 at 23:00 there; the pole it is away from has winter.
+    const high = normalize(navigator.view.sunOffset)[2], wide = Math.sqrt(1 - high * high), west = (-11 / 12) * Math.PI;
+    const sun: Vec3 = [wide * Math.cos(west), wide * Math.sin(west), high], north = high < 0 ? 1 : -1;
+    const aside = above > 0 ? 0.08 : 0.022;
+    const spots = Array.from({ length: 72 }, (_, i) => {
+      const lon = i * 5, turn = (lon * Math.PI) / 180, c = Math.cos(turn), s = Math.sin(turn);
+      const there: Vec3 = [c * sun[0] - s * sun[1], s * sun[0] + c * sun[1], sun[2]];
+      const dirOf = (lat: number): Vec3 => [Math.cos(lat) * c, Math.cos(lat) * s, north * Math.sin(lat)];
+      let low = 0.7, top = 1.5;
+      for (let k = 0; k < 24; k++) {
+        const middle = (low + top) / 2;
+        if (aurora.offset(dirOf(middle), there, 0.9) > aside) low = middle;
+        else top = middle;
+      }
+      return { lat: (north * low * 180) / Math.PI, lon, dir: dirOf(low), ahead: dirOf(low + 0.012) };
+    });
+    const over = await precipitation.coverOver([...spots.map(({ dir }) => dir), ...spots.map(({ ahead }) => ahead)]);
+    let best = spots[0], least = Infinity;
+    spots.forEach((spot, i) => {
+      const height = bare.heightAt(spot.dir);
+      const cost = above > 0 ? 0 : over[i] + over[spots.length + i] + (height > 5 && height < 1500 ? 0 : 0.7);
+      if (cost < least) {
+        best = spot;
+        least = cost;
+      }
+    });
+    navigator.goTo(best);
+    navigator.setLocalTime(23);
+    const today = navigator.view.time;
+    let when = today;
+    for (let n = 1; n < 40 && activityAt(when, body.seed) < 0.85; n++) when = today + n * body.day;
+    navigator.setTime(when);
+    const ground = Math.max(0, heightField.heightAt(best.dir)) + 40;
+    overlook({ ...best, facing: north > 0 ? -12 : 168, tilt: above > 0 ? 24 : -21, hour: 23 }, above > 0 ? above : ground);
+    clearView();
+  };
+  /** Above the clouds, where the brightest part of the Milky Way rises from the horizon, at the next time of the year when it does. */
+  const goToGalaxy = (): void => {
+    const today = navigator.view.time;
+    for (let n = 0; n < 40; n++) {
+      navigator.setTime(today + 10 * n * body.day);
+      const back = quatConjugate(bodyRotation(system, placed, navigator.view.time, [0, 0, 0, 1]));
+      const sun = normalize(navigator.view.sunOffset);
+      const [north, middle] = [GALAXY_NORTH, GALAXY_CENTRE].map((v) => normalize(rotate(back, v)));
+      // A little beside its middle, where star clouds and the great rift are.
+      const along = cross(north, middle), aim = normalize(addScaled(middle, along, 0.3));
+      // The band rises aslant from the horizon, and that spot is 22 degrees above it.
+      const slope = normalize(addScaled(north, cross(north, aim), -0.9));
+      const up = addScaled(scale(aim, 0.375), slope, 0.927);
+      if (dot(up, sun) > -0.6) continue;
+      const height = body.radius + 13_000, forward = aim, right = normalize(cross(forward, up));
+      navigator.goTo({ lat: (Math.asin(up[2]) * 180) / Math.PI, lon: (Math.atan2(up[1], up[0]) * 180) / Math.PI });
+      navigator.loadState({
+        ...navigator.saveState(), walking: false, position: [up[0] * height, up[1] * height, up[2] * height],
+        orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
+      });
+      return;
+    }
   };
   /** Rides the waves in the strong winds of the deepest low, looking to where they come from. */
   const goToStorm = (): void => {
@@ -493,6 +567,9 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
           if (place === "storm") goToStorm();
           else if (place === "rain") void goToRain();
           else if (place === "thunder") void goToThunder();
+          else if (place === "aurora") void goToAurora(0);
+          else if (place === "aurora above") void goToAurora(400_000);
+          else if (place === "galaxy") goToGalaxy();
           else if (place && "toward" in place) watch(place);
           else if (place?.above) overlook(place, place.above);
           else {
@@ -557,6 +634,9 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       borders.update(view, targets.width / targets.height);
       cities.update(view, targets.width / targets.height);
       farCities.update(view);
+      cityGlow.update(view, encoder);
+      aurora.update(view, waveStep, air.settings.density > 0);
+      meteors.update(view, waveStep);
       // After the simulators' steps, which press the ruts.
       const here = precipitation.here;
       tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
@@ -603,10 +683,12 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     finish(frame, view) {
       const { encoder } = frame;
       lightning.shine(frame);
+      aurora.render(frame, view);
       if (cloudField.present) clouds.render(frame, view);
       const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, cloudField.present ? clouds : undefined,
         (pass) => {
           balls.draw(pass, cloudField.present);
+          meteors.draw(pass, cloudField.present);
           spray.draw(pass, targets.depth, uniforms.bindGroup);
           fall.draw(pass, targets.depth, uniforms.bindGroup);
         },

@@ -19,13 +19,18 @@ import marchSrc from "./march.wgsl" with { type: "text" };
 import shaftSrc from "./shafts.wgsl" with { type: "text" };
 import skyMapSrc from "./skymap.wgsl" with { type: "text" };
 import type { Precipitation } from "../precipitation/index.ts";
+import type { Aurora } from "../aurora/index.ts";
+import { CityGlow } from "../cities/glow.ts";
+import { Galaxy, galaxyWgsl } from "./galaxy.ts";
+import meteorsSrc from "../meteors/meteors.wgsl" with { type: "text" };
+import { METEORS } from "../meteors/index.ts";
 
 /** vec3 + f32, vec3 + f32, mat3x3f, f32 padded to 16, vec3 + f32, vec3 + f32; then the air. */
 const AIR_AT = 32;
 const SHAFTS_AT = AIR_AT + 24;
 const FLASH_AT = AIR_AT + AIR_FLOATS;
 const FOG_AT = FLASH_AT + 4 * FLASHES;
-/** light, airLight, occluder and umbra, each padded to 4. */
+/** light with whether cities light the air, airLight, occluder and umbra, each padded to 4. */
 const LIGHT_AT = FOG_AT + 4;
 const UNIFORM_FLOATS = LIGHT_AT + 16;
 /** Where Air.pack puts the airglow and starlight. */
@@ -195,6 +200,12 @@ export class Sky {
   /** The land's and the clouds' shadow maps. */
   private readonly shaftEntries: GPUBindGroupEntry[];
   private readonly noCloud: GPUTextureView;
+  /** What a world with a magnetic field, or with cities, adds; set before the first frame. */
+  aurora: Aurora | null = null;
+  cityGlow: CityGlow | null = null;
+  private readonly galaxy: Galaxy;
+  private readonly noGlow: { readonly map: GPUTextureView; readonly params: GPUBuffer };
+  private auroraShown: GPUTextureView | null = null;
   private shaftGroup: GPUBindGroup | null = null;
   private blurGroup: GPUBindGroup | null = null;
   private readonly hazePipeline: GPURenderPipeline;
@@ -307,10 +318,13 @@ export class Sky {
     const commonLayout = device.createBindGroupLayout({ label: "sky common", entries: [uniformEntry, samplerEntry, lutEntry(2), lutEntry(3)] });
     this.commonGroup = device.createBindGroup({ layout: commonLayout, entries: [...shared, { binding: 3, resource: multi }] });
 
-    this.aerialLayout = device.createBindGroupLayout({ entries: [textureEntry(1), textureEntry(2, "depth")] });
+    this.aerialLayout = device.createBindGroupLayout({
+      entries: [textureEntry(1), textureEntry(2, "depth"), textureEntry(18), { binding: 19, visibility: GPUShaderStage.FRAGMENT, buffer: {} }, { binding: 20, visibility: GPUShaderStage.FRAGMENT, sampler: {} }],
+    });
     this.compositeLayout = device.createBindGroupLayout({
       entries: [textureEntry(0), textureEntry(1), textureEntry(2, "depth"), textureEntry(3), textureEntry(4),
-        textureEntry(5), textureEntry(6), textureEntry(14)],
+        textureEntry(5), textureEntry(6), textureEntry(14), textureEntry(15), textureEntry(16),
+        { binding: 17, visibility: GPUShaderStage.FRAGMENT, texture: { viewDimension: "cube" } }],
     });
     const uniformAt = (binding: number): GPUBindGroupLayoutEntry => ({ binding, visibility: GPUShaderStage.FRAGMENT, buffer: {} });
     this.shaftLayout = device.createBindGroupLayout({
@@ -323,10 +337,15 @@ export class Sky {
       { binding: 11, resource: cloudMap }, { binding: 12, resource: { buffer: cloudParams } },
     ];
     this.noCloud = device.createTexture({ label: "sky no clouds", size: [1, 1], format: "r32float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView();
+    this.noGlow = {
+      map: device.createTexture({ label: "sky no city glow", size: [1, 1], format: "r16float", usage: GPUTextureUsage.TEXTURE_BINDING }).createView(),
+      params: device.createBuffer({ label: "sky no city glow", size: 64, usage: GPUBufferUsage.UNIFORM }),
+    };
+    this.galaxy = new Galaxy(device);
     this.hazeLayout = device.createBindGroupLayout({ entries: [textureEntry(2, "depth"), textureEntry(7, "unfilterable-float"), textureEntry(8)] });
     const noneLayout = device.createBindGroupLayout({ entries: [] });
 
-    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(body)}${frameShader}\n${common}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${atmosphereSrc}\n${shaftSrc}\n${ballsSrc}` });
+    const atmosphere = device.createShaderModule({ label: "sky atmosphere", code: `${bodyWgsl(body)}${frameShader}\n${common}\n${marchSrc}\n${shadow?.wgsl ?? NO_SHADOW_WGSL}\n${relief.wgsl}\n${CityGlow.wgsl}\n${galaxyWgsl}${atmosphereSrc}\n${shaftSrc}\n${ballsSrc}\n${meteorsSrc.replace("${MOST}", METEORS.toString())}` });
     this.composing = { module: atmosphere, layouts: [frameLayout, commonLayout, this.compositeLayout] };
     const atmospherePipeline = (entryPoint: string, group2: GPUBindGroupLayout, formats: GPUTextureFormat[], constants?: Record<string, number>): GPURenderPipeline =>
       device.createRenderPipeline({
@@ -376,6 +395,11 @@ export class Sky {
     this.writeUniforms(view, light);
     const muSun = (view.surfacePos[0] * this.data[0] + view.surfacePos[1] * this.data[1] + view.surfacePos[2] * this.data[2]) / Math.hypot(...view.surfacePos);
     this.data[SHAFTS_AT] = settings.shafts && settings.density + settings.dust > 0 && altitude < SHAFT_CEILING && muSun > SHAFT_DARK ? 1 : 0;
+    this.data[SHAFTS_AT + 1] = (performance.now() / 1000) % 3600;
+    this.data[SHAFTS_AT + 2] = REDUCED.matches ? 0 : 1;
+    this.data[SHAFTS_AT + 3] = this.aurora?.on ? 1 : 0;
+    this.data[LIGHT_AT + 3] = this.cityGlow?.on ? 1 : 0;
+    this.galaxy.prepare(encoder);
     const rebuild = altitude < MAP_CEILING && this.frameSkyMap(view, altitude);
     this.device.queue.writeBuffer(this.uniforms, 0, this.data);
     if (renewed) this.computeTables(encoder);
@@ -397,7 +421,10 @@ export class Sky {
   composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void, glow?: (color: GPUTextureView) => void): GPUTextureView {
     const { encoder, frameBindGroup } = targets;
     const own = this.resize(targets.width, targets.height);
-    if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || !this.aerialGroup) {
+    const { aurora } = this;
+    if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || (aurora?.front ?? null) !== this.auroraShown || !this.aerialGroup) {
+      this.auroraShown = aurora?.front ?? null;
+      const city = this.cityGlow ?? this.noGlow;
       this.cloudColor = clouds?.color ?? null;
       this.hazeGroup = clouds
         ? this.device.createBindGroup({
@@ -409,7 +436,10 @@ export class Sky {
       this.sceneDepth = scene.depth;
       this.aerialGroup = this.device.createBindGroup({
         layout: this.aerialLayout,
-        entries: [{ binding: 1, resource: scene.color }, { binding: 2, resource: scene.depth }],
+        entries: [
+          { binding: 1, resource: scene.color }, { binding: 2, resource: scene.depth },
+          { binding: 18, resource: city.map }, { binding: 19, resource: { buffer: city.params } }, { binding: 20, resource: this.cityGlow?.sampler ?? this.sampler },
+        ],
       });
       this.compositeGroup = this.device.createBindGroup({
         layout: this.compositeLayout,
@@ -422,6 +452,10 @@ export class Sky {
           { binding: 5, resource: own.cloudHazedView },
           { binding: 6, resource: own.cloudSpanView },
           { binding: 14, resource: own.shaftViews[1] },
+          // Black without auroras.
+          { binding: 15, resource: aurora?.front ?? this.noGlow.map },
+          { binding: 16, resource: aurora?.behind ?? this.noGlow.map },
+          { binding: 17, resource: this.galaxy.map },
         ],
       });
       this.shaftGroup = this.device.createBindGroup({
@@ -752,7 +786,7 @@ export class Sky {
     data.set(light.air, LIGHT_AT + 4);
     data.set(light.occluder, LIGHT_AT + 8);
     data.set(light.umbra, LIGHT_AT + 12);
-    for (let i = 0; i < 3; i++) data[NIGHT_AT + i] = this.night[i] * light.night;
+    for (let i = 0; i < 3; i++) data[NIGHT_AT + i] = this.night[i] * light.night + (this.aurora?.ambient[i] ?? 0);
   }
 
   /** Moves the haze towards what the surroundings call for; call before `adapt` marks the frame's time. */
@@ -852,6 +886,7 @@ function mix(a: number, b: number, t: number): number {
 }
 
 const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const;
+const REDUCED = matchMedia("(prefers-reduced-motion: reduce)");
 const rotation: MQuat = [0, 0, 0, 1];
 const column: MVec3 = [0, 0, 0];
 const AHEAD: Vec3 = [0, 0, -1];

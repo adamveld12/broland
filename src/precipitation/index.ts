@@ -382,6 +382,12 @@ export class Precipitation {
     return best;
   }
 
+  /** Of the sky with cloud, 0 to 1, over each of these places. */
+  async coverOver(places: readonly Vec3[]): Promise<number[]> {
+    const results = await this.survey(places);
+    return places.map((_, i) => results[i * RESULT + 6]);
+  }
+
   /** The probe's results at many points at once, at sea level or at `heights`. */
   private async survey(places: readonly Vec3[], heights?: readonly number[]): Promise<Float32Array> {
     const probe = this.makeProbe(places.length);

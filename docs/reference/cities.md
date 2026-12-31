@@ -123,6 +123,17 @@ After a change to how far suburbs reach, `bun scripts/survey-cities.ts ground` i
 | Buildings at once | 65,536, 4 MB of GPU memory. Past the limit the farthest are left out, with a warning in the console |
 | Drawn to | Houses 5 km, blocks 16 km, towers 25 km |
 
+### Light in the air (`glow.ts`, `glow.wgsl`)
+
+At night a city lights the haze over it, which shows as an amber dome from the country around, and the undersides of clouds; from above, clouds over it glow. The stars fade in it.
+
+`CityGlow` draws the cities of the census near the camera as soft spots into a map of 1024 × 1024, a plane that touches the planet below the camera. Near the ground it reaches 160 km to each side, and twice that and so on up to 5,120 km from higher up. It is made again after the camera has moved a fifth of that. Its coarser levels stand for the same light higher up, where it has spread: a point `h` metres up reads the level whose texels are 0.8 `h` wide, with a longer tail mixed in.
+
+- **Haze:** `sky_aerialHalf` marches 18 steps below 14 km and adds what the air throws to the camera, by its own gas and haze and by 0.05 per km of city dust that thins out over 1 km. Lamps shine mostly near 590 nm, so their light scatters with one coefficient between red and green; colour by colour it would turn green.
+- **Clouds:** the cloud march gives each sample the light from below by the same law as sunlight from above, with the lit face at the base.
+
+The middle of a large city sends up 0.8 in the engine's light, about 30 times what the ground there throws back of a full moon's. On the Earth it is one or two lumens a square metre against 0.05. In the air it is shown 7 times stronger than single scattering gives: about 1.6 for light scattered again, the rest because the stars beside it are drawn brighter too.
+
 ## Asking for buildings
 
 `sim.cityBuildings(at, radius)` returns the buildings, as drawn, whose walls come within `radius` metres of `at` along the ground:
@@ -143,4 +154,6 @@ interface Building { point: Vec3; along: Vec3; width: number; depth: number; hei
 - No traffic, and no lamps along the roads between cities.
 - Cities far off do not leave out lakes and rivers, only the sea.
 - Snow and rain do not show on roofs and walls.
+- The light that clouds send back does not light the ground under them, and rain, fog and water do not show the glow.
+- Without `census.bin` cities do not light the air.
 - Basins know nothing of each other, so two large cities can lie either side of a border.

@@ -31,6 +31,8 @@ interface Group {
 export class FarCities {
   private groups: Group[] = [];
   private count = 0;
+  /** Unit direction of each. */
+  private dirs = new Float32Array(0);
   private group: GPUBindGroup | null = null;
   private buffer: GPUBuffer | null = null;
   private land: GPUBuffer | null = null;
@@ -98,6 +100,7 @@ export class FarCities {
   private show(cities: readonly Lit[]): void {
     const { device } = this;
     this.count = cities.length;
+    this.dirs = Float32Array.from(cities.flatMap(({ dir }) => dir));
     const data = new ArrayBuffer(Math.max(1, cities.length) * WORDS * 4), floats = new Float32Array(data), words = new Uint32Array(data);
     // The first word is for all cities with nothing but land around them.
     const bits = [0];
@@ -149,6 +152,36 @@ export class FarCities {
     }
   }
 
+  /** `struct City` of each, and the bits of their ground; null until they are read. */
+  get buffers(): { readonly cities: GPUBuffer; readonly land: GPUBuffer } | null {
+    return this.buffer && this.land && { cities: this.buffer, land: this.land };
+  }
+
+  /** First city and count of those within an angle of a unit direction, and of some farther ones; into `runs` if given. */
+  within(up: Vec3, angle: number, runs: [number, number][] = []): [number, number][] {
+    runs.length = 0;
+    for (let g = 0; g < this.groups.length; g++) {
+      const { dir, reach } = this.groups[g];
+      const away = Math.acos(Math.max(-1, Math.min(1, dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2])));
+      if (away - reach > angle) continue;
+      const first = g * GROUP, count = Math.min(GROUP, this.count - first), last = runs[runs.length - 1];
+      if (last && last[0] + last[1] === first) last[1] += count;
+      else runs.push([first, count]);
+    }
+    return runs;
+  }
+
+  /** Whether there is a city within an angle of a unit direction. */
+  anyWithin(up: Vec3, angle: number): boolean {
+    const least = Math.cos(angle);
+    return this.within(up, angle).some(([first, count]) => {
+      for (let i = 3 * first; i < 3 * (first + count); i += 3) {
+        if (this.dirs[i] * up[0] + this.dirs[i + 1] * up[1] + this.dirs[i + 2] * up[2] > least) return true;
+      }
+      return false;
+    });
+  }
+
   /** Finds the groups above the horizon. Call before `draw`. */
   update({ surfacePos: at, sunOffset: sun }: ViewState): void {
     const { runs } = this;
@@ -157,15 +190,7 @@ export class FarCities {
     this.handOver(performance.now());
     const r = Math.hypot(at[0], at[1], at[2]), s = Math.hypot(sun[0], sun[1], sun[2]);
     // To the horizon, and on to what stands behind it: hills of a few kilometres.
-    const horizon = Math.acos(Math.min(1, this.body.radius / r)) + 0.03;
-    for (let g = 0; g < this.groups.length; g++) {
-      const { dir, reach } = this.groups[g];
-      const away = Math.acos(Math.max(-1, Math.min(1, (dir[0] * at[0] + dir[1] * at[1] + dir[2] * at[2]) / r)));
-      if (away - reach > horizon) continue;
-      const first = g * GROUP, count = Math.min(GROUP, this.count - first), last = runs[runs.length - 1];
-      if (last && last[0] + last[1] === first) last[1] += count;
-      else runs.push([first, count]);
-    }
+    this.within([at[0] / r, at[1] / r, at[2] / r], Math.acos(Math.min(1, this.body.radius / r)) + 0.03, runs);
     if (runs.length > 0) this.device.queue.writeBuffer(this.sun, 0, new Float32Array([sun[0] / s, sun[1] / s, sun[2] / s, 0]));
   }
 

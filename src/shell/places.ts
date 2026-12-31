@@ -14,6 +14,8 @@ export interface Spot {
   readonly byDay?: true;
   /** Fly this many metres above the sea and look down on the land, at an hour of the local time. */
   readonly above?: number;
+  /** Degrees below level to look then, 42 if left out. */
+  readonly tilt?: number;
   readonly hour?: number;
 }
 
@@ -23,8 +25,11 @@ export interface Sight extends Spot {
   readonly toward: string;
 }
 
-/** Null is the start, "storm" wherever the sea is rough just now, "rain" where it pours, "thunder" near the tower that flashes most. */
-export type Place = Spot | Sight | "storm" | "rain" | "thunder" | null;
+/**
+ * Null is the start, "storm" wherever the sea is rough just now, "rain" where it pours, "thunder" near the tower that flashes most,
+ * "aurora" under one on a clear night and "aurora above" over it in space, "galaxy" where the Milky Way rises by night.
+ */
+export type Place = Spot | Sight | "storm" | "rain" | "thunder" | "aurora" | "aurora above" | "galaxy" | null;
 
 export type Places = readonly (readonly [name: string, place: Place])[];
 
@@ -47,6 +52,11 @@ export const TERRA_PLACES: Places = [
   ["City", { lat: -6.32985, lon: 128.19922, facing: 123, byDay: true }],
   // Over a gulf whose shores the harbours trace.
   ["City lights", { lat: 32, lon: 56, facing: 0, above: 450_000, hour: 23 }],
+  // Towards one of the largest, from beside it.
+  ["City glow", { lat: -28.36, lon: -44.692, facing: 0, above: 900, tilt: -5, hour: 22 }],
+  ["Aurora", "aurora"],
+  ["Aurora from orbit", "aurora above"],
+  ["Milky Way", "galaxy"],
   ["Storm at sea", "storm"],
   ["Rain", "rain"],
   ["Thunderstorm", "thunder"],

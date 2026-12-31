@@ -4,6 +4,7 @@ import frameShader from "../../frame.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
 import resolveSrc from "./resolve.wgsl" with { type: "text" };
+import { CityGlow } from "../../cities/glow.ts";
 
 /** Seven rows of vec4f: see `Pass` in common.wgsl. */
 const UNIFORM_FLOATS = 28;
@@ -63,6 +64,7 @@ export class CloudRenderer implements CloudLayer {
     frameLayout: GPUBindGroupLayout,
     private readonly field: CloudField & { readonly velocity: Vec3; readonly weather: { readonly drift: number; readonly repainting: boolean } },
     private readonly lighting: Lighting,
+    private readonly cityGlow: CityGlow,
   ) {
     this.uniforms = device.createBuffer({ label: "cloud pass", size: UNIFORM_FLOATS * 4, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.sampler = device.createSampler({ magFilter: "linear", minFilter: "linear" });
@@ -72,7 +74,7 @@ export class CloudRenderer implements CloudLayer {
       { binding: 1, visibility, texture: { sampleType: "depth" } },
     ];
     const texture = (binding: number, sampleType: GPUTextureSampleType): GPUBindGroupLayoutEntry => ({ binding, visibility, texture: { sampleType } });
-    this.marchLayout = device.createBindGroupLayout({ label: "cloud march", entries: shared });
+    this.marchLayout = device.createBindGroupLayout({ label: "cloud march", entries: [...shared, texture(8, "float"), { binding: 9, visibility, buffer: {} }, { binding: 10, visibility, sampler: {} }] });
     this.resolveLayout = device.createBindGroupLayout({
       label: "cloud resolve",
       entries: [
@@ -96,14 +98,14 @@ export class CloudRenderer implements CloudLayer {
     };
     this.marchPipeline = pipeline(
       "cloud march",
-      `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
+      `${bodyWgsl(body)}${frameShader}\n${CityGlow.wgsl}\n${commonSrc}\n${lighting.wgsl}\n${field.wgsl}\n${marchSrc}`,
       "march",
       [frameLayout, this.marchLayout, lighting.layout, field.layout],
       ["rgba16float", "rg32float"],
     );
     this.resolvePipeline = pipeline(
       "cloud resolve",
-      `${bodyWgsl(body)}${frameShader}\n${commonSrc}\n${resolveSrc}`,
+      `${bodyWgsl(body)}${frameShader}\n${CityGlow.wgsl}\n${commonSrc}\n${resolveSrc}`,
       "resolve",
       [frameLayout, this.resolveLayout],
       ["rgba16float", "r32float", "rg32float"],
@@ -263,7 +265,9 @@ export class CloudRenderer implements CloudLayer {
   private bind(depth: GPUTextureView, own: Targets): void {
     this.depth = depth;
     const shared: GPUBindGroupEntry[] = [{ binding: 0, resource: { buffer: this.uniforms } }, { binding: 1, resource: depth }];
-    this.marchGroup = this.device.createBindGroup({ layout: this.marchLayout, entries: shared });
+    this.marchGroup = this.device.createBindGroup({ layout: this.marchLayout, entries: [
+      ...shared, { binding: 8, resource: this.cityGlow.map }, { binding: 9, resource: { buffer: this.cityGlow.params } }, { binding: 10, resource: this.cityGlow.sampler },
+    ] });
     const prevColor = own.prevColor.createView();
     const prevDistance = own.prevDistance.createView();
     this.resolveGroups = [0, 1].map((current) =>
