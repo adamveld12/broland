@@ -33,7 +33,7 @@ Speed follows the distance to the nearest surface, the ground or the sun. The gr
 
 $$v = \text{distance} \times \begin{cases} \min(1,\; 0.25\,m) & \\ 4 \min(1,\; m) & \text{with Shift} \end{cases}$$
 
-per second, where $m$ is the wheel multiplier. So by default you close a quarter of the height each second, and with Shift four times the height. The least speed is 2 m/s, lower if $m < 1$; the most is 100 times the speed of light; Shift raises both four times. Shift and the wheel take effect with a time constant of 0.3 s, and velocity approaches the target with one of 0.2 s. There is no gravity and no inertia beyond that.
+per second, where $m$ is the wheel multiplier. So by default you close a quarter of the height each second, and with Shift four times the height. Low down that would be a crawl, so from 10 m above the ground the speed is at least $50\,m$ m/s, and $300\,m$ m/s with Shift: up to 200 m and 75 m those are what counts. Below 10 m this fades out, to nothing at 2 m, for lift-off and landing; turn the wheel down to move with care anywhere. On a small moon it is at most a hundredth of the radius a second, six times that with Shift. The least speed of all is 2 m/s, lower if $m < 1$; the most is 100 times the speed of light; Shift raises both four times. Shift and the wheel take effect with a time constant of 0.3 s, and velocity approaches the target with one of 0.2 s. There is no gravity and no inertia beyond that.
 
 The **Speed** readout is in m/s below 100 m/s, in km/h below 1 km/s and in km/s above, and says "Shift" while the key is held.
 
@@ -158,7 +158,8 @@ Surface axes: centred on the planet, turning with it, z through the north pole. 
 | Value | Unit | Meaning | File |
 |---|---|---|---|
 | 1 | m | Clearance above ground and water | `src/nav/collide.ts` |
-| 2 | m/s | Least flight speed | `src/nav/index.ts` |
+| 2 | m/s | Least flight speed, on the ground | `src/nav/index.ts` |
+| 50, 300 | m/s | Least flight speed from 10 m up, without and with Shift | `src/nav/index.ts` |
 | 100 c | | Greatest flight speed | `src/nav/index.ts` |
 | 20 | m/s | Least speed along a followed route | `src/nav/index.ts` |
 | 0.2, 0.1 | s | Flight and walking acceleration times | `src/nav/index.ts` |
