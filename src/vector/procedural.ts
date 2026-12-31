@@ -4,6 +4,10 @@
  * Water is routed over a grid of terrain samples by priority flood.
  */
 import type { Body } from "../bodies/body.ts";
+import { layRoads } from "../cities/roads.ts";
+import { anyoneCouldLive, settle } from "../cities/settle.ts";
+import type { City, Town } from "../cities/sites.ts";
+import { pave } from "../cities/suburbs.ts";
 import { FACE_AXIS, FACE_U, FACE_V, type Vec3 } from "../contracts.ts";
 import { hash, noise } from "../planet/noise.ts";
 import { BIOMES, biomeAt, climateAt, HOME, HOME_NEAR, type Biome } from "../planet/biomes.ts";
@@ -59,6 +63,8 @@ const BIOME_RULES: Record<Biome, Rules> = {
 };
 /** A sink also needs this many samples of hollow, or it is noise between them. */
 const SINK_CELLS = 30;
+/** Least width of the graded side of a road, metres. */
+const ROAD_BANK = 6;
 /** Feature ids per basin. */
 const IDS = 8192;
 
@@ -72,6 +78,7 @@ export interface Basin {
   readonly nodes: NodeRecord[];
   readonly curves: CurveRecord[];
   readonly areas: AreaRecord[];
+  readonly cities: readonly City[];
 }
 
 /** The footprint of a procedural river before `slope` widens it. */
@@ -181,7 +188,19 @@ function contour(value: (i: number, j: number) => number, i0: number, i1: number
   return best;
 }
 
-export function generateBasin(body: Body, face: number, bx: number, by: number): Basin {
+/** The cities of a basin as `generateBasin` places them, without the rest of what it makes, for a survey of the planet. */
+export function citiesOfBasin(body: Body, face: number, bx: number, by: number): readonly Town[] {
+  let towns: readonly Town[] = [];
+  generateBasin(body, face, bx, by, (found) => { towns = found; });
+  return towns;
+}
+
+/**
+ * With "waters" there are no roads. A function is told where the cities stand, and
+ * nothing else is made.
+ */
+export function generateBasin(body: Body, face: number, bx: number, by: number, wanted: "all" | "waters" | ((towns: readonly Town[]) => void) = "all"): Basin {
+  const survey = typeof wanted === "function";
   const field = new CpuHeightField(body);
   const key = basinKey(face, bx, by);
   const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
@@ -198,6 +217,7 @@ export function generateBasin(body: Body, face: number, bx: number, by: number):
   for (let c = 0; c < count; c++) {
     position[c] = at((c % GRID) + 0.6 * (random(c, 1) - 0.5), Math.floor(c / GRID) + 0.6 * (random(c, 2) - 0.5));
   }
+  if (survey && !anyoneCouldLive(body, key, GRID, position, (c) => field.heightAt(position[c]))) return { key, nodes: [], curves: [], areas: [], cities: [] };
   // Basins that reach near the start keep the rules and the ground they were
   // first routed by, so that the rivers there stay as they are.
   const home = position.some((p) => Math.hypot(p[0] - HOME[0], p[1] - HOME[1], p[2] - HOME[2]) * body.radius < HOME_NEAR);
@@ -207,7 +227,7 @@ export function generateBasin(body: Body, face: number, bx: number, by: number):
     height[c] = home ? field.baseHeightAt(position[c]) : field.heightAt(position[c]);
     if (height[c] < 0) sea++;
   }
-  const empty: Basin = { key, nodes: [], curves: [], areas: [] };
+  const empty: Basin = { key, nodes: [], curves: [], areas: [], cities: [] };
   if (sea === count) return empty;
 
   let low = 0;
@@ -522,6 +542,11 @@ export function generateBasin(body: Body, face: number, bx: number, by: number):
         shore = keptIn(placed(share === null ? ring : shaped(round * share), shifted), rough);
       }
     }
+    if (survey) {
+      addArea(closedSpline(shore), false, 30, 0);
+      shores.set(k, areas[areas.length - 1]);
+      continue;
+    }
     // Low enough that the land around holds it without a dam, with banks wide
     // enough that the descent to the water stays gentle.
     const rim = shore.map((p) => field.heightAt(p)).sort((a, b) => a - b);
@@ -567,11 +592,12 @@ export function generateBasin(body: Body, face: number, bx: number, by: number):
       const dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
       path.push(unit(x + bend * (y * dz - z * dy), y + bend * (z * dx - x * dz), z + bend * (x * dy - y * dx)), i === chain.length - 1 ? reach(chain[i]) : b);
     }
-    const curve = network.build({
-      id: id(), kind: "river", from: node(start), to: node(c), controls: openSpline(path),
-      width, footprintWidth: basinFootprint(width),
-    });
-    network.put(curve);
+    const course = { id: id(), kind: "river", from: node(start), to: node(c), controls: openSpline(path), width, footprintWidth: basinFootprint(width) } as const;
+    if (survey) {
+      network.put(network.outline(course));
+      continue;
+    }
+    network.put(network.build(course));
 
     // A few wide reaches split around an island.
     if (width >= 35 && random(start, 4) < 0.5 && path.length >= 5) {
@@ -589,6 +615,12 @@ export function generateBasin(body: Body, face: number, bx: number, by: number):
     }
   }
 
+  const spacing = Math.sqrt(area);
+  const settled = (): Town[] => settle({ body, key, field, position, height, side: GRID, spacing, rivers: network.curves.values() });
+  if (survey) {
+    wanted(settled());
+    return empty;
+  }
   network.solve(network.curves.keys());
   for (const curve of network.curves.keys()) network.slope(curve);
   // The solver has levelled the lakes that rivers cross.
@@ -596,5 +628,20 @@ export function generateBasin(body: Body, face: number, bx: number, by: number):
     const a = network.areas.get(id)!;
     return island ? { ...a, z: network.areaLevel(a.area) } : a;
   });
-  return { key, nodes: [...nodes.values()], curves: [...network.curves.values()], areas: levelled };
+  const cities = pave(settled(), { radius: body.radius, position, height, side: GRID, rivers: network.curves.values(), areas: levelled });
+  if (wanted === "waters") return { key, nodes: [...nodes.values()], curves: [...network.curves.values()], areas: levelled, cities };
+  const { places, borders, stretches } = layRoads({ body, field, face, x: bx, y: by, position, height, side: GRID, spacing, rivers: network.curves.values(), areas, cities });
+  const ends = new Map<number, NodeRecord>();
+  for (const [place, p] of places) {
+    const n = { id: id(), position: p, z: NaN, natural: NaN, border: borders.has(place) };
+    ends.set(place, n);
+    network.nodes.set(n.id, n);
+  }
+  const roads = stretches.map(({ from, to, controls, profile, width }) => {
+    const record = network.build({ id: id(), kind: "road", from: ends.get(from)!.id, to: ends.get(to)!.id, controls, width, footprintWidth: width + 2 * ROAD_BANK, profile });
+    network.put(record);
+    return record.curve.id;
+  });
+  network.solve(roads);
+  return { key, nodes: [...nodes.values(), ...ends.values()], curves: [...network.curves.values()], areas: levelled, cities };
 }

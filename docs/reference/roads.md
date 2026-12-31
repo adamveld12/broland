@@ -6,7 +6,7 @@ Roads are hand-drawn splines with a cross-section. They shape the terrain under 
 
 *A two-lane road. Cuts and fills follow from the road's height profile.*
 
-To draw one, see [Draw roads and rivers](../how-to/draw-roads-and-rivers.md). For picking and dragging points, see [Editor](editor.md). The planet has no generated roads: every road is drawn by hand.
+To draw one, see [Draw roads and rivers](../how-to/draw-roads-and-rivers.md). For picking and dragging points, see [Editor](editor.md). Roads between [cities](cities.md#roads-roadsts) are generated with the rivers and use the same network, surface and bridges; only those drawn by hand can be picked and changed.
 
 ## What it does
 

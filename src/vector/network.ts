@@ -71,6 +71,8 @@ export interface NodeRecord extends VectorNode {
   z: number;
   /** The level a river would have here if no lake downstream made it cut in. */
   natural: number;
+  /** Where a generated road goes on in the next basin: it is level with the ground there, which both know. */
+  readonly border?: boolean;
 }
 
 export interface CurveRecord extends ResolvedCurve {
@@ -182,7 +184,8 @@ interface Crossing {
 
 /** Whether a point (metres) lies within the outline. */
 export function insideArea(a: AreaRecord, x: number, y: number, z: number): boolean {
-  const { m, e1, e2 } = a;
+  const { m, e1, e2, bounds: b } = a;
+  if ((b[0] - x) ** 2 + (b[1] - y) ** 2 + (b[2] - z) ** 2 > b[3] ** 2) return false;
   const n = m.length / 3;
   let inside = false;
   let u0 = 0, v0 = 0;
@@ -195,6 +198,9 @@ export function insideArea(a: AreaRecord, x: number, y: number, z: number): bool
   }
   return inside;
 }
+
+/** The longest segment of a curve's polyline, metres. */
+const lineStep = ({ step, width }: VectorCurve): number => step ?? Math.max(10, Math.min(32, width));
 
 /**
  * A town's street, which stays close to its ground: it is not smoothed, has no
@@ -371,13 +377,23 @@ export class Network {
     return step.value;
   }
 
-  /** As `build`, pausing every so many samples so that a long curve can spread over frames. */
-  *building(curve: VectorCurve, halved?: readonly number[]): Generator<void, CurveRecord> {
+  private line(curve: VectorCurve, step: number): Vec3[] {
     const from = this.nodes.get(curve.from)!.position, to = this.nodes.get(curve.to)!.position;
     const control = [from, ...curve.controls, to];
-    const step = curve.step ?? Math.max(10, Math.min(32, curve.width));
-    const line: Vec3[] = [from];
-    for (let i = 0; i + 3 < control.length; i += 3) refine(this.body.radius, control[i], control[i + 1], control[i + 2], control[i + 3], step, 0, line);
+    const points: Vec3[] = [from];
+    for (let i = 0; i + 3 < control.length; i += 3) refine(this.body.radius, control[i], control[i + 1], control[i + 2], control[i + 3], step, 0, points);
+    return points;
+  }
+
+  /** The course of a curve alone: `build` without the ground, for whoever needs no profile. */
+  outline(curve: VectorCurve): CurveRecord {
+    const none = new Float64Array(0), step = lineStep(curve);
+    return { curve, points: this.line(curve, step), u: none, z: none, depth: 0, flow: 0, m: none, ground: none, step, chunks: none, bounds: none, natural: NaN, excess: 0 };
+  }
+
+  /** As `build`, pausing every so many samples so that a long curve can spread over frames. */
+  *building(curve: VectorCurve, halved?: readonly number[]): Generator<void, CurveRecord> {
+    const step = lineStep(curve), line = this.line(curve, step);
     const street = curve.kind === "road" && curve.step !== undefined ? this.halve(line, halved) : undefined;
     const points = street?.points ?? line;
     const m = metres(this.body.radius, points);
@@ -851,6 +867,7 @@ export class Network {
   /** The level of a node that roads share, near enough to any ford to reach it; NaN where one road ends. */
   private roadLevel(node: NodeRecord): number {
     const roads = this.curvesAt(node.id).filter((c) => c.curve.kind === "road");
+    if (node.border) return this.ground(node.position);
     if (roads.length < 2) return NaN;
     let sum = 0, low = -Infinity, high = Infinity;
     for (const c of roads) {

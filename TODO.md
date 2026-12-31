@@ -63,6 +63,10 @@ Also see Any game.
 ## Any game
 
 - [ ] Shrubs and bridge supports that can be hit or asked for (car, airplane, bush planes). Vehicles pass through them; guardrails are reported by `sim.rails`, which only Backcountry uses. [`docs/reference/simulator-api.md`]
+- [x] Cities of the planet's own, with roads between them, and `sim.cityBuildings` to test for their walls. [`docs/reference/cities.md`]
+- [ ] Buildings of cities in `sim.collision`, which knows those of towns only. [`src/cities/index.ts`, `src/collision/index.ts`]
+- [ ] City side streets as real roads: level, reported as `"road"` and with bridges. Only the avenues are; the rest is paint on the ground. [`src/cities/ground.wgsl`]
+- [ ] Snow and rain on the roofs and walls of cities. [`src/cities/cities.wgsl`]
 - [ ] Sound (all games). The engine and examples are silent; lightning only reports when thunder would arrive. [`src/lightning`, `docs/reference/simulator-api.md`]
 - [ ] Rain, fresh snow depth and wetness at a sampled point (car, bush planes, airplane). Every point gets the camera's values. [`src/sim/index.ts`]
 - [ ] Loading terrain, rivers and lakes away from the camera, and waiting for it (bush planes, any game with distant actors). Generated rivers and lakes exist only near the camera, so samples must be taken there. [`docs/reference/simulator-api.md`]

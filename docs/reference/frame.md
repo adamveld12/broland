@@ -89,8 +89,8 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 13 | `fall.update` | rain cover depth under trees, near the ground |
 | 14 | `relief.update` | terrain shadow windows, a band at a time, and a new lightning strike's shadows (compute) |
 | 15 | `sky.prepare` | atmosphere tables when the air changes; sky map when stale and below 10 km; view table |
-| 16 | **Scene, one sample** | terrain with the sea, roads on the ground, rivers and lakes unless a game draws, into colour and depth |
-|  | **Scene, 4 samples**, only when something thin is in view | a full-screen triangle that puts the colour and depth so far into all samples, plants, rails and bridges, games' draws with rivers and lakes over them; colour resolves in the pass, its alpha the share of the pixel covered, then a pass resolves depth (`resolve.wgsl`) |
+| 16 | **Scene, one sample** | the insides of a city's blocks and towers into depth alone, so that the ground behind them is not shaded; terrain with the sea, roads on the ground, rivers and lakes unless a game draws, into colour and depth |
+|  | **Scene, 4 samples**, only when something thin is in view | a full-screen triangle that puts the colour and depth so far into all samples, the buildings of cities, plants, rails and bridges, games' draws with rivers and lakes over them; colour resolves in the pass, its alpha the share of the pixel covered, then a pass resolves depth (`resolve.wgsl`) |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | SSAO, `lightning.shine`, then `clouds.render` | a lightning strike's light while one is near; half-resolution march, then temporal resolve |
 | 19 | `sky.composite`, then `scene.drawTransparent` | aerial perspective, cloud haze, light shafts and blur, composite with rain and snow, lightning bolt; games' see-through draws |

@@ -215,7 +215,7 @@ There is one main light, which casts the shadows (`src/sky/light.ts`): the sun, 
 
 The full Moon lights the ground 1/80 as strongly as the sun. The real share is 1/400,000, which the night's exposure would show as nothing. Phases follow the square root of the Moon's real curve of brightness (Allen), so a half moon gives about 0.3 of full and a new moon nothing. The colour is a slightly warm grey; Mars gives its moons an ochre light, held to a tenth of the sun's. A moonlit sky is shown at 0.4 (red) to 1 (blue) of what that light would make it. A full moon high up outshines a quarter of the airglow and starlight; without a moon the night is as bright as before.
 
-Once the sun's light is gone, tone mapping takes up to three quarters of the colour from whatever is dim after exposure and leaves it bluish grey, as an eye sees at night (`post_nightSight`). Lamps, glows and a sunlit moon keep their colour.
+Once the sun's light is gone, tone mapping takes up to three quarters of the colour from whatever is dim after exposure and leaves it bluish grey, as an eye sees at night (`post_nightSight`). Lamps, glows and a sunlit moon keep their colour; warm light keeps it when dimmer than the rest.
 
 A solar eclipse is the share of the sun's disc that another body covers, from the overlap of two discs (`src/bodies/eclipse.ts` and `eclipse.wgsl`), worked out at each lit point, so the shadow is a soft spot that crosses the globe. The sky and air keep at least 0.02 of their light. When the planet hides the sun from a moon, the moonlight falls and turns copper.
 

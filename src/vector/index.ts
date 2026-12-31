@@ -6,6 +6,7 @@
  */
 import { startWorker } from "../shell/worker.ts";
 import { FACE_AXIS, FACE_U, FACE_V, TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { CitySites } from "../cities/sites.ts";
 import { faceOf, project } from "../cube.ts";
 import type { Body } from "../bodies/body.ts";
 import type { PaintStore } from "../paint/store.ts";
@@ -13,9 +14,10 @@ import { CpuHeightField } from "../planet/terrain.ts";
 import { Plane } from "../towns/plane.ts";
 import { buildArea, CHUNK, Network, type AreaRecord, type CurveRecord, type NodeRecord } from "./network.ts";
 import { basinKey, basinOf, BASINS, type Basin } from "./procedural.ts";
+import { received, type Posted } from "./post.ts";
 import { Releveller } from "./relevel.ts";
 import { finestSpacing, MAX_SEGMENTS, pack, seaPoint, SHAPE_WORDS, THINNEST } from "./shape.ts";
-import { FeatureCells, type FeatureData, type GroundEdges } from "./snapshot.ts";
+import { FeatureCells, indexTown, townEdges, type FeatureData, type GroundEdges, type TownIndex } from "./snapshot.ts";
 import { FIRST_USER_ID, type ChangedRegion, type FeatureId, type PlacedCurve, type ResolvedArea, type TownGround, type VectorArea, type VectorCurve, type VectorFeatures, type VectorNode, type VectorRegion } from "./types.ts";
 import type { BasinRequest } from "./worker.ts";
 
@@ -31,6 +33,8 @@ const BANDS = [
   { altitude: 8_000, width: 12 },
   { altitude: 30_000, width: 40 },
 ] as const;
+/** Metres, over that of any road between cities. */
+const WIDEST_ROAD = 12;
 const MAX_LOAD_ALTITUDE = 100_000;
 /** A lake must be this many times wider than a river to be worth keeping: it is compact, not a line. */
 const AREA_WIDTHS = 8;
@@ -69,6 +73,8 @@ interface Bucket {
 
 export class Vectors implements VectorFeatures {
   version = 0;
+  /** Those of the basins loaded so far; `onChange` tells of new ones. */
+  readonly cities = new CitySites();
   /** The ground without features, painted and as generated. */
   private readonly raw: CpuHeightField;
   private readonly unpainted: CpuHeightField;
@@ -84,6 +90,8 @@ export class Vectors implements VectorFeatures {
   private failed = false;
   /** The band wanted at the camera's altitude, and the one to thin down to. */
   private band = 0;
+  /** The band of the basin on its way. */
+  private asked = 0;
   private coarse = 0;
   private readonly cells: FeatureCells;
   private nextId = FIRST_USER_ID;
@@ -98,6 +106,7 @@ export class Vectors implements VectorFeatures {
   private batched: Map<FeatureId, VectorCurve> | null = null;
   /** What towns do to the ground; not a feature, and not saved with them. */
   private towns: readonly TownGround[] = [];
+  private indexed: readonly TownIndex[] = [];
   /** Streets that `room` built on the terrain, by where they run, for a `swapCurves` that lays them at once. */
   private readonly tried = new Map<string, CurveRecord>();
 
@@ -119,9 +128,9 @@ export class Vectors implements VectorFeatures {
         if (edited) for (const listener of this.editListeners) listener();
       },
     );
-    this.worker.addEventListener("message", (event: MessageEvent<Basin>) => {
+    this.worker.addEventListener("message", (event: MessageEvent<Posted>) => {
       this.busy = false;
-      this.insert(event.data);
+      this.insert(received(event.data, this.body.radius));
       this.request();
     });
     this.worker.addEventListener("error", (event) => {
@@ -177,12 +186,13 @@ export class Vectors implements VectorFeatures {
           const have = this.loaded.get(basinKey(face, i, j));
           if (have !== undefined && have <= this.band) continue;
           const d = this.basinDistance(face, i, j);
-          if (d < best) { best = d; wanted = { face, x: i, y: j }; }
+          if (d < best) { best = d; wanted = { face, x: i, y: j, roads: BANDS[this.band].width < WIDEST_ROAD }; }
         }
       }
     }
     if (wanted) {
       this.busy = true;
+      this.asked = this.band;
       this.worker.postMessage(wanted);
     }
     for (const key of this.loaded.keys()) {
@@ -233,7 +243,8 @@ export class Vectors implements VectorFeatures {
   }
 
   private insert(basin: Basin): void {
-    const band = this.band;
+    // One made without roads is no more than that, even if the camera has come down since.
+    const band = Math.max(this.band, this.asked);
     const least = BANDS[band].width;
     this.loaded.set(basin.key, band);
     // What is here already, moved or edited by hand, stays as it is.
@@ -243,13 +254,18 @@ export class Vectors implements VectorFeatures {
       if (c.curve.width < least || this.network.curves.has(c.curve.id) || this.removed.has(c.curve.id)) continue;
       this.network.put(c);
       this.file(c.curve.id, basin.key);
-      regions.push(region(c.bounds, c.curve.width));
+      // A road touches little of the sphere around all of it.
+      if (c.curve.kind === "road") spread(c, regions);
+      else regions.push(region(c.bounds, c.curve.width));
     }
     for (const a of basin.areas) {
       if (areaWidth(a) < AREA_WIDTHS * least || this.network.areas.has(a.area.id) || this.removed.has(a.area.id)) continue;
       this.network.areas.set(a.area.id, a);
       this.file(a.area.id, basin.key);
       regions.push(region(a.bounds, 2 * a.bounds[3]));
+    }
+    if (this.cities.add(basin.key, basin.cities)) {
+      for (const city of basin.cities) regions.push({ centre: city.centre, radius: city.outer + 100 });
     }
     if (regions.length > 0) this.changed(regions);
     this.releveller.load(basin);
@@ -448,6 +464,8 @@ export class Vectors implements VectorFeatures {
   /** Replaces what towns do to the ground, and reports `changed`. */
   setTowns(towns: readonly TownGround[], changed: readonly ChangedRegion[]): void {
     this.towns = towns;
+    const known = new Map(this.indexed.map((town) => [town.ground, town]));
+    this.indexed = towns.map((ground) => known.get(ground) ?? indexTown(ground));
     this.changed(changed);
   }
 
@@ -506,9 +524,9 @@ export class Vectors implements VectorFeatures {
     return this.cells.waterAt(dir);
   }
 
-  /** Metres to the nearest water and roadway, negative inside. */
+  /** Metres to the nearest water, roadway and town wall, negative inside. */
   edges(dir: Vec3): GroundEdges {
-    return this.cells.edges(dir);
+    return townEdges(this.cells.edges(dir), this.indexed, this.body.radius, dir);
   }
 
   /** Surface of a bridge deck at a direction, metres above sea level, or -Infinity. */
@@ -783,6 +801,15 @@ function stretches(c: CurveRecord, head: number, tail: number, out: ChangedRegio
     }
     const l = Math.hypot(x, y, z);
     out.push({ centre: [x / l, y / l, z / l], radius, width: c.curve.width });
+  }
+}
+
+/** The regions of a whole road, by the spheres of its index, two together. */
+function spread({ chunks, curve }: CurveRecord, out: ChangedRegion[]): void {
+  for (let i = 0; i < chunks.length; i += 8) {
+    const a = chunks.subarray(i, i + 4), b = i + 4 < chunks.length ? chunks.subarray(i + 4, i + 8) : a;
+    const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2, z = (a[2] + b[2]) / 2;
+    out.push(region(Float64Array.of(x, y, z, Math.hypot(a[0] - x, a[1] - y, a[2] - z) + Math.max(a[3], b[3])), curve.width));
   }
 }
 

@@ -1,3 +1,4 @@
+import { HANDOVER } from "../cities/afar.ts";
 import {
   DEPTH_FORMAT, FACE_AXIS, FACE_U, FACE_V, HDR_FORMAT, MAX_LEVEL, TILE_FINE_TEXELS, TILE_QUADS, TILE_SPLIT, TILE_TEXELS,
   type OceanSurface, type TileId, type TileProducer, type TileTextures, type Vec3, type ViewState,
@@ -167,6 +168,7 @@ export class Terrain {
       .replace("${SEA}", String(body.sea))
       .replace("${PAVE_PERIOD}", String(PAVE_PERIOD))
       .replace("${PAVE_BAND}", String(PAVE_BAND))
+      .replace("${LIGHTS}", HANDOVER.map((d) => d.toFixed(1)).join(", "))
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
     this.ocean = options.ocean;
     const module = device.createShaderModule({

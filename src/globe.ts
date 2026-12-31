@@ -4,6 +4,8 @@ import { Balls } from "./bodies/balls.ts";
 import type { Placed, System } from "./bodies/body.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
 import { bodyRotation } from "./bodies/system.ts";
+import { Cities } from "./cities/index.ts";
+import { FarCities } from "./cities/afar.ts";
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
 import { SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
@@ -38,7 +40,7 @@ import { BorderLines } from "./towns/borders.ts";
 import { Buildings } from "./towns/buildings.ts";
 import { Towns } from "./towns/index.ts";
 import { townSection } from "./towns/section.ts";
-import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./shell/index.ts";
+import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight, type Spot } from "./shell/index.ts";
 import type { Simulators } from "./sim/index.ts";
 import { dustOn, landAt } from "./sim/surface.ts";
 import { AridWeather } from "./weather/arid.ts";
@@ -236,7 +238,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   paint.onChange(({ regions, climate: changed }) => cloudField.paintChanged(regions, changed));
   yield;
   const shadows = new TreeShadows(device);
-  const producer = new PlanetProducer(device, body, vectors, paint);
+  const producer = new PlanetProducer(device, body, vectors, paint, vectors.cities);
   yield;
   const relief = new Relief(device, body, producer, paint);
   paint.onChange(({ regions }) => relief.invalidate(regions));
@@ -307,6 +309,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       roads.drawShadow(pass, cascade);
       buildings.drawShadow(pass, cascade);
       borders.drawShadow(pass, cascade);
+      cities.drawShadow(pass, cascade);
     },
   };
   paint.onChange(({ regions }) => {
@@ -315,6 +318,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     borders.invalidate(regions);
     collision.invalidate(regions);
   });
+  yield;
+  const cities = new Cities(device, body, vectors.cities, heightField, uniforms.layout, lighting, shadows.casterLayout);
+  const farCities = new FarCities(device, body, uniforms.layout, lighting, vectors.cities, CITY_CENSUS_URL);
+  vectors.onChange((regions) => cities.invalidate(regions));
+  paint.onChange(({ regions }) => cities.invalidate(regions));
   yield;
   const plants = new Plants(device, body, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
   const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), townSection(towns), cloudField.weather.section, air.section], navigator, weather: cloudField.weather });
@@ -391,6 +399,21 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
     });
   };
+  /** Flies high above the spot, looking down on the land ahead at its hour. */
+  const overlook = (spot: Spot, above: number): void => {
+    navigator.goTo(spot);
+    if (spot.hour !== undefined) navigator.setLocalTime(spot.hour);
+    const up = normalize(navigator.view.surfacePos), turn = ((spot.facing ?? 0) * Math.PI) / 180, down = (42 * Math.PI) / 180;
+    const north = normalize([-up[2] * up[0], -up[2] * up[1], 1 - up[2] * up[2]]);
+    const level = addScaled(scale(north, Math.cos(turn)), cross(north, up), Math.sin(turn));
+    const forward = normalize(addScaled(scale(level, Math.cos(down)), up, -Math.sin(down)));
+    const right = normalize(cross(forward, up));
+    const height = body.radius + above;
+    navigator.loadState({
+      ...navigator.saveState(), walking: false, position: [up[0] * height, up[1] * height, up[2] * height],
+      orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
+    });
+  };
   /** Rides the waves in the strong winds of the deepest low, looking to where they come from. */
   const goToStorm = (): void => {
     const dir = wind.stormAtSea();
@@ -424,7 +447,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       return { vectors: vectors.settled, rivers: rivers.settled, roads: roads.settled, towns: towns.settled && buildings.settled && borders.settled, clouds: cloudField.settled };
     },
     get progress() {
-      if (this.ready && plants.settled) return 1;
+      if (this.ready && plants.settled && cities.settled) return 1;
       return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
     },
     get exposure() {
@@ -460,6 +483,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       sim.enter({
         device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts, landAt,
         iceAt: (dir) => rivers.iceAt(dir), shoreAt: (dir) => rivers.shoreAt(dir), treesAt: (at, radius) => plants.trees(at, radius), railsAt: (at, radius) => roads.rails(at, radius),
+        cityBuildingsAt: (at, radius) => cities.buildings(at, radius),
         collision,
       });
       scene.enter(body, lighting);
@@ -470,7 +494,12 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
           else if (place === "rain") void goToRain();
           else if (place === "thunder") void goToThunder();
           else if (place && "toward" in place) watch(place);
-          else navigator.goTo(place);
+          else if (place?.above) overlook(place, place.above);
+          else {
+            navigator.goTo(place);
+            if (place?.byDay && dot(normalize(navigator.view.surfacePos), normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
+            if (place?.facing !== undefined) navigator.faceHeading(place.facing);
+          }
           clearView();
         });
       }
@@ -495,6 +524,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       vectors.destroy();
       collision.destroy();
       towns.destroy();
+      farCities.destroy();
       plants.destroy();
       owned.destroy();
     },
@@ -525,6 +555,8 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       roads.update(view, targets.width / targets.height);
       buildings.update(view, targets.width / targets.height);
       borders.update(view, targets.width / targets.height);
+      cities.update(view, targets.width / targets.height);
+      farCities.update(view);
       // After the simulators' steps, which press the ruts.
       const here = precipitation.here;
       tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
@@ -549,11 +581,14 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     },
     draw(encoder, view) {
       drawScene(shared, encoder, (pass) => {
+        cities.mask(pass);
         terrain.draw(pass);
         roads.draw(pass, false);
+        farCities.draw(pass);
         // Water over a game's things has to be drawn after them, at four samples.
         if (!scene.occupied) rivers.draw(pass);
-      }, plants.inView || roads.thin || buildings.inView || borders.inView || scene.occupied ? (pass) => {
+      }, plants.inView || roads.thin || cities.inView || buildings.inView || borders.inView || scene.occupied ? (pass) => {
+        cities.draw(pass);
         plants.draw(pass);
         roads.draw(pass, true);
         buildings.draw(pass);
@@ -675,7 +710,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       sim.enter({
         device, body, ocean: sea, wind: weather?.wind ?? noWind, weather: clock, air, field, localAir: weather?.air ?? noAir,
         precipitation: { here: null }, tracks: ruts, landAt: dustOn(land),
-        iceAt: () => -Infinity, shoreAt: () => 0, treesAt: () => [], railsAt: () => [], collision: null,
+        iceAt: () => -Infinity, shoreAt: () => 0, treesAt: () => [], railsAt: () => [], cityBuildingsAt: () => [], collision: null,
       });
       scene.enter(body, lighting);
       if (controls) {

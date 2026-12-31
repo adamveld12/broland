@@ -110,6 +110,8 @@ A movement key (W A S D, Q, E, Space, C), F, 1, 2 or 3 ends any of the three at 
 |---|---|
 | Start | Stand at the start point |
 | Temperate forest, Rainforest, Savanna, Shrubland, Steppe, Desert, Wetland, Boreal forest, Tundra, Mountains | Stand at a fixed place of that kind |
+| City | Stand on a street of a [city](cities.md), looking to its towers, in the afternoon if it is dark there |
+| City lights | Fly 450 km up at 23:00 and look down on the lights of a coast |
 | Storm at sea | Ride the waves near a deep low, about 3 m above them |
 | Rain | Stand where it rains on land |
 | Thunderstorm | Fly 15 km from the tower with the most flashes, looking at it |

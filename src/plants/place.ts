@@ -5,6 +5,8 @@
  */
 import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
+import { placeIn, Plot, plotAt } from "../cities/layout.ts";
+import type { CitySites } from "../cities/sites.ts";
 import { cubeDirection } from "../cube.ts";
 import { BLOOMS, clearings, groveAt, GROWTH, pickSpecies, spacingOf, standAt, treeCover, treeLimits, lowland } from "../forest/density.ts";
 import { SPECIES, type PlantForm } from "../flora/index.ts";
@@ -184,6 +186,7 @@ export class CellBuilder {
     private readonly body: Body,
     private readonly heightField: CpuHeightField,
     private readonly features: FeatureCells,
+    private readonly cities: Pick<CitySites, "around">,
   ) {}
 
   /** No plants of a layer within its radius (metres) of the unit direction. */
@@ -354,6 +357,11 @@ export class CellBuilder {
       const e = this.excluded;
       const dx = dir[0] - e[0], dy = dir[1] - e[1], dz = dir[2] - e[2];
       if ((dx * dx + dy * dy + dz * dz) * this.body.radius ** 2 < radiusOut ** 2) return;
+    }
+    // Lawns and gardens between a city's houses, trees in the gardens alone.
+    for (const city of this.cities.around(dir)) {
+      const plot = plotAt(city, ...placeIn(city, this.body.radius, dir));
+      if (plot === Plot.Built || (plot === Plot.Verge && spec.id !== LAYER_GRASS)) return;
     }
     // Nothing grows in water, on roads or in buildings; trees and shrubs thin out towards the water.
     const { water, road, deck, building, trees: kept, plot } = this.features.edges(dir);

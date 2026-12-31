@@ -20,7 +20,7 @@ const MAX_MESHES = 1024;
 /** Twice what the pieces can use at once, so that rows can stay while others are added. */
 const MAX_PROFILES = 2 * MAX_MESHES;
 /** Floats per profile row, matching `Profile` in roads.wgsl. */
-const PROFILE = 32;
+const PROFILE = 36;
 /** Milliseconds of mesh building per frame, and while an edit goes on, when the road must keep up with the pointer. */
 const BUILD_BUDGET = 2;
 const EDIT_BUDGET = 4;
@@ -282,7 +282,7 @@ export class Roads implements ShadowCaster {
     const moved = Math.hypot(camera[0] - this.chosenAt[0], camera[1] - this.chosenAt[1], camera[2] - this.chosenAt[2]);
     const edited = this.version !== this.vectors.version;
     const chose = edited || moved > MOVE;
-    if (chose) this.choose(camera, view.altitudeGround ?? altitude);
+    if (chose && (this.editing || this.warm(camera))) this.choose(camera, view.altitudeGround ?? altitude);
     // Choosing and building on different frames keeps the worst one short, but
     // while an edit goes on every frame both must run, or nothing would follow it.
     if (this.pending && (!chose || edited)) this.build();
@@ -375,13 +375,33 @@ export class Roads implements ShadowCaster {
     this.pending = false;
   }
 
+  /**
+   * Works out what `choose` needs of roads that are new, a little each frame,
+   * as a basin can bring a hundred kilometres of them; true once all is known.
+   */
+  private warm(camera: Vec3): boolean {
+    const until = performance.now() + BUILD_BUDGET;
+    for (const record of this.roadsNear(camera)) {
+      if (this.paths.has(record) && this.decks.has(record)) continue;
+      if (performance.now() > until) return false;
+      this.decksOf(record, this.pathOf(record));
+    }
+    return true;
+  }
+
+  private roadsNear(camera: Vec3): CurveRecord[] {
+    const length = Math.hypot(camera[0], camera[1], camera[2]);
+    const centre: Vec3 = [camera[0] / length, camera[1] / length, camera[2] / length];
+    return this.vectors.curvesNear({ centre, radius: Math.max(CEILING, BRIDGE_REACH) + MOVE }).filter((c) => c.curve.kind === "road");
+  }
+
   /** The pieces in range, nearest first; drops the meshes of the others. */
   private choose(camera: Vec3, height: number): void {
     this.version = this.vectors.version;
     for (let c = 0; c < 3; c++) this.chosenAt[c] = camera[c];
     const length = Math.hypot(camera[0], camera[1], camera[2]);
     const centre: Vec3 = [camera[0] / length, camera[1] / length, camera[2] / length];
-    const curves = this.vectors.curvesNear({ centre, radius: Math.max(CEILING, BRIDGE_REACH) + MOVE }).filter((c) => c.curve.kind === "road");
+    const curves = this.roadsNear(camera);
     const pieces: Piece[] = [];
     const used = new Set<FeatureId>();
     const paths = curves.map((record) => this.pathOf(record));
@@ -597,6 +617,7 @@ export class Roads implements ShadowCaster {
         ...[p.centre, p.lane, p.edge].flatMap((l) => [...PAINT_COLOUR[l.colour], PATTERNS.indexOf(l.pattern)]),
         p.centre.width, p.lane.width, p.edge.width, p.drive === "right" ? 1 : -1,
         fadeOf(p), surface.roughness, Number(surface.loose), Number(shoulder.loose),
+        Number(p.lamps ?? false), 0, 0, 0,
       ]);
       this.device.queue.writeBuffer(this.profiles, row * PROFILE * 4, data);
     }

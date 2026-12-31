@@ -54,7 +54,7 @@ There is no river slider. The **Temperature** setting of the weather moves the f
 
 ## Generation (`src/vector/procedural.ts`)
 
-Each cube face is divided into 256 × 256 **basins**, about 50 km across. A basin's water never leaves it, so a basin depends only on the planet seed and its address. A worker (`src/vector/worker.ts`) generates one at a time.
+Each cube face is divided into 256 × 256 **basins**, about 50 km across. A basin's water never leaves it, so a basin depends only on the planet seed and its address. A worker (`src/vector/worker.ts`) generates one at a time and hands it over without a copy (`src/vector/post.ts`).
 
 1. Sample the unpainted terrain on a jittered 128 × 128 grid. A basin that is all sea is empty.
 2. **Priority flood** from the sea, or from the lowest point of a landlocked basin, giving each sample a downhill neighbour.
@@ -65,6 +65,7 @@ Each cube face is divided into 256 × 256 **basins**, about 50 km across. A basi
 7. **Rivers** are chains of samples between sources, junctions, lakes and the sea, bent randomly between samples and made into Bezier splines. Width = min(220, 2 + 3√A) m, A the drained area in km² at the middle of the chain.
 8. Half of the reaches at least 35 m wide with enough points get an **island**.
 9. Levels and flows are solved, and footprints widened.
+10. [Cities](cities.md#sites-settlets-sitests) are placed along the water, and [roads](cities.md#roads-roadsts) laid between them.
 
 Rules by biome (mixed by biome weight at each sample):
 

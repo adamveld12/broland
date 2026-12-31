@@ -1,4 +1,4 @@
-/** Menu of places to jump to: on Terra one per biome, a storm, the rain, a thunderstorm and two eclipses. */
+/** Menu of places to jump to: on Terra one per biome, a city, the lights of many, a storm, the rain, a thunderstorm and two eclipses. */
 import { selectRow } from "../studio/controls";
 import { element } from "./dom";
 
@@ -10,6 +10,11 @@ export interface Spot {
   readonly facing?: number;
   /** Time of the clock, s, for what is dark or hidden at others. */
   readonly time?: number;
+  /** Come in the afternoon if it is dark there. */
+  readonly byDay?: true;
+  /** Fly this many metres above the sea and look down on the land, at an hour of the local time. */
+  readonly above?: number;
+  readonly hour?: number;
 }
 
 /** Something to be seen from a spot at one time of the clock, s: the star or another body, by name. */
@@ -38,6 +43,10 @@ export const TERRA_PLACES: Places = [
   ["Boreal forest", { lat: -48.315, lon: -163.133 }],
   ["Tundra", { lat: -53.378, lon: -152.643 }],
   ["Mountains", { lat: -37.62, lon: -164.903 }],
+  // On a street, looking to the towers.
+  ["City", { lat: -6.32985, lon: 128.19922, facing: 123, byDay: true }],
+  // Over a gulf whose shores the harbours trace.
+  ["City lights", { lat: 32, lon: 56, facing: 0, above: 450_000, hour: 23 }],
   ["Storm at sea", "storm"],
   ["Rain", "rain"],
   ["Thunderstorm", "thunder"],

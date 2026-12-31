@@ -34,6 +34,8 @@ export interface RoadProfile {
   readonly drive: "right" | "left";
   /** Missing means none. */
   readonly rails?: Rails;
+  /** Whether street lamps light it by night. Missing means not. */
+  readonly lamps?: boolean;
   /** Missing means auto. */
   readonly bridges?: Bridges;
 }

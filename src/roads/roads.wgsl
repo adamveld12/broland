@@ -13,6 +13,7 @@ struct Profile {
   // Metres at which the terrain starts to take over, the surface's roughness,
   // and whether it and the shoulder are loose.
   fade: vec4f,
+  lit: vec4f,      // 1 with street lamps
 }
 @group(1) @binding(0) var<storage, read> profiles: array<Profile>;
 
@@ -419,5 +420,15 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     tilt *= 1.0 - pool;
   }
   if (any(tilt != vec2f(0.0))) { normal = normalize(normal + normalize(across) * tilt.x + normalize(along) * tilt.y); }
-  return vec4f(shade_filmed(albedo, gloss, normal, in.offset, 1.0, 0.0, film) * alpha, alpha);
+  let light = sky_lightLifted(in.offset, 0.0);
+  var colour = shade_lit(light, albedo, gloss, normal, in.offset, 1.0, film);
+  if (profile.lit.x > 0.0) {
+    // As city_pools of src/cities/plan.wgsl, a little wider.
+    let side = 1.0 + x * x / 81.0;
+    let next = (fract(u / 33.333) - 0.5) * 33.333;
+    let under = side + next * next / 81.0;
+    let level = mix(1.0 / (under * under), 0.424 * pow(side, -1.5), smoothstep(3.0, 12.0, fu));
+    colour += shade_lamps(light, in.offset, level) * mix(0.9, 1.6, saturate(3.0 * (albedo.g - 0.08)));
+  }
+  return vec4f(colour * alpha, alpha);
 }

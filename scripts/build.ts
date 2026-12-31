@@ -19,18 +19,21 @@ async function bundle(entry: string, name: string, define: Record<string, string
 
 await mkdir(out, { recursive: true });
 for (const file of await readdir(out)) {
-  if (/^(main|plants-worker|flora-worker|vector-worker|towns-worker|style)(-\w+)?\.(js|css)$/.test(file)) await rm(`${out}/${file}`);
+  if (/^(main|plants-worker|flora-worker|vector-worker|towns-worker|style)(-\w+)?\.(js|css)$|^cities-\w+\.bin$/.test(file)) await rm(`${out}/${file}`);
 }
 
 const worker = await bundle("src/plants/worker.ts", "plants-worker");
 const flora = await bundle("src/plants/flora-worker.ts", "flora-worker");
 const vectors = await bundle("src/vector/worker.ts", "vector-worker");
 const towns = await bundle("src/towns/worker.ts", "towns-worker");
+const census = `cities-${Bun.hash(await Bun.file("src/cities/census.bin").arrayBuffer()).toString(36)}.bin`;
+await Bun.write(`${out}/${census}`, Bun.file("src/cities/census.bin"));
 const main = await bundle("src/main.ts", "main", {
   PLANTS_WORKER_URL: JSON.stringify(worker),
   VECTOR_WORKER_URL: JSON.stringify(vectors),
   FLORA_WORKER_URL: JSON.stringify(flora),
   TOWNS_WORKER_URL: JSON.stringify(towns),
+  CITY_CENSUS_URL: JSON.stringify(census),
 });
 const css = `${await Bun.file(`${page}/hermes.css`).text()}\n${await Bun.file(`${page}/style.css`).text()}`;
 const style = `style-${Bun.hash(css).toString(36)}.css`;

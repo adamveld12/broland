@@ -20,7 +20,9 @@ fn post_aces(c: vec3f) -> vec3f {
 fn post_nightSight(c: vec3f) -> vec3f {
   let lum = dot(c, vec3f(0.2126, 0.7152, 0.0722));
   let red = smoothstep(2.0, 3.0, c.r / max(c.g, 1e-6));
-  let lost = 0.75 * post_u.night * (1.0 - smoothstep(1.0, 3.0, lum)) * (1.0 - red);
+  // Warm light at night is a lamp's or a fire's, and seen as such when dimmer.
+  let warm = smoothstep(1.25, 1.45, c.r / max(c.g, 1e-6));
+  let lost = 0.75 * post_u.night * (1.0 - smoothstep(mix(1.0, 0.1, warm), mix(3.0, 0.45, warm), lum)) * (1.0 - red);
   return mix(c, lum * vec3f(0.86, 0.98, 1.27), lost);
 }
 
