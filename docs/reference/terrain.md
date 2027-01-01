@@ -40,6 +40,8 @@ Each frame, starting from the six root tiles:
 2. Split a tile if the camera is closer than `split` × tile size. `split` is between 1.6 and 2. Tile size shrinks towards cube corners to match the projection.
 3. Draw the children that exist. Where a child is still missing, draw a **stand-in**: the child's area on the parent's mesh.
 
+Tiles are drawn near to far, as they are visited: the camera's face first, and of four children the one on the camera's side first. Ground behind drawn ground then fails the depth test before it is shaded.
+
 `split` goes down by 0.4 % per frame when more than 488 tiles are wanted and up by 0.1 % per frame below 400, so that the finest tiles always fit the cache.
 
 ### Production and cache

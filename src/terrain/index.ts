@@ -108,6 +108,8 @@ export class Terrain {
   private readonly staleSince = new Float64Array(SLOTS).fill(-1);
   /** Outdated tiles in view this frame, which keep their old content until redone. */
   private readonly stale: number[] = [];
+  /** The faces, the one the camera is nearest first. */
+  private readonly faces = new Uint8Array([0, 1, 2, 3, 4, 5]);
   /** Fades are off until the first view has loaded. */
   private loaded = false;
   private fading = false;
@@ -350,7 +352,10 @@ export class Terrain {
     if (this.cache.get(tileKey(0, 0, 0, 0)) < 0) {
       for (let face = 0; face < ROOTS; face++) this.produce(encoder, face, 0, 0, 0, -1);
     }
-    for (let face = 0; face < ROOTS; face++) {
+    // Tiles are drawn as they are visited, near before far: ground that hides
+    // other ground then spares its shading.
+    this.orderFaces();
+    for (const face of this.faces) {
       const slot = this.cache.get(tileKey(face, 0, 0, 0));
       this.visit(face, 0, 0, 0, slot, slot);
     }
@@ -412,6 +417,31 @@ export class Terrain {
     return null;
   }
 
+  private orderFaces(): void {
+    const faces = this.faces;
+    for (let i = 1; i < ROOTS; i++) {
+      const face = faces[i], toward = this.along(FACE_AXIS[face]);
+      let at = i;
+      for (; at > 0 && this.along(FACE_AXIS[faces[at - 1]]) < toward; at--) faces[at] = faces[at - 1];
+      faces[at] = face;
+    }
+  }
+
+  private along(axis: Vec3): number {
+    return this.camera.x * axis[0] + this.camera.y * axis[1] + this.camera.z * axis[2];
+  }
+
+  /**
+   * The child on the camera's side of both planes that halve a tile. Visiting
+   * it first, its two neighbours next and the opposite one last is near to far.
+   */
+  private nearChild(face: number, level: number, x: number, y: number): number {
+    const half = 1 / 2 ** level;
+    const u = -1 + (2 * x + 1) * half, v = -1 + (2 * y + 1) * half;
+    const depth = this.along(FACE_AXIS[face]);
+    return (this.along(FACE_U[face]) > u * depth ? 1 : 0) | (this.along(FACE_V[face]) > v * depth ? 2 : 0);
+  }
+
   private visit(face: number, level: number, x: number, y: number, slot: number, parentSlot: number): void {
     this.corners.set(face, level, x, y);
     const dirs = this.corners.dirs[level];
@@ -429,7 +459,9 @@ export class Terrain {
         const standIns = this.requestChildren(face, level, x, y, slot, distance);
         // A fading tile is not yet the mesh its children start from.
         if (standIns >= 0 && fade === 0) {
-          for (let child = 0; child < 4; child++) {
+          const near = this.nearChild(face, level, x, y);
+          for (let i = 0; i < 4; i++) {
+            const child = near ^ i;
             const cx = 2 * x + (child & 1), cy = 2 * y + (child >> 1);
             const childSlot = this.cache.get(tileKey(face, level + 1, cx, cy));
             if (childSlot >= 0) {
