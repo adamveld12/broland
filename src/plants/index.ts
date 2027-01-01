@@ -49,6 +49,12 @@ export interface Tree {
 
 /** No trunk is thicker than this, metres. */
 const MAX_TRUNK = 6;
+/**
+ * Metres over the ground above which the tree quads' depth is drawn ahead of the ground, and below which no
+ * longer. Measured in forest on an M2 Max: a loss of 1 ms under 10 m, a gain from 30 m of up to 5 ms.
+ */
+const COVER_ON = 35;
+const COVER_OFF = 25;
 
 /** The rivers, lakes and roads that plants keep out of. */
 export interface PlantFeatures {
@@ -95,6 +101,7 @@ export class Plants implements ShadowCaster {
   private reach = 0;
   /** The same for the tree cells alone, which bound the trees' range. */
   private treeReach = 0;
+  private covering = false;
   /** The placement worker failed. */
   private off = false;
   private readonly right: MVec3 = [0, 0, 0];
@@ -275,6 +282,15 @@ export class Plants implements ShadowCaster {
     // Meshes first: they hide much of what stands behind them.
     drawing.near.draw(pass, drawing.groups);
     drawing.quads.draw(pass, drawing.groups);
+  }
+
+  /**
+   * Whether drawing the trees' depth ahead of the ground saves more than it costs, `altitude` metres over
+   * the ground: from above the crowns they hide much of it, from among them too little. Call once a frame.
+   */
+  coverPays(altitude: number | null): boolean {
+    this.covering = altitude !== null && altitude > (this.covering ? COVER_OFF : COVER_ON);
+    return this.covering;
   }
 
   /** Depth only, of the parts of trees that fill their pixels: 1 in `what` the quads, 2 the meshes, 8 only the small quads. */

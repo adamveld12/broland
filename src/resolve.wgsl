@@ -44,8 +44,8 @@ fn resolve_fs(@builtin(position) position: vec4f) -> @builtin(frag_depth) f32 {
   return select(first, second, third > 0.0);
 }
 
-// Experiment: the depth of the trees drawn ahead of the ground (`cover`), into
-// the ground's pass, so that the ground is not shaded where they will lie. Only
+// The depth of the trees drawn ahead of the ground (`cover`), into the
+// ground's pass, so that the ground is not shaded where they will lie. Only
 // where every pixel within REACH is covered too, and a little farther than the
 // trees, so that no edge of theirs is left without ground behind it.
 @group(0) @binding(3) var cover: texture_depth_2d;

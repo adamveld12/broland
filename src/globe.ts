@@ -556,9 +556,11 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },
     draw(encoder, view) {
-      // Temporary switch of the experiment: 1 tree quads, 2 near tree meshes, 4 not drawn in by a pixel, 8 only the
-      // quads of small trees, which cost one texture read.
-      const treeCover = plants.inView ? (globalThis as { treeCover?: number }).treeCover ?? 3 : 0;
+      // Temporary switch of the experiment, in place of the choice by height: 0 off, 1 tree quads, 2 near tree
+      // meshes, 4 not drawn in by a pixel, 8 only the quads of small trees, which cost one texture read. Meshes
+      // are left out by height: their thin gaps fall between pixel centres and leave specks of sky.
+      const pays = plants.coverPays(view.altitudeGround);
+      const treeCover = plants.inView ? (globalThis as { treeCover?: number }).treeCover ?? (pays ? 1 : 0) : 0;
       drawScene(shared, encoder, (pass) => {
         terrain.draw(pass);
         roads.draw(pass, false);
