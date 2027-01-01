@@ -256,11 +256,15 @@ export function* lakeMesh(area: ResolvedArea, others: Flow, error: number): Gene
     whole.add(key);
     return false;
   };
-  const split = (a: number, b: number, c: number, level: number): void => {
+  // A stack, not recursion, as one ear of a large lake splits into thousands.
+  const todo = earClip(grown).reverse().map(([a, b, c]) => [a, b, c, 0]);
+  for (let step = 0; todo.length > 0; step++) {
+    if (step % 32 === 0) yield;
+    let [a, b, c, level] = todo.pop()!;
     const sides = [[a, b, c], [b, c, a], [c, a, b]].filter(([i, j]) => long(i, j));
     if (sides.length === 0 || level > 24) {
       triangles.push(a, b, c);
-      return;
+      continue;
     }
     [a, b, c] = sides.reduce((most, side) => (length(side[0], side[1]) > length(most[0], most[1]) ? side : most));
     const key = a < b ? `${a}:${b}` : `${b}:${a}`;
@@ -269,13 +273,8 @@ export function* lakeMesh(area: ResolvedArea, others: Flow, error: number): Gene
       m = coords.push([(coords[a][0] + coords[b][0]) / 2, (coords[a][1] + coords[b][1]) / 2]) - 1;
       midpoints.set(key, m);
     }
-    split(a, m, c, level + 1);
-    split(m, b, c, level + 1);
-  };
-  yield;
-  for (const [a, b, c] of earClip(grown)) {
-    yield;
-    split(a, b, c, 0);
+    // Last in, first out: the half at `a` is split first.
+    todo.push([m, b, c, level + 1], [a, m, c, level + 1]);
   }
 
   // Depth by distance to the shore has sharp ridges, which the water's colour
@@ -283,7 +282,7 @@ export function* lakeMesh(area: ResolvedArea, others: Flow, error: number): Gene
   // averaged over the ground around each wet vertex.
   const own = new Float32Array(coords.length);
   for (let i = 0; i < coords.length; i++) {
-    if (i % 16 === 15) yield;
+    if (i % 8 === 7) yield;
     const [x, y] = coords[i];
     // Outside the outline is the margin under the bank.
     if (!inside(flat, x, y)) continue;
@@ -305,7 +304,9 @@ export function* lakeMesh(area: ResolvedArea, others: Flow, error: number): Gene
   const origin = surfacePoint(others.body.radius, centre, 0);
   const vertices = new Float32Array(coords.length * VERTEX);
   let radius = 0;
-  coords.forEach(([x, y], i) => {
+  for (let i = 0; i < coords.length; i++) {
+    if (i % 64 === 0) yield;
+    const [x, y] = coords[i];
     const p = world(x, y);
     const at = surfacePoint(others.body.radius, p, area.z);
     const o = i * VERTEX;
@@ -314,7 +315,7 @@ export function* lakeMesh(area: ResolvedArea, others: Flow, error: number): Gene
     vertices[o + 8] = 200;
     vertices[o + 9] = others.touches(p[0], p[1], p[2], 0) ? Math.max(own[i], others.sample(p[0], p[1], p[2]).depth) : own[i];
     radius = Math.max(radius, Math.hypot(at[0] - origin[0], at[1] - origin[1], at[2] - origin[2]));
-  });
+  }
   return { origin, radius, vertices, indices: new Uint32Array(triangles) };
 }
 
