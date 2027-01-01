@@ -357,10 +357,11 @@ fn vs_block(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
   }
   // Both edges meet at a corner, which every block holds.
   if ((at.x == 0 || at.x == n) && (at.y == 0 || at.y == n)) { step_ = 1; }
-  out.stone = stones_of(draw, a, b, c, w);
   out.foot = out.offset - out.vertical * out.heightMorph.x;
   let past = along % step_;
-  let low = block_run(draw, axis, f32(past) / f32(sub));
+  // Between two of the coarser block's vertices: where its line starts and ends.
+  var low = vec3f(0.0);
+  if (past > 0) { low = block_run(draw, axis, f32(past) / f32(sub)); }
   var raised = raised_at(out.foot - low, out.stone, out.offset - low);
   if (past > 0) {
     let high = block_run(draw, axis, f32(step_ - past) / f32(sub));
@@ -382,11 +383,14 @@ fn vs_block(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
 fn block_point(draw: u32, g: vec2f, a: vec2i, b: vec2i, c: vec2i, w: vec3f) -> Varyings {
   let record = draw & 8191u;
   let slot = record / 5u;
-  let low = load_height(a, slot);
-  let mid = load_height(b, slot);
-  let high = load_height(c, slot);
+  // Height, parent's height, and the stones on them.
+  let low = textureLoad(heightTex, a + 2, slot, 0);
+  let mid = textureLoad(heightTex, b + 2, slot, 0);
+  let high = textureLoad(heightTex, c + 2, slot, 0);
+  let stone = w.x * low.ba + w.y * mid.ba + w.z * high.ba;
   if (SEA && min(min(min(low.x, low.y), min(mid.x, mid.y)), min(high.x, high.y)) <= 0.0) {
     var out = mesh_point(draw, a);
+    out.stone = stone;
     let second = mesh_point(draw, b);
     let third = mesh_point(draw, c);
     out.offset = w.x * out.offset + w.y * second.offset + w.z * third.offset;
@@ -401,9 +405,10 @@ fn block_point(draw: u32, g: vec2f, a: vec2i, b: vec2i, c: vec2i, w: vec3f) -> V
   let dist = length(at.base + at.m * ((detail.ground + at.sag) / at.k));
   let fade = f32(draw >> 24u) / FADE_FRAMES;
   let morph = max(clamp((dist - level.x) / (level.y - level.x), 0.0, 1.0), min(fade, 1.0));
-  let own = w.x * low + w.y * mid + w.z * high;
+  let own = w.x * low.rg + w.y * mid.rg + w.z * high.rg;
   let h = mix(own.x, own.y, morph);
   var out: Varyings;
+  out.stone = stone;
   out.offset = at.base + at.m * ((h + at.sag) / at.k);
   out.vertical = body_up(at.m / at.k);
   out.grid = g;
