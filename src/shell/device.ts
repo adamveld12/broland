@@ -1,6 +1,6 @@
 const ARRAY_LAYERS = 512;
 /** Asked for where the adapter allows: src/terrain then holds more tiles, and one level finer. */
-const WANTED_LAYERS = 1024;
+const WANTED_LAYERS = 1536;
 
 export async function createDevice(canvas: HTMLCanvasElement): Promise<{
   device: GPUDevice;

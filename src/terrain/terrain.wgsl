@@ -43,7 +43,7 @@ struct Detail {
 }
 @group(1) @binding(5) var<uniform> detail: Detail;
 @group(1) @binding(6) var coverTex: texture_2d_array<f32>;
-// Per instance: record in `tiles` (13 bits), parent slot (10), fade (5): frames
+// Per instance: record in `tiles` (13 bits), parent slot (11), fade (5): frames
 // of fading left, or 31 for a stand-in that reads its parent's tile. A record's
 // index over 5 is its slot.
 @group(1) @binding(7) var<storage, read> draws: array<u32>;
@@ -200,9 +200,9 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
 
   // The same distance the CPU uses to split, so morph is 1 wherever the parent takes over.
   let dist = length(at.base + at.m * ((detail.ground + at.sag) / at.k));
-  let standIn = (draw >> 23u) == 31u;
+  let standIn = (draw >> 24u) == 31u;
   // The least morph while the tile fades in.
-  let fade = f32(draw >> 23u) / FADE_FRAMES;
+  let fade = f32(draw >> 24u) / FADE_FRAMES;
   var morph = max(clamp((dist - level.x) / (level.y - level.x), 0.0, 1.0), min(fade, 1.0));
 
   // The parent mesh: its vertices are the even ones, its quads split along (1,0)-(0,1).
@@ -250,7 +250,7 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   out.vertical = body_up(at.m / at.k);
   out.grid = vec2f(g);
   out.heightMorph = vec2f(raw, morph);
-  out.ids = vec4u(slot, (draw >> 13u) & 1023u, quadrant);
+  out.ids = vec4u(slot, (draw >> 13u) & 2047u, quadrant);
   out.sea = at.base + at.m * ((at.sag - morph * chordSag) / at.k);
   // As src/rivers freezes a slow river seen from afar.
   let frozen = smoothstep(0.5, 2.5, -precip_temperature(normalize(at.m), h) - 3.0);

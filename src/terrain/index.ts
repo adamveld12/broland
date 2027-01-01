@@ -21,7 +21,7 @@ import { lineIndices, wire, wirePipeline, WIRE_COLOURS } from "../wireframe.ts";
 
 /** Tile slots; the larger number needs as many texture array layers, and buys one level more on a living world. */
 const SLOTS = 512;
-const FINE_SLOTS = 1024;
+const FINE_SLOTS = 1536;
 /** Metres from the camera, near the ground, within which a living world shows levels 19 and 18. */
 const LEVEL_19_REACH = 150;
 const LEVEL_18_REACH = 750;
@@ -623,7 +623,7 @@ export class Terrain {
       this.runs[this.runCount++] = this.drawn;
     }
     this.stats.tilesByLevel[level]++;
-    this.listData[this.drawn++] = record | (parentSlot << 13) | (fade << 23);
+    this.listData[this.drawn++] = record | (parentSlot << 13) | (fade << 24);
     const key = tileKey(face, level, x, y);
     if (this.recordKeys[record] === key) return;
     this.recordKeys[record] = key;

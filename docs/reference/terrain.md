@@ -43,13 +43,13 @@ Each frame, starting from the six root tiles:
 
 Tiles are drawn near to far, as they are visited: the camera's face first, and of four children the one on the camera's side first. Ground behind drawn ground then fails the depth test before it is shaded.
 
-`split` goes down by 0.4 % per frame when more than 488 of 512 slots (976 of 1024) are wanted and up by 0.1 % per frame below 400 (800), so that the finest tiles always fit the cache. At its lowest, the reaches of levels 19 and 18 shrink instead.
+`split` goes down by 0.4 % per frame when more than 488 of 512 slots (1464 of 1536) are wanted and up by 0.1 % per frame below 400 (1200), so that the finest tiles always fit the cache. At its lowest, the reaches of levels 19 and 18 shrink instead.
 
 ### Production and cache
 
 | Item | Value |
 | --- | --- |
-| Cache slots | 1024 on a living world where the adapter allows 1024 texture array layers, else 512; least recently used replaced, root tiles stay |
+| Cache slots | 1536 on a living world where the adapter allows 1536 texture array layers, else 512; least recently used replaced, root tiles stay |
 | Tiles produced per frame | 6 (the first frame makes all 6 roots) |
 | Of those, outdated tiles while others are missing | 3 |
 | Order for missing tiles | coarsest level first, then nearest |
@@ -116,7 +116,7 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 | 4 | samples per quad | `TILE_SPLIT` | `src/contracts.ts` |
 | 64, 256 | cells, texels per side | grain texture | `src/terrain/grain.ts` |
 | 19 | level | `MAX_LEVEL` | `src/contracts.ts` |
-| 512 / 1024 | tiles | cache `SLOTS` / `FINE_SLOTS` | `src/terrain/index.ts` |
+| 512 / 1536 | tiles | cache `SLOTS` / `FINE_SLOTS` | `src/terrain/index.ts` |
 | 150, 750 | m | `LEVEL_19_REACH`, `LEVEL_18_REACH`: how far those levels show near the ground | `src/terrain/index.ts` |
 | 6 / 3 | tiles per frame | production / outdated | `src/terrain/index.ts` |
 | 15 | frames | `FADE_FRAMES` | `src/terrain/index.ts` |
@@ -131,6 +131,6 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 ## Limits
 
 - At most 6 tiles are made per frame, so fast movement shows coarse stand-ins for a moment.
-- Level 19 is the finest mesh on a living world with 1024 slots, and 18 with 512. On a world without a sea it is the first level with tiles of 52 m or less (17 on Luna and Mars), on a moon that is not round 13 m or less (11 on Phobos, 10 on Deimos); smaller detail is shading only.
+- Level 19 is the finest mesh on a living world with 1536 slots, and 18 with 512. On a world without a sea it is the first level with tiles of 52 m or less (17 on Luna and Mars), on a moon that is not round 13 m or less (11 on Phobos, 10 on Deimos); smaller detail is shading only.
 - With 512 slots the ground under you (`CpuHeightField`) still has the metre-wide relief that only level 19 can draw, so the two differ by up to about 10 cm more.
 - The mesh is linear between vertices and can differ from the smooth CPU surface ([why](../explanation/planet-scale.md)).
