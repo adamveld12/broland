@@ -91,6 +91,8 @@ export interface GroundFeatures {
   /** The height as the features shape it; `raw` gives the bare terrain anywhere nearby. */
   shape(dir: Vec3, height: number, raw: (dir: Vec3) => number): number;
   waterAt(dir: Vec3): number;
+  /** How far features hold the finest tiles' height, 0 to 1, where it is `h`. */
+  blendAt(dir: Vec3, h: number): number;
   deckAt(dir: Vec3): number;
   edges(dir: Vec3): GroundEdges;
 }
@@ -137,9 +139,10 @@ export class CpuHeightField implements HeightField {
   stoneHeight = 0;
   stoneRidged = 0;
 
+  /** The ground one stands on: of its stones, only the metre wide ones. */
   heightAt(dir: Vec3): number {
     const h = this.smoothHeightAt(dir);
-    return h + this.stonesAt(dir, h, this.stoneHeight, this.stoneRidged);
+    return h + this.stonesAt(dir, h, this.stoneHeight, this.stoneRidged, 1);
   }
 
   /** The ground without its stones, which change over decimetres. */
@@ -156,14 +159,18 @@ export class CpuHeightField implements HeightField {
     return shaped;
   }
 
-  /** What the stones add to ground `h` high: none on the shore, under water, roads or buildings. */
-  stonesAt(dir: Vec3, h: number, height: number, ridged: number): number {
+  /**
+   * What the `octaves` coarsest stones add to ground `h` high, all of them if
+   * left out: none on the shore, under water, or where features shape the
+   * ground, fading as the tile producer fades them.
+   */
+  stonesAt(dir: Vec3, h: number, height: number, ridged: number, octaves?: number): number {
+    // A field without features is the one tools plan on: it has no stones.
     let tall = height * smoothstep(0.3, 1, h);
-    if (tall <= 0.005) return 0;
-    const edges = this.features?.edges(dir);
-    if (edges) tall *= smoothstep(0, 2, Math.min(edges.water, edges.roadway, edges.deck, edges.building));
+    if (!this.features || tall <= 0.005) return 0;
+    tall *= 1 - this.features.blendAt(dir, h);
     const R = this.body.radius;
-    return tall > 0 ? stones(dir[0] * R, dir[1] * R, dir[2] * R, tall, ridged) : 0;
+    return tall > 0 ? stones(dir[0] * R, dir[1] * R, dir[2] * R, tall, ridged, octaves) : 0;
   }
 
   /**

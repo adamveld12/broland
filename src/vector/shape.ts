@@ -417,6 +417,7 @@ function areaDistance(data: Float32Array | Float64Array, at: number, x: number, 
 
 /** The b of the last `shapeHeight` call: how far features enforce the height there. */
 let blended = 0;
+export const lastBlend = (): number => blended;
 
 /**
  * Terrain height `h` at the point (relative to the packing centre) as shaped by

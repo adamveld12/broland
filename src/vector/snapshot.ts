@@ -7,7 +7,7 @@ import { type Vec3 } from "../contracts.ts";
 import type { GroundFeatures } from "../planet/terrain.ts";
 import { FOOTPRINT, PLOT, type TownGround } from "./types.ts";
 import { BUCKET, bucketKey, enter } from "./buckets.ts";
-import { deckHeight, filteredHeight, finestSpacing, nearestEdges, pack, SHAPE_WORDS, waterLevel, type PackedArea, type PackedCurve } from "./shape.ts";
+import { deckHeight, filteredHeight, finestSpacing, nearestEdges, pack, SHAPE_WORDS, waterLevel, type PackedArea, type PackedCurve, lastBlend, shapeHeight } from "./shape.ts";
 
 /** From `Vectors.snapshot`: plain data that can be posted to a worker. */
 export interface FeatureData {
@@ -159,6 +159,15 @@ export class FeatureCells implements GroundFeatures {
     const data = this.at(dir);
     // `raw` may come back here for another cell, so the centre is copied.
     return data ? filteredHeight(this.radius, data, [this.centre[0], this.centre[1], this.centre[2]], dir, height, raw) : height;
+  }
+
+  /** How far features hold the height at a direction, 0 to 1, where it is `h`: own.blend of terrain.wgsl. */
+  blendAt(dir: Vec3, h: number): number {
+    const data = this.at(dir);
+    if (!data) return 0;
+    const R = this.radius, c = this.centre;
+    shapeHeight(data, dir[0] * R - c[0], dir[1] * R - c[1], dir[2] * R - c[2], h, finestSpacing(R));
+    return lastBlend();
   }
 
   /** Inland water surface above sea level at a direction, or -Infinity. */

@@ -483,7 +483,7 @@ Ground near roads and water costs more, because the height is filtered over nine
 
 ### Ground
 
-Within 100 m of the camera, `ground` differs from the triangles of the finest terrain mesh, whose vertices are 0.76 m apart, by 5 mm rms and 2.4 cm at most, and on a road by less than 2 mm. This compares `ground` between vertices with `ground` at the vertices, and so leaves out the GPU's own rounding; the distance readout, which has 0.1 m steps, agrees on a road. The road mesh is drawn 2 cm above. Farther from the camera the terrain is drawn coarser and can differ more. Plants, rocks and buildings are not ground. On a living world near the ground, `ground` includes the [close stones](terrain.md), which the blocks draw; the figures here were measured without them.
+Within 100 m of the camera, `ground` differs from the triangles of the finest terrain mesh, whose vertices are 0.76 m apart, by 5 mm rms and 2.4 cm at most, and on a road by less than 2 mm. This compares `ground` between vertices with `ground` at the vertices, and so leaves out the GPU's own rounding; the distance readout, which has 0.1 m steps, agrees on a road. The road mesh is drawn 2 cm above. Farther from the camera the terrain is drawn coarser and can differ more. Plants, rocks and buildings are not ground. On a living world near the ground, `ground` includes only the metre-wide [close stones](terrain.md): the drawn ground differs from it by up to 9 cm. The figures here were measured without stones.
 
 A ground normal is not reported: take it from the heights of your own wheels or feet.
 

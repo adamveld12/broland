@@ -501,6 +501,10 @@ export class Vectors implements VectorFeatures {
     return this.cells.shape(dir, height, raw);
   }
 
+  blendAt(dir: Vec3, h: number): number {
+    return this.cells.blendAt(dir, h);
+  }
+
   /** Inland water surface above sea level at a direction, or -Infinity. */
   waterAt(dir: Vec3): number {
     return this.cells.waterAt(dir);

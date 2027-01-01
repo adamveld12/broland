@@ -1,8 +1,9 @@
 /**
- * The stones, clods and tufts finer than the terrain's octaves: a height on top
- * of the ground, which the terrain's close blocks draw (stones() in
- * src/terrain/terrain.wgsl) and `CpuHeightField` stands on. The same noise at
- * the same point of the sea-level sphere in both.
+ * The stones, clods and tufts finer than the terrain's octaves: a height about
+ * the ground, which the terrain's close blocks draw (stone_field() in
+ * src/terrain/terrain.wgsl). Plants stand on all of it, collision only on the
+ * coarsest shapes. The same noise at the same point of the sea-level sphere in
+ * both.
  */
 
 /** Per biome, in BIOMES' order: metres from the lowest to the highest, and how ridged. As STONES in terrain.wgsl of src/planet. */
@@ -10,6 +11,8 @@ export const STONE_HEIGHT = [0.08, 0.07, 0.08, 0.12, 0.09, 0.08, 0.03, 0.12, 0.1
 export const STONE_RIDGED = [0.2, 0.3, 0.6, 0.7, 0.4, 0.2, 0, 0.5, 0.6, 1];
 /** In mountains, whatever grows there. */
 export const MOUNTAIN_STONES = 0.4;
+/** Cells a metre and share of the height, coarsest first. */
+const OCTAVES: readonly (readonly [number, number])[] = [[1, 0.6], [2, 0.28], [4, 0.12]];
 
 /** As cell_hash of terrain.wgsl. */
 function cellHash(x: number, y: number, z: number): number {
@@ -29,13 +32,19 @@ function lattice(x: number, y: number, z: number): number {
   return 2 * mix(mix(row(0, 0), row(1, 0), v), mix(row(0, 1), row(1, 1), v), w) - 1;
 }
 
-/** Metres above the ground at a point in metres on the sea-level sphere, for stones `height` tall. */
-export function stones(x: number, y: number, z: number, height: number, ridged: number): number {
+/**
+ * Metres above the ground, below it if negative, at a point in metres on the
+ * sea-level sphere, for stones `height` tall, of the `octaves` coarsest shapes.
+ * Each shape is taken about its mean, so that fading it out moves no ground.
+ */
+export function stones(x: number, y: number, z: number, height: number, ridged: number, octaves = OCTAVES.length): number {
+  const mean = 0.5 + 0.03 * ridged;
   let sum = 0;
-  for (const [perMetre, share] of [[1, 0.6], [2, 0.28], [4, 0.12]]) {
+  for (let i = 0; i < octaves; i++) {
+    const [perMetre, share] = OCTAVES[i];
     const n = lattice(x * perMetre, y * perMetre, z * perMetre);
     const soft = 0.5 + 0.5 * n, sharp = (1 - Math.abs(n)) ** 2;
-    sum += share * (soft + (sharp - soft) * ridged);
+    sum += share * (soft + (sharp - soft) * ridged - mean);
   }
   return height * sum;
 }
