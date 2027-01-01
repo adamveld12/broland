@@ -21,7 +21,7 @@ struct Tile {
   parentSpacing: f32,
   slot: u32,
   painted: u32,         // 1 if paint_words holds this tile's samples
-  octaves: array<Octave, 45>,
+  octaves: array<Octave, 46>,
   discs: forest_Tile,   // see src/forest/discs.wgsl
 }
 
@@ -32,8 +32,8 @@ const RIDGE = 16;
 // Ridge octaves below this have their slope followed by the gullies.
 const RIDGE_SLOPED = 22;
 const DETAIL = 23;
-const CLIMATE = 38;
-const CLIMATE_END = 45;
+const CLIMATE = 39;
+const CLIMATE_END = 46;
 const RIDGE_AMPLITUDE = 3200.0;
 const RIDGE_MEAN = 0.53;
 const WARP_AMPLITUDE = vec2f(60000.0, 8000.0);
@@ -196,6 +196,11 @@ fn octaveWeights(wavelength: f32) -> vec2f {
   return saturate((wavelength / (2.0 * spacings) - 1.0) / 0.3);
 }
 
+// As reliefOf in terrain.ts.
+fn relief_of(wavelength: f32) -> f32 {
+  return wavelength * select(select(1.0, 0.6, wavelength < 64.0), 1.2, wavelength < 2.0);
+}
+
 fn terrain(delta: vec3f, paint: Paint) -> Point {
   let dir = tile.center / tile.centerLength + delta;
   let local = delta * body_RADIUS;
@@ -331,13 +336,13 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
     // sign, in place of rounded bumps.
     var shaped = vec2f(n);
     if (wavelength <= 128.0) { shaped = mix(shaped, vec2f(0.12 - 0.8 * abs(n)), weights[biome_ALPINE]); }
-    var value = w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * shaped);
+    var value = w * (relief_of(wavelength) * shaped);
     if (wavelength <= 2048.0) { value *= softening; }
     if (wavelength > 16.0) { detail += value; } else { micro += value; }
     if (dressed) {
       var bare = vec2f(n);
       if (wavelength <= 128.0) { bare = mix(bare, vec2f(0.12 - 0.8 * abs(n)), rock); }
-      var unpainted = w * (wavelength * select(1.0, 0.6, wavelength < 64.0) * bare);
+      var unpainted = w * (relief_of(wavelength) * bare);
       if (wavelength <= 2048.0) { unpainted *= plain; }
       if (wavelength > 16.0) { plainDetail += unpainted; } else { plainMicro += unpainted; }
     }

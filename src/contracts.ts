@@ -89,7 +89,7 @@ export const TILE_TEXELS = TILE_QUADS + 1 + 4;
 export const TILE_SPLIT = 4;
 /** Texels per side of those: their samples plus a 2-texel border. */
 export const TILE_FINE_TEXELS = TILE_QUADS * TILE_SPLIT + 1 + 4;
-export const MAX_LEVEL = 18;
+export const MAX_LEVEL = 19;
 
 /**
  * Array textures with one tile per layer; layer index = cache slot. `height` is

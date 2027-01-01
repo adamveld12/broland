@@ -120,7 +120,7 @@ It also tilts the normal by the slope of the walls. Where a pixel covers more th
 
 **The depth.** The terrain's own mesh is too coarse for a tyre track. So within 30 m of the camera, the quads that hold tracks are drawn a second time, each split into 12 by 12: about 6 cm on the finest tiles. Their vertices are lowered by the depth of the track. The terrain's own mesh leaves a hole there. In the outer 5 m the depth fades to 0, so there is no step.
 
-At most 4096 quads are drawn this way. If there are more, the area gets smaller, never full of holes.
+At most 16,384 quads are drawn this way. If there are more, the area gets smaller, never full of holes.
 
 The shader that reads tracks is built when the first one shows. A world without tracks does not pay for it.
 

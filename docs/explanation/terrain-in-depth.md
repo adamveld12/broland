@@ -47,7 +47,7 @@ Brown is dry and blue is wet, on a scale from 0 to 1. Noise dominates the pictur
 
 ### 1. Noise on a sphere
 
-Every field is built from 3D gradient noise evaluated at metre coordinates on the sea-level sphere. Sampling in 3D means there is no projection seam and no pinching at the poles. There are 45 octaves, each with its own wavelength, hash seed and shift (`src/planet/terrain.ts`, `src/planet/noise.ts`):
+Every field is built from 3D gradient noise evaluated at metre coordinates on the sea-level sphere. Sampling in 3D means there is no projection seam and no pinching at the poles. There are 46 octaves, each with its own wavelength, hash seed and shift (`src/planet/terrain.ts`, `src/planet/noise.ts`):
 
 | Group | Octaves | Wavelengths |
 | --- | --- | --- |
@@ -140,7 +140,7 @@ Within 25 km of the start point all unpainted land is temperate forest, fading t
 
 ### 6. Roughness, landforms and gullies
 
-The 15 detail octaves add `noise × wavelength` (× 0.6 below 64 m), scaled by how rough the place is:
+The 16 detail octaves add `noise × wavelength` (× 0.6 below 64 m, × 1.2 for the 1 m one), scaled by how rough the place is:
 
 ```
 rough = 0.006 + 0.05·hills + 0.09·mountain
@@ -186,8 +186,9 @@ The sphere is split into six cube faces, and each face is a quadtree of tiles `(
 | 0 | 12,720 km | 199 km |
 | 10 | 12.4 km | 194 m |
 | 18 | 49 m | 0.76 m |
+| 19 | 24 m | 0.38 m |
 
-Each frame the CPU walks the tree from the six roots (`src/terrain/index.ts`, `quadtree.ts`). A tile is dropped if it is beyond the horizon or outside the view, and split if the camera is closer than `split` tile sizes, with `split` between 1.6 and 2. Tiles live in 512 texture-array layers with least-recently-used replacement. At most 6 tiles are produced per frame, coarsest and then nearest first. A missing child is drawn meanwhile as a stand-in: its area of the parent's mesh. When demand nears 512 slots, `split` is lowered slowly.
+Each frame the CPU walks the tree from the six roots (`src/terrain/index.ts`, `quadtree.ts`). A tile is dropped if it is beyond the horizon or outside the view, and split if the camera is closer than `split` tile sizes, with `split` between 1.6 and 2. On a living world near the ground, level 19 shows out to 150 m and level 18 out to 750 m: their parents split within those distances, and each coarser level far enough beyond to keep neighbours one level apart. Tiles live in 1024 texture-array layers (512 without level 19) with least-recently-used replacement. At most 6 tiles are produced per frame, coarsest and then nearest first. A missing child is drawn meanwhile as a stand-in: its area of the parent's mesh. When demand nears the slots, `split` is lowered slowly, and after it those reaches.
 
 ![Mountains, valleys and lakes seen from 2 km up.](../images/terrain-tiles.webp)
 
@@ -235,7 +236,7 @@ A vertex that the parent does not have moves onto the parent's triangle edge. At
 
 Near 6,360,000 m, adjacent `f32` values are 0.5 m apart. The engine never puts a planet-centred position in an `f32`.
 
-- **Noise.** For each of the 45 octaves the CPU computes, in 64-bit, the integer lattice cell and fraction of the tile centre. The shader adds only `local / wavelength`, where `local` is metres from the centre.
+- **Noise.** For each of the 46 octaves the CPU computes, in 64-bit, the integer lattice cell and fraction of the tile centre. The shader adds only `local / wavelength`, where `local` is metres from the centre.
 - **Directions.** The difference between a vertex's direction and the centre's is computed without subtracting two nearly equal numbers. With `C` the tile centre on the cube, `l = |C|` and `D` the offset on the face:
 
   ```

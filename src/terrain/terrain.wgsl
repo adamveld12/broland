@@ -43,7 +43,7 @@ struct Detail {
 }
 @group(1) @binding(5) var<uniform> detail: Detail;
 @group(1) @binding(6) var coverTex: texture_2d_array<f32>;
-// Per instance: record in `tiles` (12 bits), parent slot (9), fade (5): frames
+// Per instance: record in `tiles` (13 bits), parent slot (10), fade (5): frames
 // of fading left, or 31 for a stand-in that reads its parent's tile. A record's
 // index over 5 is its slot.
 @group(1) @binding(7) var<storage, read> draws: array<u32>;
@@ -165,8 +165,8 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32
 @vertex
 fn vs_patch(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
   let word = tracks_quads[instance];
-  let draw = word & 1023u;
-  let quad = vec2i(i32((word >> 10u) & 63u), i32((word >> 16u) & 63u));
+  let draw = word & 2047u;
+  let quad = vec2i(i32((word >> 11u) & 63u), i32((word >> 17u) & 63u));
   let f = vec2f(f32(vertex % (SUB + 1u)), f32(vertex / (SUB + 1u))) / f32(SUB);
   // A mesh quad's triangles meet along (1,0)-(0,1).
   let upper = f.x + f.y > 1.0;
@@ -189,7 +189,7 @@ fn vs_patch(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
 // `ring` is the grid position, outside [0, QUADS] on the skirt.
 fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   let draw = draws[instance];
-  let record = draw & 4095u;
+  let record = draw & 8191u;
   let quadrant = tiles[record].quadrant;
   let level = detail.levels[tiles[record].level];
   let t = patch_of(record);
@@ -200,9 +200,9 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
 
   // The same distance the CPU uses to split, so morph is 1 wherever the parent takes over.
   let dist = length(at.base + at.m * ((detail.ground + at.sag) / at.k));
-  let standIn = (draw >> 21u) == 31u;
+  let standIn = (draw >> 23u) == 31u;
   // The least morph while the tile fades in.
-  let fade = f32(draw >> 21u) / FADE_FRAMES;
+  let fade = f32(draw >> 23u) / FADE_FRAMES;
   var morph = max(clamp((dist - level.x) / (level.y - level.x), 0.0, 1.0), min(fade, 1.0));
 
   // The parent mesh: its vertices are the even ones, its quads split along (1,0)-(0,1).
@@ -250,7 +250,7 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   out.vertical = body_up(at.m / at.k);
   out.grid = vec2f(g);
   out.heightMorph = vec2f(raw, morph);
-  out.ids = vec4u(slot, (draw >> 12u) & 511u, quadrant);
+  out.ids = vec4u(slot, (draw >> 13u) & 1023u, quadrant);
   out.sea = at.base + at.m * ((at.sag - morph * chordSag) / at.k);
   // As src/rivers freezes a slow river seen from afar.
   let frozen = smoothstep(0.5, 2.5, -precip_temperature(normalize(at.m), h) - 3.0);

@@ -4,7 +4,7 @@
  * section 5.2). `shapeHeight` must stay formula-for-formula in step with
  * src/planet/features.wgsl.
  */
-import { FACE_U, TILE_QUADS, TILE_SPLIT, type Vec3 } from "../contracts.ts";
+import { FACE_U, MAX_LEVEL, TILE_QUADS, TILE_SPLIT, type Vec3 } from "../contracts.ts";
 import { cubeDirection, faceOf, project } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import { tintOf } from "../roads/profile.ts";
@@ -64,9 +64,9 @@ export const SHAPE_WORDS = SEGMENTS_AT + (MAX_SEGMENTS + MAX_PLOTS) * STRIDE + I
 
 const DIAGONAL = Math.SQRT2;
 /** Vertex spacing of the finest tiles, which collision must match. */
-export const finestSpacing = (radius: number): number => (2 * radius) / 2 ** 18 / TILE_QUADS;
+export const finestSpacing = (radius: number): number => (2 * radius) / 2 ** MAX_LEVEL / TILE_QUADS;
 /** The same spacing in cube-face units. */
-const FINEST_FACE = 2 / 2 ** 18 / TILE_QUADS;
+const FINEST_FACE = 2 / 2 ** MAX_LEVEL / TILE_QUADS;
 const LAKE_DEPTH = 6;
 const LAKE_SHELF = 40;
 export const ISLAND_HEIGHT = 2;

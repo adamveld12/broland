@@ -19,7 +19,12 @@ import settsSource from "../roads/setts.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
 import { lineIndices, wire, wirePipeline, WIRE_COLOURS } from "../wireframe.ts";
 
+/** Tile slots; the larger number needs as many texture array layers, and buys one level more on a living world. */
 const SLOTS = 512;
+const FINE_SLOTS = 1024;
+/** Metres from the camera, near the ground, within which a living world shows levels 19 and 18. */
+const LEVEL_19_REACH = 150;
+const LEVEL_18_REACH = 750;
 /** A tile costs about 0.3 ms of GPU time, most of it its detail samples, plus its tree discs. */
 const TILES_PER_FRAME = 6;
 /** Of those, how many outdated tiles may take while missing ones wait. */
@@ -32,10 +37,6 @@ const GRID = TILE_QUADS + 3;
 const INDEX_COUNT = (GRID - 1) * (GRID - 1) * 6;
 /** Words per record; matches `Tile` in terrain.wgsl. */
 const RECORD = 36;
-/** Per slot, the record of its tile and of the four children that may stand in for theirs. */
-const RECORDS = SLOTS * 5;
-/** A split adds at most four instances; the slack covers the splits already under way. */
-const MAX_INSTANCES = SLOTS + 64;
 /** In a draw entry, the fade of a stand-in; below it, frames of fading left. */
 const STAND_IN = 31;
 /** Words of `Detail` in terrain.wgsl before its per-level values, four words each. */
@@ -45,9 +46,10 @@ const PAVE_PERIOD = 6224.4;
 const PAVE_BAND = 983.04;
 /** Frames a late tile takes to grow out of its parent: 0.25 s at 60 fps. */
 const FADE_FRAMES = 15;
-const MAX_REQUESTS = SLOTS * 4;
 /** Tiles no larger than this, metres, are not split. A small world sees further round itself, and would run out of slots. */
 const FINEST_TILE = 52;
+/** The same with FINE_SLOTS on a living world. */
+const FINE_TILE = 26;
 /** The same where the horizon is a few hundred metres off, which leaves slots for more. */
 const FINEST_ON_MOONLET = 13;
 /** Tiles a first view takes, about. */
@@ -89,22 +91,25 @@ export class Terrain {
   private readonly tracks: TrackWindow;
   private readonly patchIndices: GPUBuffer;
   private patchQuads = 0;
-  /** Face, level, x and y of each record's tile. */
-  private readonly recordTiles = new Int32Array(RECORDS * 4);
+  /** Sides of a patch quad per side of a mesh quad. */
+  private readonly sub: number;
+  private readonly slots: number;
+  /** Per slot, the record of its tile and of the four children that may stand in for theirs. */
+  private readonly recordTiles: Int32Array;
   private readonly bindGroup: GPUBindGroup;
   private readonly lightingBindGroup: GPUBindGroup;
   private readonly ocean: OceanSurface;
   private readonly indices: GPUBuffer;
   /** What a tile's geometry needs, written when it is first drawn. */
   private readonly records: GPUBuffer;
-  private readonly recordKeys = new Float64Array(RECORDS).fill(-1);
+  private readonly recordKeys: Float64Array;
   private readonly recordData = new ArrayBuffer(RECORD * 4);
   private readonly recordInts = new Int32Array(this.recordData);
   private readonly recordFloats = new Float32Array(this.recordData);
   private readonly recordWords = new Uint32Array(this.recordData);
   /** The tiles to draw: record, parent slot and fade. */
   private readonly list: Mirror;
-  private readonly listData = new Uint32Array(MAX_INSTANCES);
+  private readonly listData: Uint32Array<ArrayBuffer>;
   /** The camera position, split, and the values that follow it: `Detail` in terrain.wgsl. */
   private readonly detailData = new ArrayBuffer((LEVELS_AT + 4 * (MAX_LEVEL + 1)) * 4);
   private readonly detailCell = new Int32Array(this.detailData);
@@ -112,11 +117,11 @@ export class Terrain {
   private readonly detailWords = new Uint32Array(this.detailData);
   private readonly detail: Mirror;
   /** Frame each slot was first in view; fades count from it. */
-  private readonly born = new Float64Array(SLOTS);
+  private readonly born: Float64Array;
   /** Address of the tile in each slot. */
-  private readonly tiles: TileId[] = new Array(SLOTS);
+  private readonly tiles: TileId[];
   /** Frame a resident tile's features changed, -1 when it is current. */
-  private readonly staleSince = new Float64Array(SLOTS).fill(-1);
+  private readonly staleSince: Float64Array;
   /** Outdated tiles in view this frame, which keep their old content until redone. */
   private readonly stale: number[] = [];
   /** The faces, the one the camera is nearest first. */
@@ -125,9 +130,9 @@ export class Terrain {
   private loaded = false;
   private fading = false;
 
-  private readonly cache = new SlotCache(SLOTS);
+  private readonly cache: SlotCache;
   /** Min and max height per slot; inherited from the parent until read back. */
-  private readonly heights = new Float32Array(SLOTS * 2);
+  private readonly heights: Float32Array;
   private readonly bounds: BoundsReader;
   private readonly camera: Camera;
   private readonly corners = new Corners();
@@ -137,20 +142,20 @@ export class Terrain {
    * Lowest point read back of each slot's tile, -Infinity until the last one
    * produced there has been read: a range inherited from the parent may miss water.
    */
-  private readonly lowest = new Float32Array(SLOTS).fill(-Infinity);
-  private readonly unread = new Uint16Array(SLOTS);
+  private readonly lowest: Float32Array;
+  private readonly unread: Uint16Array;
   /** Where in the draw list each run of all land tiles, or of others, starts; they take turns. */
-  private readonly runs = new Uint32Array(MAX_INSTANCES);
+  private readonly runs: Uint32Array;
   private runCount = 0;
   private firstLand = false;
 
   private requestCount = 0;
-  private readonly requestFace = new Uint8Array(MAX_REQUESTS);
-  private readonly requestLevel = new Uint8Array(MAX_REQUESTS);
-  private readonly requestX = new Uint32Array(MAX_REQUESTS);
-  private readonly requestY = new Uint32Array(MAX_REQUESTS);
-  private readonly requestParent = new Uint16Array(MAX_REQUESTS);
-  private readonly requestDistance = new Float64Array(MAX_REQUESTS);
+  private readonly requestFace: Uint8Array;
+  private readonly requestLevel: Uint8Array;
+  private readonly requestX: Uint32Array;
+  private readonly requestY: Uint32Array;
+  private readonly requestParent: Uint16Array;
+  private readonly requestDistance: Float64Array;
   private readonly producedSlots = new Uint32Array(MOST_PRODUCED);
   private readonly producedKeys = new Float64Array(MOST_PRODUCED);
   private produced = 0;
@@ -165,10 +170,36 @@ export class Terrain {
     lightingWgsl: string,
     options: TerrainOptions,
   ) {
+    const fine = body.sea && !body.axes && device.limits.maxTextureArrayLayers >= FINE_SLOTS;
+    const slots = this.slots = fine ? FINE_SLOTS : SLOTS;
+    this.stats.tileSlots = slots;
+    const tileLimit = body.axes ? FINEST_ON_MOONLET : fine ? FINE_TILE : FINEST_TILE;
+    this.finest = Math.min(MAX_LEVEL, Math.ceil(Math.log2(tileSize(body.radius, 0) / tileLimit)));
     this.camera = new Camera(body);
-    this.finest = Math.min(MAX_LEVEL, Math.ceil(Math.log2(tileSize(body.radius, 0) / (body.axes ? FINEST_ON_MOONLET : FINEST_TILE))));
+    this.camera.finest = this.finest;
+    this.camera.reaches = fine ? [LEVEL_19_REACH, LEVEL_18_REACH] : [];
+    const records = slots * 5;
+    this.recordTiles = new Int32Array(records * 4);
+    this.recordKeys = new Float64Array(records).fill(-1);
+    // A split adds at most four instances; the slack covers the splits already under way.
+    this.listData = new Uint32Array(slots + 64);
+    this.runs = new Uint32Array(slots + 64);
+    this.born = new Float64Array(slots);
+    this.tiles = new Array(slots);
+    this.staleSince = new Float64Array(slots).fill(-1);
+    this.cache = new SlotCache(slots);
+    this.heights = new Float32Array(slots * 2);
+    this.lowest = new Float32Array(slots).fill(-Infinity);
+    this.unread = new Uint16Array(slots);
+    this.requestFace = new Uint8Array(slots * 4);
+    this.requestLevel = new Uint8Array(slots * 4);
+    this.requestX = new Uint32Array(slots * 4);
+    this.requestY = new Uint32Array(slots * 4);
+    this.requestParent = new Uint16Array(slots * 4);
+    this.requestDistance = new Float64Array(slots * 4);
+    this.sub = this.finest === MAX_LEVEL ? PATCH_SUB / 2 : PATCH_SUB;
     const texture = (format: GPUTextureFormat, side: number) => device.createTexture({
-      size: [side, side, SLOTS],
+      size: [side, side, slots],
       format,
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING |
         GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
@@ -186,7 +217,7 @@ export class Terrain {
       .replace("${SPLIT}", String(TILE_SPLIT))
       .replaceAll("${GRAIN_CELLS}", String(GRAIN_CELLS))
       .replace("${GRAIN_SLOPE}", `${GRAIN_SLOPE}.0`)
-      .replace("${SUB}", String(PATCH_SUB))
+      .replace("${SUB}", String(this.sub))
       .replace("${SEA}", String(body.sea))
       .replace("${PAVE_PERIOD}", String(PAVE_PERIOD))
       .replace("${PAVE_BAND}", String(PAVE_BAND))
@@ -243,7 +274,7 @@ export class Terrain {
 
     this.records = device.createBuffer({
       label: "terrain tiles",
-      size: RECORDS * RECORD * 4,
+      size: records * RECORD * 4,
       usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
     });
     this.list = new Mirror(device, device.createBuffer({
@@ -295,11 +326,12 @@ export class Terrain {
     }
     device.queue.writeBuffer(this.indices, 0, index);
 
-    const patch = new Uint16Array(PATCH_SUB * PATCH_SUB * 6);
+    const sub = this.sub;
+    const patch = new Uint16Array(sub * sub * 6);
     n = 0;
-    for (let y = 0; y < PATCH_SUB; y++) {
-      for (let x = 0; x < PATCH_SUB; x++) {
-        const a = y * (PATCH_SUB + 1) + x, b = a + 1, c = a + PATCH_SUB + 1, d = c + 1;
+    for (let y = 0; y < sub; y++) {
+      for (let x = 0; x < sub; x++) {
+        const a = y * (sub + 1) + x, b = a + 1, c = a + sub + 1, d = c + 1;
         patch[n++] = a; patch[n++] = b; patch[n++] = c;
         patch[n++] = b; patch[n++] = d; patch[n++] = c;
       }
@@ -315,7 +347,7 @@ export class Terrain {
       this.heights[2 * slot + 1] = max;
       if (latest) this.lowest[slot] = min;
     });
-    this.fixedBytes = SLOTS * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
+    this.fixedBytes = slots * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
       // The grain texture and its mips.
       + (grain.width * grain.height * 4 * 4) / 3
       + this.records.size + this.list.buffer.size + this.indices.size + this.detail.buffer.size;
@@ -336,7 +368,7 @@ export class Terrain {
    * is regenerated in place when in view, fine to coarse.
    */
   invalidate(regions: readonly ChangedRegion[]): void {
-    for (let slot = 0; slot < SLOTS; slot++) {
+    for (let slot = 0; slot < this.slots; slot++) {
       if (this.cache.keyOf(slot) < 0) continue;
       const { face, level, x, y } = this.tiles[slot];
       const axis = FACE_AXIS[face], fu = FACE_U[face], fv = FACE_V[face];
@@ -393,17 +425,24 @@ export class Terrain {
     // Before the split factor moves: the tiles were chosen with this one.
     this.writeCamera(view.surfacePos, treeRange);
     // Demand above capacity would leave the finest tiles, the ones underfoot, missing.
+    // Past the lowest split factor, the finest level's reach gives way.
     const demand = this.cache.used + this.requestCount;
     // Every morph ring moves with the factor, so faster steps than these show as pulsing bands.
-    if (demand > SLOTS - 24) this.camera.split = Math.max(MIN_SPLIT, this.camera.split * 0.996);
-    else if (demand < SLOTS - 112) this.camera.split = Math.min(MAX_SPLIT, this.camera.split * 1.001);
+    const camera = this.camera;
+    if (demand > this.slots * (1 - 24 / 512)) {
+      if (camera.split > MIN_SPLIT) camera.split = Math.max(MIN_SPLIT, camera.split * 0.996);
+      else camera.reachShare = Math.max(0.1, camera.reachShare * 0.996);
+    } else if (demand < this.slots * (1 - 112 / 512)) {
+      if (camera.reachShare < 1) camera.reachShare = Math.min(1, camera.reachShare * 1.001);
+      else camera.split = Math.min(MAX_SPLIT, camera.split * 1.001);
+    }
     if (this.requestCount === 0) this.loaded = true;
     const pending = this.generate(encoder);
     this.bounds.record(encoder, this.producedSlots, this.producedKeys, this.produced);
 
     this.list.write(this.listData, this.drawn);
     this.patchQuads = this.tracks.patch(this.drawn, (draw) => {
-      const at = 4 * (this.listData[draw] & 4095);
+      const at = 4 * (this.listData[draw] & 8191);
       const t = this.recordTiles;
       return { face: t[at] as TileId["face"], level: t[at + 1], x: t[at + 2], y: t[at + 3] };
     });
@@ -458,7 +497,7 @@ export class Terrain {
     if (rutted && this.patchQuads > 0) {
       pass.setPipeline(patch);
       pass.setIndexBuffer(this.patchIndices, "uint16");
-      pass.drawIndexed(PATCH_SUB * PATCH_SUB * 6, this.patchQuads);
+      pass.drawIndexed(this.sub * this.sub * 6, this.patchQuads);
     }
   }
 
@@ -514,7 +553,7 @@ export class Terrain {
     const fade = Math.max(0, FADE_FRAMES - (this.frame - this.born[slot]));
     if (fade > 0) this.fading = true;
 
-    if (level < this.finest && this.drawn < SLOTS) {
+    if (level < this.finest && this.drawn < this.slots) {
       const distance = this.camera.distance(chord2);
       if (distance < this.camera.splitDistance(level)) {
         const standIns = this.requestChildren(face, level, x, y, slot, distance);
@@ -561,7 +600,7 @@ export class Terrain {
       const dirs = this.corners.dirs[level + 1];
       if (!this.camera.visible(dirs, this.camera.nearestChord2(dirs), lo, hi)) continue;
       missing |= 1 << child;
-      if (this.requestCount === MAX_REQUESTS) continue;
+      if (this.requestCount === this.requestLevel.length) continue;
       const r = this.requestCount++;
       this.requestFace[r] = face;
       this.requestLevel[r] = level + 1;
@@ -584,7 +623,7 @@ export class Terrain {
       this.runs[this.runCount++] = this.drawn;
     }
     this.stats.tilesByLevel[level]++;
-    this.listData[this.drawn++] = record | (parentSlot << 12) | (fade << 21);
+    this.listData[this.drawn++] = record | (parentSlot << 13) | (fade << 23);
     const key = tileKey(face, level, x, y);
     if (this.recordKeys[record] === key) return;
     this.recordKeys[record] = key;

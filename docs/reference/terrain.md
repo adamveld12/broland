@@ -22,13 +22,14 @@ Terrain has no settings of its own.
 
 ### Tiles
 
-A tile is `TileId { face, level, x, y }`. Level 0 is a whole cube face; the children of `(x, y)` are `(2x+i, 2y+j)`. Levels go to 18.
+A tile is `TileId { face, level, x, y }`. Level 0 is a whole cube face; the children of `(x, y)` are `(2x+i, 2y+j)`. Levels go to 19.
 
 | Level | Tile edge at a face centre | Vertex spacing |
 | --- | --- | --- |
 | 0 | 12,720 km | 199 km |
 | 10 | 12.4 km | 194 m |
 | 18 | 49 m | 0.76 m |
+| 19 | 24 m | 0.38 m |
 
 Each tile has 64 × 64 quads. Colour, normal and cover textures have 4 samples per quad, so their texel spacing at level 18 is about 0.19 m in the middle of a cube face and finer towards its edges.
 
@@ -42,13 +43,13 @@ Each frame, starting from the six root tiles:
 
 Tiles are drawn near to far, as they are visited: the camera's face first, and of four children the one on the camera's side first. Ground behind drawn ground then fails the depth test before it is shaded.
 
-`split` goes down by 0.4 % per frame when more than 488 tiles are wanted and up by 0.1 % per frame below 400, so that the finest tiles always fit the cache.
+`split` goes down by 0.4 % per frame when more than 488 of 512 slots (976 of 1024) are wanted and up by 0.1 % per frame below 400 (800), so that the finest tiles always fit the cache. At its lowest, the reaches of levels 19 and 18 shrink instead.
 
 ### Production and cache
 
 | Item | Value |
 | --- | --- |
-| Cache slots | 512, least recently used replaced; root tiles stay |
+| Cache slots | 1024 on a living world where the adapter allows 1024 texture array layers, else 512; least recently used replaced, root tiles stay |
 | Tiles produced per frame | 6 (the first frame makes all 6 roots) |
 | Of those, outdated tiles while others are missing | 3 |
 | Order for missing tiles | coarsest level first, then nearest |
@@ -64,7 +65,7 @@ After a tile is produced, a small compute pass (`bounds.wgsl`) finds its lowest 
 - All tiles share one index buffer: a 67 × 67 vertex grid. The outer ring repeats the edge vertices, lowered by 5 % of the tile size (at most 5 km), as a **skirt** that hides cracks.
 - The tiles are instances, drawn in runs that take turns between two pipelines: one for tiles whose lowest point, as read back, is over 1 m above sea level, which has the sea's shading compiled out, and one for the others. Without a sea, one draw call draws every tile.
 - Vertex positions come from the four tile corners, relative to the camera, using Proland's spherical deformation.
-- **Morphing.** A vertex blends from its own height to the height of the parent mesh. The blend starts at `(split + √2 + 0.03)` tile sizes and ends where the parent stops splitting. Root tiles do not morph. Waves are blended the same way.
+- **Morphing.** A vertex blends from its own height to the height of the parent mesh. The blend starts at `(split + √2 + 0.03)` tile sizes, or at 0.7 of the parent's split distance if that is farther (levels 19 and 18 with their reaches), and ends where the parent stops splitting. Root tiles do not morph. Waves are blended the same way.
 
 ### Surface
 
@@ -114,8 +115,9 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 | 64 | quads | per tile side (`TILE_QUADS`) | `src/contracts.ts` |
 | 4 | samples per quad | `TILE_SPLIT` | `src/contracts.ts` |
 | 64, 256 | cells, texels per side | grain texture | `src/terrain/grain.ts` |
-| 18 | level | `MAX_LEVEL` | `src/contracts.ts` |
-| 512 | tiles | cache `SLOTS` | `src/terrain/index.ts` |
+| 19 | level | `MAX_LEVEL` | `src/contracts.ts` |
+| 512 / 1024 | tiles | cache `SLOTS` / `FINE_SLOTS` | `src/terrain/index.ts` |
+| 150, 750 | m | `LEVEL_19_REACH`, `LEVEL_18_REACH`: how far those levels show near the ground | `src/terrain/index.ts` |
 | 6 / 3 | tiles per frame | production / outdated | `src/terrain/index.ts` |
 | 15 | frames | `FADE_FRAMES` | `src/terrain/index.ts` |
 | 1.6 – 2 | tile sizes | `MIN_SPLIT`, `MAX_SPLIT` | `src/terrain/quadtree.ts` |
@@ -129,5 +131,6 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 ## Limits
 
 - At most 6 tiles are made per frame, so fast movement shows coarse stand-ins for a moment.
-- Level 18 is the finest mesh, on a smaller world the first level with tiles of 52 m or less (17 on Luna and Mars), on a moon that is not round 13 m or less (11 on Phobos, 10 on Deimos); smaller detail is shading only.
+- Level 19 is the finest mesh on a living world with 1024 slots, and 18 with 512. On a world without a sea it is the first level with tiles of 52 m or less (17 on Luna and Mars), on a moon that is not round 13 m or less (11 on Phobos, 10 on Deimos); smaller detail is shading only.
+- With 512 slots the ground under you (`CpuHeightField`) still has the metre-wide relief that only level 19 can draw, so the two differ by up to about 10 cm more.
 - The mesh is linear between vertices and can differ from the smooth CPU surface ([why](../explanation/planet-scale.md)).

@@ -8,6 +8,8 @@ import { FACE_AXIS, FACE_U, FACE_V, MAX_LEVEL, type ViewState } from "../contrac
  */
 export const MIN_SPLIT = 1.6;
 export const MAX_SPLIT = 2;
+/** Share of the parent's split distance before which a level does not start to morph. */
+const MORPH_FROM = 0.7;
 
 /** Edge length of a level's tiles at a face centre, where they are largest. */
 export function tileSize(radius: number, level: number): number {
@@ -60,6 +62,17 @@ export class Camera {
   split = MAX_SPLIT;
   /** How far water may be displaced from sea level. */
   waveHeight = 0;
+  /** The level that is not split. */
+  finest = MAX_LEVEL;
+  /**
+   * Metres from the camera, near the ground, within which the finest level
+   * shows, then the next coarser and so on; levels beyond the list follow
+   * `split`. `reachShare` is lowered when tiles run out.
+   */
+  reaches: readonly number[] = [];
+  reachShare = 1;
+  /** Per level, the distance within which its tiles split; of the last `set`. */
+  private readonly splits = new Float64Array(MAX_LEVEL + 1);
 
   constructor(private readonly body: Body) {}
 
@@ -85,6 +98,29 @@ export class Camera {
     const uv2 = (this.radius / major) ** 2 - 1;
     const uv = (ax === major ? ay * az : ay === major ? ax * az : ax * ay) / (major * major);
     this.scale = Math.sqrt(1 + uv2 / 2 + uv) / (1 + uv2);
+    this.setSplits();
+  }
+
+  /**
+   * `split` sizes, or more where a level is to reach further: a level's parents
+   * then split within its reach, and each coarser level far enough beyond the
+   * next for neighbours to differ by one level and for morphing to fit. A reach
+   * fades out from half its height, where it could no longer show.
+   */
+  private setSplits(): void {
+    let stretched = false;
+    for (let level = MAX_LEVEL; level >= 0; level--) {
+      let distance = this.split * this.localSize(level);
+      // Level `l` shows where its parents split, so reaches[i] belongs to level finest - 1 - i.
+      const reach = this.reaches[this.finest - 1 - level] ?? 0;
+      const shown = this.reachShare * reach * Math.min(1, Math.max(0, 2 - (2 * this.altitude) / (reach || 1)));
+      if (stretched) distance = Math.max(distance, this.splits[level + 1] + this.split * this.localSize(level + 1));
+      if (shown > distance) {
+        distance = shown;
+        stretched = true;
+      }
+      this.splits[level] = distance;
+    }
   }
 
   /**
@@ -96,15 +132,18 @@ export class Camera {
   }
 
   splitDistance(level: number): number {
-    return this.split * this.localSize(level);
+    return this.splits[level];
   }
 
   /**
-   * Morphing runs from here to 2 * split sizes. Starting beyond split + sqrt(2)
-   * keeps a coarse neighbour's shared edge from having started to morph.
+   * Morphing runs from here to where the parent stops splitting. Starting a
+   * tile's diagonal beyond its own split distance keeps a coarse neighbour's
+   * shared edge from having started to morph.
    */
   morphStart(level: number): number {
-    return level === 0 ? 1e30 : (this.split + Math.SQRT2 + 0.03) * this.localSize(level);
+    if (level === 0) return 1e30;
+    const clear = this.splits[level] + (Math.SQRT2 + 0.03) * this.localSize(level);
+    return Math.max(clear, MORPH_FROM * this.splits[level - 1]);
   }
 
   /** Where the parent stops splitting. */

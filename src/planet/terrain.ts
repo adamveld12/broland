@@ -18,8 +18,8 @@ const RIDGE_COUNT = 7;
 /** Ridge octaves whose slope the gullies follow; finer ones would twist them. */
 const RIDGE_SLOPED = 6;
 const DETAIL = 23;
-const DETAIL_COUNT = 15;
-const CLIMATE = 38;
+const DETAIL_COUNT = 16;
+const CLIMATE = 39;
 export const OCTAVE_COUNT = CLIMATE + climateOctaves.length;
 
 export const WARP_AMPLITUDE = [60_000, 8_000] as const;
@@ -31,11 +31,14 @@ function makeOctaves(seed: number): Octave[] {
     22, 21, 20, 19, 18, 17, 16,
     21, 19, 18,
     17, 16, 15, 14, 13, 12, 11,
-    15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1,
+    15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
   ];
   const octaves = exponents.map((e, i) => makeOctave(2 ** e, hash(i, seed, 0, 0x5eed)));
   return octaves.concat(climateOctaves);
 }
+
+/** Height of a detail octave's noise, metres. The metre's hummocks and stones stand twice as high, to be seen. */
+const reliefOf = (wavelength: number): number => wavelength * (wavelength < 2 ? 1.2 : wavelength < 64 ? 0.6 : 1);
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 /** Writes the domain warp, in metres, at a point on the sea-level sphere. */
@@ -229,7 +232,7 @@ export class CpuHeightField implements HeightField {
       if (sloped) for (let k = 0; k < 3; k++) slope[k] += 0.09 * mount * o.wavelength * gradient[k];
       // Broken rock in the high mountains; `weights` ends with alpine.
       const broken = o.wavelength <= 128 ? 0.12 - 0.8 * Math.abs(raw) - raw : 0;
-      const scale = o.wavelength * (o.wavelength < 64 ? 0.6 : 1);
+      const scale = reliefOf(o.wavelength);
       const value = scale * (raw + broken * weights[BIOMES.length - 1]) * (o.wavelength <= 2048 ? smoothing : 1);
       if (o.wavelength > 16) detail += value;
       else micro += value;

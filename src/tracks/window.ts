@@ -14,8 +14,8 @@ const STRAY = 64;
 const PATCH = 30;
 /** Metres above the ground past which ruts are too small to draw. */
 const SEEN = 80;
-const MAX_QUADS = 4096;
-/** Sides of a patch quad per side of a terrain quad: 6 cm on the finest tiles. */
+const MAX_QUADS = 16384;
+/** Sides of a patch quad per side of a level-18 quad, which makes them 6 cm; half as many on level 19. */
 export const PATCH_SUB = 12;
 
 export class TrackWindow {
@@ -182,7 +182,7 @@ export class TrackWindow {
           const i0 = this.cell(x + qx / TILE_QUADS, side), i1 = this.cell(x + (qx + 1) / TILE_QUADS, side);
           const j0 = this.cell(y + qy / TILE_QUADS, side), j1 = this.cell(y + (qy + 1) / TILE_QUADS, side);
           if (!this.store.pressed(face, i0 - 2, j0 - 2, i1 + 2, j1 + 2)) continue;
-          if (count < MAX_QUADS) this.list[count] = draw | (qx << 10) | (qy << 16);
+          if (count < MAX_QUADS) this.list[count] = draw | (qx << 11) | (qy << 17);
           count++;
         }
       }
