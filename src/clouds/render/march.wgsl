@@ -277,8 +277,12 @@ fn march(@builtin(position) position: vec4f) -> Marched {
   let rain = rainSpan(mu, limit);
   let below = frame.camAltitude < RAIN_TOP;
   if (below) { marchRain(&state, dir, mu, rain, jitter, cosSun); }
-  if (s.y > s.x) { marchSegment(&state, dir, mu, s.x, s.y, jitter, cosSun); }
-  if (s.w > s.z) { marchSegment(&state, dir, mu, s.z, s.w, jitter, cosSun); }
+  // One call site for both segments: Metal inlines each one, and a second copy
+  // of the march slows all of the shader, also where that copy never runs.
+  for (var k = 0; k < 2; k++) {
+    let g = select(s.xy, s.zw, k == 1);
+    if (g.y > g.x) { marchSegment(&state, dir, mu, g.x, g.y, jitter, cosSun); }
+  }
   if (!below) { marchRain(&state, dir, mu, rain, jitter, cosSun); }
   // The early exit leaves a remainder that would show the sun's disc through.
   let transmittance = clamp((state.transmittance - 0.01) / 0.99, 0.0, 1.0);
