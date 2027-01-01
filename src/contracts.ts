@@ -307,6 +307,10 @@ export interface EngineStats {
   readonly gpuMs: number | null;
   readonly tilesDrawn: number;
   readonly tilesCached: number;
+  /** Tiles the cache has room for. */
+  readonly tileSlots: number;
+  /** Tiles drawn of each level of the quadtree. */
+  readonly tilesByLevel: ArrayLike<number>;
   readonly tilesPending: number;
   readonly gpuBytes: number;
   readonly renderScale: number;

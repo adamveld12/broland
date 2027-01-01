@@ -71,7 +71,10 @@ function heightPad(radius: number, level: number): number {
 
 export class Terrain {
   readonly textures: TileTextures;
-  readonly stats = { tilesDrawn: 0, tilesCached: 0, tilesPending: 0, gpuBytes: 0 };
+  readonly stats = {
+    tilesDrawn: 0, tilesCached: 0, tilesPending: 0, gpuBytes: 0,
+    tileSlots: SLOTS, tilesByLevel: new Uint16Array(MAX_LEVEL + 1),
+  };
 
   private readonly pipeline: GPURenderPipeline;
   /** For tiles that are all land; the same as `pipeline` without a sea. */
@@ -360,6 +363,7 @@ export class Terrain {
     this.frame++;
     this.drawn = 0;
     this.runCount = 0;
+    this.stats.tilesByLevel.fill(0);
     this.requestCount = 0;
     this.produced = 0;
     this.stale.length = 0;
@@ -552,6 +556,7 @@ export class Terrain {
     } else if (land !== (this.firstLand === (this.runCount % 2 === 1))) {
       this.runs[this.runCount++] = this.drawn;
     }
+    this.stats.tilesByLevel[level]++;
     this.listData[this.drawn++] = record | (parentSlot << 12) | (fade << 21);
     const key = tileKey(face, level, x, y);
     if (this.recordKeys[record] === key) return;

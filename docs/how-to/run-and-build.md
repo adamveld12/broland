@@ -82,7 +82,7 @@ On GitHub, `.github/workflows/pages.yml` publishes `main` to GitHub Pages, at <h
 | The page reloads by itself after a while | Turn on **Save memory (60 fps)** in the Settings tab (V) |
 | Frames get slower the longer the page is open, as in Tern's browser | Turn on **Save memory (60 fps)**, which at least halves how fast it builds up; to be rid of it, close the page and open a new one |
 
-Timestamp queries are optional. Without them the debug view shows no GPU time.
+Timestamp queries are optional. Without them the debug HUD shows no GPU time.
 
 ## See also
 

@@ -15,6 +15,7 @@ import shader from "./select.wgsl" with { type: "text" };
 const ROOM = [1 << 17, 1 << 17, 3 << 16, 1 << 18];
 const START = ROOM.map((_, i) => ROOM.slice(0, i).reduce((sum, n) => sum + n, 0));
 export const SEGMENTS = ROOM.length;
+export const SELECT_COUNT_BYTES = SEGMENTS * 16;
 
 export class Select {
   private readonly list: GPUBuffer;
@@ -35,7 +36,7 @@ export class Select {
   constructor(device: GPUDevice, library: Library, layer: Layer) {
     const buffer = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
     this.list = buffer("tree list", (START[SEGMENTS - 1] + ROOM[SEGMENTS - 1]) * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX);
-    this.args = buffer("tree draws", SEGMENTS * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+    this.args = buffer("tree draws", SEGMENTS * 16, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
     device.queue.writeBuffer(this.args, 0, Uint32Array.from({ length: SEGMENTS * 4 }, (_, i) => (i % 4 === 0 ? 4 : 0)));
     this.counts = buffer("tree counts", SEGMENTS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.camera = new Mirror(device, buffer("tree selection", this.cameraData.byteLength, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST));
@@ -67,6 +68,16 @@ export class Select {
 
   get gpuBytes(): number {
     return this.list.size + this.args.size + this.counts.size + this.camera.buffer.size + this.jobs.buffer.size;
+  }
+
+  copyCounts(encoder: GPUCommandEncoder, to: GPUBuffer, offset: number): void {
+    encoder.copyBufferToBuffer(this.args, 0, to, offset, SELECT_COUNT_BYTES);
+  }
+
+  countTrees(words: Uint32Array): number {
+    let trees = 0;
+    for (let segment = 0; segment < SEGMENTS; segment++) trees += words[segment * 4 + 1];
+    return trees;
   }
 
   /** Empties the list of cells to choose from. */

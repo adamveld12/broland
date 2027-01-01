@@ -13,7 +13,9 @@ import { startWorker } from "../shell/worker.ts";
 import { splitPosition } from "../upload.ts";
 import { CELL_WORDS, HEADER_WORDS, Layer } from "./layer.ts";
 import { Library, MAX_SPECIES } from "./library.ts";
-import { Near, type Scene } from "./near.ts";
+import { Near, NEAR_COUNT_BYTES, type Scene } from "./near.ts";
+import { SELECT_COUNT_BYTES } from "./select.ts";
+import type { TreeCounts } from "../shell/profiler.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, LAYERS } from "./place.ts";
 import { Quads } from "./quads.ts";
 import { Sway } from "./sway.ts";
@@ -79,6 +81,17 @@ export class Plants implements ShadowCaster {
   /** The instances of each slot of the tree layer, as uploaded. */
   private readonly treeData: { floats: Float32Array; bytes: Uint8Array }[] = [];
   private readonly sway: Sway;
+  /** The trees drawn, near and far, for the debug HUD. */
+  readonly counts: TreeCounts = {
+    bytes: NEAR_COUNT_BYTES + SELECT_COUNT_BYTES,
+    copy: (encoder, to, offset) => {
+      if (!this.drawing) return false;
+      this.drawing.near.copyCounts(encoder, to, offset);
+      this.drawing.quads.copyCounts(encoder, to, offset + NEAR_COUNT_BYTES);
+      return true;
+    },
+    count: (words) => this.drawing!.near.countTrees(words) + this.drawing!.quads.countTrees(words.subarray(NEAR_COUNT_BYTES / 4)),
+  };
   private readonly worker = startWorker(PLANTS_WORKER_URL);
   /** Messages from the worker not yet applied. */
   private readonly inbox: FromWorker[] = [];

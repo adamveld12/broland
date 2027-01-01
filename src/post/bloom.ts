@@ -7,6 +7,7 @@ import type { PostPasses } from "./passes.ts";
 const LEVELS = 5;
 
 export class Bloom implements PostStage {
+  readonly name = "bloom";
   readonly at = "hdr";
   readonly inPlace = true;
   enabled = true;

@@ -2,15 +2,15 @@
 
 How one frame is made: the device, the targets, the order of passes, timing and quality scaling. The loop is in `src/main.ts`, and what each world does in it in `src/globe.ts`; shared types are in `src/contracts.ts`, the frame uniform and targets in `src/frame.ts`.
 
-![The debug card with CPU and GPU frame times, tile counts, memory and render scale](../images/interface-debug.webp)
+![The debug HUD with CPU and GPU frame times, time per stage, tile counts, memory and render scale](../images/interface-debug.webp)
 
-*The debug view shows the numbers this page describes. This one was taken with several copies of the engine running, so its times are high and the render scale has dropped.*
+*The debug HUD shows the numbers this page describes.*
 
 ## What it does
 
 - Draws the planet into an HDR target with a reversed depth buffer, adds clouds and atmosphere, then runs the [post-processing stages](#post-processing) to the canvas.
 - Lowers the scene resolution when the GPU takes too long.
-- Times the GPU and counts memory for the debug view ([Interface](interface.md)).
+- Times the GPU and counts memory for the debug HUD ([Interface](interface.md#debug-hud-backquote)).
 - Stops with a message if the device cannot start or is lost.
 
 ## Device
@@ -100,7 +100,7 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 21 | `studio.draw` | editor overlay on the canvas |
 | 22 | Timer resolve, submit | |
 
-The debug card's **Orbits and spheres** switch (`src/shell/orbit-lines.ts`) adds a pass after step 19: each body's equator, poles, sphere of influence and orbit as lines into the HDR image, tested against the scene's depth, with names over them. Off, it records nothing.
+The debug HUD's **Orbits and spheres** switch (`src/shell/orbit-lines.ts`) adds a pass after step 19: each body's equator, poles, sphere of influence and orbit as lines into the HDR image, tested against the scene's depth, with names over them. Off, it records nothing.
 
 After submit: the read-backs are collected, the HUD is updated, and the pacer asks for the next frame.
 
@@ -151,6 +151,8 @@ To add a stage:
 **Frame pacing** (`src/shell/pacer.ts`). The next frame is the next animation frame, unless two frames are still on the GPU: then it waits for one to finish, or a WebKit view that is off screen never frees the canvas's surfaces. With **Save memory (60 fps)** on, frames start at most 60 times a second and only after the GPU has finished the last one.
 
 **GPU timer** (`src/shell/gpu-timer.ts`). One timestamp at the start of a small compute pass, one at the end of the last post-processing pass. It covers steps 1 to 20, not the editor overlay or queue uploads. Four read-back buffers; a frame is skipped when all are in flight. The value lags a few frames. It is null without `timestamp-query`.
+
+**Time per stage** (`src/shell/profiler.ts`), only while the [debug HUD](interface.md#debug-hud-backquote) is open; closed, nothing is recorded or made. CPU time is taken between marks in `src/main.ts` and `src/globe.ts`. GPU time is each compute and render pass's own, by timestamps that the encoder adds to the passes of one frame in four; that frame is not timed as a whole. Terrain, roads and rivers share the ground pass, and plants, buildings and a game's things the sample pass: their rows have CPU time only. Passes overlap on the GPU, so each is counted from the end of the one before it in the frame: the rows add up to about the whole, and a pass that runs beside an earlier one shows less than it costs alone. Some browsers round timestamps to 0.1 ms. The number of trees comes from a copy of the indirect draws' arguments, read back on the same frames.
 
 ## Quality scaling
 
@@ -219,10 +221,10 @@ GPU memory measured at 1920 × 1079, about 1,646 MB in all:
 | Sky | 48 |
 | Plant instances | 47 |
 
-The debug view's **GPU memory** counts every buffer and texture of the world, but not the scene targets and post-processing. It read 1,398 MB at Terra's start and 490 MB on Luna with level ground. Later it read 550 MiB on Mars.
+The debug HUD's **GPU memory** counts every buffer and texture of the world, but not the scene targets and post-processing. It read 1,398 MB at Terra's start and 490 MB on Luna with level ground. Later it read 550 MiB on Mars.
 
 ## Limits
 
 - Only the scene pass is multisampled, and shading is once a pixel: shimmer from inside a surface remains, which FXAA softens.
 - No WebGL fallback.
-- The GPU time is one total; passes are not timed separately.
+- Passes are timed one by one only while the debug HUD is open. Stages that share a pass share its GPU time, and work in command buffers of its own, such as one-off bakes, is not timed.

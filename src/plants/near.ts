@@ -23,6 +23,8 @@ const LEVELS = 3;
 const BINS = MAX_SPECIES * LEVELS;
 /** Entries in the lists of all draws together. */
 const LIST_CAPACITY = 1 << 19;
+/** Bytes of the arguments of all draws. */
+export const NEAR_COUNT_BYTES = BINS * 20;
 
 export interface Scene {
   readonly body: Body;
@@ -61,7 +63,7 @@ export class Near {
     const buffer = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
     this.list = buffer("plant lists", LIST_CAPACITY * 4, GPUBufferUsage.STORAGE);
     this.bases = buffer("plant list starts", BINS * 4, GPUBufferUsage.STORAGE);
-    this.args = buffer("plant draws", BINS * 20, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST);
+    this.args = buffer("plant draws", BINS * 20, GPUBufferUsage.STORAGE | GPUBufferUsage.INDIRECT | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC);
     this.counts = buffer("plant counts", BINS * 4, GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST);
     this.camera = new Mirror(device, buffer("plant culling", 48, GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST));
     this.bins = buffer("plant draw bins", BINS * 4, GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST);
@@ -142,6 +144,21 @@ export class Near {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil,
     });
+  }
+
+  copyCounts(encoder: GPUCommandEncoder, to: GPUBuffer, offset: number): void {
+    encoder.copyBufferToBuffer(this.args, 0, to, offset, NEAR_COUNT_BYTES);
+  }
+
+  /** Trees among the instances of the draws in `words`; one that changes level is in both. */
+  countTrees(words: Uint32Array): number {
+    const { species } = this.library.loaded!;
+    let trees = 0;
+    for (let id = 0; id < species.length; id++) {
+      if (species[id].layer !== LAYER_TREE) continue;
+      trees += words[id * LEVELS * 5 + 1] + words[(id * LEVELS + 1) * 5 + 1];
+    }
+    return trees;
   }
 
   get gpuBytes(): number {

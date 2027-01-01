@@ -1,8 +1,8 @@
 /* Where things go; how they look is the engine's hermes.css and style.css. */
 
-/* The engine's marks and crosshair do nothing in the game. While the lobby shows, only it does. */
+/* The engine's marks and crosshair do nothing in the game. While the lobby shows, only it does, and the debug HUD. */
 #ui > :is(.crosshair, .markers:not(.others, .goal)),
-#ui:has(> .lobby:not([hidden])) > :not(.lobby, .fatal) {
+#ui:has(> .lobby:not([hidden])) > :not(.lobby, .fatal, .debug) {
   display: none;
 }
 

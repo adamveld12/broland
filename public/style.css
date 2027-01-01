@@ -55,7 +55,7 @@ legend {
   --scale: calc(0.75 * var(--ui-scale, 1));
 }
 
-#loading, #ui > .h-card, #ui > .studio, .fatal, .markers, .studio-window .studio {
+#loading, #ui > .h-card, .debug, #ui > .studio, .fatal, .markers, .studio-window .studio {
   zoom: var(--scale);
 }
 
@@ -65,7 +65,7 @@ legend {
   user-select: none;
 }
 
-#ui [hidden], .studio [hidden], #ui.ui-hidden > :not(.fatal) {
+#ui [hidden], .studio [hidden], #ui.ui-hidden > :not(.fatal, .debug) {
   display: none;
 }
 
@@ -172,14 +172,48 @@ dd {
   width: 396px;
 }
 
+/* The debug HUD, over whatever else is there. Fixed, for a page without #ui; it is zoomed, and so is its vh. */
 .debug {
+  position: fixed;
   top: 12px;
   right: 12px;
-  width: 256px;
+  z-index: 1;
+  width: 280px;
+  max-height: calc((100vh - 24px) / var(--scale));
+  overflow-y: auto;
+  pointer-events: auto;
+}
+
+.debug.wide {
+  width: 600px;
 }
 
 .debug > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
   padding-block: 8px;
+}
+
+.debug.wide > div {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.debug dd {
+  white-space: normal;
+}
+
+.debug .wide:is(dt, dd) {
+  grid-column: 1 / -1;
+}
+
+.debug dt.wide {
+  border: 0;
+}
+
+.debug .h-table :is(th, td) {
+  padding-block: 1px;
 }
 
 .readout summary {

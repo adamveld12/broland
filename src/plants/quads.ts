@@ -108,6 +108,14 @@ export class Quads {
     return this.select.gpuBytes;
   }
 
+  copyCounts(encoder: GPUCommandEncoder, to: GPUBuffer, offset: number): void {
+    this.select.copyCounts(encoder, to, offset);
+  }
+
+  countTrees(words: Uint32Array): number {
+    return this.select.countTrees(words);
+  }
+
   /**
    * Chooses the trees' range, at most `reach` metres, to which their cells are
    * there, and records the choice of trees. Call once the cells are placed

@@ -4,6 +4,7 @@
  */
 import { createAirframe } from "../../games/bushwhacker/client/assets/airframe.mjs";
 import { fromFlight, paintPanel } from "../../games/bushwhacker/client/assets/instruments.mjs";
+import { DebugHud } from "../../src/shell/debug.ts";
 import { button, card, element, fold, press } from "../../src/shell/dom.ts";
 import { choiceRow, selectRow, sliderRow, switchRow } from "../../src/studio/controls.ts";
 import { demo, weather } from "./demo.ts";
@@ -616,10 +617,15 @@ function write({ state: s, samples, step, elapsed }: Frame): void {
   }
 }
 
+// Without the engine there is no GPU time or world to count.
+const debug = new DebugHud(document.body, null);
+
 function frame(next: Frame): void {
+  const began = performance.now();
   last = next;
   draw(next);
   const now = performance.now();
+  debug.frame(now - began, null);
   if (now - written < 100) return;
   written = now;
   write(next);

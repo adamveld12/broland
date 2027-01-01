@@ -8,6 +8,7 @@ import ssaoSrc from "./ssao.wgsl" with { type: "text" };
 const HALF_FORMAT: GPUTextureFormat = "rg16float";
 
 export class Ssao implements PostStage {
+  readonly name = "ambient occlusion";
   readonly at = "scene";
   readonly inPlace = true;
   enabled = true;

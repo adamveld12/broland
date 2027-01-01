@@ -1,6 +1,6 @@
 # Interface
 
-Everything on screen besides the planet: the readout, debug view, markers, time and place controls, and the World editor panel. The code is in `src/shell/`, `src/studio/` and the tab files of `src/editor/`, `src/roads/` and `src/paint/`; the page is `public/index.html`.
+Everything on screen besides the planet: the readout, debug HUD, markers, time and place controls, and the World editor panel. The code is in `src/shell/`, `src/studio/` and the tab files of `src/editor/`, `src/roads/` and `src/paint/`; the page is `public/index.html`.
 
 For how it is styled and built, see [Design system](design-system.md).
 
@@ -15,7 +15,7 @@ It is part of `public/index.html`: title, subtitle, percentage and bar. It stays
 | Card | Place | Content |
 |---|---|---|
 | BROLAND | top left | A folding card: **Help (/)** and **Edit world (V)** on one row, under them **Pause**, **1×**, **60×**, **600×**, **3600×**, then the **Go to** places menu and the flight data. Its title folds it away |
-| Debug | top right | Performance, hidden until G |
+| Debug | top right | The debug HUD, hidden until the backquote key |
 | Help | bottom centre | Key summary; open at every start. **/**, **Help (/)** or **Got it** closes it |
 
 A small round crosshair marks the centre; it is hidden in edit mode. H hides everything except a failure message.
@@ -29,7 +29,7 @@ A page whose `<body>` has the attribute `data-game` has no world editor and no t
 - No places menu, **Travel** menu, **Orbit** or **Land**; O does nothing, and the marks of other bodies cannot be clicked.
 - No **Help** button or card; / does nothing. The flight data is not shown.
 
-H, G and N work as usual. The game can show the [Settings](#settings) rows itself with `broland.settings` ([Simulator API](simulator-api.md#world-and-editor)).
+H, N and the backquote key work as usual. The game can show the [Settings](#settings) rows itself with `broland.settings` ([Simulator API](simulator-api.md#world-and-editor)).
 
 ### Flight data
 
@@ -53,22 +53,32 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 | Mode | Flying, Walking or Swimming | always |
 | Time speed | the multiplier, or Paused | always |
 
-### Debug view (G)
+### Debug HUD (backquote)
 
-![The debug card with frame rate, CPU and GPU times, tile counts and memory](../images/interface-debug.webp)
+The key under Esc, marked backquote and tilde, shows and hides it (`src/shell/debug.ts`). It is there on every world and in every game and example, over whatever the page shows; H does not hide it. The key does nothing while text is being typed.
 
-*The debug view.*
+![The debug HUD: frame times and counts on the left, time per stage on the right](../images/interface-debug.webp)
+
+*The debug HUD.*
 
 | Row | Meaning |
 |---|---|
 | FPS | Mean over the last 300 frame intervals; gaps of 1 s or more are ignored |
 | 1% low | Frame rate over the slowest 1% of those |
+| Frame | Mean interval between frames |
 | CPU | Smoothed time the frame's JavaScript takes, up to the HUD update |
-| GPU | Last timed frame; `n/a` without timestamp queries |
-| Tiles drawn, cached, pending | Terrain tiles |
-| GPU memory | All buffers and textures of the world, MiB; see [Measure performance](../how-to/measure-performance.md) |
-| Heap memory | JavaScript heap; `N/A` where the browser does not report it |
+| GPU | The whole of the last timed frame; `n/a` without timestamp queries |
 | Render scale | Width of the scene as a share of the canvas's; above 100 % with super resolution |
+| GPU memory | All buffers and textures of the world, MiB; see [Measure performance](../how-to/measure-performance.md) |
+| Heap memory | JavaScript heap; `n/a` where the browser does not report it |
+| Tiles cached | Terrain tiles held, of the slots there are |
+| Tiles pending | Terrain tiles wanted and not yet made |
+| Tiles drawn, By level | Terrain tiles drawn, and how many of each level of the quadtree |
+| Trees drawn | Trees the GPU chose to draw, from meshes and from baked views; one changing between two is counted twice. Shadows are not counted |
+
+**Orbits and spheres** draws each body's equator, poles, sphere of influence and orbit ([The frame](frame.md)).
+
+The table gives each stage of the frame its CPU and GPU time in milliseconds ([The frame](frame.md#timing)). A page without the engine, as the flight lab is, shows the frame times and `n/a` for the rest.
 
 ### Markers (N)
 
@@ -295,7 +305,7 @@ Movement is described in [Navigation](navigation.md).
 | [ ] | Time speed. In edit mode on Terrain or Biomes: brush radius |
 | P | Pause time |
 | H | Hide the interface |
-| G | Debug view |
+| \` (backquote) | Debug HUD |
 | N | Markers |
 | V | Edit mode |
 | Ctrl or ⌘ Z | Undo, while the panel is visible |
