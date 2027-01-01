@@ -106,7 +106,7 @@ struct Point {
 
 @group(0) @binding(0) var<uniform> tile: Tile;
 @group(0) @binding(1) var<storage, read_write> grid: array<Point>;
-@group(0) @binding(2) var heightOut: texture_storage_2d_array<rg32float, write>;
+@group(0) @binding(2) var heightOut: texture_storage_2d_array<rgba32float, write>;
 @group(0) @binding(3) var albedoOut: texture_storage_2d_array<rgba8unorm, write>;
 @group(0) @binding(4) var normalOut: texture_storage_2d_array<rgba8snorm, write>;
 @group(0) @binding(5) var coverOut: texture_storage_2d_array<rgba8unorm, write>;
@@ -200,6 +200,11 @@ fn octaveWeights(wavelength: f32) -> vec2f {
 fn relief_of(wavelength: f32) -> f32 {
   return wavelength * select(select(1.0, 0.6, wavelength < 64.0), 1.2, wavelength == 4.0 || wavelength < 2.0);
 }
+
+// As stones.ts: per biome, the stones' height in metres and how ridged they are.
+const STONE_HEIGHT = array<f32, 10>(0.08, 0.07, 0.08, 0.12, 0.09, 0.08, 0.03, 0.12, 0.12, 0.4);
+const STONE_RIDGED = array<f32, 10>(0.2, 0.3, 0.6, 0.7, 0.4, 0.2, 0.0, 0.5, 0.6, 1.0);
+const MOUNTAIN_STONES = 0.4;
 
 fn terrain(delta: vec3f, paint: Paint) -> Point {
   let dir = tile.center / tile.centerLength + delta;
@@ -392,8 +397,14 @@ fn terrain(delta: vec3f, paint: Paint) -> Point {
   if (dig.x + dig.y > 0.0) { h = max(h + land_carve(p, dir, dig), min(h, vec2f(3.0))); }
   h = select(h, 6000.0 + 3000.0 * tanh((h - 6000.0) / 3000.0), h > vec2f(6000.0));
   h = clamp(h, vec2f(${MIN_HEIGHT}), vec2f(${MAX_HEIGHT}));
-  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0, 0.0,
-    land_gully, 0.0, form.mark * (1.0 - paint.calm.x),
+  var stone = vec2f(0.0);
+  for (var i = 0; i < 10; i++) {
+    stone += weights[i].x * vec2f(STONE_HEIGHT[i], STONE_RIDGED[i]);
+  }
+  stone = max(stone, vec2f(MOUNTAIN_STONES, 1.0) * mount.x);
+  // Until detail() or mesh() uses them, paving and water hold the stones.
+  return Point(h.x, h.y, mountain * ridges.x / RIDGE_AMPLITUDE * (1.0 - paint.calm.x), tint, patches, mount.x, vec4f(0.0), 1.0, stone.x,
+    land_gully, stone.y, form.mark * (1.0 - paint.calm.x),
     vec4f(air.wet.x, air.warmth.x, air.patches.x, air.breakup), vec2f(0.0), vec2f(0.0));
 }
 
@@ -412,6 +423,8 @@ fn heights(@builtin(global_invocation_id) id: vec3u) {
     point.parentHeight = parent.height;
     point.height = own.height;
     point.blend = vec2f(own.blend, parent.blend);
+    // None where a river, road or building shapes the ground.
+    point.paving *= 1.0 - own.blend;
   }
   // What smoothing() gives where no feature blends; without features it is not run.
   point.smoothed = vec2f(point.height, point.parentHeight);
@@ -465,7 +478,9 @@ fn mesh(@builtin(global_invocation_id) id: vec3u) {
   } else if (odd.y == 1u) {
     parent = 0.5 * (parentAt(g - vec2u(0u, 1u)) + parentAt(g + vec2u(0u, 1u)));
   }
-  textureStore(heightOut, id.xy, tile.slot, vec4f(height, parent, 0.0, 0.0));
+  // No stones on the shore or under water.
+  let stones = grid[g.y * GRID + g.x].paving * smoothstep(0.3, 1.0, height);
+  textureStore(heightOut, id.xy, tile.slot, vec4f(height, parent, stones, grid[g.y * GRID + g.x].water));
 }
 
 // Cubic between b and c, weights from paint_cubic.
@@ -509,6 +524,8 @@ fn detail(@builtin(global_invocation_id) id: vec3u) {
       paint_cubic(f32(n % u32(SPLIT)) / SPLIT));
   }
   var point = terrain(delta, paint_between(vertex));
+  point.paving = 0.0;
+  point.water = 0.0;
   if (shape[0] + shape[1] > 0.0) {
     let own = shape_height(delta * body_RADIUS, point.height, 0u, tile.spacing, spacings.x);
     point.height = own.height;

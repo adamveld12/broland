@@ -128,7 +128,7 @@ export class PlanetProducer implements TileProducer {
       entries: [
         { binding: 0, visibility: GPUShaderStage.COMPUTE, buffer: { type: "uniform", hasDynamicOffset: true } },
         { binding: 1, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
-        storage(2, "rg32float"),
+        storage(2, "rgba32float"),
         storage(3, "rgba8unorm"),
         storage(4, "rgba8snorm"),
         storage(5, "rgba8unorm"),

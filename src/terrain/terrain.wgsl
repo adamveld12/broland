@@ -95,6 +95,10 @@ struct Varyings {
   @location(5) sea: vec3f,
   // Wetness, cm of fresh snow, and how far slow water is frozen over.
   @location(6) weather: vec3f,
+  // Of the stones on a close block: their height and how ridged, and the point
+  // of the sea-level sphere below, from the camera. None on the plain mesh.
+  @location(7) stone: vec2f,
+  @location(8) foot: vec3f,
 }
 
 fn load_height(v: vec2i, slot: u32) -> vec2f {
@@ -173,8 +177,9 @@ fn vs_patch(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
   // A mesh quad's triangles meet along (1,0)-(0,1).
   let upper = f.x + f.y > 1.0;
   let w = select(vec3f(1.0 - f.x - f.y, f.x, f.y), vec3f(1.0 - f.y, f.x + f.y - 1.0, 1.0 - f.x), upper);
-  var out = mesh_vertex(draw, quad + select(vec2i(0), vec2i(1, 0), upper));
-  let b = mesh_vertex(draw, quad + select(vec2i(1, 0), vec2i(1, 1), upper));
+  let corners = array<vec2i, 2>(quad + select(vec2i(0), vec2i(1, 0), upper), quad + select(vec2i(1, 0), vec2i(1, 1), upper));
+  var out = mesh_vertex(draw, corners[0]);
+  let b = mesh_vertex(draw, corners[1]);
   let c = mesh_vertex(draw, quad + vec2i(0, 1));
   out.offset = w.x * out.offset + w.y * b.offset + w.z * c.offset;
   out.vertical = w.x * out.vertical + w.y * b.vertical + w.z * c.vertical;
@@ -182,6 +187,9 @@ fn vs_patch(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
   out.heightMorph = w.x * out.heightMorph + w.y * b.heightMorph + w.z * c.heightMorph;
   out.sea = w.x * out.sea + w.y * b.sea + w.z * c.sea;
   out.weather = w.x * out.weather + w.y * b.weather + w.z * c.weather;
+  out.stone = stones_of(draws[draw], corners[0], corners[1], quad + vec2i(0, 1), w);
+  out.foot = out.offset - out.vertical * out.heightMorph.x;
+  out.offset += out.vertical * raised_at(out.foot, out.stone, out.offset);
   let rim = 1.0 - smoothstep(tracks.radius - 5.0, tracks.radius, tracks_away(out.offset));
   out.offset -= out.vertical * (tracks_sink(out.offset) * rim);
   out.position = frame.viewProj * vec4f(out.offset, 1.0);
@@ -273,39 +281,43 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
 // that ground_detail() lights. Two words a block: its tile's draw entry, then
 // its column and row (2 bits each), log2 of `sub` (3), for its west, east,
 // south and north edges how many times coarser the block beyond is (log2, 3
-// each), and which edges have flat ground beyond (1 each).
+// each).
 const BLOCK = 16;
 
-// Metres by which the ground stands above the mesh at a grid position: a few
-// centimetres, by what lies there. Only upwards, as the mesh is what one
-// stands on; none on snow, sand, paving or water.
-fn relief(draw: u32, g: vec2f, point: vec3f, vertical: vec3f, height: f32, morph: f32) -> f32 {
-  let away = length(point);
-  let far = 1.0 - smoothstep(CLOSE_END - 30.0, CLOSE_END, away);
-  if (far <= 0.0 || (SEA && height < 0.3)) { return 0.0; }
-  let record = draw & 8191u;
-  let quadrant = vec2f(tiles[record].quadrant);
-  let slots = vec2u(record / 5u, (draw >> 13u) & 2047u);
-  let uv = (g * SPLIT + BORDER + 0.5) / TEXELS;
-  let parentUv = ((quadrant * f32(QUADS / 2u) + g * 0.5) * SPLIT + BORDER + 0.5) / TEXELS;
-  let albedo = tile_sample(albedoTex, uv, parentUv, slots, morph);
-  let surfaced = tile_sample(normalTex, uv, parentUv, slots, morph);
-  let cover = tile_sample(coverTex, uv, parentUv, slots, morph);
-  if (albedo.a <= 0.2 || surfaced.w < -0.01) { return 0.0; }
-  let loose = 2.0 * cover.z - 1.0;
-  let paved = smoothstep(1.05, 1.5, 2.0 * cover.w - 1.0 - loose);
-  let slope = 1.0 - dot(normalize(surfaced.xyz), vertical);
-  let k = ground_classes(albedo.rgb, slope, max(-loose, 0.0), max(loose, 0.0) * (1.0 - f32(SEA)));
-  // Per octave: 1 m, then 25 cm, which only the finest blocks can hold.
-  let amplitude = (0.7 * k.grass * vec2f(0.04, 0.025) + 0.7 * k.soil * vec2f(0.05, 0.022)
-    + 0.4 * k.rock * vec2f(0.14, 0.04) + k.loose * vec2f(0.03, 0.02)) * (1.0 - paved) * (1.0 - max(loose, 0.0));
-  let weight = vec2f(far, 1.0 - smoothstep(7.0, 10.0, away));
-  var raised = 0.0;
-  for (var octave = 0; octave < 2; octave++) {
-    if (weight[octave] <= 0.0) { continue; }
-    let n = shaped_detail(point, PER_METRE[octave], k.rock);
-    raised += (1.0 + n.x) * amplitude[octave] * weight[octave];
+// The stones of src/planet/stones.ts over a point of the sea-level sphere from
+// the camera, `away` metres off: their height in w and its slope in xyz. The
+// finer shapes give way to their mean where vertices are too far apart, and all
+// of them fade out where the blocks end.
+fn stone_field(foot: vec3f, stone: vec2f, away: f32) -> vec4f {
+  let far = stone.x * (1.0 - smoothstep(CLOSE_END - 30.0, CLOSE_END, away));
+  if (far <= 0.0) { return vec4f(0.0); }
+  let weight = vec3f(1.0, 1.0 - smoothstep(25.0, 35.0, away), 1.0 - smoothstep(8.0, 11.0, away));
+  let share = vec3f(0.6, 0.28, 0.12);
+  var sum = vec4f(0.0);
+  for (var i = 0; i < 3; i++) {
+    let mean = mix(0.5, 0.4, stone.y);
+    if (weight[i] <= 0.0) {
+      sum.w += share[i] * mean;
+      continue;
+    }
+    let n = detail_noise(foot, 1 << u32(i));
+    let sharp = 1.0 - abs(n.x);
+    sum.w += share[i] * mix(mean, mix(0.5 + 0.5 * n.x, sharp * sharp, stone.y), weight[i]);
+    sum += vec4f(share[i] * weight[i] * mix(0.5, -2.0 * sharp * sign(n.x), stone.y) * n.yzw, 0.0);
   }
+  return far * sum;
+}
+
+// The stones at the corners of a mesh triangle, interpolated.
+fn stones_of(draw: u32, a: vec2i, b: vec2i, c: vec2i, w: vec3f) -> vec2f {
+  let slot = (draw & 8191u) / 5u;
+  return w.x * textureLoad(heightTex, a + 2, slot, 0).ba + w.y * textureLoad(heightTex, b + 2, slot, 0).ba
+    + w.z * textureLoad(heightTex, c + 2, slot, 0).ba;
+}
+
+// Ruts press the stones flat.
+fn raised_at(foot: vec3f, stone: vec2f, point: vec3f) -> f32 {
+  var raised = stone_field(foot, stone, length(point)).w;
   if (TRACKS != 0u) { raised *= 1.0 - smoothstep(0.0, 0.01, tracks_sink(point)); }
   return raised;
 }
@@ -338,26 +350,20 @@ fn vs_block(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
   var axis = vec2i(0);
   if (at.x == 0 || at.x == n) { edge = select(1, 0, at.x == 0); along = at.y; axis = vec2i(0, 1); }
   else if (at.y == 0 || at.y == n) { edge = select(3, 2, at.y == 0); along = at.x; axis = vec2i(1, 0); }
-  var flat_ = false;
   var step_ = 1;
   if (edge >= 0) {
-    flat_ = (word & (1u << (19u + u32(edge)))) != 0u;
     step_ = 1 << ((word >> (7u + 3u * u32(edge))) & 7u);
   }
   // Both edges meet at a corner, which every block holds.
   if ((at.x == 0 || at.x == n) && (at.y == 0 || at.y == n)) { step_ = 1; }
-  var raised = 0.0;
-  if (!flat_) {
-    let past = along % step_;
-    let low = relief(draw, g - vec2f(axis * past) / f32(sub), out.offset - block_run(out, draw, axis, f32(past) / f32(sub)),
-      out.vertical, out.heightMorph.x, out.heightMorph.y);
-    raised = low;
-    if (past > 0) {
-      let rest = f32(step_ - past) / f32(sub);
-      let high = relief(draw, g + vec2f(axis) * rest, out.offset + block_run(out, draw, axis, rest),
-        out.vertical, out.heightMorph.x, out.heightMorph.y);
-      raised = mix(low, high, f32(past) / f32(step_));
-    }
+  out.stone = stones_of(draw, a, b, c, w);
+  out.foot = out.offset - out.vertical * out.heightMorph.x;
+  let past = along % step_;
+  let low = block_run(draw, axis, f32(past) / f32(sub));
+  var raised = raised_at(out.foot - low, out.stone, out.offset - low);
+  if (past > 0) {
+    let high = block_run(draw, axis, f32(step_ - past) / f32(sub));
+    raised = mix(raised, raised_at(out.foot + high, out.stone, out.offset + high), f32(past) / f32(step_));
   }
   let record = draw & 8191u;
   let skirt = select(0.0, detail.levels[tiles[record].level].z, any((ring < vec2i(0)) & (g <= vec2f(0.0))) || any((ring > vec2i(n)) & (g >= vec2f(f32(QUADS)))));
@@ -407,7 +413,7 @@ fn block_point(draw: u32, g: vec2f, a: vec2i, b: vec2i, c: vec2i, w: vec3f) -> V
 }
 
 // The way `quads` mesh quads go along `axis` on the tile of `draw`, from its corners.
-fn block_run(at: Varyings, draw: u32, axis: vec2i, quads: f32) -> vec3f {
+fn block_run(draw: u32, axis: vec2i, quads: f32) -> vec3f {
   let record = draw & 8191u;
   let c = tiles[record].corner;
   let to = select(2, 1, axis.x == 1);
@@ -788,6 +794,10 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   // Where the far forest covers the ground, it is not lit: only `bare` shows.
   let toAverage = forest_toAverage(cover.x, sunward, in.offset, detail.treeRange);
   let seen = toAverage < 1.0;
+  if (in.stone.x > 0.0) {
+    let rise = stone_field(in.foot, in.stone, length(in.offset)).xyz;
+    ground.normal = normalize(ground.normal - (rise - ground.normal * dot(rise, ground.normal)));
+  }
   var surfaced = Ground(ground.albedo * (1.0 - 0.35 * wet), ground.normal);
   var gloss = roughness;
   var film = 0.0;

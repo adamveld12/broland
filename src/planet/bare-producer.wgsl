@@ -22,7 +22,7 @@ struct Vertex {
 }
 
 @group(0) @binding(1) var<storage, read_write> vertices: array<Vertex>;
-@group(0) @binding(2) var heightOut: texture_storage_2d_array<rg32float, write>;
+@group(0) @binding(2) var heightOut: texture_storage_2d_array<rgba32float, write>;
 @group(0) @binding(3) var albedoOut: texture_storage_2d_array<rgba8unorm, write>;
 @group(0) @binding(4) var normalOut: texture_storage_2d_array<rgba8snorm, write>;
 @group(0) @binding(5) var coverOut: texture_storage_2d_array<rgba8unorm, write>;

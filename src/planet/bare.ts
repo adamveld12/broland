@@ -312,6 +312,18 @@ export class BareField implements GroundField {
     return this.land.body;
   }
 
+  /** No stones: the bare worlds draw no close blocks. */
+  readonly stoneHeight = 0;
+  readonly stoneRidged = 0;
+
+  smoothHeightAt(dir: Vec3): number {
+    return this.heightAt(dir);
+  }
+
+  stonesAt(_dir: Vec3, _h: number, _height: number, _ridged: number): number {
+    return 0;
+  }
+
   heightAt(dir: Vec3): number {
     const height = this.land.heightAt(dir);
     const paint = this.paint?.at(dir);

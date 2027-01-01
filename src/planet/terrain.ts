@@ -5,6 +5,7 @@ import type { PaintStore } from "../paint/store.ts";
 import type { GroundEdges } from "../vector/snapshot.ts";
 import { awayFromHome, BIOMES, biomeAt, climateAt, climateOctaves, paintedShare, smoothstep } from "./biomes.ts";
 import { Landforms } from "./landforms.ts";
+import { MOUNTAIN_STONES, STONE_HEIGHT, STONE_RIDGED, stones } from "./stones.ts";
 import { addPaintedSlope } from "./paint-grid.ts";
 import { hash, makeOctave, sample, sampleSlope, type Octave } from "./noise.ts";
 
@@ -132,12 +133,37 @@ export class CpuHeightField implements HeightField {
   sand = 0;
   wash = 0;
 
+  /** Metres of stones and how ridged, at the point of the last smoothHeightAt. */
+  stoneHeight = 0;
+  stoneRidged = 0;
+
   heightAt(dir: Vec3): number {
+    const h = this.smoothHeightAt(dir);
+    return h + this.stonesAt(dir, h, this.stoneHeight, this.stoneRidged);
+  }
+
+  /** The ground without its stones, which change over decimetres. */
+  smoothHeightAt(dir: Vec3): number {
     const h = this.bareHeight(dir);
     this.pond = Math.min(this.landforms.pond, 1);
     this.sand = this.landforms.sand;
     this.wash = this.landforms.wash;
-    return this.features ? this.features.shape(dir, h, this.bareHeight) : h;
+    // Shaping asks for the ground elsewhere, which would change these.
+    const height = this.stoneHeight, ridged = this.stoneRidged;
+    const shaped = this.features ? this.features.shape(dir, h, this.bareHeight) : h;
+    this.stoneHeight = height;
+    this.stoneRidged = ridged;
+    return shaped;
+  }
+
+  /** What the stones add to ground `h` high: none on the shore, under water, roads or buildings. */
+  stonesAt(dir: Vec3, h: number, height: number, ridged: number): number {
+    let tall = height * smoothstep(0.3, 1, h);
+    if (tall <= 0.005) return 0;
+    const edges = this.features?.edges(dir);
+    if (edges) tall *= smoothstep(0, 2, Math.min(edges.water, edges.roadway, edges.deck, edges.building));
+    const R = this.body.radius;
+    return tall > 0 ? stones(dir[0] * R, dir[1] * R, dir[2] * R, tall, ridged) : 0;
   }
 
   /**
@@ -267,6 +293,15 @@ export class CpuHeightField implements HeightField {
       // Only where the ground is raised or lowered: tiles know of no paint beyond them.
       if (off !== 0) addPaintedSlope(this.body.radius, this.paint!, dir, off, smoothstep(0, 50, Math.abs(off)), slope);
       h = Math.max(h + this.landforms.carve(x, y, z, dir, slope, dig), Math.min(h, 3));
+    }
+    if (landforms) {
+      let tall = 0, ridged = 0;
+      for (let i = 0; i < BIOMES.length; i++) {
+        tall += weights[i] * STONE_HEIGHT[i];
+        ridged += weights[i] * STONE_RIDGED[i];
+      }
+      this.stoneHeight = Math.max(tall, MOUNTAIN_STONES * mount);
+      this.stoneRidged = Math.max(ridged, mount);
     }
     if (h > 6000) h = 6000 + 3000 * Math.tanh((h - 6000) / 3000);
     return Math.min(Math.max(h, this.body.minHeight), this.body.maxHeight);

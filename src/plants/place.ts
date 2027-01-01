@@ -155,6 +155,8 @@ export class CellBuilder {
   private readonly bucketOf = new Uint8Array(MAX_CAPACITY);
   private readonly cursor = new Uint16Array(RANK_BUCKETS);
   private readonly heights = new Float64Array((MAX_GRID + 1) ** 2);
+  private readonly stoneHeights = new Float64Array((MAX_GRID + 1) ** 2);
+  private readonly stoneRidges = new Float64Array((MAX_GRID + 1) ** 2);
   private readonly temperature = new Float64Array((COARSE + 1) ** 2);
   /** Metres the ground lies below its surroundings, at coarse nodes in the mountains. */
   private readonly hollow = new Float64Array((COARSE + 1) ** 2);
@@ -236,7 +238,9 @@ export class CellBuilder {
   private sampleNode(node: number): void {
     const side = this.grid + 1;
     const a = node % side, b = (node / side) | 0;
-    this.heights[node] = this.heightField.heightAt(this.direction(a / this.grid, b / this.grid));
+    this.heights[node] = this.heightField.smoothHeightAt(this.direction(a / this.grid, b / this.grid));
+    this.stoneHeights[node] = this.heightField.stoneHeight;
+    this.stoneRidges[node] = this.heightField.stoneRidged;
   }
 
   /** Biomes and temperature on the coarse grid, once all heights are known. */
@@ -257,8 +261,8 @@ export class CellBuilder {
   /** Mean height at four points around (fx, fy). */
   private ringHeight(fx: number, fy: number): number {
     const reach = HOLLOW_REACH / this.spec.size;
-    return 0.25 * (this.heightField.heightAt(this.direction(fx - reach, fy)) + this.heightField.heightAt(this.direction(fx + reach, fy))
-      + this.heightField.heightAt(this.direction(fx, fy - reach)) + this.heightField.heightAt(this.direction(fx, fy + reach)));
+    return 0.25 * (this.heightField.smoothHeightAt(this.direction(fx - reach, fy)) + this.heightField.smoothHeightAt(this.direction(fx + reach, fy))
+      + this.heightField.smoothHeightAt(this.direction(fx, fy - reach)) + this.heightField.smoothHeightAt(this.direction(fx, fy + reach)));
   }
 
   private setOrigin(): void {
@@ -378,8 +382,11 @@ export class CellBuilder {
     }
     const cold = weights[BOREAL] + weights[TUNDRA] > 0;
     // A height taken from the grid leaves the dunes, washes and ponds to be looked up.
-    const height = spec.grid ? this.lerp(this.heights, spec.grid, fx, fy) : this.heightField.heightAt(dir);
-    if (spec.grid && (cold || weights[DESERT] > 0)) this.heightField.heightAt(dir);
+    const ground = spec.grid ? this.lerp(this.heights, spec.grid, fx, fy) : this.heightField.smoothHeightAt(dir);
+    const stoneHeight = spec.grid ? this.lerp(this.stoneHeights, spec.grid, fx, fy) : this.heightField.stoneHeight;
+    const stoneRidged = spec.grid ? this.lerp(this.stoneRidges, spec.grid, fx, fy) : this.heightField.stoneRidged;
+    const height = ground + this.heightField.stonesAt(dir, ground, stoneHeight, stoneRidged);
+    if (spec.grid && (cold || weights[DESERT] > 0)) this.heightField.smoothHeightAt(dir);
     const { pond, sand, wash } = this.heightField;
     if (biome === DESERT) {
       if (THIRSTY.has(id) && wash < 0.3 && water > THIRST_REACH) return;

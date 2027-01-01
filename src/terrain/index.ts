@@ -22,10 +22,10 @@ import { lineIndices, wire, wirePipeline, WIRE_COLOURS } from "../wireframe.ts";
 
 /** Tile slots; the larger number needs as many texture array layers, and buys one level more on a living world. */
 const SLOTS = 512;
-const FINE_SLOTS = 1536;
+const FINE_SLOTS = 1024;
 /** Metres from the camera, near the ground, within which a living world shows levels 19 and 18. */
-const LEVEL_19_REACH = 150;
-const LEVEL_18_REACH = 750;
+const LEVEL_19_REACH = 100;
+const LEVEL_18_REACH = 500;
 /** A tile costs about 0.3 ms of GPU time, most of it its detail samples, plus its tree discs. */
 const TILES_PER_FRAME = 6;
 /** Of those, how many outdated tiles may take while missing ones wait. */
@@ -66,8 +66,6 @@ export interface TerrainOptions {
   ocean: OceanSurface;
   /** Ruts in the ground around the camera. */
   tracks: TrackWindow;
-  /** Metres to the nearest roadway or deck, where the ground stays flat. */
-  built?: (dir: Vec3) => number;
 }
 
 /** The triangles of a grid of `side` vertices a side, wound as the terrain's. */
@@ -214,10 +212,9 @@ export class Terrain {
     this.recordKeys = new Float64Array(records).fill(-1);
     // A split adds at most four instances; the slack covers the splits already under way.
     this.blockStart = slots + 64;
-    const relief = fine && device.limits.maxSampledTexturesPerShaderStage >= 18;
-    this.listData = new Uint32Array(this.blockStart + (relief ? 2 * MAX_BLOCKS : 0));
+    this.listData = new Uint32Array(this.blockStart + (fine ? 2 * MAX_BLOCKS : 0));
     this.blocked = new Uint32Array(slots + 64);
-    this.blocks = relief ? new Blocks(body.radius, this.camera, options.built ?? (() => Infinity)) : null;
+    this.blocks = fine ? new Blocks(body.radius, this.camera) : null;
     this.runs = new Uint32Array(slots + 64);
     this.born = new Float64Array(slots);
     this.tiles = new Array(slots);
@@ -240,7 +237,7 @@ export class Terrain {
         GPUTextureUsage.COPY_DST | GPUTextureUsage.COPY_SRC,
     });
     this.textures = {
-      height: texture("rg32float", TILE_TEXELS), albedo: texture("rgba8unorm", TILE_FINE_TEXELS),
+      height: texture("rgba32float", TILE_TEXELS), albedo: texture("rgba8unorm", TILE_FINE_TEXELS),
       normal: texture("rgba8snorm", TILE_FINE_TEXELS), cover: texture("rgba8unorm", TILE_FINE_TEXELS),
     };
     const view = (t: GPUTexture) => t.createView({ dimension: "2d-array" });
@@ -269,11 +266,11 @@ export class Terrain {
       entries: [
         { binding: 0, visibility: V, buffer: { type: "read-only-storage" } },
         { binding: 1, visibility: V, texture: { sampleType: "unfilterable-float", viewDimension: "2d-array" } },
-        { binding: 2, visibility: relief ? V | F : F, texture: { viewDimension: "2d-array" } },
-        { binding: 3, visibility: relief ? V | F : F, texture: { viewDimension: "2d-array" } },
-        { binding: 4, visibility: V | F, sampler: {} },
+        { binding: 2, visibility: F, texture: { viewDimension: "2d-array" } },
+        { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
+        { binding: 4, visibility: F, sampler: {} },
         { binding: 5, visibility: V | F, buffer: { type: "uniform" } },
-        { binding: 6, visibility: relief ? V | F : F, texture: { viewDimension: "2d-array" } },
+        { binding: 6, visibility: F, texture: { viewDimension: "2d-array" } },
         { binding: 7, visibility: V, buffer: { type: "read-only-storage" } },
         { binding: 8, visibility: F, texture: {} },
         { binding: 9, visibility: F, sampler: {} },
@@ -376,7 +373,7 @@ export class Terrain {
       this.heights[2 * slot + 1] = max;
       if (latest) this.lowest[slot] = min;
     });
-    this.fixedBytes = slots * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
+    this.fixedBytes = slots * (TILE_TEXELS * TILE_TEXELS * 16 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
       // The grain texture and its mips.
       + (grain.width * grain.height * 4 * 4) / 3
       + this.records.size + this.list.buffer.size + this.indices.size + this.detail.buffer.size;
@@ -397,7 +394,6 @@ export class Terrain {
    * is regenerated in place when in view, fine to coarse.
    */
   invalidate(regions: readonly ChangedRegion[]): void {
-    this.blocks?.forget();
     for (let slot = 0; slot < this.slots; slot++) {
       if (this.cache.keyOf(slot) < 0) continue;
       const { face, level, x, y } = this.tiles[slot];
@@ -695,7 +691,7 @@ export class Terrain {
     this.stats.tilesByLevel[level]++;
     // Stand-ins keep to the mesh: they last a few frames.
     if (this.blocks && fade !== STAND_IN && level >= this.finest - 1 && this.blocks.near(distance)
-      && this.blocks.add(face, level, x, y, key, this.heights[2 * slot], this.heights[2 * slot + 1], entry, land)) {
+      && this.blocks.add(face, level, x, y, this.heights[2 * slot], this.heights[2 * slot + 1], entry, land)) {
       this.blocked[this.blockedCount++] = entry;
     } else {
       this.runOf(land);

@@ -96,7 +96,7 @@ export const MAX_LEVEL = 19;
  * TILE_TEXELS wide, the others TILE_FINE_TEXELS.
  */
 export interface TileTextures {
-  /** rg32float: r = height, g = the parent mesh's height, for blending. */
+  /** rgba32float: r = height, g = the parent mesh's height, for blending; b = metres of stones on it, a = how ridged. */
   readonly height: GPUTexture;
   /** rgba8unorm: rgb = linear albedo, a = roughness. */
   readonly albedo: GPUTexture;

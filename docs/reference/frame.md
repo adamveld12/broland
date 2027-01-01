@@ -21,7 +21,7 @@ How one frame is made: the device, the targets, the order of passes, timing and 
 |---|---|
 | Requirement | `navigator.gpu`, which needs a secure context (https or localhost) |
 | Adapter | `powerPreference: "high-performance"` |
-| Required limit | `maxTextureArrayLayers` 512; the page stops if the adapter has fewer. 1536 is asked for where the adapter has it, for one more [terrain](terrain.md) level, and 18 `maxSampledTexturesPerShaderStage` for its close relief |
+| Required limit | `maxTextureArrayLayers` 512; the page stops if the adapter has fewer. 1024 is asked for where the adapter has it, for one more [terrain](terrain.md) level |
 | Other limits | WebGPU defaults |
 | Features, used if present | `timestamp-query`, `float32-filterable` |
 | Canvas | preferred format, `alphaMode: "opaque"` |
@@ -165,7 +165,7 @@ Other scaling done by the systems themselves:
 
 | System | What scales | Detail |
 |---|---|---|
-| Terrain | tile split distance, 1.6 to 2 | keeps tile demand within the 512 or 1536 slots; [Terrain](terrain.md) |
+| Terrain | tile split distance, 1.6 to 2 | keeps tile demand within the 512 or 1024 slots; [Terrain](terrain.md) |
 | Ocean | simulation stops when waves are too small to see from high up | [Ocean](ocean.md) |
 | Clouds, aerial haze, shafts, bloom | half resolution | [Clouds](clouds.md), [Sky](sky-and-atmosphere.md) |
 | Rain and snow | drop and splash counts follow the rate | [Rain and snow](rain-and-snow.md) |
@@ -205,7 +205,7 @@ Exported by `src/contracts.ts`:
 | 1920 | px | Default greatest canvas width | `src/shell/video.ts` |
 | 16.6 | ms | Render scale target | `src/shell/adaptive.ts` |
 | 0.5 to 2 | | Render scale range, scene width over canvas width | `src/shell/adaptive.ts`, `src/main.ts` |
-| 512 / 1536 | layers | Texture array layers required / asked for | `src/shell/device.ts` |
+| 512 / 1024 | layers | Texture array layers required / asked for | `src/shell/device.ts` |
 
 ## Cost
 

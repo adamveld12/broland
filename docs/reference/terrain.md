@@ -43,13 +43,13 @@ Each frame, starting from the six root tiles:
 
 Tiles are drawn near to far, as they are visited: the camera's face first, and of four children the one on the camera's side first. Ground behind drawn ground then fails the depth test before it is shaded.
 
-`split` goes down by 0.4 % per frame when more than 488 of 512 slots (1464 of 1536) are wanted and up by 0.1 % per frame below 400 (1200), so that the finest tiles always fit the cache. At its lowest, the reaches of levels 19 and 18 shrink instead.
+`split` goes down by 0.4 % per frame when more than 488 of 512 slots (976 of 1024) are wanted and up by 0.1 % per frame below 400 (800), so that the finest tiles always fit the cache. At its lowest, the reaches of levels 19 and 18 shrink instead.
 
 ### Production and cache
 
 | Item | Value |
 | --- | --- |
-| Cache slots | 1536 on a living world where the adapter allows 1536 texture array layers, else 512; least recently used replaced, root tiles stay |
+| Cache slots | 1024 on a living world where the adapter allows 1024 texture array layers, else 512; least recently used replaced, root tiles stay |
 | Tiles produced per frame | 6 (the first frame makes all 6 roots) |
 | Of those, outdated tiles while others are missing | 3 |
 | Order for missing tiles | coarsest level first, then nearest |
@@ -110,9 +110,11 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 
 ### Close relief (`blocks.ts`, `vs_block`)
 
-On a living world with 1536 slots, and where the device allows 18 sampled textures a shader stage, tiles of levels 18 and 19 that come within 180 m are drawn in blocks of 16 × 16 mesh quads. A block's quads are cut by its distance, so that vertices are about 4.8 cm apart to 10 m, 9.6 cm to 30 m and 19 cm beyond. Blocks out of view are left out.
+On a living world with 1024 slots, tiles of levels 18 and 19 that come within 180 m are drawn in blocks of 16 × 16 mesh quads. A block's quads are cut by its distance, so that vertices are about 4.8 cm apart to 10 m, 9.6 cm to 30 m and 19 cm beyond. Blocks out of view are left out.
 
-The added vertices are raised by the 1 m and 25 cm shapes that light the ground: up to about 11 cm on rock, 6 to 7 cm on soil, grass and gravel, nothing on snow, sand, paving, water or beside roads. The 25 cm shape fades out between 7 and 10 m, and all of it between 150 and 180 m. The ground you stand on does not include it. Where a coarser block adjoins, the finer one takes its straight line along the edge.
+The added vertices are raised by the stones of `src/planet/stones.ts`: value noise with cells of 1 m, 50 cm and 25 cm, from smooth lumps to sharp ridges. How tall and how ridged depends on the biomes and mountains, is worked out with the tile and kept in the height texture: up to 40 cm on alpine ground and mountains, about 12 cm on boreal, tundra and shrub ground, 7 to 9 cm elsewhere, 3 cm in wetland, none under water, on the shore, or where a river, road or building shapes the ground. The pixel's normal takes the same noise's slope. The 25 cm shapes give way to their mean from 8 to 11 m, the 50 cm ones from 25 to 35 m, and all of it fades out between 150 and 180 m. Where a coarser block adjoins, the finer one takes its straight line along the edge.
+
+`CpuHeightField.heightAt` includes the stones, so walking, vehicles, ruts and plants stand on them; `smoothHeightAt` leaves them out.
 
 ## Constants that matter
 
@@ -122,8 +124,8 @@ The added vertices are raised by the 1 m and 25 cm shapes that light the ground:
 | 4 | samples per quad | `TILE_SPLIT` | `src/contracts.ts` |
 | 64, 256 | cells, texels per side | grain texture | `src/terrain/grain.ts` |
 | 19 | level | `MAX_LEVEL` | `src/contracts.ts` |
-| 512 / 1536 | tiles | cache `SLOTS` / `FINE_SLOTS` | `src/terrain/index.ts` |
-| 150, 750 | m | `LEVEL_19_REACH`, `LEVEL_18_REACH`: how far those levels show near the ground | `src/terrain/index.ts` |
+| 512 / 1024 | tiles | cache `SLOTS` / `FINE_SLOTS` | `src/terrain/index.ts` |
+| 100, 500 | m | `LEVEL_19_REACH`, `LEVEL_18_REACH`: how far those levels show near the ground | `src/terrain/index.ts` |
 | 6 / 3 | tiles per frame | production / outdated | `src/terrain/index.ts` |
 | 15 | frames | `FADE_FRAMES` | `src/terrain/index.ts` |
 | 1.6 – 2 | tile sizes | `MIN_SPLIT`, `MAX_SPLIT` | `src/terrain/quadtree.ts` |
@@ -137,6 +139,6 @@ The added vertices are raised by the 1 m and 25 cm shapes that light the ground:
 ## Limits
 
 - At most 6 tiles are made per frame, so fast movement shows coarse stand-ins for a moment.
-- Level 19 is the finest mesh on a living world with 1536 slots, and 18 with 512. On a world without a sea it is the first level with tiles of 52 m or less (17 on Luna and Mars), on a moon that is not round 13 m or less (11 on Phobos, 10 on Deimos); smaller detail is shading only.
+- Level 19 is the finest mesh on a living world with 1024 slots, and 18 with 512. On a world without a sea it is the first level with tiles of 52 m or less (17 on Luna and Mars), on a moon that is not round 13 m or less (11 on Phobos, 10 on Deimos); smaller detail is shading only.
 - With 512 slots the ground under you (`CpuHeightField`) still has the metre-wide relief that only level 19 can draw, so the two differ by up to about 10 cm more.
 - The mesh is linear between vertices and can differ from the smooth CPU surface ([why](../explanation/planet-scale.md)).

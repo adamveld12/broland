@@ -2,7 +2,7 @@
  * The close relief: tiles near the camera are drawn in blocks, each cut finer
  * the nearer it is, whose vertices vs_block of terrain.wgsl raises.
  */
-import { FACE_AXIS, FACE_U, FACE_V, TILE_QUADS, type Vec3 } from "../contracts.ts";
+import { FACE_AXIS, FACE_U, FACE_V, TILE_QUADS } from "../contracts.ts";
 import type { Camera } from "./quadtree.ts";
 
 /** Metres by which the relief has faded out: full to 30 m short of it. */
@@ -25,24 +25,16 @@ export class Blocks {
   total = 0;
   private readonly lists = Array.from({ length: 2 * SUBS }, () => new Uint32Array(2 * MAX_BLOCKS));
   private readonly counts = new Uint32Array(2 * SUBS);
-  /** Whether a road or a deck crosses a block, by tile and block; of the ground as built. */
-  private readonly flat = new Map<number, boolean>();
   private readonly dir: [number, number, number] = [0, 0, 0];
   /** Sphere about the block last placed, from the planet's centre, and its distance. */
   private x = 0; private y = 0; private z = 0; private away = 0; private half = 0;
 
-  /** `built` gives the metres to the nearest roadway or deck. */
-  constructor(private readonly radius: number, private readonly camera: Camera, private readonly built: (dir: Vec3) => number) {}
+  constructor(private readonly radius: number, private readonly camera: Camera) {}
 
   reset(): void {
     this.counts.fill(0);
     this.total = 0;
     this.runs.length = 0;
-  }
-
-  /** The ground has changed. */
-  forget(): void {
-    this.flat.clear();
   }
 
   /** Whether any of a tile comes near enough to be drawn in blocks. */
@@ -54,7 +46,7 @@ export class Blocks {
    * Adds the blocks of a tile, whose ground lies between heights `lo` and `hi`,
    * that are in view; false if there is no room, and the tile is drawn whole.
    */
-  add(face: number, level: number, x: number, y: number, key: number, lo: number, hi: number, draw: number, land: boolean): boolean {
+  add(face: number, level: number, x: number, y: number, lo: number, hi: number, draw: number, land: boolean): boolean {
     if (this.total + PER_SIDE * PER_SIDE > MAX_BLOCKS) return false;
     const side = 2 / 2 ** level / PER_SIDE;
     const quad = (this.radius * side) / BLOCK;
@@ -65,7 +57,7 @@ export class Blocks {
         const u = -1 + (x * PER_SIDE + bx + 0.5) * side, v = -1 + (y * PER_SIDE + by + 0.5) * side;
         this.place(face, u, v, side, ground);
         if (!this.camera.inView(this.x * middle, this.y * middle, this.z * middle, Math.hypot(this.half, (hi - lo) / 2) + 1)) continue;
-        const sub = this.isFlat(key * 16 + by * PER_SIDE + bx) ? 0 : this.subOf(quad);
+        const sub = this.subOf(quad);
         let word = bx | (by << 2) | (sub << 4);
         for (let edge = 0; edge < 4; edge++) {
           const du = edge === 0 ? -side : edge === 1 ? side : 0, dv = edge === 2 ? -side : edge === 3 ? side : 0;
@@ -73,12 +65,6 @@ export class Blocks {
           // Neighbours of another level have other quads, but the same metres between vertices.
           const other = this.subOf(quad);
           if (other < sub) word |= (sub - other) << (7 + 3 * edge);
-          // Flat ground beyond, seen only within a tile: across one, the neighbour's key is not at hand.
-          const nx = bx + Math.sign(du), ny = by + Math.sign(dv);
-          if (nx >= 0 && nx < PER_SIDE && ny >= 0 && ny < PER_SIDE) {
-            this.place(face, u + du, v + dv, side, ground);
-            if (this.isFlat(key * 16 + ny * PER_SIDE + nx)) word |= 1 << (19 + edge);
-          }
         }
         const list = 2 * sub + (land ? 1 : 0);
         const at = 2 * this.counts[list]++;
@@ -120,15 +106,5 @@ export class Blocks {
       if (near < reach) return Math.min(SUBS - 1, Math.max(0, Math.round(Math.log2(quad / spacing))));
     }
     return 0;
-  }
-
-  /** Of the block last placed: a road or deck mesh lies 2 cm above its ground, which relief would pierce. */
-  private isFlat(key: number): boolean {
-    let flat = this.flat.get(key);
-    if (flat === undefined) {
-      flat = this.built(this.dir) < this.half;
-      this.flat.set(key, flat);
-    }
-    return flat;
   }
 }
