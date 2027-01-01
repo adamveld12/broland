@@ -110,7 +110,7 @@ A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, til
 
 ### Close relief (`blocks.ts`, `vs_block`)
 
-On a living world with 1024 slots, tiles of levels 18 and 19 that come within 180 m are drawn in blocks of 16 × 16 mesh quads. A block's quads are cut by its distance, so that vertices are about 4.8 cm apart to 10 m, 9.6 cm to 30 m and 19 cm beyond. Blocks out of view are left out.
+On a living world with 1024 slots, tiles of levels 18 and 19 that come within 180 m are drawn in blocks of 16 × 16 mesh quads. A block's quads are cut by its distance, so that vertices are about 4.8 cm apart to 10 m, 9.6 cm to 30 m, 19 cm to 60 m and 38 cm beyond. Blocks out of view are left out.
 
 The added vertices are raised by the stones of `src/planet/stones.ts`: value noise with cells of 1 m, 50 cm and 25 cm, from smooth lumps to sharp ridges. How tall and how ridged depends on the biomes and mountains, is worked out with the tile and kept in the height texture. They are up to 40 cm on alpine ground and mountains, about 12 cm on boreal, tundra and shrub ground, 7 to 9 cm elsewhere, 3 cm in wetland, none under water, on the shore, or where a river, lake or road shapes the ground. The pixel's normal takes the same noise's slope. The 25 cm shapes give way to their mean from 8 to 11 m, the 50 cm ones from 25 to 35 m, and all of it fades out between 150 and 180 m. Where a coarser block adjoins, the finer one takes its straight line along the edge.
 

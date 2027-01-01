@@ -8,7 +8,7 @@ import type { Camera } from "./quadtree.ts";
 /** Metres by which the relief has faded out: full to 30 m short of it. */
 export const CLOSE_END = 180;
 /** Metres between vertices, up to each distance from the camera. */
-const GRADES: readonly (readonly [number, number])[] = [[10, 0.048], [30, 0.096], [CLOSE_END, 0.19]];
+const GRADES: readonly (readonly [number, number])[] = [[10, 0.048], [30, 0.096], [60, 0.19], [CLOSE_END, 0.38]];
 /** Mesh quads per block side, as BLOCK in terrain.wgsl. */
 const BLOCK = 16;
 const PER_SIDE = TILE_QUADS / BLOCK;
