@@ -20,6 +20,7 @@ import { Simulators } from "./sim/index.ts";
 import { Studio } from "./studio/index.ts";
 import { SettingsTab } from "./studio/settings.ts";
 import { TESTING, TestPage } from "./testing.ts";
+import { wireSwitches } from "./wireframe.ts";
 import type { Driven, Sky } from "./world/index.ts";
 
 async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> {
@@ -75,6 +76,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const hud = new Hud(ui, game);
   const debug = new DebugHud(ui, perf);
   const orbits = new OrbitLines(device, HOME, placed, uniforms, canvas, ui, debug.body);
+  wireSwitches(debug.body);
   const timeControl = new TimeControl(hud.controls, game);
   const studio = new Studio({ canvas, ui, corner: hud.corner, navigator, game });
   const pacer = new FramePacer(device.queue);

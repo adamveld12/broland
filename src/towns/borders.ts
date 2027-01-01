@@ -12,6 +12,7 @@ import { CLEAR, PIECE, piecesIn, SHORTEST, YARD } from "./lines.ts";
 import { Plane } from "./plane.ts";
 import { SQUARE, Squares, tile, type Ground, type Tile, type TileMesh } from "./squares.ts";
 import type { Border, Standing } from "./types.ts";
+import { drawTriangles, wire } from "../wireframe.ts";
 
 /** Hedges are drawn this far, and from no higher, metres; fences less far. As in borders.wgsl. */
 const REACH = 5000;
@@ -320,7 +321,7 @@ export class BorderLines extends Squares<Square, Mesh> {
             if (!bound) pass.setVertexBuffer(1, buffer);
             bound = true;
             const range = this.ranges[detail][type];
-            pass.draw(range.count, to - from, range.first, from);
+            drawTriangles(pass, !cascade && wire.towns, range.count, to - from, range.first, from);
           }
           from = first;
           to = first + count;

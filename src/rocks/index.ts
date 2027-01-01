@@ -12,6 +12,7 @@ import type { Colour } from "../sky/air.ts";
 import { Mirror, splitPosition } from "../upload.ts";
 import source from "./rocks.wgsl" with { type: "text" };
 import { makeShapes, SHAPES, VERTICES } from "./shapes.ts";
+import { drawTriangles, sequenceLines, wire, wirePipeline } from "../wireframe.ts";
 
 /** Cells to which the stones of a level are drawn. */
 const REACH = 26;
@@ -54,6 +55,11 @@ export class Rocks implements ShadowCaster {
   private readonly caster: GPURenderPipeline;
   private near = false;
 
+  private readonly device: GPUDevice;
+  private readonly makeWire: () => GPURenderPipeline;
+  /** The wireframe's pipeline, once shown. */
+  private lines: GPURenderPipeline | null = null;
+
   constructor(device: GPUDevice, private readonly land: Land, stone: Colour, frameLayout: GPUBindGroupLayout, private readonly lighting: Lighting, casterLayout: GPUBindGroupLayout) {
     this.levels = land.stony.map((level) => ({ ...level, slots: new Map(), from: [Infinity, 0, 0], waiting: [] }));
     const buffer = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage: usage | GPUBufferUsage.COPY_DST });
@@ -78,14 +84,17 @@ export class Rocks implements ShadowCaster {
     const split = code.indexOf("@group(0) @binding(0) var<uniform> cascade");
     const depth: GPUDepthStencilState = { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" };
     const module = device.createShaderModule({ label: "rocks", code: `${bodyWgsl(land.body)}${frameShader}\n${lighting.wgsl}\n${code.slice(0, split)}` });
-    this.pipeline = device.createRenderPipeline({
+    const describe: GPURenderPipelineDescriptor = {
       label: "rocks",
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, lighting.layout] }),
       vertex: { module, entryPoint: "vs" },
       fragment: { module, entryPoint: "fs", targets: [{ format: HDR_FORMAT }] },
       primitive: { topology: "triangle-list", cullMode: "back" },
       depthStencil: depth,
-    });
+    };
+    this.pipeline = device.createRenderPipeline(describe);
+    this.makeWire = () => wirePipeline(device, describe, "terrain");
+    this.device = device;
     const shadow = device.createShaderModule({ label: "rock shadows", code: code.slice(0, code.indexOf("struct Varyings")) + code.slice(split) });
     this.caster = device.createRenderPipeline({
       label: "rock shadows",
@@ -189,10 +198,12 @@ export class Rocks implements ShadowCaster {
   /** With the ground, in the pass whose group 0 is the frame. */
   draw(pass: GPURenderPassEncoder): void {
     if (!this.near || this.count === 0) return;
-    pass.setPipeline(this.pipeline);
+    const lined = wire.terrain;
+    pass.setPipeline(lined ? (this.lines ??= this.makeWire()) : this.pipeline);
+    if (lined) pass.setIndexBuffer(sequenceLines(this.device, VERTICES), "uint32");
     pass.setBindGroup(1, this.group);
     pass.setBindGroup(2, this.lighting.bindGroup);
-    pass.draw(VERTICES, this.count);
+    drawTriangles(pass, lined, VERTICES, this.count);
   }
 
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {

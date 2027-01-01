@@ -55,6 +55,8 @@ override TRACKS: u32 = 0u;
 // For tiles with no ground below sea level: the sea's shading is compiled out,
 // which spares about half the terrain's GPU time, as it is large.
 override LAND: bool = false;
+// What the debug HUD shows as wireframe instead: 1 the land, 2 the water.
+override HIDE: u32 = 0u;
 // Patch quads per side of a mesh quad.
 const SUB = ${SUB}u;
 
@@ -714,6 +716,7 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   // The shore is cut per pixel from the interpolated height.
   let water = select(0.0, saturate(-h / max(SHORE_DEPTH, heightWidth)), SEA && !LAND);
   if (ocean_WAKE && water > 0.0 && ocean_inHull(in.offset)) { discard; }
+  if ((HIDE == 1u && water < 0.5) || (HIDE == 2u && water >= 0.5)) { discard; }
   var color = vec3f(0.0);
   if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, dx, dy, sunPixels); }
   if (water > 0.0) {
@@ -721,4 +724,16 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, up, max(-h, 0.0), color, rain_rings(in.offset, up, footprint)), water);
   }
   return vec4f(color, 1.0);
+}
+
+// The wireframe of the land and the water, in their own colours. Its HIDE is
+// what is drawn solid, and so left out here.
+override LAND_R: f32 = 0.0; override LAND_G: f32 = 0.0; override LAND_B: f32 = 0.0;
+override WATER_R: f32 = 0.0; override WATER_G: f32 = 0.0; override WATER_B: f32 = 0.0;
+
+@fragment
+fn fs_wire(in: Varyings) -> @location(0) vec4f {
+  let water = SEA && in.heightMorph.x < 0.0;
+  if ((HIDE == 1u && !water) || (HIDE == 2u && water)) { discard; }
+  return vec4f(select(vec3f(LAND_R, LAND_G, LAND_B), vec3f(WATER_R, WATER_G, WATER_B), water), 1.0);
 }

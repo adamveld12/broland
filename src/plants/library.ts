@@ -121,7 +121,7 @@ export class Library {
     const { device } = this;
     this.atlas ??= createAtlas(device, flora.atlas);
     this.vertices ??= device.createBuffer({ label: "plant vertices", size: flora.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
-    this.indices ??= device.createBuffer({ label: "plant indices", size: flora.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    this.indices ??= device.createBuffer({ label: "plant indices", size: flora.indices.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     if (this.tile < this.atlas.layers) {
       this.atlas.write(this.tile, TILES_PER_FRAME);
       this.tile += TILES_PER_FRAME;

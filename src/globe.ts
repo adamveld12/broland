@@ -59,6 +59,7 @@ import type { Weather } from "./weather/index.ts";
 import { LocalAir, newPlace } from "./weather/local.ts";
 import { Wind } from "./wind/index.ts";
 import { World } from "./world/index.ts";
+import { wire, wireExposure } from "./wireframe.ts";
 
 /** What outlives a world, and every world uses. */
 export interface Shared {
@@ -206,7 +207,7 @@ export const SPACE = 50_000;
  * What shades heavily and has few edges is drawn with one sample: WebKit runs
  * a fragment shader once for every sample. What is thin follows with four.
  */
-function drawScene({ uniforms, targets, perf }: Shared, encoder: GPUCommandEncoder, ground: (pass: GPURenderPassEncoder) => void, thin: ((pass: GPURenderPassEncoder) => void) | null, cover: ((pass: GPURenderPassEncoder) => void) | null = null): void {
+function drawScene({ uniforms, targets, perf }: Shared, encoder: GPUCommandEncoder, exposure: number, ground: (pass: GPURenderPassEncoder) => void, thin: ((pass: GPURenderPassEncoder) => void) | null, cover: ((pass: GPURenderPassEncoder) => void) | null = null): void {
   if (cover) {
     perf.stage("tree cover pass");
     const pass = targets.beginCover(encoder);
@@ -222,12 +223,14 @@ function drawScene({ uniforms, targets, perf }: Shared, encoder: GPUCommandEncod
   });
   if (cover) targets.drawCover(base);
   base.setBindGroup(0, uniforms.bindGroup);
+  wireExposure(base, exposure);
   ground(base);
   base.end();
   if (!thin) return;
   perf.stage("sample pass");
   const pass = targets.beginSamples(encoder);
   pass.setBindGroup(0, uniforms.bindGroup);
+  wireExposure(pass, exposure);
   thin(pass);
   pass.end();
   perf.stage("depth resolve");
@@ -581,8 +584,8 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },
     draw(encoder, view) {
-      const covering = plants.coverPays(view.altitudeGround) && plants.inView;
-      drawScene(shared, encoder, (pass) => {
+      const covering = !wire.plants && plants.coverPays(view.altitudeGround) && plants.inView;
+      drawScene(shared, encoder, sky.exposure, (pass) => {
         perf.stage("· terrain");
         terrain.draw(pass);
         perf.stage("· roads");
@@ -769,7 +772,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },
     draw(encoder, view) {
-      drawScene(shared, encoder, (pass) => {
+      drawScene(shared, encoder, sky.exposure, (pass) => {
         perf.stage("· terrain");
         terrain.draw(pass);
         perf.stage("· rocks");

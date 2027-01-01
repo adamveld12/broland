@@ -78,6 +78,16 @@ The key under Esc, marked backquote and tilde, shows and hides it (`src/shell/de
 
 **Orbits and spheres** draws each body's equator, poles, sphere of influence and orbit ([The frame](frame.md)).
 
+Under it, **Wireframe** switches draw a kind of thing as the edges of its triangles, each kind in a colour of its own (`src/wireframe.ts`). They stay on when the HUD is shut. Shadows are cast as ever.
+
+| Switch | Shows as lines |
+|---|---|
+| Terrain | The ground's tiles, and a moon's or Mars's rocks |
+| Trees and plants | Meshes near by, and the quads of the far ones, of which only a zigzag of each shows |
+| Roads and rivers | Roads with their bridges, and rivers |
+| Ocean and lakes | The sea and the lakes |
+| Towns | Buildings, and borders of plots |
+
 The table gives each stage of the frame its CPU and GPU time in milliseconds ([The frame](frame.md#timing)). A page without the engine, as the flight lab is, shows the frame times and `n/a` for the rest.
 
 ### Markers (N)

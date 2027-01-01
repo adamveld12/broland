@@ -15,6 +15,7 @@ import frameShader from "../frame.wgsl" with { type: "text" };
 import { LAYER_GRASS, LAYER_TREE, RANK_BUCKETS } from "./place.ts";
 import { VERTEX_STRIDE } from "./shared.ts";
 import treeShader from "./tree.wgsl" with { type: "text" };
+import { lineIndices, wire, wirePipeline } from "../wireframe.ts";
 
 /** Trees nearer than this cast leafy shadows from their meshes; farther ones cast from their views. */
 export const CAST_REACH = 60;
@@ -58,6 +59,12 @@ export class Near {
   private readonly cullGroups: GPUBindGroup[];
   private readonly meshPipelines: GPURenderPipeline[];
   private readonly castPipeline: GPURenderPipeline;
+  private readonly device: GPUDevice;
+  private readonly makeWires: () => GPURenderPipeline[];
+  /** The wireframe's pipelines, once shown. */
+  private wires: GPURenderPipeline[] | null = null;
+  /** Whether the draws of the levels that are seen count the indices of lines. */
+  private lined = false;
 
   constructor(device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
     const buffer = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
@@ -127,7 +134,7 @@ export class Near {
     }];
     const depthStencil: GPUDepthStencilState = { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" };
     const layout = device.createPipelineLayout({ bindGroupLayouts: [scene.frameLayout, scene.groupLayout, scene.lighting.layout] });
-    this.meshPipelines = constants.map((c, layer) => device.createRenderPipeline({
+    const meshes: GPURenderPipelineDescriptor[] = constants.map((c, layer) => ({
       label: "plant meshes",
       layout,
       vertex: { module, entryPoint: "vs", constants: { ...c, TREES: layer === LAYER_TREE ? 1 : 0 }, buffers: vertexBuffers },
@@ -136,6 +143,9 @@ export class Near {
       depthStencil,
       multisample: { count: SCENE_SAMPLES },
     }));
+    this.meshPipelines = meshes.map((describe) => device.createRenderPipeline(describe));
+    this.makeWires = () => meshes.map((describe) => wirePipeline(device, describe, "plants"));
+    this.device = device;
     this.castPipeline = device.createRenderPipeline({
       label: "leafy shadows",
       layout: device.createPipelineLayout({ bindGroupLayouts: [scene.casterLayout, scene.groupLayout] }),
@@ -254,8 +264,12 @@ export class Near {
   draw(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
     this.bind(pass);
     const { species } = this.library.loaded!;
+    const lined = wire.plants;
+    if (lined !== this.lined) this.line(lined);
+    if (lined) pass.setIndexBuffer(lineIndices(this.device, this.library.loaded!.indices!, "uint16"), "uint32");
+    const pipelines = lined ? (this.wires ??= this.makeWires()) : this.meshPipelines;
     for (let layer = 0; layer < this.layers.length; layer++) {
-      pass.setPipeline(this.meshPipelines[layer]);
+      pass.setPipeline(pipelines[layer]);
       pass.setBindGroup(1, groups[layer]);
       for (let id = 0; id < species.length; id++) {
         if (species[id].layer !== layer) continue;
@@ -264,6 +278,20 @@ export class Near {
         }
       }
     }
+  }
+
+  /** Sets the draws of the two levels that are seen to lines, or back; the shadows' level keeps its triangles. */
+  private line(lined: boolean): void {
+    this.lined = lined;
+    const times = lined ? 2 : 1;
+    this.library.loaded!.species.forEach((model, id) => {
+      for (let level = 0; level < 2; level++) {
+        const mesh = model.meshes[level];
+        const at = (id * LEVELS + level) * 20;
+        this.device.queue.writeBuffer(this.args, at, Uint32Array.of(times * mesh.indexCount));
+        this.device.queue.writeBuffer(this.args, at + 8, Uint32Array.of(times * mesh.firstIndex));
+      }
+    });
   }
 
   /** Shadows of the near trees; the other cascades take all trees from their views. */

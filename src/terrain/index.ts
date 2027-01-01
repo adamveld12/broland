@@ -17,6 +17,7 @@ import { Camera, Corners, MAX_SPLIT, MIN_SPLIT, tileKey, tileSize } from "./quad
 import terrainSource from "./terrain.wgsl" with { type: "text" };
 import settsSource from "../roads/setts.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
+import { lineIndices, wire, wirePipeline, WIRE_COLOURS } from "../wireframe.ts";
 
 const SLOTS = 512;
 /** A tile costs about 0.3 ms of GPU time, most of it its detail samples, plus its tree discs. */
@@ -81,7 +82,10 @@ export class Terrain {
   private readonly landPipeline: GPURenderPipeline;
   /** Other pipelines by `wake`, `tracks` and `land`, built once asked for. */
   private readonly variants = new Map<string, GPURenderPipeline | null>();
-  private readonly build: (wake: boolean, tracks: number, land: boolean) => Promise<GPURenderPipeline>;
+  private readonly build: (wake: boolean, tracks: number, land: boolean, hide: number) => Promise<GPURenderPipeline>;
+  /** Made when first shown, by what stays solid. */
+  private readonly wires: GPURenderPipeline[] = [];
+  private readonly wirePipelineFor: (hide: number) => GPURenderPipeline;
   private readonly tracks: TrackWindow;
   private readonly patchIndices: GPUBuffer;
   private patchQuads = 0;
@@ -215,8 +219,8 @@ export class Terrain {
     const grain = createGrain(device);
     this.lightingBindGroup = options.lightingBindGroup;
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] });
-    const describe = (wake: boolean, tracks: number, land: boolean): GPURenderPipelineDescriptor => {
-      const constants: Record<string, number> = { TRACKS: tracks, LAND: Number(land), ...(wake ? { ocean_WAKE: 1 } : {}) };
+    const describe = (wake: boolean, tracks: number, land: boolean, hide = 0): GPURenderPipelineDescriptor => {
+      const constants: Record<string, number> = { TRACKS: tracks, LAND: Number(land), HIDE: hide, ...(wake ? { ocean_WAKE: 1 } : {}) };
       // The vertex stage reads no constant of the tracks.
       const vertex: Record<string, number> = wake ? { ocean_WAKE: 1 } : {};
       return {
@@ -230,7 +234,12 @@ export class Terrain {
     this.pipeline = device.createRenderPipeline(describe(false, 0, false));
     this.landPipeline = body.sea ? device.createRenderPipeline(describe(false, 0, true)) : this.pipeline;
     // Built when a hull or a rut first shows, without a stall; a world without either never pays for it.
-    this.build = (wake, tracks, land) => device.createRenderPipelineAsync(describe(wake, tracks, land));
+    this.build = (wake, tracks, land, hide) => device.createRenderPipelineAsync(describe(wake, tracks, land, hide));
+    this.wirePipelineFor = (hide) => {
+      const [LAND_R, LAND_G, LAND_B] = WIRE_COLOURS.terrain, [WATER_R, WATER_G, WATER_B] = WIRE_COLOURS.water;
+      const constants = { HIDE: hide, LAND_R, LAND_G, LAND_B, WATER_R, WATER_G, WATER_B };
+      return wirePipeline(device, describe(false, 0, false), "terrain", { module, entryPoint: "fs_wire", constants });
+    };
 
     this.records = device.createBuffer({
       label: "terrain tiles",
@@ -274,7 +283,7 @@ export class Terrain {
     });
 
     // Not mappedAtCreation: WebKit loses index data written that way and skips the draw.
-    this.indices = device.createBuffer({ size: INDEX_COUNT * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    this.indices = device.createBuffer({ size: INDEX_COUNT * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const index = new Uint16Array(INDEX_COUNT);
     let n = 0;
     for (let y = 0; y < GRID - 1; y++) {
@@ -412,6 +421,21 @@ export class Terrain {
   /** The caller binds the Frame uniform to group 0 first. */
   draw(pass: GPURenderPassEncoder): void {
     if (this.drawn === 0) return;
+    pass.setBindGroup(1, this.bindGroup);
+    pass.setBindGroup(2, this.lightingBindGroup);
+    pass.setBindGroup(3, this.ocean.bindGroup);
+    pass.setIndexBuffer(this.indices, "uint16");
+    const { terrain, water } = wire;
+    if (!terrain && !water) return this.drawSolid(pass);
+    // What stays solid, all with the sea's pipeline and without ruts.
+    if (!(terrain && water)) {
+      pass.setPipeline(this.variant(this.ocean.hulls, 0, false, terrain ? 1 : 2) ?? this.pipeline);
+      pass.drawIndexed(INDEX_COUNT, this.drawn);
+    }
+    this.drawWire(pass, terrain && water ? 0 : terrain ? 2 : 1);
+  }
+
+  private drawSolid(pass: GPURenderPassEncoder): void {
     const wake = this.ocean.hulls;
     const open = this.tracks.active ? this.variant(wake, 1) : null;
     const patch = this.tracks.active ? this.variant(wake, 2) : null;
@@ -420,10 +444,6 @@ export class Terrain {
     const sea = rutted ? open : (wake && this.variant(true, 0)) || this.pipeline;
     // Land tiles draw no water, so no wake either.
     const land = rutted ? (this.body.sea && this.variant(false, 1, true)) || open : this.landPipeline;
-    pass.setBindGroup(1, this.bindGroup);
-    pass.setBindGroup(2, this.lightingBindGroup);
-    pass.setBindGroup(3, this.ocean.bindGroup);
-    pass.setIndexBuffer(this.indices, "uint16");
     if (land === sea) {
       pass.setPipeline(sea);
       pass.drawIndexed(INDEX_COUNT, this.drawn);
@@ -442,12 +462,19 @@ export class Terrain {
     }
   }
 
-  private variant(wake: boolean, tracks: number, land = false): GPURenderPipeline | null {
-    const key = `${wake} ${tracks} ${land}`;
+  /** The tiles as they are without wakes and ruts; `solid` is what is drawn solid: 1 the land, 2 the water. */
+  private drawWire(pass: GPURenderPassEncoder, solid: number): void {
+    pass.setPipeline((this.wires[solid] ??= this.wirePipelineFor(solid)));
+    pass.setIndexBuffer(lineIndices(this.device, this.indices, "uint16"), "uint32");
+    pass.drawIndexed(2 * INDEX_COUNT, this.drawn);
+  }
+
+  private variant(wake: boolean, tracks: number, land = false, hide = 0): GPURenderPipeline | null {
+    const key = `${wake} ${tracks} ${land} ${hide}`;
     const built = this.variants.get(key);
     if (built !== undefined) return built;
     this.variants.set(key, null);
-    this.build(wake, tracks, land).then((pipeline) => this.variants.set(key, pipeline), console.error);
+    this.build(wake, tracks, land, hide).then((pipeline) => this.variants.set(key, pipeline), console.error);
     return null;
   }
 

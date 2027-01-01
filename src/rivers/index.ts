@@ -22,6 +22,7 @@ import source from "./rivers.wgsl" with { type: "text" };
 import { SpriteGrid } from "./sprites.ts";
 import spriteSource from "./sprites.wgsl" with { type: "text" };
 import { WAVE_LAYERS, WaveTextures } from "./waves.ts";
+import { lineIndices, wire, wirePipeline } from "../wireframe.ts";
 
 const MAX_MESHES = 1024;
 /** Metres after which the ice's pattern repeats exactly. */
@@ -124,6 +125,10 @@ export class Rivers {
   private fadeTime = 0;
   private lastUpdate = 0;
   private gpuMeshBytes = 0;
+
+  private readonly makeWire: (samples: number) => GPURenderPipeline[];
+  /** The wireframe's pipelines, once shown, by the pass's samples. */
+  private readonly wires: GPURenderPipeline[][] = [];
 
   constructor(
     private readonly device: GPUDevice,
@@ -238,6 +243,22 @@ export class Rivers {
       });
       return [depth(meshes), depth(grids), color(meshes), color(grids)];
     };
+    // Without wakes, which change nothing of where the water lies. For the meshes of rivers, those of lakes and the lakes' grids.
+    this.makeWire = (samples) => {
+      const constants = { ocean_WAKE: 0 };
+      const meshes: GPURenderPipelineDescriptor = {
+        ...descriptor, multisample: { count: samples },
+        depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
+      };
+      const grids: GPURenderPipelineDescriptor = {
+        ...meshes,
+        vertex: {
+          module, entryPoint: "vs_lake", constants,
+          buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
+        },
+      };
+      return [wirePipeline(device, meshes, "vectors"), wirePipeline(device, meshes, "water"), wirePipeline(device, grids, "water")];
+    };
     this.pipelines.set("false 1", this.compile(false, 1));
   }
 
@@ -338,23 +359,47 @@ export class Rivers {
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.setBindGroup(3, this.ocean.bindGroup);
     const { lakes } = this;
+    const { vectors, water } = wire;
     // All depths first, then all colour.
     for (let i = 0; i < pipelines.length; i += 2) {
       pass.setPipeline(pipelines[i]);
       pass.setVertexBuffer(0, this.instances);
       for (const mesh of this.drawn) {
-        if (lakes.has(mesh)) continue;
+        if (lakes.has(mesh) || ("curve" in mesh.feature ? vectors : water)) continue;
         pass.setVertexBuffer(1, mesh.vertices);
         pass.setIndexBuffer(mesh.indices, "uint32");
         pass.drawIndexed(mesh.count, 1, 0, 0, mesh.slot);
       }
-      if (lakes.draws.length === 0) continue;
+      if (water || lakes.draws.length === 0) continue;
       pass.setPipeline(pipelines[i + 1]);
-      pass.setVertexBuffer(0, lakes.nodes);
-      pass.setIndexBuffer(lakes.indices, "uint16");
-      for (const { first, count } of lakes.draws) {
-        if (count > 0) pass.drawIndexed(lakes.indexCount, count, 0, 0, first);
-      }
+      this.drawLakes(pass, false);
+    }
+    if (vectors || water) this.drawWire(pass, samples);
+  }
+
+  private drawWire(pass: GPURenderPassEncoder, samples: number): void {
+    const { lakes } = this;
+    const [rivers, shores, grids] = (this.wires[samples] ??= this.makeWire(samples));
+    pass.setVertexBuffer(0, this.instances);
+    for (const mesh of this.drawn) {
+      const river = "curve" in mesh.feature;
+      if (lakes.has(mesh) || !(river ? wire.vectors : wire.water)) continue;
+      pass.setPipeline(river ? rivers : shores);
+      pass.setVertexBuffer(1, mesh.vertices);
+      pass.setIndexBuffer(lineIndices(this.device, mesh.indices, "uint32"), "uint32");
+      pass.drawIndexed(2 * mesh.count, 1, 0, 0, mesh.slot);
+    }
+    if (!wire.water || lakes.draws.length === 0) return;
+    pass.setPipeline(grids);
+    this.drawLakes(pass, true);
+  }
+
+  private drawLakes(pass: GPURenderPassEncoder, lined: boolean): void {
+    const { lakes } = this;
+    pass.setVertexBuffer(0, lakes.nodes);
+    pass.setIndexBuffer(lined ? lineIndices(this.device, lakes.indices, "uint16") : lakes.indices, lined ? "uint32" : "uint16");
+    for (const { first, count } of lakes.draws) {
+      if (count > 0) pass.drawIndexed(lined ? 2 * lakes.indexCount : lakes.indexCount, count, 0, 0, first);
     }
   }
 
@@ -643,7 +688,7 @@ export class Rivers {
       slot,
       radius: data.radius,
       vertices: buffer(data.vertices, GPUBufferUsage.VERTEX),
-      indices: buffer(data.indices, GPUBufferUsage.INDEX),
+      indices: buffer(data.indices, GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE),
       count: data.indices.length,
       detail,
       stale,
