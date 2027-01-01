@@ -203,11 +203,19 @@ export const SPACE = 50_000;
  * What shades heavily and has few edges is drawn with one sample: WebKit runs
  * a fragment shader once for every sample. What is thin follows with four.
  */
-function drawScene({ uniforms, targets }: Shared, encoder: GPUCommandEncoder, ground: (pass: GPURenderPassEncoder) => void, thin: ((pass: GPURenderPassEncoder) => void) | null): void {
+function drawScene({ uniforms, targets }: Shared, encoder: GPUCommandEncoder, ground: (pass: GPURenderPassEncoder) => void, thin: ((pass: GPURenderPassEncoder) => void) | null, cover?: { draw: (pass: GPURenderPassEncoder) => void; reach: 0 | 1 }): void {
+  if (cover) {
+    const pass = targets.beginCover(encoder);
+    pass.setBindGroup(0, uniforms.bindGroup);
+    cover.draw(pass);
+    pass.end();
+  }
   const base = encoder.beginRenderPass({
+    label: "ground",
     colorAttachments: [{ view: thin ? targets.base : targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
     depthStencilAttachment: { view: targets.depth, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
   });
+  if (cover) targets.drawCover(base, cover.reach);
   base.setBindGroup(0, uniforms.bindGroup);
   ground(base);
   base.end();
@@ -548,6 +556,9 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
     },
     draw(encoder, view) {
+      // Temporary switch of the experiment: 1 tree quads, 2 near tree meshes, 4 not drawn in by a pixel, 8 only the
+      // quads of small trees, which cost one texture read.
+      const treeCover = plants.inView ? (globalThis as { treeCover?: number }).treeCover ?? 3 : 0;
       drawScene(shared, encoder, (pass) => {
         terrain.draw(pass);
         roads.draw(pass, false);
@@ -563,7 +574,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
           pass.setBindGroup(0, uniforms.bindGroup);
           rivers.draw(pass, SCENE_SAMPLES);
         }
-      } : null);
+      } : null, treeCover & 3 ? { draw: (pass) => plants.drawCover(pass, treeCover), reach: treeCover & 4 ? 0 : 1 } : undefined);
     },
     finish(frame, view) {
       const { encoder } = frame;

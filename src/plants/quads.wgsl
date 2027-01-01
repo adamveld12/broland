@@ -139,8 +139,36 @@ fn tree_fs(in: tree_Varyings) -> Sampled {
   return Sampled(vec4f(color + vec3f(low, high.x), 1.0), mask);
 }
 
+// Depth only, ahead of the ground: where all four samples of tree_fs are sure to
+// be taken.
+@vertex
+fn tree_cover_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> tree_Varyings {
+  let quad = tree_quad(corner, instance);
+  var out = quad.varyings;
+  out.color.w = level_change(quad.plant.distance, flora.species[quad.species].size.w);
+  return out;
+}
+
+@fragment
+fn tree_cover_fs(in: tree_Varyings) {
+  let weights = vec3f(in.viewAt.w, in.viewStep.w, 1.0 - in.viewAt.w - in.viewStep.w);
+  var march = tree_march(in, weights, 0.0);
+  let small = in.info.x - log2(view_DEPTH / 128.0);
+  if (small < 1.5) { march = tree_march(in, weights, march.x); }
+  if (crown_share(tree_opacity(march.y, small)) < 1.0 || fade_mask(in.position.xy, in.color.w) != 15u) { discard; }
+}
+
 // A tree a few pixels tall: one view towards the eye and one towards the sun,
 // read once each, and the light worked out once per tree.
+fn small_choice(quad: TreeQuad) -> f32 {
+  return fract(quad.look.x * 7.31 + quad.look.z * 3.7);
+}
+
+// Which of the three nearest views a small tree takes.
+fn small_view(full: tree_Varyings, choose: f32) -> u32 {
+  return u32(step(full.viewAt.w, choose)) + u32(step(full.viewAt.w + full.viewStep.w, choose));
+}
+
 struct SmallVaryings {
   @builtin(position) position: vec4f,
   // On the centre plane: the view and the light.
@@ -165,8 +193,8 @@ fn small_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> S
   if (full.info.z == 0.0) { return out; }
   // Each tree takes one of the three nearest views, by their weights, so that
   // neighbours do not change view together.
-  let choose = fract(quad.look.x * 7.31 + quad.look.z * 3.7);
-  let seen = u32(step(full.viewAt.w, choose)) + u32(step(full.viewAt.w + full.viewStep.w, choose));
+  let choose = small_choice(quad);
+  let seen = small_view(full, choose);
   let lit = u32(step(full.lightAt.w, choose)) + u32(step(full.lightAt.w + full.lightStep.w, choose));
   var uv = array<vec2f, 6>(full.uvA.xy, full.uvA.zw, full.uvB.xy, full.uvB.zw, full.uvC.xy, full.uvC.zw);
   var change = array<vec2f, 3>(full.stepB.zw, full.stepC.xy, full.stepC.zw);
@@ -208,6 +236,33 @@ fn small_fs(in: SmallVaryings) -> Sampled {
     unpack_weather(in.look.w), seen.b / seen.a);
   let color = tree_shade(albedo, in.direct, in.dome.rgb, path, seen.b / seen.a, max(in.at.z, 0.0), in.average.w);
   return Sampled(vec4f(color + in.average.rgb, 1.0), mask);
+}
+
+struct SmallCover {
+  @builtin(position) position: vec4f,
+  @location(0) uv: vec2f,
+  @location(1) @interpolate(flat) look: vec2u, // view, slot
+  @location(2) @interpolate(flat) lod: f32,
+}
+
+@vertex
+fn small_cover_vs(@builtin(vertex_index) corner: u32, @location(0) instance: u32) -> SmallCover {
+  let quad = tree_quad(corner, instance);
+  let full = quad.varyings;
+  var out: SmallCover;
+  out.position = full.position;
+  if (full.info.z == 0.0) { return out; }
+  let seen = small_view(full, small_choice(quad));
+  var uv = array<vec2f, 3>(full.uvA.xy, full.uvA.zw, full.uvB.xy);
+  out.uv = uv[seen];
+  out.look = vec2u(tree_views_of(full.layers.x)[seen], full.layers.x >> 18u);
+  out.lod = full.info.x;
+  return out;
+}
+
+@fragment
+fn small_cover_fs(in: SmallCover) {
+  if (crown_share(tree_fetch(in.uv, in.look.x, in.look.y, in.lod).a) < 1.0) { discard; }
 }
 
 struct ShrubVaryings {

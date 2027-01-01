@@ -277,6 +277,15 @@ export class Plants implements ShadowCaster {
     drawing.quads.draw(pass, drawing.groups);
   }
 
+  /** Depth only, of the parts of trees that fill their pixels: 1 in `what` the quads, 2 the meshes, 8 only the small quads. */
+  drawCover(pass: GPURenderPassEncoder, what: number): void {
+    const { drawing } = this;
+    if (!drawing) return;
+    pass.setBindGroup(2, this.lighting.bindGroup);
+    if (what & 2) drawing.near.drawCover(pass, drawing.groups);
+    if (what & 1) drawing.quads.drawCover(pass, drawing.groups, (what & 8) !== 0);
+  }
+
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {
     const { drawing } = this;
     if (!drawing) return;

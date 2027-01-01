@@ -35,6 +35,8 @@ export class Quads {
   private readonly trees: GPURenderPipeline;
   private readonly smallTrees: GPURenderPipeline;
   private readonly shrubs: GPURenderPipeline;
+  private readonly treeCover: GPURenderPipeline;
+  private readonly smallCover: GPURenderPipeline;
   /** Per cascade. */
   private readonly casters: GPURenderPipeline[];
   private readonly select: Select;
@@ -76,6 +78,17 @@ export class Quads {
     this.trees = pipeline("tree", LAYER_TREE, [listed]);
     this.smallTrees = pipeline("small", LAYER_TREE, [listed]);
     this.shrubs = pipeline("shrub", LAYER_SHRUB, [instances]);
+    const cover = (name: string): GPURenderPipeline =>
+      device.createRenderPipeline({
+        label: `${name} cover`,
+        layout,
+        vertex: { module, entryPoint: `${name}_cover_vs`, constants: constants(LAYER_TREE), buffers: [listed] },
+        fragment: { module, entryPoint: `${name}_cover_fs`, targets: [] },
+        primitive: { topology: "triangle-strip", cullMode: "none" },
+        depthStencil,
+      });
+    this.treeCover = cover("tree");
+    this.smallCover = cover("small");
 
     const caster = device.createShaderModule({ label: "tree shadows", code: `${COMMON_WGSL}\n${treeShader}\n${casterShader}` });
     const casterLayout = device.createPipelineLayout({ bindGroupLayouts: [scene.casterLayout, scene.groupLayout] });
@@ -147,6 +160,17 @@ export class Quads {
       if (count === 0) continue;
       pass.draw(4, count, 0, cell.slot * spec.capacity);
     }
+  }
+
+  /** Depth only, of the trees' closed parts. */
+  drawCover(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[], smallOnly: boolean): void {
+    pass.setBindGroup(1, groups[LAYER_TREE]);
+    if (!smallOnly) {
+      pass.setPipeline(this.treeCover);
+      this.select.draw(pass, 0);
+    }
+    pass.setPipeline(this.smallCover);
+    for (let segment = 1; segment < SEGMENTS; segment++) this.select.draw(pass, segment);
   }
 
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade, groups: readonly GPUBindGroup[]): void {

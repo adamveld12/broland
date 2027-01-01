@@ -56,6 +56,7 @@ export class Near {
   private readonly cullGroups: GPUBindGroup[];
   private readonly meshPipelines: GPURenderPipeline[];
   private readonly castPipeline: GPURenderPipeline;
+  private readonly coverPipeline: GPURenderPipeline;
 
   constructor(device: GPUDevice, private readonly library: Library, private readonly layers: Layer[], scene: Scene) {
     const buffer = (label: string, size: number, usage: number): GPUBuffer => device.createBuffer({ label, size, usage });
@@ -134,6 +135,14 @@ export class Near {
       depthStencil,
       multisample: { count: SCENE_SAMPLES },
     }));
+    this.coverPipeline = device.createRenderPipeline({
+      label: "plant mesh cover",
+      layout,
+      vertex: { module, entryPoint: "cover_vs", constants: constants[LAYER_TREE], buffers: vertexBuffers },
+      fragment: { module, entryPoint: "cover_fs", targets: [] },
+      primitive: { topology: "triangle-list", cullMode: "none" },
+      depthStencil,
+    });
     this.castPipeline = device.createRenderPipeline({
       label: "leafy shadows",
       layout: device.createPipelineLayout({ bindGroupLayouts: [scene.casterLayout, scene.groupLayout] }),
@@ -245,6 +254,20 @@ export class Near {
         for (let level = 0; level < 2; level++) {
           if (this.present[id] & (1 << level)) this.drawBin(pass, id * LEVELS + level);
         }
+      }
+    }
+  }
+
+  /** Depth only, of the near trees' closed parts. */
+  drawCover(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
+    this.bind(pass);
+    pass.setPipeline(this.coverPipeline);
+    pass.setBindGroup(1, groups[LAYER_TREE]);
+    const { species } = this.library.loaded!;
+    for (let id = 0; id < species.length; id++) {
+      if (species[id].layer !== LAYER_TREE) continue;
+      for (let level = 0; level < 2; level++) {
+        if (this.present[id] & (1 << level)) this.drawBin(pass, id * LEVELS + level);
       }
     }
   }
