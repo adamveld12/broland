@@ -14,16 +14,16 @@ Some sights need the right moment. These pages give exact times: [solar eclipse]
 
 In development: the ground of the living world is drawn much finer around the camera, with stones, clods and ridges one can see and stand on. A new finest level of terrain tiles (24 m across, a vertex every 38 cm) shows out to 100 m, the level above it out to 500 m instead of about 190 m, and near tiles are cut finer still.
 
-The quadtree gets one level more, with a 1 m octave of noise, and the 4 m octave stands twice as high. Tiles within 180 m are drawn in blocks of 16 by 16 quads, with vertices 4.8 cm apart to 10 m, 9.6 cm to 30 m, 19 cm to 60 m and 38 cm beyond. The added vertices are raised by value noise with cells of 1 m, 50 cm and 25 cm, from smooth lumps to sharp ridges, up to 40 cm tall on alpine ground and much less on grass. Height and sharpness are worked out with each tile from the biomes and mountains. The same noise in TypeScript gives the ground that walking and vehicles stand on, and plants stand on it too; on 2048 points it differs from the shader by 5 thousandths of a millimetre at most.
+The quadtree gets one level more, with a 1 m octave of noise, and the 4 m octave stands twice as high. Tiles within 180 m are drawn in blocks of 16 by 16 quads, with vertices 4.8 cm apart to 10 m, 9.6 cm to 30 m, 19 cm to 60 m and 38 cm beyond. The added vertices are raised by value noise with cells of 1 m, 50 cm and 25 cm, from smooth lumps to sharp ridges, up to 40 cm tall on alpine ground and much less on grass. Height and sharpness are worked out with each tile from the biomes and mountains. The same noise in TypeScript places the plants, and without its 25 cm shapes gives the ground that walking and vehicles stand on, so that near the camera what is drawn is at most 5 cm above it; on 2048 points it differs from the shader by 5 thousandths of a millimetre at most.
 
 It is not cheap, and it is over the limit of 7 ms of GPU time a frame, as the engine already was at this canvas size (1920 by 1079, render scale held at 1, Apple silicon on mains power, one page):
 
 | Standing still | Before | Now |
 |---|---|---|
-| GPU time, temperate forest | 20 ms | 28 to 30 ms |
-| GPU time, mountains | 14 ms | 24 to 25 ms |
-| GPU time, steppe | 14 ms | 24 ms |
-| Terrain triangles | 2.7 M | 4.5 to 4.9 M |
+| GPU time, temperate forest | 20 ms | 26 ms |
+| GPU time, mountains | 14 ms | 20 to 21 ms |
+| GPU time, steppe | 14 ms | 20 ms |
+| Triangles of the ground, skirts included | not counted the same way | 6.6 to 8.2 M |
 | Tiles in the cache | 512 | 1024 |
 | GPU memory | 1.50 GB | 1.97 GB |
 
@@ -31,7 +31,7 @@ After a half turn of the head the tiles take about 5 s to fill in, against 2 to 
 
 Faults met: the first blocks were left out by the view test on slopes, which showed as dark holes. The first block shader worked out each mesh vertex three times and cost 8 ms more. The first relief was a few centimetres tall and could hardly be seen.
 
-What is left: near roads and rivers the stones on the ground and under one's feet may not agree to the centimetre. Wheel ruts and roads were not looked at with the stones, and popping was only looked for in still pictures a metre apart.
+What is left: the time and memory are still above what they were. Driving was tried in the backcountry game's desert, snowfield and rainforest, none of which has the tall mountain stones, and walking by keys in forest and mountains.
 
 <div class="gallery">
 <figure><a href="../images/log/01-1237-3ko4o9.webp"><img src="../images/log/small/01-1237-3ko4o9.webp" width="640" height="360" alt="Bare mountain ground of sharp pale ridges and blue hollows."></a><figcaption>Mountain ground, where the stones stand tallest.<details><summary>Mountain stones · Level19 · 557k tokens · 189 tool calls</summary>1 January, 12:37. Asked: “Measured: tiles wanted/resident, level-19 reach, GPU memory, GPU ms and CPU ms before/after, time to fill after a turn and while flying fast; CPU vs GPU height agreement; no cracks or popping in motion; screenshots before/after under /tmp/broland/level19/, plus a comparison with a shorter reach (e.g. 200 m). Draft PR …”</details></figcaption></figure>
