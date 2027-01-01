@@ -7,7 +7,8 @@ import type { EngineStats } from "../contracts.ts";
 import { card, element, isTyping, table } from "./dom.ts";
 import type { Profiler } from "./profiler.ts";
 
-const TEXT_INTERVAL_MS = 100;
+/** Each refresh is a layout of the table, which the next frame waits for. */
+const TEXT_INTERVAL_MS = 250;
 const FRAME_SAMPLES = 300;
 
 const ROWS = {
