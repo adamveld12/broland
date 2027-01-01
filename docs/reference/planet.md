@@ -80,7 +80,7 @@ Climate octaves use a fixed seed, so climate does not depend on the planet seed.
 3. **Base height.** For `d > 0`: `150·clamp(10d) + 1800·d`. Otherwise: `−150·clamp(−20d) − 3800·smoothstep(0.02, 0.55, −d) + 1500·d`.
 4. **Masks.** Mountains lie inland (`smoothstep(0, 0.3, d)`) along the zero line of one noise, gated by a second noise. A third noise sets hills.
 5. **Ridges.** A ridged multifractal: `r = max(1 − |2n|, 0)`, `v = r²·weight`, next weight `clamp(1.7v)`. The first amplitude is 3,200 m and each octave halves it. The sum is multiplied by the mountain mask.
-6. **Detail.** Each octave adds `noise × wavelength` (× 0.6 below 64 m, × 1.2 for the 1 m octave, so that its hummocks and stones show). The sum is scaled by `rough = 0.006 + 0.05·hills + 0.09·mountain`. Octaves of 16 m and shorter use at least 0.08. Octaves of 2 km and shorter are also scaled by the biomes' roughness factor (below). In alpine ground, octaves of 128 m and shorter are creased to look like broken rock.
+6. **Detail.** Each octave adds `noise × wavelength` (× 0.6 below 64 m, × 1.2 for the 4 m and 1 m octaves, so that their hummocks and stones show). The sum is scaled by `rough = 0.006 + 0.05·hills + 0.09·mountain`. Octaves of 16 m and shorter use at least 0.08. Octaves of 2 km and shorter are also scaled by the biomes' roughness factor (below). In alpine ground, octaves of 128 m and shorter are creased to look like broken rock.
 7. **Lift inland hollows.** Ground under 25 m away from the coast is pulled up towards 25 m, except in districts chosen by the hill noise. This keeps continents from being covered in puddles.
 8. **Paint.** `h = h·(1 − calm) + off`, where `off` is the painted height.
 9. **Landforms** of the biomes, on ground above 3 m, fading in up to 40 m.

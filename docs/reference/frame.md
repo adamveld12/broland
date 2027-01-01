@@ -21,7 +21,7 @@ How one frame is made: the device, the targets, the order of passes, timing and 
 |---|---|
 | Requirement | `navigator.gpu`, which needs a secure context (https or localhost) |
 | Adapter | `powerPreference: "high-performance"` |
-| Required limit | `maxTextureArrayLayers` 512; the page stops if the adapter has fewer. 1536 is asked for where the adapter has it, for one more [terrain](terrain.md) level |
+| Required limit | `maxTextureArrayLayers` 512; the page stops if the adapter has fewer. 1536 is asked for where the adapter has it, for one more [terrain](terrain.md) level, and 18 `maxSampledTexturesPerShaderStage` for its close relief |
 | Other limits | WebGPU defaults |
 | Features, used if present | `timestamp-query`, `float32-filterable` |
 | Canvas | preferred format, `alphaMode: "opaque"` |

@@ -73,6 +73,8 @@ const PAVE_PERIOD = ${PAVE_PERIOD};
 const PAVE_BAND = ${PAVE_BAND};
 // How strong the pebbles of bare gravel show: less where it is mostly dust.
 const LOOSE = ${LOOSE};
+// Metres by which the close relief has faded out.
+const CLOSE_END = ${CLOSE_END}.0;
 const QUADS = ${QUADS};
 // Albedo, normal and cover: texels per side and per mesh quad, and the border.
 const TEXELS = ${TEXELS}.0;
@@ -186,9 +188,9 @@ fn vs_patch(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instanc
   return out;
 }
 
-// `ring` is the grid position, outside [0, QUADS] on the skirt.
-fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
-  let draw = draws[instance];
+// A vertex of the mesh on draw entry `draw`, without its weather. `ring` is the
+// grid position, outside [0, QUADS] on the skirt.
+fn mesh_point(draw: u32, ring: vec2i) -> Varyings {
   let record = draw & 8191u;
   let quadrant = tiles[record].quadrant;
   let level = detail.levels[tiles[record].level];
@@ -252,10 +254,164 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   out.heightMorph = vec2f(raw, morph);
   out.ids = vec4u(slot, (draw >> 13u) & 2047u, quadrant);
   out.sea = at.base + at.m * ((at.sag - morph * chordSag) / at.k);
-  // As src/rivers freezes a slow river seen from afar.
-  let frozen = smoothstep(0.5, 2.5, -precip_temperature(normalize(at.m), h) - 3.0);
-  out.weather = vec3f(sky_weather(position), frozen);
   return out;
+}
+
+// As src/rivers freezes a slow river seen from afar.
+fn weather_at(position: vec3f, vertical: vec3f, height: f32) -> vec3f {
+  return vec3f(sky_weather(position), smoothstep(0.5, 2.5, -precip_temperature(normalize(vertical), height) - 3.0));
+}
+
+fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
+  var out = mesh_point(draws[instance], ring);
+  out.weather = weather_at(out.offset, out.vertical, out.heightMorph.x);
+  return out;
+}
+
+// Close relief: near tiles are drawn as blocks of BLOCK mesh quads a side,
+// each quad cut into `sub` by `sub`, and the vertices raised by the shapes
+// that ground_detail() lights. Two words a block: its tile's draw entry, then
+// its column and row (2 bits each), log2 of `sub` (3), for its west, east,
+// south and north edges how many times coarser the block beyond is (log2, 3
+// each), and which edges have flat ground beyond (1 each).
+const BLOCK = 16;
+
+// Metres by which the ground stands above the mesh at a grid position: a few
+// centimetres, by what lies there. Only upwards, as the mesh is what one
+// stands on; none on snow, sand, paving or water.
+fn relief(draw: u32, g: vec2f, point: vec3f, vertical: vec3f, height: f32, morph: f32) -> f32 {
+  let away = length(point);
+  let far = 1.0 - smoothstep(CLOSE_END - 30.0, CLOSE_END, away);
+  if (far <= 0.0 || (SEA && height < 0.3)) { return 0.0; }
+  let record = draw & 8191u;
+  let quadrant = vec2f(tiles[record].quadrant);
+  let slots = vec2u(record / 5u, (draw >> 13u) & 2047u);
+  let uv = (g * SPLIT + BORDER + 0.5) / TEXELS;
+  let parentUv = ((quadrant * f32(QUADS / 2u) + g * 0.5) * SPLIT + BORDER + 0.5) / TEXELS;
+  let albedo = tile_sample(albedoTex, uv, parentUv, slots, morph);
+  let surfaced = tile_sample(normalTex, uv, parentUv, slots, morph);
+  let cover = tile_sample(coverTex, uv, parentUv, slots, morph);
+  if (albedo.a <= 0.2 || surfaced.w < -0.01) { return 0.0; }
+  let loose = 2.0 * cover.z - 1.0;
+  let paved = smoothstep(1.05, 1.5, 2.0 * cover.w - 1.0 - loose);
+  let slope = 1.0 - dot(normalize(surfaced.xyz), vertical);
+  let k = ground_classes(albedo.rgb, slope, max(-loose, 0.0), max(loose, 0.0) * (1.0 - f32(SEA)));
+  // Per octave: 1 m, then 25 cm, which only the finest blocks can hold.
+  let amplitude = (0.7 * k.grass * vec2f(0.04, 0.025) + 0.7 * k.soil * vec2f(0.05, 0.022)
+    + 0.4 * k.rock * vec2f(0.14, 0.04) + k.loose * vec2f(0.03, 0.02)) * (1.0 - paved) * (1.0 - max(loose, 0.0));
+  let weight = vec2f(far, 1.0 - smoothstep(7.0, 10.0, away));
+  var raised = 0.0;
+  for (var octave = 0; octave < 2; octave++) {
+    if (weight[octave] <= 0.0) { continue; }
+    let n = shaped_detail(point, PER_METRE[octave], k.rock);
+    raised += (1.0 + n.x) * amplitude[octave] * weight[octave];
+  }
+  if (TRACKS != 0u) { raised *= 1.0 - smoothstep(0.0, 0.01, tracks_sink(point)); }
+  return raised;
+}
+
+@vertex
+fn vs_block(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Varyings {
+  let draw = draws[2u * instance];
+  let word = draws[2u * instance + 1u];
+  let sub = i32(1u << ((word >> 4u) & 7u));
+  let n = BLOCK * sub;
+  // The outermost ring repeats the edge vertices: a skirt on the tile's edges.
+  let ring = vec2i(i32(vertex % u32(n + 3)), i32(vertex / u32(n + 3))) - 1;
+  let at = clamp(ring, vec2i(0), vec2i(n));
+  let origin = BLOCK * vec2i(i32(word & 3u), i32((word >> 2u) & 3u));
+  let g = vec2f(origin) + vec2f(at) / f32(sub);
+  let quad = min(vec2i(g), vec2i(i32(QUADS) - 1));
+  let f = g - vec2f(quad);
+  // A mesh quad's triangles meet along (1,0)-(0,1).
+  let upper = f.x + f.y > 1.0;
+  let w = select(vec3f(1.0 - f.x - f.y, f.x, f.y), vec3f(1.0 - f.y, f.x + f.y - 1.0, 1.0 - f.x), upper);
+  let a = quad + select(vec2i(0), vec2i(1, 0), upper);
+  let b = quad + select(vec2i(1, 0), vec2i(1, 1), upper);
+  let c = quad + vec2i(0, 1);
+  var out = block_point(draw, g, a, b, c, w);
+
+  // On an edge the block beyond may hold fewer vertices: between them this one
+  // lies on its straight line, or a crack would open.
+  var edge = -1;
+  var along = 0;
+  var axis = vec2i(0);
+  if (at.x == 0 || at.x == n) { edge = select(1, 0, at.x == 0); along = at.y; axis = vec2i(0, 1); }
+  else if (at.y == 0 || at.y == n) { edge = select(3, 2, at.y == 0); along = at.x; axis = vec2i(1, 0); }
+  var flat_ = false;
+  var step_ = 1;
+  if (edge >= 0) {
+    flat_ = (word & (1u << (19u + u32(edge)))) != 0u;
+    step_ = 1 << ((word >> (7u + 3u * u32(edge))) & 7u);
+  }
+  // Both edges meet at a corner, which every block holds.
+  if ((at.x == 0 || at.x == n) && (at.y == 0 || at.y == n)) { step_ = 1; }
+  var raised = 0.0;
+  if (!flat_) {
+    let past = along % step_;
+    let low = relief(draw, g - vec2f(axis * past) / f32(sub), out.offset - block_run(out, draw, axis, f32(past) / f32(sub)),
+      out.vertical, out.heightMorph.x, out.heightMorph.y);
+    raised = low;
+    if (past > 0) {
+      let rest = f32(step_ - past) / f32(sub);
+      let high = relief(draw, g + vec2f(axis) * rest, out.offset + block_run(out, draw, axis, rest),
+        out.vertical, out.heightMorph.x, out.heightMorph.y);
+      raised = mix(low, high, f32(past) / f32(step_));
+    }
+  }
+  let record = draw & 8191u;
+  let skirt = select(0.0, detail.levels[tiles[record].level].z, any((ring < vec2i(0)) & (g <= vec2f(0.0))) || any((ring > vec2i(n)) & (g >= vec2f(f32(QUADS)))));
+  out.offset += out.vertical * (raised - skirt);
+  out.position = frame.viewProj * vec4f(out.offset, 1.0);
+  out.weather = weather_at(out.offset, out.vertical, out.heightMorph.x);
+  return out;
+}
+
+// The mesh of `draw` at grid position `g`, which lies in the triangle of the
+// vertices `a`, `b` and `c` with weights `w`. On dry land it is worked out once,
+// from their three heights: a block has many vertices to a mesh quad, and the
+// quad is flat to within nanometres of the sphere. Water moves with its waves,
+// which mesh_point() works out at each vertex.
+fn block_point(draw: u32, g: vec2f, a: vec2i, b: vec2i, c: vec2i, w: vec3f) -> Varyings {
+  let record = draw & 8191u;
+  let slot = record / 5u;
+  let low = load_height(a, slot);
+  let mid = load_height(b, slot);
+  let high = load_height(c, slot);
+  if (SEA && min(min(min(low.x, low.y), min(mid.x, mid.y)), min(high.x, high.y)) <= 0.0) {
+    var out = mesh_point(draw, a);
+    let second = mesh_point(draw, b);
+    let third = mesh_point(draw, c);
+    out.offset = w.x * out.offset + w.y * second.offset + w.z * third.offset;
+    out.vertical = normalize(w.x * out.vertical + w.y * second.vertical + w.z * third.vertical);
+    out.grid = g;
+    out.heightMorph = w.x * out.heightMorph + w.y * second.heightMorph + w.z * third.heightMorph;
+    out.sea = w.x * out.sea + w.y * second.sea + w.z * third.sea;
+    return out;
+  }
+  let level = detail.levels[tiles[record].level];
+  let at = sphere_point(patch_of(record), g / f32(QUADS));
+  let dist = length(at.base + at.m * ((detail.ground + at.sag) / at.k));
+  let fade = f32(draw >> 24u) / FADE_FRAMES;
+  let morph = max(clamp((dist - level.x) / (level.y - level.x), 0.0, 1.0), min(fade, 1.0));
+  let own = w.x * low + w.y * mid + w.z * high;
+  let h = mix(own.x, own.y, morph);
+  var out: Varyings;
+  out.offset = at.base + at.m * ((h + at.sag) / at.k);
+  out.vertical = body_up(at.m / at.k);
+  out.grid = g;
+  out.heightMorph = vec2f(h, morph);
+  out.ids = vec4u(slot, (draw >> 13u) & 2047u, tiles[record].quadrant);
+  out.sea = at.base + at.m * (at.sag / at.k);
+  return out;
+}
+
+// The way `quads` mesh quads go along `axis` on the tile of `draw`, from its corners.
+fn block_run(at: Varyings, draw: u32, axis: vec2i, quads: f32) -> vec3f {
+  let record = draw & 8191u;
+  let c = tiles[record].corner;
+  let to = select(2, 1, axis.x == 1);
+  return (vec3f(c[to].whole - c[0].whole) + (c[to].fraction - c[0].fraction)) * (quads / f32(QUADS));
 }
 
 // Lattice cells per metre of the three detail octaves.
@@ -384,6 +540,39 @@ fn octave_grain(offset: vec3f, dx: vec3f, dy: vec3f, flat: vec3f, perMetre: i32)
   return out;
 }
 
+struct Classes {
+  snow: f32,
+  loose: f32,
+  rock: f32,
+  grass: f32,
+  soil: f32,
+}
+
+// What the ground is made of, by its colour, for the close detail.
+fn ground_classes(albedo: vec3f, slope: f32, gravel: f32, dune: f32) -> Classes {
+  let luma = dot(albedo, vec3f(0.3, 0.6, 0.1));
+  let snow = smoothstep(0.35, 0.6, luma);
+  let grey = 1.0 - smoothstep(0.03, 0.1, albedo.r - albedo.b);
+  // Broken stone lies as pebbles, not in the long creases of a rock face.
+  let loose = gravel * (1.0 - snow) * LOOSE;
+  // Without a sea the sand is dark and grey as rock, on slopes too.
+  let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow) * (1.0 - gravel) * (1.0 - dune);
+  let grass = smoothstep(-0.05, 0.0, albedo.g - albedo.r) * (1.0 - snow) * (1.0 - rock) * (1.0 - gravel);
+  let soil = max(1.0 - snow - rock - grass - gravel * (1.0 - snow), 0.0) * (1.0 - 0.7 * dune);
+  return Classes(snow, loose, rock, grass, soil);
+}
+
+// An octave of the close detail at a point: the value and its slope.
+fn shaped_detail(offset: vec3f, perMetre: i32, rock: f32) -> vec4f {
+  var n = detail_noise(offset, perMetre);
+  // Value noise alone reads as blur; steepen it into clumps and pebbles.
+  let x2 = n.x * n.x;
+  n = vec4f(n.x * (1.875 - 1.25 * x2 + 0.375 * x2 * x2), n.yzw * 1.875 * (1.0 - x2) * (1.0 - x2));
+  // Rock creases where the noise crosses zero.
+  let crease = vec4f(1.0 - 2.0 * abs(n.x), -2.0 * sign(n.x) * n.yzw);
+  return mix(n, crease, rock);
+}
+
 // Sub-texel variation: features of about 1 m, 25 cm and 5 cm worked out per
 // pixel close by, and the first two from the grain texture beyond.
 fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, dune: f32, up: vec3f, offset: vec3f, dx: vec3f, dy: vec3f,
@@ -397,15 +586,12 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, dune: f3
   let far = (vec2f(1.0) - weight.xy) * (vec2f(1.0) - smoothstep(vec2f(0.5), vec2f(1.0), across * vec2f(PER_METRE.xy)));
   if (weight.x <= 0.0 && far.x <= 0.0) { return Ground(albedo, normal); }
 
-  let luma = dot(albedo, vec3f(0.3, 0.6, 0.1));
-  let snow = smoothstep(0.35, 0.6, luma);
-  let grey = 1.0 - smoothstep(0.03, 0.1, albedo.r - albedo.b);
-  // Broken stone lies as pebbles, not in the long creases of a rock face.
-  let loose = gravel * (1.0 - snow) * LOOSE;
-  // Without a sea the sand is dark and grey as rock, on slopes too.
-  let rock = max(smoothstep(0.06, 0.2, slope), grey * (1.0 - smoothstep(-0.01, 0.01, albedo.g - albedo.r))) * (1.0 - snow) * (1.0 - gravel) * (1.0 - dune);
-  let grass = smoothstep(-0.05, 0.0, albedo.g - albedo.r) * (1.0 - snow) * (1.0 - rock) * (1.0 - gravel);
-  let soil = max(1.0 - snow - rock - grass - gravel * (1.0 - snow), 0.0) * (1.0 - 0.7 * dune);
+  let k = ground_classes(albedo, slope, gravel, dune);
+  let snow = k.snow;
+  let loose = k.loose;
+  let rock = k.rock;
+  let grass = k.grass;
+  let soil = k.soil;
   // Per octave: albedo contrast, then bump height in metres.
   let contrast = grass * vec3f(0.25, 0.3, 0.45) + soil * vec3f(0.18, 0.22, 0.25)
     + rock * vec3f(0.3, 0.25, 0.18) + snow * vec3f(0.03, 0.02, 0.02) + loose * vec3f(0.35, 0.35, 0.22);
@@ -429,13 +615,7 @@ fn ground_detail(albedo: vec3f, normal: vec3f, slope: f32, gravel: f32, dune: f3
   }
   for (var octave = 0; octave < 3; octave++) {
     if (weight[octave] <= 0.0) { break; }
-    var n = detail_noise(offset, PER_METRE[octave]);
-    // Value noise alone reads as blur; steepen it into clumps and pebbles.
-    let x2 = n.x * n.x;
-    n = vec4f(n.x * (1.875 - 1.25 * x2 + 0.375 * x2 * x2), n.yzw * 1.875 * (1.0 - x2) * (1.0 - x2));
-    // Rock creases where the noise crosses zero.
-    let crease = vec4f(1.0 - 2.0 * abs(n.x), -2.0 * sign(n.x) * n.yzw);
-    n = mix(n, crease, rock);
+    let n = shaped_detail(offset, PER_METRE[octave], rock);
     if (octave == 0) { coarse += n.x * weight.x; }
     shade += n.x * contrast[octave] * weight[octave];
     gradient += n.yzw * bump[octave] * weight[octave];

@@ -8,6 +8,7 @@ import frameShader from "../frame.wgsl" with { type: "text" };
 import { Mirror, splitPosition } from "../upload.ts";
 import { THINNEST } from "../vector/shape.ts";
 import type { ChangedRegion } from "../vector/types.ts";
+import { Blocks, CLOSE_END, MAX_BLOCKS } from "./blocks.ts";
 import { BoundsReader } from "./bounds.ts";
 import { SlotCache } from "./cache.ts";
 import tracksSource from "../tracks/tracks.wgsl" with { type: "text" };
@@ -65,6 +66,26 @@ export interface TerrainOptions {
   ocean: OceanSurface;
   /** Ruts in the ground around the camera. */
   tracks: TrackWindow;
+  /** Metres to the nearest roadway or deck, where the ground stays flat. */
+  built?: (dir: Vec3) => number;
+}
+
+/** The triangles of a grid of `side` vertices a side, wound as the terrain's. */
+function gridIndices(device: GPUDevice, side: number): GPUBuffer {
+  const index = new Uint16Array((side - 1) * (side - 1) * 6);
+  let n = 0;
+  for (let y = 0; y < side - 1; y++) {
+    for (let x = 0; x < side - 1; x++) {
+      const a = y * side + x, b = a + 1, c = a + side, d = c + 1;
+      index[n++] = a; index[n++] = b; index[n++] = c;
+      index[n++] = b; index[n++] = d; index[n++] = c;
+    }
+  }
+  // Not mappedAtCreation: WebKit loses index data written that way and skips the draw.
+  // Storage, for the wireframe's line indices.
+  const buffer = device.createBuffer({ size: index.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  device.queue.writeBuffer(buffer, 0, index);
+  return buffer;
 }
 
 /** How far a tile's detail may leave its parent's height range. */
@@ -84,13 +105,23 @@ export class Terrain {
   private readonly landPipeline: GPURenderPipeline;
   /** Other pipelines by `wake`, `tracks` and `land`, built once asked for. */
   private readonly variants = new Map<string, GPURenderPipeline | null>();
-  private readonly build: (wake: boolean, tracks: number, land: boolean, hide: number) => Promise<GPURenderPipeline>;
-  /** Made when first shown, by what stays solid. */
+  private readonly build: (wake: boolean, tracks: number, land: boolean, block: boolean, hide: number) => Promise<GPURenderPipeline>;
+  /** Made when first shown, by what stays solid; the blocks' after the mesh's. */
   private readonly wires: GPURenderPipeline[] = [];
-  private readonly wirePipelineFor: (hide: number) => GPURenderPipeline;
+  private readonly wirePipelineFor: (hide: number, block: boolean) => GPURenderPipeline;
   private readonly tracks: TrackWindow;
   private readonly patchIndices: GPUBuffer;
   private patchQuads = 0;
+  /** Near tiles of a living world, drawn in blocks with close relief; null elsewhere. */
+  private readonly blocks: Blocks | null;
+  /** Grids of a block with 1, 2, 4 and 8 sides to a mesh quad, and its skirt. */
+  private readonly blockIndices: GPUBuffer[] = [];
+  private readonly blockPipelines: GPURenderPipeline[] = [];
+  /** Draw entries of the tiles drawn in blocks, which the list holds after the others. */
+  private readonly blocked: Uint32Array;
+  private blockedCount = 0;
+  /** Where in the list the blocks' words start, in words. */
+  private readonly blockStart: number;
   /** Sides of a patch quad per side of a mesh quad. */
   private readonly sub: number;
   private readonly slots: number;
@@ -182,7 +213,11 @@ export class Terrain {
     this.recordTiles = new Int32Array(records * 4);
     this.recordKeys = new Float64Array(records).fill(-1);
     // A split adds at most four instances; the slack covers the splits already under way.
-    this.listData = new Uint32Array(slots + 64);
+    this.blockStart = slots + 64;
+    const relief = fine && device.limits.maxSampledTexturesPerShaderStage >= 18;
+    this.listData = new Uint32Array(this.blockStart + (relief ? 2 * MAX_BLOCKS : 0));
+    this.blocked = new Uint32Array(slots + 64);
+    this.blocks = relief ? new Blocks(body.radius, this.camera, options.built ?? (() => Infinity)) : null;
     this.runs = new Uint32Array(slots + 64);
     this.born = new Float64Array(slots);
     this.tiles = new Array(slots);
@@ -219,6 +254,7 @@ export class Terrain {
       .replace("${GRAIN_SLOPE}", `${GRAIN_SLOPE}.0`)
       .replace("${SUB}", String(this.sub))
       .replace("${SEA}", String(body.sea))
+      .replace("${CLOSE_END}", String(CLOSE_END))
       .replace("${PAVE_PERIOD}", String(PAVE_PERIOD))
       .replace("${PAVE_BAND}", String(PAVE_BAND))
       .replace("${LEVELS}", String(MAX_LEVEL + 1));
@@ -233,11 +269,11 @@ export class Terrain {
       entries: [
         { binding: 0, visibility: V, buffer: { type: "read-only-storage" } },
         { binding: 1, visibility: V, texture: { sampleType: "unfilterable-float", viewDimension: "2d-array" } },
-        { binding: 2, visibility: F, texture: { viewDimension: "2d-array" } },
-        { binding: 3, visibility: F, texture: { viewDimension: "2d-array" } },
-        { binding: 4, visibility: F, sampler: {} },
+        { binding: 2, visibility: relief ? V | F : F, texture: { viewDimension: "2d-array" } },
+        { binding: 3, visibility: relief ? V | F : F, texture: { viewDimension: "2d-array" } },
+        { binding: 4, visibility: V | F, sampler: {} },
         { binding: 5, visibility: V | F, buffer: { type: "uniform" } },
-        { binding: 6, visibility: F, texture: { viewDimension: "2d-array" } },
+        { binding: 6, visibility: relief ? V | F : F, texture: { viewDimension: "2d-array" } },
         { binding: 7, visibility: V, buffer: { type: "read-only-storage" } },
         { binding: 8, visibility: F, texture: {} },
         { binding: 9, visibility: F, sampler: {} },
@@ -250,13 +286,13 @@ export class Terrain {
     const grain = createGrain(device);
     this.lightingBindGroup = options.lightingBindGroup;
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] });
-    const describe = (wake: boolean, tracks: number, land: boolean, hide = 0): GPURenderPipelineDescriptor => {
+    const describe = (wake: boolean, tracks: number, land: boolean, block = false, hide = 0): GPURenderPipelineDescriptor => {
       const constants: Record<string, number> = { TRACKS: tracks, LAND: Number(land), HIDE: hide, ...(wake ? { ocean_WAKE: 1 } : {}) };
       // The vertex stage reads no constant of the tracks.
       const vertex: Record<string, number> = wake ? { ocean_WAKE: 1 } : {};
       return {
         layout: pipelineLayout,
-        vertex: { module, entryPoint: tracks === 2 ? "vs_patch" : "vs", constants: vertex },
+        vertex: { module, entryPoint: block ? "vs_block" : tracks === 2 ? "vs_patch" : "vs", constants: block && tracks ? { ...vertex, TRACKS: tracks } : vertex },
         fragment: { module, entryPoint: "fs", constants, targets: [{ format: HDR_FORMAT }] },
         primitive: { topology: "triangle-list", cullMode: "back", frontFace: "ccw" },
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
@@ -265,12 +301,16 @@ export class Terrain {
     this.pipeline = device.createRenderPipeline(describe(false, 0, false));
     this.landPipeline = body.sea ? device.createRenderPipeline(describe(false, 0, true)) : this.pipeline;
     // Built when a hull or a rut first shows, without a stall; a world without either never pays for it.
-    this.build = (wake, tracks, land, hide) => device.createRenderPipelineAsync(describe(wake, tracks, land, hide));
-    this.wirePipelineFor = (hide) => {
+    this.build = (wake, tracks, land, block, hide) => device.createRenderPipelineAsync(describe(wake, tracks, land, block, hide));
+    this.wirePipelineFor = (hide, block) => {
       const [LAND_R, LAND_G, LAND_B] = WIRE_COLOURS.terrain, [WATER_R, WATER_G, WATER_B] = WIRE_COLOURS.water;
       const constants = { HIDE: hide, LAND_R, LAND_G, LAND_B, WATER_R, WATER_G, WATER_B };
-      return wirePipeline(device, describe(false, 0, false), "terrain", { module, entryPoint: "fs_wire", constants });
+      return wirePipeline(device, describe(false, 0, false, block), "terrain", { module, entryPoint: "fs_wire", constants });
     };
+    if (this.blocks) {
+      this.blockPipelines.push(device.createRenderPipeline(describe(false, 0, false, true)), device.createRenderPipeline(describe(false, 0, true, true)));
+      for (let sub = 1; sub <= 8; sub *= 2) this.blockIndices.push(gridIndices(device, 16 * sub + 3));
+    }
 
     this.records = device.createBuffer({
       label: "terrain tiles",
@@ -313,22 +353,11 @@ export class Terrain {
       ],
     });
 
-    // Not mappedAtCreation: WebKit loses index data written that way and skips the draw.
-    this.indices = device.createBuffer({ size: INDEX_COUNT * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
-    const index = new Uint16Array(INDEX_COUNT);
-    let n = 0;
-    for (let y = 0; y < GRID - 1; y++) {
-      for (let x = 0; x < GRID - 1; x++) {
-        const a = y * GRID + x, b = a + 1, c = a + GRID, d = c + 1;
-        index[n++] = a; index[n++] = b; index[n++] = c;
-        index[n++] = b; index[n++] = d; index[n++] = c;
-      }
-    }
-    device.queue.writeBuffer(this.indices, 0, index);
+    this.indices = gridIndices(device, GRID);
 
     const sub = this.sub;
     const patch = new Uint16Array(sub * sub * 6);
-    n = 0;
+    let n = 0;
     for (let y = 0; y < sub; y++) {
       for (let x = 0; x < sub; x++) {
         const a = y * (sub + 1) + x, b = a + 1, c = a + sub + 1, d = c + 1;
@@ -368,6 +397,7 @@ export class Terrain {
    * is regenerated in place when in view, fine to coarse.
    */
   invalidate(regions: readonly ChangedRegion[]): void {
+    this.blocks?.forget();
     for (let slot = 0; slot < this.slots; slot++) {
       if (this.cache.keyOf(slot) < 0) continue;
       const { face, level, x, y } = this.tiles[slot];
@@ -404,6 +434,8 @@ export class Terrain {
     this.frame++;
     this.drawn = 0;
     this.runCount = 0;
+    this.blockedCount = 0;
+    this.blocks?.reset();
     this.stats.tilesByLevel.fill(0);
     this.requestCount = 0;
     this.produced = 0;
@@ -440,13 +472,22 @@ export class Terrain {
     const pending = this.generate(encoder);
     this.bounds.record(encoder, this.producedSlots, this.producedKeys, this.produced);
 
-    this.list.write(this.listData, this.drawn);
-    this.patchQuads = this.tracks.patch(this.drawn, (draw) => {
+    // The tiles drawn in blocks follow the others, for the ruts' patch.
+    this.listData.set(this.blocked.subarray(0, this.blockedCount), this.drawn);
+    const listed = this.drawn + this.blockedCount;
+    let words = listed;
+    if (this.blocks?.total) {
+      this.blocks.pack();
+      words = this.blockStart + 2 * this.blocks.total;
+      this.listData.set(this.blocks.words.subarray(0, 2 * this.blocks.total), this.blockStart);
+    }
+    this.list.write(this.listData, words);
+    this.patchQuads = this.tracks.patch(listed, (draw) => {
       const at = 4 * (this.listData[draw] & 8191);
       const t = this.recordTiles;
       return { face: t[at] as TileId["face"], level: t[at + 1], x: t[at + 2], y: t[at + 3] };
     });
-    this.stats.tilesDrawn = this.drawn;
+    this.stats.tilesDrawn = listed;
     this.stats.tilesCached = this.cache.size;
     this.stats.tilesPending = pending;
     this.stats.gpuBytes = this.fixedBytes + this.bounds.gpuBytes + (this.producer.gpuBytes ?? 0);
@@ -459,16 +500,18 @@ export class Terrain {
 
   /** The caller binds the Frame uniform to group 0 first. */
   draw(pass: GPURenderPassEncoder): void {
-    if (this.drawn === 0) return;
+    if (this.drawn + this.blockedCount === 0) return;
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lightingBindGroup);
     pass.setBindGroup(3, this.ocean.bindGroup);
-    pass.setIndexBuffer(this.indices, "uint16");
     const { terrain, water } = wire;
     if (!terrain && !water) return this.drawSolid(pass);
     // What stays solid, all with the sea's pipeline and without ruts.
     if (!(terrain && water)) {
-      pass.setPipeline(this.variant(this.ocean.hulls, 0, false, terrain ? 1 : 2) ?? this.pipeline);
+      const hide = terrain ? 1 : 2;
+      this.drawBlocks(pass, () => this.variant(this.ocean.hulls, 0, false, true, hide) ?? this.blockPipelines[0]);
+      pass.setPipeline(this.variant(this.ocean.hulls, 0, false, false, hide) ?? this.pipeline);
+      pass.setIndexBuffer(this.indices, "uint16");
       pass.drawIndexed(INDEX_COUNT, this.drawn);
     }
     this.drawWire(pass, terrain && water ? 0 : terrain ? 2 : 1);
@@ -483,7 +526,15 @@ export class Terrain {
     const sea = rutted ? open : (wake && this.variant(true, 0)) || this.pipeline;
     // Land tiles draw no water, so no wake either.
     const land = rutted ? (this.body.sea && this.variant(false, 1, true)) || open : this.landPipeline;
-    if (land === sea) {
+    // The blocks first: they are the nearest.
+    this.drawBlocks(pass, (dry) => {
+      const bare = dry && this.body.sea;
+      return (rutted || wake ? this.variant(wake && !bare, rutted ? 1 : 0, bare, true) : null) ?? this.blockPipelines[Number(bare)];
+    });
+    pass.setIndexBuffer(this.indices, "uint16");
+    if (this.drawn === 0) {
+      // All that is in view is near.
+    } else if (land === sea) {
       pass.setPipeline(sea);
       pass.drawIndexed(INDEX_COUNT, this.drawn);
     } else {
@@ -501,19 +552,31 @@ export class Terrain {
     }
   }
 
+  /** Each list of blocks with the pipeline for its being of land or not; `lined` draws their edges. */
+  private drawBlocks(pass: GPURenderPassEncoder, pipeline: (dry: boolean) => GPURenderPipeline, lined = false): void {
+    for (const { sub, land, start, count } of this.blocks?.runs ?? []) {
+      const indices = (16 * (1 << sub) + 2) ** 2 * 6;
+      pass.setPipeline(pipeline(land));
+      if (lined) pass.setIndexBuffer(lineIndices(this.device, this.blockIndices[sub], "uint16"), "uint32");
+      else pass.setIndexBuffer(this.blockIndices[sub], "uint16");
+      pass.drawIndexed(lined ? 2 * indices : indices, count, 0, 0, this.blockStart / 2 + start);
+    }
+  }
+
   /** The tiles as they are without wakes and ruts; `solid` is what is drawn solid: 1 the land, 2 the water. */
   private drawWire(pass: GPURenderPassEncoder, solid: number): void {
-    pass.setPipeline((this.wires[solid] ??= this.wirePipelineFor(solid)));
+    this.drawBlocks(pass, () => (this.wires[3 + solid] ??= this.wirePipelineFor(solid, true)), true);
+    pass.setPipeline((this.wires[solid] ??= this.wirePipelineFor(solid, false)));
     pass.setIndexBuffer(lineIndices(this.device, this.indices, "uint16"), "uint32");
     pass.drawIndexed(2 * INDEX_COUNT, this.drawn);
   }
 
-  private variant(wake: boolean, tracks: number, land = false, hide = 0): GPURenderPipeline | null {
-    const key = `${wake} ${tracks} ${land} ${hide}`;
+  private variant(wake: boolean, tracks: number, land = false, block = false, hide = 0): GPURenderPipeline | null {
+    const key = `${wake} ${tracks} ${land} ${block} ${hide}`;
     const built = this.variants.get(key);
     if (built !== undefined) return built;
     this.variants.set(key, null);
-    this.build(wake, tracks, land, hide).then((pipeline) => this.variants.set(key, pipeline), console.error);
+    this.build(wake, tracks, land, block, hide).then((pipeline) => this.variants.set(key, pipeline), console.error);
     return null;
   }
 
@@ -574,7 +637,7 @@ export class Terrain {
         }
       }
     }
-    this.emit(face, level, x, y, slot * 5, parentSlot, fade);
+    this.emit(face, level, x, y, slot * 5, parentSlot, fade, this.camera.distance(chord2));
   }
 
   /**
@@ -612,9 +675,8 @@ export class Terrain {
     return resident ? missing : -1;
   }
 
-  private emit(face: number, level: number, x: number, y: number, record: number, parentSlot: number, fade: number): void {
-    // A stand-in reads its parent's heights, the record's slot like any other's.
-    const land = this.lowest[Math.floor(record / 5)] > LAND_ABOVE;
+  /** Starts a new run of the draw list if the next tile is of the other kind. */
+  private runOf(land: boolean): void {
     // Whether the last run is of land follows from how many there are.
     if (this.runCount === 0) {
       this.firstLand = land;
@@ -622,9 +684,23 @@ export class Terrain {
     } else if (land !== (this.firstLand === (this.runCount % 2 === 1))) {
       this.runs[this.runCount++] = this.drawn;
     }
-    this.stats.tilesByLevel[level]++;
-    this.listData[this.drawn++] = record | (parentSlot << 13) | (fade << 24);
+  }
+
+  private emit(face: number, level: number, x: number, y: number, record: number, parentSlot: number, fade: number, distance = Infinity): void {
+    // A stand-in reads its parent's heights, the record's slot like any other's.
+    const slot = Math.floor(record / 5);
+    const land = this.lowest[slot] > LAND_ABOVE;
+    const entry = (record | (parentSlot << 13) | (fade << 24)) >>> 0;
     const key = tileKey(face, level, x, y);
+    this.stats.tilesByLevel[level]++;
+    // Stand-ins keep to the mesh: they last a few frames.
+    if (this.blocks && fade !== STAND_IN && level >= this.finest - 1 && this.blocks.near(distance)
+      && this.blocks.add(face, level, x, y, key, this.heights[2 * slot], this.heights[2 * slot + 1], entry, land)) {
+      this.blocked[this.blockedCount++] = entry;
+    } else {
+      this.runOf(land);
+      this.listData[this.drawn++] = entry;
+    }
     if (this.recordKeys[record] === key) return;
     this.recordKeys[record] = key;
     const tile = this.recordTiles;

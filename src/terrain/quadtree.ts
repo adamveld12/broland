@@ -180,6 +180,16 @@ export class Camera {
     return inside ? 0 : best;
   }
 
+  /** Metres above the ground under the camera. */
+  get height(): number {
+    return this.altitude;
+  }
+
+  /** Squared chord from the camera's nadir to a unit direction. */
+  chord2(x: number, y: number, z: number): number {
+    return (this.x / this.radius - x) ** 2 + (this.y / this.radius - y) ** 2 + (this.z / this.radius - z) ** 2;
+  }
+
   /** Distance to a point at ground height whose direction is `chord2` from the nadir. */
   distance(chord2: number): number {
     const groundRadius = this.body.radius + this.ground;
@@ -211,8 +221,11 @@ export class Camera {
         r2 = Math.max(r2, (dirs[c] * r - ox) ** 2 + (dirs[c + 1] * r - oy) ** 2 + (dirs[c + 2] * r - oz) ** 2);
       }
     }
-    const radius = Math.sqrt(r2) + waves;
+    return this.inView(ox, oy, oz, Math.sqrt(r2) + waves);
+  }
 
+  /** Frustum test of a sphere about a point from the planet's centre. */
+  inView(ox: number, oy: number, oz: number, radius: number): boolean {
     const sx = ox - this.x, sy = oy - this.y, sz = oz - this.z;
     const b = this.basis;
     const z = sx * b[6] + sy * b[7] + sz * b[8];

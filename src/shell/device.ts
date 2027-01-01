@@ -1,6 +1,8 @@
 const ARRAY_LAYERS = 512;
 /** Asked for where the adapter allows: src/terrain then holds more tiles, and one level finer. */
 const WANTED_LAYERS = 1536;
+/** And these for the close relief, whose vertices read the ground's colour and cover. */
+const WANTED_TEXTURES = 18;
 
 export async function createDevice(canvas: HTMLCanvasElement): Promise<{
   device: GPUDevice;
@@ -32,7 +34,10 @@ export async function createDevice(canvas: HTMLCanvasElement): Promise<{
   );
   const device = await adapter.requestDevice({
     requiredFeatures,
-    requiredLimits: { maxTextureArrayLayers: Math.min(layers, WANTED_LAYERS) },
+    requiredLimits: {
+      maxTextureArrayLayers: Math.min(layers, WANTED_LAYERS),
+      maxSampledTexturesPerShaderStage: Math.min(adapter.limits.maxSampledTexturesPerShaderStage, WANTED_TEXTURES),
+    },
   });
   const context = canvas.getContext("webgpu");
   if (!context) throw new Error("The canvas could not start WebGPU. Reload the page or restart the browser.");

@@ -37,8 +37,8 @@ function makeOctaves(seed: number): Octave[] {
   return octaves.concat(climateOctaves);
 }
 
-/** Height of a detail octave's noise, metres. The metre's hummocks and stones stand twice as high, to be seen. */
-const reliefOf = (wavelength: number): number => wavelength * (wavelength < 2 ? 1.2 : wavelength < 64 ? 0.6 : 1);
+/** Height of a detail octave's noise, metres. Those of 4 m and 1 m stand twice as high: hummocks and stones that show. */
+const reliefOf = (wavelength: number): number => wavelength * (wavelength === 4 || wavelength < 2 ? 1.2 : wavelength < 64 ? 0.6 : 1);
 
 const clamp01 = (x: number): number => (x < 0 ? 0 : x > 1 ? 1 : x);
 /** Writes the domain warp, in metres, at a point on the sea-level sphere. */

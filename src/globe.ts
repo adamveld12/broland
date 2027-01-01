@@ -289,6 +289,10 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const terrain = new Terrain(device, body, producer, uniforms.layout, sky.lightingWgsl, {
     ocean,
     tracks,
+    built: (dir) => {
+      const { roadway, deck } = heightField.edges(dir);
+      return Math.min(roadway, deck);
+    },
     lightingLayout: sky.lightingLayout,
     lightingBindGroup: sky.lightingBindGroup,
   });

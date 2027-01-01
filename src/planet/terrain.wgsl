@@ -198,7 +198,7 @@ fn octaveWeights(wavelength: f32) -> vec2f {
 
 // As reliefOf in terrain.ts.
 fn relief_of(wavelength: f32) -> f32 {
-  return wavelength * select(select(1.0, 0.6, wavelength < 64.0), 1.2, wavelength < 2.0);
+  return wavelength * select(select(1.0, 0.6, wavelength < 64.0), 1.2, wavelength == 4.0 || wavelength < 2.0);
 }
 
 fn terrain(delta: vec3f, paint: Paint) -> Point {

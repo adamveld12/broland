@@ -108,6 +108,12 @@ The **grain texture** (`grain.ts`) holds the same kind of noise: 64 × 64 noise 
 
 A producer implements `TileProducer` (`src/contracts.ts`): `produce(encoder, tile, slot, textures)`.
 
+### Close relief (`blocks.ts`, `vs_block`)
+
+On a living world with 1536 slots, and where the device allows 18 sampled textures a shader stage, tiles of levels 18 and 19 that come within 180 m are drawn in blocks of 16 × 16 mesh quads. A block's quads are cut by its distance, so that vertices are about 4.8 cm apart to 10 m, 9.6 cm to 30 m and 19 cm beyond. Blocks out of view are left out.
+
+The added vertices are raised by the 1 m and 25 cm shapes that light the ground: up to about 11 cm on rock, 6 to 7 cm on soil, grass and gravel, nothing on snow, sand, paving, water or beside roads. The 25 cm shape fades out between 7 and 10 m, and all of it between 150 and 180 m. The ground you stand on does not include it. Where a coarser block adjoins, the finer one takes its straight line along the edge.
+
 ## Constants that matter
 
 | Value | Unit | Meaning | File |

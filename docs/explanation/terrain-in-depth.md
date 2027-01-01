@@ -140,7 +140,7 @@ Within 25 km of the start point all unpainted land is temperate forest, fading t
 
 ### 6. Roughness, landforms and gullies
 
-The 16 detail octaves add `noise × wavelength` (× 0.6 below 64 m, × 1.2 for the 1 m one), scaled by how rough the place is:
+The 16 detail octaves add `noise × wavelength` (× 0.6 below 64 m, × 1.2 for the 4 m and 1 m ones), scaled by how rough the place is:
 
 ```
 rough = 0.006 + 0.05·hills + 0.09·mountain
