@@ -62,7 +62,7 @@ After a tile is produced, a small compute pass (`bounds.wgsl`) finds its lowest 
 ### Geometry (`terrain.wgsl`)
 
 - All tiles share one index buffer: a 67 × 67 vertex grid. The outer ring repeats the edge vertices, lowered by 5 % of the tile size (at most 5 km), as a **skirt** that hides cracks.
-- One instanced draw call draws every tile.
+- The tiles are instances, drawn in runs that take turns between two pipelines: one for tiles whose lowest point, as read back, is over 1 m above sea level, which has the sea's shading compiled out, and one for the others. Without a sea, one draw call draws every tile.
 - Vertex positions come from the four tile corners, relative to the camera, using Proland's spherical deformation.
 - **Morphing.** A vertex blends from its own height to the height of the parent mesh. The blend starts at `(split + √2 + 0.03)` tile sizes and ends where the parent stops splitting. Root tiles do not morph. Waves are blended the same way.
 

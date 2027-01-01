@@ -51,6 +51,8 @@ const FINEST_TILE = 52;
 const FINEST_ON_MOONLET = 13;
 /** Tiles a first view takes, about. */
 const FIRST_VIEW = 300;
+/** A tile whose lowest point is above this, metres, has no water to draw. */
+const LAND_ABOVE = 1;
 
 export interface TerrainOptions {
   /** Layout of bindings that `lightingWgsl` declares in group 2. */
@@ -72,9 +74,11 @@ export class Terrain {
   readonly stats = { tilesDrawn: 0, tilesCached: 0, tilesPending: 0, gpuBytes: 0 };
 
   private readonly pipeline: GPURenderPipeline;
-  /** Other pipelines by `wake` and `tracks`, built once asked for. */
+  /** For tiles that are all land; the same as `pipeline` without a sea. */
+  private readonly landPipeline: GPURenderPipeline;
+  /** Other pipelines by `wake`, `tracks` and `land`, built once asked for. */
   private readonly variants = new Map<string, GPURenderPipeline | null>();
-  private readonly build: (wake: boolean, tracks: number) => Promise<GPURenderPipeline>;
+  private readonly build: (wake: boolean, tracks: number, land: boolean) => Promise<GPURenderPipeline>;
   private readonly tracks: TrackWindow;
   private readonly patchIndices: GPUBuffer;
   private patchQuads = 0;
@@ -122,6 +126,16 @@ export class Terrain {
   private readonly corners = new Corners();
   private frame = 0;
   private drawn = 0;
+  /**
+   * Lowest point read back of each slot's tile, -Infinity until the last one
+   * produced there has been read: a range inherited from the parent may miss water.
+   */
+  private readonly lowest = new Float32Array(SLOTS).fill(-Infinity);
+  private readonly unread = new Uint16Array(SLOTS);
+  /** Where in the draw list each run of all land tiles, or of others, starts; they take turns. */
+  private readonly runs = new Uint32Array(MAX_INSTANCES);
+  private runCount = 0;
+  private firstLand = false;
 
   private requestCount = 0;
   private readonly requestFace = new Uint8Array(MAX_REQUESTS);
@@ -198,8 +212,8 @@ export class Terrain {
     const grain = createGrain(device);
     this.lightingBindGroup = options.lightingBindGroup;
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] });
-    const describe = (wake: boolean, tracks: number): GPURenderPipelineDescriptor => {
-      const constants: Record<string, number> = { TRACKS: tracks, ...(wake ? { ocean_WAKE: 1 } : {}) };
+    const describe = (wake: boolean, tracks: number, land: boolean): GPURenderPipelineDescriptor => {
+      const constants: Record<string, number> = { TRACKS: tracks, LAND: Number(land), ...(wake ? { ocean_WAKE: 1 } : {}) };
       // The vertex stage reads no constant of the tracks.
       const vertex: Record<string, number> = wake ? { ocean_WAKE: 1 } : {};
       return {
@@ -210,9 +224,10 @@ export class Terrain {
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
       };
     };
-    this.pipeline = device.createRenderPipeline(describe(false, 0));
+    this.pipeline = device.createRenderPipeline(describe(false, 0, false));
+    this.landPipeline = body.sea ? device.createRenderPipeline(describe(false, 0, true)) : this.pipeline;
     // Built when a hull or a rut first shows, without a stall; a world without either never pays for it.
-    this.build = (wake, tracks) => device.createRenderPipelineAsync(describe(wake, tracks));
+    this.build = (wake, tracks, land) => device.createRenderPipelineAsync(describe(wake, tracks, land));
 
     this.records = device.createBuffer({
       label: "terrain tiles",
@@ -281,10 +296,12 @@ export class Terrain {
     device.queue.writeBuffer(this.patchIndices, 0, patch);
 
     this.bounds = new BoundsReader(device, view(this.textures.height), MOST_PRODUCED, (slot, key, min, max) => {
+      const latest = --this.unread[slot] === 0;
       // A read of an outdated tile would bring back the range that invalidate widened.
       if (this.cache.keyOf(slot) !== key || this.staleSince[slot] >= 0) return;
       this.heights[2 * slot] = min;
       this.heights[2 * slot + 1] = max;
+      if (latest) this.lowest[slot] = min;
     });
     this.fixedBytes = SLOTS * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
       // The grain texture and its mips.
@@ -342,6 +359,7 @@ export class Terrain {
   update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number): void {
     this.frame++;
     this.drawn = 0;
+    this.runCount = 0;
     this.requestCount = 0;
     this.produced = 0;
     this.stale.length = 0;
@@ -395,12 +413,24 @@ export class Terrain {
     const patch = this.tracks.active ? this.variant(wake, 2) : null;
     // Only together: the one leaves a hole that the other fills.
     const rutted = open && patch;
-    pass.setPipeline(rutted ? open : (wake && this.variant(true, 0)) || this.pipeline);
+    const sea = rutted ? open : (wake && this.variant(true, 0)) || this.pipeline;
+    // Land tiles draw no water, so no wake either.
+    const land = rutted ? (this.body.sea && this.variant(false, 1, true)) || open : this.landPipeline;
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lightingBindGroup);
     pass.setBindGroup(3, this.ocean.bindGroup);
     pass.setIndexBuffer(this.indices, "uint16");
-    pass.drawIndexed(INDEX_COUNT, this.drawn);
+    if (land === sea) {
+      pass.setPipeline(sea);
+      pass.drawIndexed(INDEX_COUNT, this.drawn);
+    } else {
+      for (let run = 0; run < this.runCount; run++) {
+        const start = this.runs[run];
+        const end = run + 1 < this.runCount ? this.runs[run + 1] : this.drawn;
+        pass.setPipeline(this.firstLand === (run % 2 === 0) ? land : sea);
+        pass.drawIndexed(INDEX_COUNT, end - start, 0, 0, start);
+      }
+    }
     if (rutted && this.patchQuads > 0) {
       pass.setPipeline(patch);
       pass.setIndexBuffer(this.patchIndices, "uint16");
@@ -408,12 +438,12 @@ export class Terrain {
     }
   }
 
-  private variant(wake: boolean, tracks: number): GPURenderPipeline | null {
-    const key = `${wake} ${tracks}`;
+  private variant(wake: boolean, tracks: number, land = false): GPURenderPipeline | null {
+    const key = `${wake} ${tracks} ${land}`;
     const built = this.variants.get(key);
     if (built !== undefined) return built;
     this.variants.set(key, null);
-    this.build(wake, tracks).then((pipeline) => this.variants.set(key, pipeline), console.error);
+    this.build(wake, tracks, land).then((pipeline) => this.variants.set(key, pipeline), console.error);
     return null;
   }
 
@@ -513,6 +543,15 @@ export class Terrain {
   }
 
   private emit(face: number, level: number, x: number, y: number, record: number, parentSlot: number, fade: number): void {
+    // A stand-in reads its parent's heights, the record's slot like any other's.
+    const land = this.lowest[Math.floor(record / 5)] > LAND_ABOVE;
+    // Whether the last run is of land follows from how many there are.
+    if (this.runCount === 0) {
+      this.firstLand = land;
+      this.runs[this.runCount++] = 0;
+    } else if (land !== (this.firstLand === (this.runCount % 2 === 1))) {
+      this.runs[this.runCount++] = this.drawn;
+    }
     this.listData[this.drawn++] = record | (parentSlot << 12) | (fade << 21);
     const key = tileKey(face, level, x, y);
     if (this.recordKeys[record] === key) return;
@@ -630,6 +669,8 @@ export class Terrain {
 
   private record(encoder: GPUCommandEncoder, tile: TileId, slot: number, key: number): void {
     this.producer.produce(encoder, tile, slot, this.textures);
+    this.lowest[slot] = -Infinity;
+    this.unread[slot]++;
     this.producedSlots[this.produced] = slot;
     this.producedKeys[this.produced] = key;
     this.produced++;
