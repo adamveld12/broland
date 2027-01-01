@@ -2,11 +2,42 @@
 
 The first commit of BROLAND is from 24 December 2026, 19:50. By 27 December, 02:26, about 55 hours and 212 commits later, it had five worlds and three games. One person directed it. A main coding agent and 146 subagents wrote it, with 58 million tokens and 19,070 tool calls.
 
-These are 1020 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
+These are 1023 pictures the agents took to check their own work, faults included, newest first. Click one to open it at the size it was saved. The small line under each says what was tested, which agent took it, and how much work that agent did. Open the line to read what it was asked.
 
 Tokens are new input and output. Text read again from the cache is not counted. For the main agent the numbers are for that one request.
 
 Some sights need the right moment. These pages give exact times: [solar eclipse](solar-eclipse.md), [lunar eclipse](lunar-eclipse.md), [Martian sunset](martian-sunset.md), [Luna from Terra](moon-from-terra.md) and [Terra from Luna](terra-from-luna.md).
+
+## Finer ground close to the camera
+
+<p class="h-label"><time datetime="2027-01-01T12:20">Friday 1 January, 12:20</time></p>
+
+In development: the ground of the living world is drawn finer around the camera. A new finest level of terrain tiles (24 m across, a vertex every 38 cm) shows out to 150 m, the level above it out to 750 m instead of about 190 m, and near tiles are cut finer still, so that small lumps of soil, stones and grass tufts have shape and not only shading.
+
+The quadtree gets one level more, with a 1 m octave of noise on the CPU and in the shader, so that one walks on what is drawn: read back from the graphics card, the two differ by 3 mm in the middle and 2 cm at most. Each level morphs into the next as before, which leaves no cracks. Tiles within 180 m are drawn in blocks of 16 by 16 quads, with vertices 4.8 cm apart to 10 m, 9.6 cm to 30 m and 19 cm beyond. The added vertices are raised by the same noise that lights the ground, a few centimetres, less or not at all on sand, snow and beside roads. A finer block takes the straight line of a coarser neighbour along their edge. The 4 m octave stands twice as high than before, as a few centimetres cannot be seen at 150 m.
+
+It is not cheap, and it is over the limit of 7 ms of GPU time a frame, as the engine already was at this canvas size (1920 by 1079, render scale held at 1, Apple silicon on mains power, one page):
+
+| Standing still, GPU time per frame | Before | Farther levels | With blocks |
+|---|---|---|---|
+| Temperate forest | 20 ms | 25 to 29 ms | 27 to 28 ms |
+| Mountains | 14 ms | 16 to 17 ms | 23 to 24 ms |
+| Steppe | 13 ms | 15 to 16 ms | 21 to 22 ms |
+| Terrain triangles | 2.7 M | 7.6 to 8.8 M | 6.7 to 7.6 M |
+| Tiles in the cache | 512 | 1536 | 1536 |
+| GPU memory | 1.50 GB | 2.37 GB | 2.37 GB |
+
+Memory is close to the limit of 2.5 GB. After a quarter turn of the head the tiles take 5 to 7 s to fill in, against 2 to 3 s before. A graphics device that cannot hold 1536 layers of texture keeps the old levels.
+
+Faults met: the first blocks were left out by the view test on slopes, which showed as dark holes, because it took the ground under the camera for the height of every tile. The first block shader worked out each mesh vertex three times and cost 8 ms more.
+
+What is left: in very open steppe the farthest levels give way to about 140 m and 700 m. Beyond a few tens of metres the blocks add little that the eye can see. Wheel ruts and roads with the blocks were not looked at.
+
+<div class="gallery">
+<figure><a href="../images/log/01-1204-3q99l4.webp"><img src="../images/log/small/01-1204-3q99l4.webp" width="640" height="360" alt="The same slope tinted red, with fine grid lines where blocks cut the mesh."></a><figcaption>A debug tint: red is the new finest level, the lines are the quads of the blocks.<details><summary>Level view · Level19 · 457k tokens · 161 tool calls</summary>1 January, 12:04. Asked: “Measured: tiles wanted/resident, level-19 reach, GPU memory, GPU ms and CPU ms before/after, time to fill after a turn and while flying fast; CPU vs GPU height agreement; no cracks or popping in motion; screenshots before/after under /tmp/broland/level19/, plus a comparison with a shorter reach (e.g. 200 m). Draft PR …”</details></figcaption></figure>
+<figure><a href="../images/log/01-1203-3d5k32.webp"><img src="../images/log/small/01-1203-3d5k32.webp" width="640" height="360" alt="A grassy slope at eye height with lumpy soil and stones."></a><figcaption>Steppe at eye height, with the finer levels and blocks.<details><summary>Close relief · Level19 · 457k tokens · 161 tool calls</summary>1 January, 12:03. Asked: “Measured: tiles wanted/resident, level-19 reach, GPU memory, GPU ms and CPU ms before/after, time to fill after a turn and while flying fast; CPU vs GPU height agreement; no cracks or popping in motion; screenshots before/after under /tmp/broland/level19/, plus a comparison with a shorter reach (e.g. 200 m). Draft PR …”</details></figcaption></figure>
+<figure><a href="../images/log/01-1203-2e5rku.webp"><img src="../images/log/small/01-1203-2e5rku.webp" width="640" height="360" alt="A hillside with shrubs, its ground rough out into the distance."></a><figcaption>The same country from 14 m up.<details><summary>Level 19 reach · Level19 · 457k tokens · 161 tool calls</summary>1 January, 12:03. Asked: “Measured: tiles wanted/resident, level-19 reach, GPU memory, GPU ms and CPU ms before/after, time to fill after a turn and while flying fast; CPU vs GPU height agreement; no cracks or popping in motion; screenshots before/after under /tmp/broland/level19/, plus a comparison with a shorter reach (e.g. 200 m). Draft PR …”</details></figcaption></figure>
+</div>
 
 ## Lakes with real waves
 
