@@ -1,9 +1,9 @@
 /**
- * The stones, clods and tufts finer than the terrain's octaves: a height about
- * the ground, which the terrain's close blocks draw (stone_field() in
- * src/terrain/terrain.wgsl). Plants stand on all of it, collision only on the
- * coarsest shapes. The same noise at the same point of the sea-level sphere in
- * both.
+ * The stones, clods and tufts finer than the terrain's octaves: a height on top
+ * of the ground, which the terrain's close blocks draw (stone_field() in
+ * src/terrain/terrain.wgsl). Plants stand on all of it, collision on all but the
+ * finest shapes, so that it is never above what is drawn and at most 5 cm under
+ * it. The same noise at the same point of the sea-level sphere in both.
  */
 
 /** Per biome, in BIOMES' order: metres from the lowest to the highest, and how ridged. As STONES in terrain.wgsl of src/planet. */
@@ -32,19 +32,14 @@ function lattice(x: number, y: number, z: number): number {
   return 2 * mix(mix(row(0, 0), row(1, 0), v), mix(row(0, 1), row(1, 1), v), w) - 1;
 }
 
-/**
- * Metres above the ground, below it if negative, at a point in metres on the
- * sea-level sphere, for stones `height` tall, of the `octaves` coarsest shapes.
- * Each shape is taken about its mean, so that fading it out moves no ground.
- */
+/** Metres above the ground at a point in metres on the sea-level sphere, for stones `height` tall, of the `octaves` coarsest shapes. */
 export function stones(x: number, y: number, z: number, height: number, ridged: number, octaves = OCTAVES.length): number {
-  const mean = 0.5 + 0.03 * ridged;
   let sum = 0;
   for (let i = 0; i < octaves; i++) {
     const [perMetre, share] = OCTAVES[i];
     const n = lattice(x * perMetre, y * perMetre, z * perMetre);
     const soft = 0.5 + 0.5 * n, sharp = (1 - Math.abs(n)) ** 2;
-    sum += share * (soft + (sharp - soft) * ridged - mean);
+    sum += share * (soft + (sharp - soft) * ridged);
   }
   return height * sum;
 }

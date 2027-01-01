@@ -139,10 +139,10 @@ export class CpuHeightField implements HeightField {
   stoneHeight = 0;
   stoneRidged = 0;
 
-  /** The ground one stands on: of its stones, only the metre wide ones. */
+  /** The ground one stands on: of its stones, all but the finest. */
   heightAt(dir: Vec3): number {
     const h = this.smoothHeightAt(dir);
-    return h + this.stonesAt(dir, h, this.stoneHeight, this.stoneRidged, 1);
+    return h + this.stonesAt(dir, h, this.stoneHeight, this.stoneRidged, 2);
   }
 
   /** The ground without its stones, which change over decimetres. */

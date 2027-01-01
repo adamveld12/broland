@@ -285,22 +285,25 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
 const BLOCK = 16;
 
 // The stones of src/planet/stones.ts over a point of the sea-level sphere from
-// the camera, `away` metres off: their height in w and its slope in xyz. Each
-// shape is taken about its mean, so that the finer ones fade out where vertices
-// are too far apart, and by `fine`, and all of them where the blocks end,
-// without moving the ground.
+// the camera, `away` metres off: their height in w and its slope in xyz. The
+// finer shapes give way to their mean where vertices are too far apart, and all
+// of them fade out where the blocks end. `fine` scales the finest, which
+// collision leaves out.
 fn stone_field(foot: vec3f, stone: vec2f, away: f32, fine: f32) -> vec4f {
   let far = stone.x * (1.0 - smoothstep(CLOSE_END - 30.0, CLOSE_END, away));
   if (far <= 0.0) { return vec4f(0.0); }
-  let weight = vec3f(1.0, fine * (1.0 - smoothstep(25.0, 35.0, away)), fine * (1.0 - smoothstep(8.0, 11.0, away)));
-  let share = vec3f(0.6, 0.28, 0.12);
-  let mean = 0.5 + 0.03 * stone.y;
+  let weight = vec3f(1.0, 1.0 - smoothstep(25.0, 35.0, away), 1.0 - smoothstep(8.0, 11.0, away));
+  let share = vec3f(0.6, 0.28, 0.12 * fine);
   var sum = vec4f(0.0);
   for (var i = 0; i < 3; i++) {
-    if (weight[i] <= 0.0) { continue; }
+    let mean = mix(0.5, 0.4, stone.y);
+    if (weight[i] <= 0.0) {
+      sum.w += share[i] * mean;
+      continue;
+    }
     let n = detail_noise(foot, 1 << u32(i));
     let sharp = 1.0 - abs(n.x);
-    sum.w += share[i] * weight[i] * (mix(0.5 + 0.5 * n.x, sharp * sharp, stone.y) - mean);
+    sum.w += share[i] * mix(mean, mix(0.5 + 0.5 * n.x, sharp * sharp, stone.y), weight[i]);
     sum += vec4f(share[i] * weight[i] * mix(0.5, -2.0 * sharp * sign(n.x), stone.y) * n.yzw, 0.0);
   }
   return far * sum;
@@ -313,7 +316,7 @@ fn stones_of(draw: u32, a: vec2i, b: vec2i, c: vec2i, w: vec3f) -> vec2f {
     + w.z * textureLoad(heightTex, c + 2, slot, 0).ba;
 }
 
-// Ruts press the small stones flat, down to the ground that wheels stand on.
+// Ruts press the finest stones flat, down to the ground that wheels stand on.
 fn raised_at(foot: vec3f, stone: vec2f, point: vec3f) -> f32 {
   var fine = 1.0;
   if (TRACKS != 0u) { fine -= smoothstep(0.0, 0.01, tracks_sink(point)); }
