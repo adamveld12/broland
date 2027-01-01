@@ -46,17 +46,16 @@ fn resolve_fs(@builtin(position) position: vec4f) -> @builtin(frag_depth) f32 {
 
 // The depth of the trees drawn ahead of the ground (`cover`), into the
 // ground's pass, so that the ground is not shaded where they will lie. Only
-// where every pixel within REACH is covered too, and a little farther than the
+// where all eight pixels around are covered too, and a little farther than the
 // trees, so that no edge of theirs is left without ground behind it.
 @group(0) @binding(3) var cover: texture_depth_2d;
-override REACH: i32;
 
 @fragment
 fn cover_fs(@builtin(position) position: vec4f) -> Carried {
   let at = vec2i(position.xy);
   var depth = textureLoad(cover, at, 0);
-  for (var y = -REACH; y <= REACH && depth > 0.0; y++) {
-    for (var x = -REACH; x <= REACH; x++) {
+  for (var y = -1; y <= 1 && depth > 0.0; y++) {
+    for (var x = -1; x <= 1; x++) {
       depth = min(depth, textureLoad(cover, at + vec2i(x, y), 0));
     }
   }

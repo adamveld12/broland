@@ -35,6 +35,7 @@ A lost device stops the loop and shows the reason with a Reload button.
 | Scene colour | `rgba16float` | scene | `SceneTargets` |
 | Scene depth | `depth32float` | scene | `SceneTargets` |
 | The single-sample pass's colour, on frames with a 4-sample pass | `rgba16float` | scene | `SceneTargets` |
+| Tree cover depth | `depth32float` | scene | `SceneTargets` |
 | The 4-sample pass's colour and depth | as above | scene, 48 bytes a pixel: 95 MiB at 1920 × 1080 | `SceneTargets` |
 | Cloud colour: scattered light, transmittance | `rgba16float` | half | `src/clouds/render/` |
 | Cloud distance | `r32float` | half | `src/clouds/render/` |
@@ -89,7 +90,8 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 13 | `fall.update` | rain cover depth under trees, near the ground |
 | 14 | `relief.update` | terrain shadow windows, a band at a time, and a new lightning strike's shadows (compute) |
 | 15 | `sky.prepare` | atmosphere tables when the air changes; sky map when stale and below 10 km; view table |
-| 16 | **Scene, one sample** | terrain with the sea, roads on the ground, rivers and lakes unless a game draws, into colour and depth |
+| 16 | **Tree cover**, only from above the trees | depth of the parts of tree quads that fill their pixels, into a texture of its own |
+|  | **Scene, one sample** | the tree cover's depth first, drawn in by a pixel and 0.1 % farther (`resolve.wgsl`), then terrain with the sea, roads on the ground, rivers and lakes unless a game draws, into colour and depth |
 |  | **Scene, 4 samples**, only when something thin is in view | a full-screen triangle that puts the colour and depth so far into all samples, plants, rails and bridges, games' draws with rivers and lakes over them; colour resolves in the pass, its alpha the share of the pixel covered, then a pass resolves depth (`resolve.wgsl`) |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | SSAO, `lightning.shine`, then `clouds.render` | a lightning strike's light while one is near; half-resolution march, then temporal resolve |
@@ -103,6 +105,8 @@ The debug card's **Orbits and spheres** switch (`src/shell/orbit-lines.ts`) adds
 After submit: the read-backs are collected, the HUD is updated, and the pacer asks for the next frame.
 
 The order matters: ocean before simulators and terrain, plants and lightning before shadows, cloud field and relief before Sky, depth before clouds.
+
+**Tree cover.** From above a forest the crowns hide much of the ground, which would be shaded and then drawn over. Their depth is drawn first, and the ground behind it is rejected before shading. It pays only from above: it is on above 35 m over the ground and off below 25 m (`Plants.coverPays`), and a world of bare ground never has it. Near tree meshes are left out, as their thin gaps leave specks of sky.
 
 **Why two scene passes.** WebKit (Safari) runs a fragment shader once for every sample of a 4-sample pass, so the ground's shading would cost four times as much. What shades heavily over much of the screen and has few edges is drawn with one sample; what is thin, whose edges would be grainy, with four. A frame with nothing thin, as from orbit, draws the first pass straight into the scene's colour and depth and skips the second. Rivers and lakes are in the first pass, so they lie under plants and bridge piers that stand in them: what is below the water there is hidden, not seen through it. While a game has something added to the scene, they are drawn at the end of the second pass instead, at four samples, so that its things, and plants and piers with them, are seen through the water. The sea is part of the terrain and hides what is below it.
 

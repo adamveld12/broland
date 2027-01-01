@@ -163,12 +163,10 @@ export class Quads {
   }
 
   /** Depth only, of the trees' closed parts. */
-  drawCover(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[], smallOnly: boolean): void {
+  drawCover(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
     pass.setBindGroup(1, groups[LAYER_TREE]);
-    if (!smallOnly) {
-      pass.setPipeline(this.treeCover);
-      this.select.draw(pass, 0);
-    }
+    pass.setPipeline(this.treeCover);
+    this.select.draw(pass, 0);
     pass.setPipeline(this.smallCover);
     for (let segment = 1; segment < SEGMENTS; segment++) this.select.draw(pass, segment);
   }

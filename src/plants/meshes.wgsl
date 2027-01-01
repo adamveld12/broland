@@ -116,37 +116,6 @@ fn fs(in: Varyings) -> Sampled {
   return Sampled(vec4f(sky_foliage(texel.rgb * in.color, in.weather.x, in.weather.y, in.weather.z) * in.light, 1.0), mask);
 }
 
-// Depth only, ahead of the ground: where all four samples of fs are sure to be
-// taken. The same place as vs gives, without the light.
-struct Covering {
-  @builtin(position) position: vec4f,
-  @location(0) uv: vec2f,
-  @location(1) @interpolate(flat) tile: u32,
-  @location(2) @interpolate(flat) keep: vec2f,
-}
-
-@vertex
-fn cover_vs(vertex: Vertex, @builtin(instance_index) index: u32) -> Covering {
-  let instance = list[bases[vertex.bin] + index];
-  let w = instance * 5u;
-  let place = bitcast<vec4f>(vec4u(instances[w], instances[w + 1u], instances[w + 2u], instances[w + 3u]));
-  let look = unpack4x8unorm(instances[w + 4u]);
-  let plant = plant_at(instance, place, look);
-  let species = flora.species[species_of(look)];
-  let local = vertex.position.xyz * vec3f(plant.wide, plant.size, plant.wide);
-  let world = plant.base + sway_vertex(plant, species, place.xyz, look.x, mat3x3f(plant.a, plant.up, plant.b) * local, local,
-    vertex.position.y / species.size.x, vertex.normal.w);
-  let middle = level_change(plant.distance, species.size.z);
-  let keep = select(vec2f(middle, 2.0), vec2f(level_change(plant.distance, species.size.w), middle), vertex.bin % 3u == 1u);
-  return Covering(frame.viewProj * vec4f(world, 1.0), vertex.uv, u32(vertex.color.a * 255.0 + 0.5) & 127u, keep);
-}
-
-@fragment
-fn cover_fs(in: Covering) {
-  let share = cutout_share(textureSample(atlas, atlas_sampler, in.uv, in.tile).a, 0.5);
-  if (share < 1.0 || fade_mask(in.position.xy, in.keep.y) != 15u || fade_mask(in.position.xy, in.keep.x) != 0u) { discard; }
-}
-
 // Shadows of near trees into one cascade.
 
 @group(0) @binding(0) var<uniform> shadowViewProj: mat4x4f;

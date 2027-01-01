@@ -101,9 +101,8 @@ export class SceneTargets {
   private textures: GPUTexture[] = [];
   private readonly resolve: GPURenderPipeline;
   private readonly carry: GPURenderPipeline;
-  /** Per reach, 0 and 1 pixels. */
-  private readonly covers: GPURenderPipeline[];
-  private coverGroups!: GPUBindGroup[];
+  private readonly hide: GPURenderPipeline;
+  private hideGroup!: GPUBindGroup;
   private samplesGroup!: GPUBindGroup;
   private carryGroup!: GPUBindGroup;
 
@@ -124,13 +123,13 @@ export class SceneTargets {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "always" },
       multisample: { count: SCENE_SAMPLES },
     });
-    this.covers = [0, 1].map((REACH) => device.createRenderPipeline({
+    this.hide = device.createRenderPipeline({
       label: "tree cover",
       layout: "auto",
       vertex: { module, entryPoint: "resolve_vs" },
-      fragment: { module, entryPoint: "cover_fs", constants: { REACH }, targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
+      fragment: { module, entryPoint: "cover_fs", targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "always" },
-    }));
+    });
   }
 
   /** The depth-only pass for what will hide the ground. End it, then call `drawCover` in the ground's pass. */
@@ -142,10 +141,10 @@ export class SceneTargets {
     });
   }
 
-  /** Writes the depth of that pass, drawn in by `reach` pixels, into a pass of one sample. */
-  drawCover(pass: GPURenderPassEncoder, reach: 0 | 1): void {
-    pass.setPipeline(this.covers[reach]);
-    pass.setBindGroup(0, this.coverGroups[reach]);
+  /** Writes the depth of that pass, drawn in by a pixel, into a pass of one sample. */
+  drawCover(pass: GPURenderPassEncoder): void {
+    pass.setPipeline(this.hide);
+    pass.setBindGroup(0, this.hideGroup);
     pass.draw(3);
   }
 
@@ -193,10 +192,10 @@ export class SceneTargets {
       layout: this.resolve.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: this.depthSamples }],
     });
-    this.coverGroups = this.covers.map((pipeline) => this.device.createBindGroup({
-      layout: pipeline.getBindGroupLayout(0),
+    this.hideGroup = this.device.createBindGroup({
+      layout: this.hide.getBindGroupLayout(0),
       entries: [{ binding: 3, resource: this.cover }],
-    }));
+    });
     this.carryGroup = this.device.createBindGroup({
       layout: this.carry.getBindGroupLayout(0),
       entries: [{ binding: 1, resource: this.base }, { binding: 2, resource: this.depth }],
