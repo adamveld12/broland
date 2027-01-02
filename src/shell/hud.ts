@@ -1,10 +1,9 @@
 import type { Body } from "../bodies/body.ts";
-import { AU, type EngineStats, type FrameId, type Vec3, type ViewState } from "../contracts";
+import { AU, type FrameId, type Vec3, type ViewState } from "../contracts";
 import { button, card, clock, element, fold, onKey, press } from "./dom";
 import { Markers } from "./markers";
 
 const TEXT_INTERVAL_MS = 100;
-const FRAME_SAMPLES = 300;
 const DEG = 180 / Math.PI;
 
 const FRAMES: Record<FrameId, { name: string; speed: string; position: string }> = {
@@ -25,9 +24,10 @@ const HINTS = [
   ["O", "hold an orbit"],
   ["[ ]", "time speed"],
   ["P", "pause"],
+  ["\\", "video settings"],
   ["/", "help"],
   ["H", "hide interface"],
-  ["G", "debug view"],
+  ["`", "debug HUD"],
   ["N", "markers"],
 ];
 
@@ -70,15 +70,6 @@ function distanceText(metres: number): string {
   return `${size < 1e6 ? km.toFixed(1) : Math.round(km).toLocaleString("en-US")} km`;
 }
 
-declare global {
-  interface Performance {
-    /** Chrome has it, Safari does not. */
-    readonly memory?: { readonly usedJSHeapSize: number };
-  }
-}
-
-const mebibytes = (bytes: number): string => `${(bytes / 2 ** 20).toFixed(0)} MiB`;
-
 const POINTS = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
 
 /** The wind's speed along the ground and the compass point it comes from. */
@@ -101,14 +92,6 @@ export class Hud {
   readonly controls: HTMLElement;
   private readonly markers: Markers;
   private readonly readout;
-  private readonly debug;
-  private readonly debugPanel: HTMLElement;
-  /** Where the debug card's switches go. */
-  readonly debugBody: HTMLElement;
-  private readonly frameMs = new Float32Array(FRAME_SAMPLES);
-  private readonly sorted = new Float32Array(FRAME_SAMPLES);
-  private frameCount = 0;
-  private lastFrame = 0;
   private lastText = -Infinity;
 
   /** In a `game` there is no help, and the flight data is hidden. */
@@ -140,33 +123,12 @@ export class Hud {
     });
     if (game) this.readout.speed.value.parentElement!.hidden = true;
 
-    const debug = card(root, "debug", "Debug");
-    this.debugPanel = debug.root;
-    this.debugPanel.hidden = true;
-    this.debugBody = debug.body;
-    this.debug = rows(debug.body, {
-      fps: "FPS",
-      low: "1% low",
-      cpu: "CPU",
-      gpu: "GPU",
-      drawn: "Tiles drawn",
-      cached: "Tiles cached",
-      pending: "Tiles pending",
-      memory: "GPU memory",
-      heap: "Heap memory",
-      scale: "Render scale",
-    });
-
     const toggleHelp = game ? null : this.help(root);
 
     onKey((code) => {
       if (code === "KeyH") root.classList.toggle("ui-hidden");
       else if (code === "Slash") toggleHelp?.();
       else if (code === "KeyN") this.markers.toggle();
-      else if (code === "KeyG") {
-        this.debugPanel.hidden = !this.debugPanel.hidden;
-        this.lastText = -Infinity;
-      }
     });
   }
 
@@ -191,7 +153,7 @@ export class Hud {
   }
 
   /**
-   * Call once per rendered frame; the frame rate is measured from these calls.
+   * Call once per rendered frame.
    * `body` is the one the camera is at.
    * `cursor` is the distance to what is under the cursor, null for nothing.
    * `hour` is the local time, null in space. `wind` gives east, north and up at
@@ -203,7 +165,6 @@ export class Hud {
   update(
     view: ViewState,
     body: Body,
-    stats: EngineStats,
     timeScale: number,
     cursor: number | null,
     hour: number | null,
@@ -214,15 +175,10 @@ export class Hud {
     falling: { readonly rate: number; readonly snow: number } | null,
   ): void {
     const now = performance.now();
-    const interval = now - this.lastFrame;
-    // Longer gaps are a hidden tab, not a slow frame.
-    if (this.lastFrame > 0 && interval < 1000) this.frameMs[this.frameCount++ % FRAME_SAMPLES] = interval;
-    this.lastFrame = now;
     const textDue = now - this.lastText >= TEXT_INTERVAL_MS;
     this.markers.update(view, body, textDue);
     if (!textDue) return;
     this.lastText = now;
-    if (!this.debugPanel.hidden) this.updateDebug(stats);
     if (this.game) return;
 
     const r = this.readout;
@@ -269,30 +225,5 @@ export class Hud {
     setText(r.cursor.value, cursor === null ? "N/A" : distanceText(cursor));
     setText(r.mode.value, view.swimming ? "Swimming" : view.walking ? "Walking" : "Flying");
     setText(r.time.value, timeScale === 0 ? "Paused" : `${timeScale}×`);
-  }
-
-  private updateDebug(stats: EngineStats): void {
-    const d = this.debug;
-    const count = Math.min(this.frameCount, FRAME_SAMPLES);
-    if (count > 0) {
-      // Unfilled slots are zero and sort to the front.
-      this.sorted.set(this.frameMs);
-      this.sorted.sort();
-      let total = 0;
-      for (let i = FRAME_SAMPLES - count; i < FRAME_SAMPLES; i++) total += this.sorted[i];
-      const worst = Math.ceil(count / 100);
-      let slow = 0;
-      for (let i = FRAME_SAMPLES - worst; i < FRAME_SAMPLES; i++) slow += this.sorted[i];
-      setText(d.fps.value, ((1000 * count) / total).toFixed(0));
-      setText(d.low.value, ((1000 * worst) / slow).toFixed(0));
-    }
-    setText(d.cpu.value, `${stats.cpuMs.toFixed(1)} ms`);
-    setText(d.gpu.value, stats.gpuMs === null ? "n/a" : `${stats.gpuMs.toFixed(1)} ms`);
-    setText(d.drawn.value, String(stats.tilesDrawn));
-    setText(d.cached.value, String(stats.tilesCached));
-    setText(d.pending.value, String(stats.tilesPending));
-    setText(d.memory.value, mebibytes(stats.gpuBytes));
-    setText(d.heap.value, performance.memory ? mebibytes(performance.memory.usedJSHeapSize) : "N/A");
-    setText(d.scale.value, `${Math.round(stats.renderScale * 100)}%`);
   }
 }

@@ -301,12 +301,30 @@ export interface FrameTargets {
   readonly height: number;
 }
 
+/** What the rivers and lakes count, for the debug HUD. The first three are of the last frame, the rest totals. */
+export interface RiverCounts {
+  loaded: number;
+  drawn: number;
+  calls: number;
+  built: number;
+  /** Choices of what gets a mesh, and queries of the network, which scan every basin. */
+  ranks: number;
+  queries: number;
+  flows: number;
+  /** The most that building ran past its share of a frame since a reader last set it to 0, ms. */
+  overrun: number;
+}
+
 export interface EngineStats {
   readonly cpuMs: number;
   /** Null when timestamp queries are unavailable. */
   readonly gpuMs: number | null;
   readonly tilesDrawn: number;
   readonly tilesCached: number;
+  /** Tiles the cache has room for. */
+  readonly tileSlots: number;
+  /** Tiles drawn of each level of the quadtree. */
+  readonly tilesByLevel: ArrayLike<number>;
   readonly tilesPending: number;
   readonly gpuBytes: number;
   readonly renderScale: number;

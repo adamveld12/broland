@@ -178,6 +178,12 @@ fn tree_march(v: tree_Varyings, weights: vec3f, t: f32) -> vec3f {
   return vec3f(clamp(hit, -1.0, 1.0), opacity, dot(vec3f(s0.b, s1.b, s2.b), weights));
 }
 
+// Half covered texels are mostly where the three views disagree; up close, push
+// them towards solid or empty. Far away they are true coverage.
+fn tree_opacity(mean: f32, small: f32) -> f32 {
+  return clamp((mean - 0.5) * mix(1.8, 1.0, clamp(small * 0.5, 0.0, 1.0)) + 0.5, 0.0, 1.0);
+}
+
 fn tree_fragment(v: tree_Varyings) -> tree_Hit {
   let weights = vec3f(v.viewAt.w, v.viewStep.w, 1.0 - v.viewAt.w - v.viewStep.w);
   var march = tree_march(v, weights, 0.0);
@@ -202,10 +208,7 @@ fn tree_fragment(v: tree_Varyings) -> tree_Hit {
   let shape = flora.species[u32(v.info.w)].shape;
   let scale = v.info.z / shape.y;
   let height = shape.x * scale + (v.offset.w + t * v.ray.w) * v.info.z;
-  // Half covered texels are mostly where the three views disagree; up close,
-  // push them towards solid or empty. Far away they are true coverage.
-  let opacity = clamp((march.y - 0.5) * mix(1.8, 1.0, clamp(small * 0.5, 0.0, 1.0)) + 0.5, 0.0, 1.0);
-  return tree_Hit(opacity, v.offset.xyz + t * v.ray.xyz, march.z / max(march.y, 1e-4), path * v.info.z,
+  return tree_Hit(tree_opacity(march.y, small), v.offset.xyz + t * v.ray.xyz, march.z / max(march.y, 1e-4), path * v.info.z,
     max(shape.z * scale - height, 0.0), t);
 }
 

@@ -77,6 +77,49 @@ function glide(card: HTMLDetailsElement, summary: HTMLElement): void {
   });
 }
 
+/**
+ * The design system's tabs: names of one word, and a panel under them for each,
+ * the first showing. Returns the panels in the order of the names.
+ */
+export function tabs(parent: HTMLElement, names: readonly string[]): HTMLElement[] {
+  const list = element(parent, "div", "h-tabs");
+  list.setAttribute("role", "tablist");
+  list.addEventListener("keydown", tabKey);
+  const panels: HTMLElement[] = [];
+  const chosen: HTMLButtonElement[] = [];
+  const show = (at: number): void => {
+    chosen.forEach((tab, i) => {
+      tab.setAttribute("aria-selected", String(i === at));
+      tab.tabIndex = i === at ? 0 : -1;
+      panels[i].hidden = i !== at;
+    });
+  };
+  names.forEach((name, i) => {
+    chosen.push(button(list, name, () => show(i), ""));
+    chosen[i].setAttribute("role", "tab");
+    const panel = element(parent, "div", "rows");
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-label", name);
+    panels.push(panel);
+  });
+  show(0);
+  return panels;
+}
+
+/** Moves between the tabs of `tabs` by the arrows, Home and End; for a page that stops the keys before they arrive. */
+export function tabKey(event: KeyboardEvent): void {
+  const tab = event.target as HTMLElement;
+  const all = tab.parentElement!.children;
+  const at = Array.prototype.indexOf.call(all, tab);
+  const last = all.length - 1;
+  const to = { ArrowRight: at === last ? 0 : at + 1, ArrowLeft: at === 0 ? last : at - 1, Home: 0, End: last }[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  const next = all[to] as HTMLButtonElement;
+  next.click();
+  next.focus();
+}
+
 /** A push button. The parts of a field or of the tabs are no push buttons and pass "" for `className`. */
 export function button(parent: HTMLElement, label: string, onClick: () => void, className = "h-button"): HTMLButtonElement {
   const node = element(parent, "button", className, label);

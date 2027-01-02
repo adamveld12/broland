@@ -32,7 +32,8 @@ Open the address in a browser with WebGPU.
 | `C`, `Shift`+`C` | Next, last camera: chase, helm, side, wheels, propeller, turbine, interior |
 | Drag | Look around |
 | Wheel | Zoom, out to 4 km; not at the helm |
-| `G` | The engine's debug view |
+| \` (backquote) | The engine's debug HUD |
+| \\ (backslash) | The engine's video settings |
 | `R` | Start over |
 | `P` | Pause |
 | `V` or Edit world | The world editor. The game stands still until it closes |

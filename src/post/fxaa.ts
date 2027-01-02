@@ -4,6 +4,7 @@ import type { PostFrame, PostStage } from "./index.ts";
 import type { PostPasses } from "./passes.ts";
 
 export class Fxaa implements PostStage {
+  readonly name = "FXAA";
   readonly at = "display";
   readonly inPlace = false;
   enabled = true;

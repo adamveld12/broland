@@ -1,6 +1,6 @@
 # Interface
 
-Everything on screen besides the planet: the readout, debug view, markers, time and place controls, and the World editor panel. The code is in `src/shell/`, `src/studio/` and the tab files of `src/editor/`, `src/roads/` and `src/paint/`; the page is `public/index.html`.
+Everything on screen besides the planet: the readout, debug HUD, markers, time and place controls, and the World editor panel. The code is in `src/shell/`, `src/studio/` and the tab files of `src/editor/`, `src/roads/` and `src/paint/`; the page is `public/index.html`.
 
 For how it is styled and built, see [Design system](design-system.md).
 
@@ -15,7 +15,8 @@ It is part of `public/index.html`: title, subtitle, percentage and bar. It stays
 | Card | Place | Content |
 |---|---|---|
 | BROLAND | top left | A folding card: **Help (/)** and **Edit world (V)** on one row, under them **Pause**, **1×**, **60×**, **600×**, **3600×**, then the **Go to** places menu and the flight data. Its title folds it away |
-| Debug | top right | Performance, hidden until G |
+| Debug | top right | The debug HUD, hidden until the backquote key |
+| Video settings | middle | The [Settings](#settings), hidden until the backslash key |
 | Help | bottom centre | Key summary; open at every start. **/**, **Help (/)** or **Got it** closes it |
 
 A small round crosshair marks the centre; it is hidden in edit mode. H hides everything except a failure message.
@@ -29,7 +30,7 @@ A page whose `<body>` has the attribute `data-game` has no world editor and no t
 - No places menu, **Travel** menu, **Orbit** or **Land**; O does nothing, and the marks of other bodies cannot be clicked.
 - No **Help** button or card; / does nothing. The flight data is not shown.
 
-H, G and N work as usual. The game can show the [Settings](#settings) rows itself with `broland.settings` ([Simulator API](simulator-api.md#world-and-editor)).
+H, N, the backquote key and the [video settings](#video-settings-backslash) work as usual. The game can open those itself with `broland.settings` ([Simulator API](simulator-api.md#world-and-editor)).
 
 ### Flight data
 
@@ -53,22 +54,62 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 | Mode | Flying, Walking or Swimming | always |
 | Time speed | the multiplier, or Paused | always |
 
-### Debug view (G)
+### Video settings (backslash)
 
-![The debug card with frame rate, CPU and GPU times, tile counts and memory](../images/interface-debug.webp)
+The backslash key, `\`, shows and hides the [Settings](#settings) over the view (`src/shell/video-screen.ts`), on every world and in every game and example. **Close** and Esc close it, and H closes it with the rest of the interface. While it shows, key presses work its controls and nothing else; the mouse still reaches the view beside it and the debug HUD. The [flight lab](../../examples/flight-lab/README.md), which runs without the engine, has the UI scale only.
 
-*The debug view.*
+### Debug HUD (backquote)
+
+The key under Esc, marked backquote and tilde, shows and hides it (`src/shell/debug.ts`). It is there on every world and in every game and example, over whatever the page shows; H does not hide it. The key does nothing while text is being typed.
+
+![The debug HUD: frame times and counts on the left, time per stage on the right](../images/interface-debug.webp)
+
+*The debug HUD.*
 
 | Row | Meaning |
 |---|---|
 | FPS | Mean over the last 300 frame intervals; gaps of 1 s or more are ignored |
 | 1% low | Frame rate over the slowest 1% of those |
+| Frame | Mean interval between frames |
 | CPU | Smoothed time the frame's JavaScript takes, up to the HUD update |
-| GPU | Last timed frame; `n/a` without timestamp queries |
-| Tiles drawn, cached, pending | Terrain tiles |
-| GPU memory | All buffers and textures of the world, MiB; see [Measure performance](../how-to/measure-performance.md) |
-| Heap memory | JavaScript heap; `N/A` where the browser does not report it |
+| GPU | The whole of the last timed frame; `n/a` without timestamp queries |
 | Render scale | Width of the scene as a share of the canvas's; above 100 % with super resolution |
+| GPU memory | All buffers and textures of the world, MiB; see [Measure performance](../how-to/measure-performance.md) |
+| Heap memory | JavaScript heap; `n/a` where the browser does not report it |
+| Tiles cached | Terrain tiles held, of the slots there are |
+| Tiles pending | Terrain tiles wanted and not yet made |
+| Tiles drawn, By level | Terrain tiles drawn, and how many of each level of the quadtree |
+| Trees drawn | Trees the GPU chose to draw, from meshes and from baked views; one changing between two is counted twice. Shadows are not counted |
+
+**Orbits and spheres** draws each body's equator, poles, sphere of influence and orbit ([The frame](frame.md)).
+
+Under it, **Wireframe** switches draw a kind of thing as the edges of its triangles, each kind in a colour of its own (`src/wireframe.ts`). They stay on when the HUD is shut. Shadows are cast as ever.
+
+| Switch | Shows as lines |
+|---|---|
+| Terrain | The ground's tiles, and a moon's or Mars's rocks |
+| Trees and plants | Meshes near by, and the quads of the far ones, of which only a zigzag of each shows |
+| Roads and rivers | Roads with their bridges, and rivers |
+| Ocean and lakes | The sea and the lakes |
+| Towns | Buildings, those of cities too, and borders of plots |
+
+On a world with rivers, further rows count them:
+
+| Row | Meaning |
+|---|---|
+| Rivers drawn | Rivers and lakes in view, of those that have a mesh |
+| River draw calls | Of the last frame, depth and colour |
+| Built this second | Meshes finished in the last second |
+| Re-ranks a minute | Choices of which water gets a mesh, in the last minute or since the HUD was opened |
+| Basin queries a minute | Queries of the river network, same period |
+| Build overrun max | The most that mesh building ran past its 4 ms share of a frame, same period |
+| Flow rebuilds a minute | New velocity fields for the sprites, same period |
+
+The table gives each stage of the frame its CPU and GPU time in milliseconds ([The frame](frame.md#timing)): the current one, smoothed, and the mean (`avg`) and largest (`max`) of the last 10 s. The rows are every stage in frame order and stay put; one that has not run shows `n/a`, and one with no pass of its own shows `–` for the GPU. A click on a number column's head sorts by its 10 s values, largest first, again once a second; a click on **Stage** goes back to frame order.
+
+**Split passes**, off when the page loads and of no effect while the HUD is shut, gives each draw marked `·` a pass of its own, so that the GPU times it: terrain, roads, rocks, rivers, cities, plants, buildings, a game's things, and the balls, meteors, spray and rain over the sky. Storing and loading the picture between passes costs time, so the timings, the whole frame's too, are not those of the frame as it is normally drawn.
+
+A page without the engine, as the flight lab is, shows the frame times and `n/a` for the rest.
 
 ### Markers (N)
 
@@ -265,7 +306,9 @@ See [World files](world-files.md) and [Save and share a world](../how-to/save-an
 
 ### Settings
 
-All are kept in this browser, not in the world, and apply at once.
+All are kept in this browser, not in the world, and apply at once. The same two tabs, **Video** and **Pipeline**, are in the editor and in the [video settings](#video-settings-backslash) over the view.
+
+#### Video
 
 | Row | Effect | Default |
 |---|---|---|
@@ -281,6 +324,21 @@ All are kept in this browser, not in the world, and apply at once.
 | Bloom strength | 0 to 20 % of the image | 4 % |
 | Brightness | −2 to +2 EV over the automatic exposure | 0 |
 | Save memory (60 fps), a toggle switch | At most 60 frames a second, each started after the GPU has finished the last. For browsers that reload the page after a while | off |
+
+#### Pipeline
+
+A part that is off does no work: no updates for the picture, no compute, no shadows and no draws, so the [debug HUD](#debug-hud-backquote) shows what it costs. Its memory stays, so it comes back at once. Physics and collision stay as they are: while a game asks for trunks or rails, their cells and meshes are still kept up. A world without a part is not changed by its box.
+
+| Row | Off, or lowered | Default |
+|---|---|---|
+| Flora, a tick box | No trees, shrubs or grass, near or far. The ground keeps its colour | ticked |
+| Clouds, a tick box | No clouds or their shadows. The weather, rain included, goes on | ticked |
+| Rivers and lakes, a tick box | No water in them: their beds show. The sea stays, and distant rivers stay painted on the ground | ticked |
+| Roads, a tick box | No road, rail or bridge meshes. The ground stays painted | ticked |
+| Towns, a tick box | No buildings, walls or hedges, in towns or [cities](cities.md). Fields and streets stay painted, and so do cities seen from far up, with their lights | ticked |
+| Atmosphere, a tick box | No sky, haze, fog, sun shafts, sun, planets, stars or auroras: one colour behind the scene, which is still lit. Nothing changes on a world without air | ticked |
+| Freeze detail where it is, a tick box | The ground stays split as seen from where the camera was when it was ticked. What is in view still follows the camera | unticked |
+| Finest terrain level | The deepest level the terrain's tiles split to, 4 to 18 | 18 |
 
 ## Keys and mouse
 
@@ -301,7 +359,8 @@ Movement is described in [Navigation](navigation.md).
 | [ ] | Time speed. In edit mode on Terrain or Biomes: brush radius |
 | P | Pause time |
 | H | Hide the interface |
-| G | Debug view |
+| \` (backquote) | Debug HUD |
+| \\ (backslash) | Video settings |
 | N | Markers |
 | V | Edit mode |
 | Ctrl or ⌘ Z | Undo, while the panel is visible |

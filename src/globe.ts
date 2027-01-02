@@ -10,7 +10,7 @@ import { FarCities } from "./cities/afar.ts";
 import { CityGlow } from "./cities/glow.ts";
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
-import { SCENE_SAMPLES, type EngineStats, type FrameTargets, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
+import { MAX_LEVEL, SCENE_SAMPLES, type EngineStats, type FrameTargets, type RiverCounts, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
 import { Editor } from "./editor/index.ts";
 import { Fall } from "./fall/index.ts";
 import { Spray } from "./fall/spray.ts";
@@ -37,6 +37,7 @@ import { Rivers } from "./rivers/index.ts";
 import { Rocks } from "./rocks/index.ts";
 import { Roads } from "./roads/index.ts";
 import type { Scene } from "./scene.ts";
+import type { Video } from "./shell/video.ts";
 import { TreeShadows } from "./shadows/index.ts";
 import { Collision } from "./collision/index.ts";
 import { townsApi, type TownsApi } from "./towns/api.ts";
@@ -44,7 +45,7 @@ import { BorderLines } from "./towns/borders.ts";
 import { Buildings } from "./towns/buildings.ts";
 import { Towns } from "./towns/index.ts";
 import { townSection } from "./towns/section.ts";
-import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight, type Spot } from "./shell/index.ts";
+import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Part, type Profiler, type Sight, type Spot, type TreeCounts } from "./shell/index.ts";
 import type { Simulators } from "./sim/index.ts";
 import { dustOn, landAt } from "./sim/surface.ts";
 import { AridWeather } from "./weather/arid.ts";
@@ -65,6 +66,7 @@ import type { Weather } from "./weather/index.ts";
 import { LocalAir, newPlace } from "./weather/local.ts";
 import { Wind } from "./wind/index.ts";
 import { World } from "./world/index.ts";
+import { wire, wireExposure } from "./wireframe.ts";
 
 /** What outlives a world, and every world uses. */
 export interface Shared {
@@ -72,6 +74,8 @@ export interface Shared {
   readonly format: GPUTextureFormat;
   readonly canvas: HTMLCanvasElement;
   readonly ui: HTMLElement;
+  /** Its pipeline switches say which parts of a world are worked out and drawn. */
+  readonly video: Video;
   readonly system: System;
   readonly uniforms: FrameUniforms;
   readonly targets: SceneTargets;
@@ -79,6 +83,7 @@ export interface Shared {
   /** What games hold; they take the parts of a world when it opens. */
   readonly sim: Simulators;
   readonly scene: Scene;
+  readonly perf: Profiler;
 }
 
 export interface Tick {
@@ -129,6 +134,10 @@ export interface Globe {
   /** The sun, or at night a moon. */
   readonly light: MainLight;
   readonly readings: Readings;
+  /** Null where no trees grow. */
+  readonly trees: TreeCounts | null;
+  /** Null where no rivers run. */
+  readonly rivers: RiverCounts | null;
 
   /** Takes the page: the places to go to, the editor's tabs and what games hold. The camera must be at this body. */
   open(controls: HTMLElement | null, studio: Studio): void;
@@ -202,6 +211,10 @@ export async function timed<T>(times: string[], stage: string, work: Promise<T>)
   return result;
 }
 
+/** Metres of trees drawn one by one where there are none: the terrain's far forest then never begins. */
+const NO_TREES = 1e9;
+const NO_CASTER: ShadowCaster = { drawShadow() {} };
+
 /** Above this many metres the camera is in space. */
 export const SPACE = 50_000;
 
@@ -209,25 +222,41 @@ export const SPACE = 50_000;
  * What shades heavily and has few edges is drawn with one sample: WebKit runs
  * a fragment shader once for every sample. What is thin follows with four.
  */
-function drawScene({ uniforms, targets }: Shared, encoder: GPUCommandEncoder, ground: (pass: GPURenderPassEncoder) => void, thin: ((pass: GPURenderPassEncoder) => void) | null): void {
+function drawScene({ uniforms, targets, perf }: Shared, encoder: GPUCommandEncoder, exposure: number, ground: (part: Part) => void, thin: ((part: Part) => void) | null, cover: ((pass: GPURenderPassEncoder) => void) | null = null): void {
+  if (cover) {
+    perf.stage("tree cover pass");
+    const pass = targets.beginCover(encoder);
+    pass.setBindGroup(0, uniforms.bindGroup);
+    cover(pass);
+    pass.end();
+  }
+  perf.stage("ground pass");
+  const color = thin ? targets.base : targets.color;
   const base = encoder.beginRenderPass({
-    colorAttachments: [{ view: thin ? targets.base : targets.color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
+    label: "ground",
+    colorAttachments: [{ view: color, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 0] }],
     depthStencilAttachment: { view: targets.depth, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
   });
-  base.setBindGroup(0, uniforms.bindGroup);
-  ground(base);
-  base.end();
+  if (cover) targets.drawCover(base);
+  const setup = (pass: GPURenderPassEncoder): void => {
+    pass.setBindGroup(0, uniforms.bindGroup);
+    wireExposure(pass, exposure);
+  };
+  perf.parts(base, () => targets.moreGround(encoder, color), setup, ground);
   if (!thin) return;
-  const pass = targets.beginSamples(encoder);
-  pass.setBindGroup(0, uniforms.bindGroup);
-  thin(pass);
-  pass.end();
+  perf.stage("sample pass");
+  perf.parts(targets.beginSamples(encoder, perf.split), () => targets.moreSamples(encoder), setup, thin);
+  if (perf.split) {
+    perf.stage("· resolve samples");
+    targets.resolveColor(encoder);
+  }
+  perf.stage("depth resolve");
   targets.resolveDepth(encoder);
 }
 
 /** A body with air, sea and life. */
 function* makeLiving(shared: Shared, placed: Placed): Making {
-  const { uniforms, targets, navigator, canvas, ui, format, system, sim, scene } = shared;
+  const { uniforms, targets, navigator, canvas, ui, video, format, system, sim, scene, perf } = shared;
   const { body } = placed;
   const owned = new Owned(shared.device);
   const { device } = owned;
@@ -316,13 +345,20 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   // Trees, bridges and buildings share the shadow maps.
   const casters: ShadowCaster = {
     drawShadow(pass, cascade) {
-      plants.drawShadow(pass, cascade);
-      roads.drawShadow(pass, cascade);
-      buildings.drawShadow(pass, cascade);
-      borders.drawShadow(pass, cascade);
-      cities.drawShadow(pass, cascade);
+      const { flora, roads: paved, towns: built } = video.settings;
+      if (flora) plants.drawShadow(pass, cascade);
+      if (paved) roads.drawShadow(pass, cascade);
+      if (built) {
+        buildings.drawShadow(pass, cascade);
+        borders.drawShadow(pass, cascade);
+        cities.drawShadow(pass, cascade);
+      }
     },
   };
+  /** Which of them cast at the last frame. */
+  let casting = 0;
+  /** Only the shown world holds its terrain's detail: one being made beside it loads what it shows. */
+  let opened = false;
   paint.onChange(({ regions }) => {
     roads.invalidate(regions);
     buildings.invalidate(regions);
@@ -501,7 +537,10 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   let places: PlacesMenu | null = null;
 
   return {
-    placed, lightning, light, world, made: balls.made, weather: cloudField.weather,
+    placed, lightning, light, world, made: balls.made, weather: cloudField.weather, rivers: rivers.counts,
+    get trees() {
+      return video.settings.flora ? plants.counts : null;
+    },
     towns: townsApi(towns, sim, body.radius),
     field: heightField,
     suitable: (dir, height) => {
@@ -515,13 +554,15 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       return terrain.settled && relief.settled;
     },
     get ready() {
-      return this.enterable && vectors.settled && rivers.settled && roads.settled && towns.settled && buildings.settled && borders.settled && cloudField.settled;
+      const { water, roads: paved, towns: built } = video.settings;
+      return this.enterable && vectors.settled && (!water || rivers.settled) && (!paved || roads.settled)
+        && towns.settled && (!built || (buildings.settled && borders.settled)) && cloudField.settled;
     },
     get systems() {
       return { vectors: vectors.settled, rivers: rivers.settled, roads: roads.settled, towns: towns.settled && buildings.settled && borders.settled, clouds: cloudField.settled };
     },
     get progress() {
-      if (this.ready && plants.settled && cities.settled) return 1;
+      if (this.ready && (!video.settings.flora || plants.settled) && (!video.settings.towns || cities.settled)) return 1;
       return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
     },
     get exposure() {
@@ -553,6 +594,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     },
 
     open(controls, studio) {
+      opened = true;
       navigator.iceAt = (dir) => rivers.iceAt(dir);
       sim.enter({
         device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts, landAt,
@@ -594,6 +636,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       studio.add(new WorldTab(world, (load) => studio.replace(load).then(clearView)));
     },
     async close() {
+      opened = false;
       places?.remove();
       await world.stop();
     },
@@ -619,80 +662,135 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       towns.update();
     },
     prepare(encoder, view, { waveStep, elapsed }) {
+      const { settings } = video;
+      const aspect = targets.width / targets.height;
+      perf.stage("weather");
       cloudField.weather.season = seasonOf(system, placed, view.time);
       localAir.update(view.sunOffset);
       airHere = localAir.at(normalize(view.surfacePos), view.altitudeSea ?? Infinity, airPlace);
+      perf.stage("ocean");
       ocean.update(view, waveStep, encoder);
+      perf.stage("spray");
       spray.update(view, waveStep);
+      perf.stage("simulator compute");
       sim.dispatch(encoder);
+      perf.stage("wakes");
       // After the simulators' steps, which move their hulls.
       ocean.wake.update(view, encoder);
-      rivers.update(view, targets.width, targets.height, waveStep, encoder);
-      plants.update(view, targets.width / targets.height, encoder, waveStep);
-      roads.update(view, targets.width / targets.height);
-      buildings.update(view, targets.width / targets.height);
-      borders.update(view, targets.width / targets.height);
-      cities.update(view, targets.width / targets.height);
+      perf.stage("rivers update");
+      if (settings.water) rivers.update(view, targets.width, targets.height, waveStep, encoder);
+      else rivers.survey(view);
+      perf.stage("plants update");
+      if (settings.flora) plants.update(view, aspect, encoder, waveStep);
+      // A game that feels for trunks has them still.
+      else if (plants.felt) plants.stream(view);
+      perf.stage("roads and buildings update");
+      // Rails are built with the road meshes, and a game may ride them.
+      if (settings.roads || roads.ridden) roads.update(view, aspect);
+      if (settings.towns) {
+        buildings.update(view, aspect);
+        borders.update(view, aspect);
+      }
+      perf.stage("cities update");
+      // A game that asks for their walls has them still.
+      if (settings.towns || cities.asked) cities.update(view, aspect);
       farCities.update(view);
+      // It lights the clouds too, which stay without an atmosphere.
       cityGlow.update(view, encoder);
+      perf.stage("aurora and meteors update");
       aurora.update(view, waveStep, air.settings.density > 0);
       meteors.update(view, waveStep);
+      perf.stage("tracks");
       // After the simulators' steps, which press the ruts.
       const here = precipitation.here;
       tracks.update(view, cloudField.weather.time, navigator.jumps, here ? here.rate * here.snow : 0, here ? here.rate * (1 - here.snow) : 0);
-      terrain.update(view, encoder, targets.width / targets.height, plants.treeRange);
+      perf.stage("terrain update");
+      // Without flora no trees are drawn one by one at any distance, which leaves the far forest out too.
+      terrain.update(view, encoder, aspect, settings.flora ? plants.treeRange : NO_TREES,
+        MAX_LEVEL - settings.terrainCoarser, settings.freezeTerrain && opened);
+      perf.stage("lightning");
       // Before the shadows, which a strike casts too.
       lightning.update(view, cloudField.weather.time, sky.flashes);
       clouds.lit = lightning.lit;
-      shadows.update(view, light.offset, encoder, casters, lightning.strike);
-      cloudField.present = air.settings.clouds;
+      perf.stage("shadows");
+      const cast = Number(settings.flora) | Number(settings.roads) << 1 | Number(settings.towns) << 2;
+      // A map drawn with what is gone, or without what is back, must not wait its turn.
+      if (cast !== casting) shadows.redraw();
+      casting = cast;
+      shadows.update(view, light.offset, encoder, casters, lightning.strike, cast !== 0);
+      perf.stage("cloud field");
+      cloudField.present = air.settings.clouds && settings.clouds;
       cloudField.update(view, light.offset, encoder);
+      perf.stage("wind");
       wind.update(view.surfacePos);
-      precipitation.update(view, encoder, cloudField.present, airHere.temperature);
-      fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, plants);
+      perf.stage("precipitation");
+      precipitation.update(view, encoder, air.settings.clouds, airHere.temperature);
+      perf.stage("rain and snow fall");
+      fall.update(view, waveStep, elapsed / 1000, navigator.jumps, ocean.heightAtCamera, targets.height, encoder, settings.flora ? plants : NO_CASTER);
+      perf.stage("relief");
       relief.update(view, light.offset, encoder, lightning.strike);
+      perf.stage("air and sky tables");
       // The air on the ground, for the haze and fog. Wind stirs fog away.
       const under = normalize(view.surfacePos);
       const { humidity } = localAir.at(under, airPlace.ground, airPlace);
       const breeze = wind.at(under, airPlace.ground + 10, { gusts: false });
       const fog = localAir.fog(under, airPlace) * (1 - smoothstep(3, 8, Math.hypot(...breeze)));
       const groundAir = { humidity, fog, height: airPlace.ground, low: airPlace.low, cover: precipitation.here?.cover ?? 0.3 };
-      sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
+      sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light, !settings.atmosphere);
     },
     draw(encoder, view) {
-      drawScene(shared, encoder, (pass) => {
-        cities.mask(pass);
-        terrain.draw(pass);
-        roads.draw(pass, false);
-        farCities.draw(pass);
+      const { flora, water, roads: paved, towns: built } = video.settings;
+      const covering = flora && !wire.plants && plants.coverPays(view.altitudeGround) && plants.inView;
+      drawScene(shared, encoder, sky.exposure, (part) => {
+        // Before the ground, which is not shaded behind them.
+        if (built && cities.inView) part("· city depth", (pass) => cities.mask(pass));
+        part("· terrain", (pass) => terrain.draw(pass));
+        if (paved) part("· roads", (pass) => roads.draw(pass, false));
+        part("· far cities", (pass) => farCities.draw(pass));
         // Water over a game's things has to be drawn after them, at four samples.
-        if (!scene.occupied) rivers.draw(pass);
-      }, plants.inView || roads.thin || cities.inView || buildings.inView || borders.inView || scene.occupied ? (pass) => {
-        cities.draw(pass);
-        plants.draw(pass);
-        roads.draw(pass, true);
-        buildings.draw(pass);
-        borders.draw(pass);
-        scene.draw(pass, view);
-        if (scene.occupied) {
-          pass.setBindGroup(0, uniforms.bindGroup);
-          rivers.draw(pass, SCENE_SAMPLES);
+        if (water && !scene.occupied) part("· rivers", (pass) => rivers.draw(pass));
+      }, (flora && plants.inView) || (paved && roads.thin) || (built && (cities.inView || buildings.inView || borders.inView)) || scene.occupied ? (part) => {
+        if (built && cities.inView) part("· city buildings", (pass) => cities.draw(pass));
+        if (flora) part("· plants", (pass) => plants.draw(pass));
+        if (paved) part("· thin road parts", (pass) => roads.draw(pass, true));
+        if (built) {
+          part("· buildings", (pass) => {
+            buildings.draw(pass);
+            borders.draw(pass);
+          });
         }
-      } : null);
+        part("· game's things", (pass) => scene.draw(pass, view));
+        if (water && scene.occupied) {
+          part("· rivers over game", (pass) => {
+            pass.setBindGroup(0, uniforms.bindGroup);
+            rivers.draw(pass, SCENE_SAMPLES);
+          });
+        }
+      } : null, covering ? (pass) => plants.drawCover(pass) : null);
     },
     finish(frame, view) {
       const { encoder } = frame;
+      perf.stage("lightning on the scene");
       lightning.shine(frame);
-      aurora.render(frame, view);
+      const { atmosphere } = video.settings;
+      perf.stage("aurora");
+      if (atmosphere) aurora.render(frame, view);
+      perf.stage("clouds");
       if (cloudField.present) clouds.render(frame, view);
-      const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, cloudField.present ? clouds : undefined,
-        (pass) => {
-          balls.draw(pass, cloudField.present);
-          meteors.draw(pass, cloudField.present);
-          spray.draw(pass, targets.depth, uniforms.bindGroup);
-          fall.draw(pass, targets.depth, uniforms.bindGroup);
+      else clouds.forget();
+      const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, perf, cloudField.present ? clouds : undefined,
+        (part) => {
+          // The sun, moons and planets are the sky's.
+          if (atmosphere) part("· balls", (pass) => balls.draw(pass, cloudField.present));
+          if (atmosphere) part("· meteors", (pass) => meteors.draw(pass, cloudField.present));
+          part("· spray", (pass) => spray.draw(pass, targets.depth, uniforms.bindGroup));
+          part("· rain and snow", (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup));
         },
-        cloudField.present ? (color) => lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds) : undefined);
+        cloudField.present ? (color) => {
+          perf.stage("lightning bolts");
+          lightning.draw(encoder, uniforms.bindGroup, color, targets.depth, clouds);
+        } : undefined, !atmosphere);
+      perf.stage("game's transparent things");
       scene.drawTransparent(encoder, image, targets.depth, view);
       return image;
     },
@@ -706,7 +804,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
 
 /** A body of bare ground, with no more over it than thin air. */
 function* makeBare(shared: Shared, placed: Placed): Making {
-  const { uniforms, targets, navigator, system, sim, scene } = shared;
+  const { uniforms, targets, navigator, video, system, sim, scene, perf } = shared;
   const { body } = placed;
   const { arid } = body;
   const owned = new Owned(shared.device);
@@ -758,12 +856,17 @@ function* makeBare(shared: Shared, placed: Placed): Making {
     }
     : { wind: () => null, pressure: () => null, waves: () => null, air: noAir.at(), falling: null };
   let places: PlacesMenu | null = null;
+  let opened = false;
+  // An airless world has no atmosphere to leave out.
+  const plain = (): boolean => !!arid && !video.settings.atmosphere;
 
   return {
     placed, field, readings, light,
     made: balls.made,
     lightning: null,
     weather: null,
+    trees: null,
+    rivers: null,
     // On a small moon, where its planet is in sight.
     suitable: body.axes ? ([x]) => x > 0.45 && x < 0.85 : () => true,
     world: null,
@@ -788,6 +891,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       sky.exposure = exposure;
     },
     open(controls) {
+      opened = true;
       navigator.iceAt = () => -Infinity;
       sim.enter({
         device, body, ocean: sea, wind: weather?.wind ?? noWind, weather: clock, air, field, localAir: weather?.air ?? noAir,
@@ -806,6 +910,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       }
     },
     async close() {
+      opened = false;
       places?.remove();
     },
     destroy: () => owned.destroy(),
@@ -817,26 +922,36 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       light.update(view, neighbours);
     },
     prepare(encoder, view) {
+      perf.stage("weather");
       clock.time = view.weatherTime;
       weather?.update(view.sunOffset);
+      perf.stage("tracks");
       // After the simulators' steps, which press the ruts.
       tracks.update(view, clock.time, navigator.jumps, 0, 0);
-      terrain.update(view, encoder, targets.width / targets.height, 1);
+      perf.stage("terrain update");
+      const { terrainCoarser, freezeTerrain } = video.settings;
+      terrain.update(view, encoder, targets.width / targets.height, NO_TREES, MAX_LEVEL - terrainCoarser, freezeTerrain && opened);
+      perf.stage("rocks and shadows");
       if (rocks) {
         rocks.update(view);
         shadows!.update(view, light.offset, encoder, rocks);
       }
+      perf.stage("relief");
       relief.update(view, light.offset, encoder);
-      sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light);
+      perf.stage("air and sky tables");
+      sky.prepare(encoder, uniforms.bindGroup, view, groundAir, light, plain());
     },
     draw(encoder, view) {
-      drawScene(shared, encoder, (pass) => {
-        terrain.draw(pass);
-        rocks?.draw(pass);
-      }, scene.occupied ? (pass) => scene.draw(pass, view) : null);
+      drawScene(shared, encoder, sky.exposure, (part) => {
+        part("· terrain", (pass) => terrain.draw(pass));
+        if (rocks) part("· rocks", (pass) => rocks.draw(pass));
+      }, scene.occupied ? (part) => part("· game's things", (pass) => scene.draw(pass, view)) : null);
     },
     finish(frame, view) {
-      const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, undefined, (pass) => balls.draw(pass, false));
+      const empty = plain();
+      const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, perf, undefined,
+        empty ? undefined : (part) => part("· balls", (pass) => balls.draw(pass, false)), undefined, empty);
+      perf.stage("game's transparent things");
       scene.drawTransparent(frame.encoder, image, targets.depth, view);
       return image;
     },

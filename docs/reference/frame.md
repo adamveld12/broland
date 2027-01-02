@@ -2,15 +2,15 @@
 
 How one frame is made: the device, the targets, the order of passes, timing and quality scaling. The loop is in `src/main.ts`, and what each world does in it in `src/globe.ts`; shared types are in `src/contracts.ts`, the frame uniform and targets in `src/frame.ts`.
 
-![The debug card with CPU and GPU frame times, tile counts, memory and render scale](../images/interface-debug.webp)
+![The debug HUD with CPU and GPU frame times, time per stage, tile counts, memory and render scale](../images/interface-debug.webp)
 
-*The debug view shows the numbers this page describes. This one was taken with several copies of the engine running, so its times are high and the render scale has dropped.*
+*The debug HUD shows the numbers this page describes.*
 
 ## What it does
 
 - Draws the planet into an HDR target with a reversed depth buffer, adds clouds and atmosphere, then runs the [post-processing stages](#post-processing) to the canvas.
 - Lowers the scene resolution when the GPU takes too long.
-- Times the GPU and counts memory for the debug view ([Interface](interface.md)).
+- Times the GPU and counts memory for the debug HUD ([Interface](interface.md#debug-hud-backquote)).
 - Stops with a message if the device cannot start or is lost.
 
 ## Device
@@ -35,6 +35,7 @@ A lost device stops the loop and shows the reason with a Reload button.
 | Scene colour | `rgba16float` | scene | `SceneTargets` |
 | Scene depth | `depth32float` | scene | `SceneTargets` |
 | The single-sample pass's colour, on frames with a 4-sample pass | `rgba16float` | scene | `SceneTargets` |
+| Tree cover depth | `depth32float` | scene | `SceneTargets` |
 | The 4-sample pass's colour and depth | as above | scene, 48 bytes a pixel: 95 MiB at 1920 × 1080 | `SceneTargets` |
 | Cloud colour: scattered light, transmittance | `rgba16float` | half | `src/clouds/render/` |
 | Cloud distance | `r32float` | half | `src/clouds/render/` |
@@ -89,7 +90,8 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 13 | `fall.update` | rain cover depth under trees, near the ground |
 | 14 | `relief.update` | terrain shadow windows, a band at a time, and a new lightning strike's shadows (compute) |
 | 15 | `sky.prepare` | atmosphere tables when the air changes; sky map when stale and below 10 km; view table |
-| 16 | **Scene, one sample** | the insides of a city's blocks and towers into depth alone, so that the ground behind them is not shaded; terrain with the sea, roads on the ground, rivers and lakes unless a game draws, into colour and depth |
+| 16 | **Tree cover**, only from above the trees | depth of the parts of tree quads that fill their pixels, into a texture of its own |
+|  | **Scene, one sample** | the tree cover's depth first, drawn in by a pixel and 0.1 % farther (`resolve.wgsl`), then the insides of a city's blocks and towers into depth alone, so that the ground behind them is not shaded either; terrain with the sea, roads on the ground, rivers and lakes unless a game draws, into colour and depth |
 |  | **Scene, 4 samples**, only when something thin is in view | a full-screen triangle that puts the colour and depth so far into all samples, the buildings of cities, plants, rails and bridges, games' draws with rivers and lakes over them; colour resolves in the pass, its alpha the share of the pixel covered, then a pass resolves depth (`resolve.wgsl`) |
 | 17 | `cursor.record` | one depth pixel, at most every 100 ms (compute) |
 | 18 | SSAO, `lightning.shine`, then `clouds.render` | a lightning strike's light while one is near; half-resolution march, then temporal resolve |
@@ -98,11 +100,13 @@ On the CPU, in order: choose the render scale, size the canvas and targets, run 
 | 21 | `studio.draw` | editor overlay on the canvas |
 | 22 | Timer resolve, submit | |
 
-The debug card's **Orbits and spheres** switch (`src/shell/orbit-lines.ts`) adds a pass after step 19: each body's equator, poles, sphere of influence and orbit as lines into the HDR image, tested against the scene's depth, with names over them. Off, it records nothing.
+The debug HUD's **Orbits and spheres** switch (`src/shell/orbit-lines.ts`) adds a pass after step 19: each body's equator, poles, sphere of influence and orbit as lines into the HDR image, tested against the scene's depth, with names over them. Off, it records nothing.
 
 After submit: the read-backs are collected, the HUD is updated, and the pacer asks for the next frame.
 
 The order matters: ocean before simulators and terrain, plants and lightning before shadows, cloud field and relief before Sky, depth before clouds.
+
+**Tree cover.** From above a forest the crowns hide much of the ground, which would be shaded and then drawn over. Their depth is drawn first, and the ground behind it is rejected before shading. It pays only from above: it is on above 35 m over the ground and off below 25 m (`Plants.coverPays`), and a world of bare ground never has it. Near tree meshes are left out, as their thin gaps leave specks of sky.
 
 **Why two scene passes.** WebKit (Safari) runs a fragment shader once for every sample of a 4-sample pass, so the ground's shading would cost four times as much. What shades heavily over much of the screen and has few edges is drawn with one sample; what is thin, whose edges would be grainy, with four. A frame with nothing thin, as from orbit, draws the first pass straight into the scene's colour and depth and skips the second. Rivers and lakes are in the first pass, so they lie under plants and bridge piers that stand in them: what is below the water there is hidden, not seen through it. While a game has something added to the scene, they are drawn at the end of the second pass instead, at four samples, so that its things, and plants and piers with them, are seen through the water. The sea is part of the terrain and hides what is below it.
 
@@ -134,6 +138,10 @@ To add a stage:
 5. A shader that only reads one image can use `PostPasses` (`src/post/passes.ts`). One that needs depth or more textures makes its own pipeline and bind groups.
 6. Add it to the list in `src/main.ts`, and its switch to `src/shell/video.ts` and the Settings tab.
 
+### Pipeline switches
+
+The [Pipeline tab](interface.md#pipeline) turns whole parts of a world off. `globe.ts` reads them from `Shared.video` each frame and skips their updates, shadow casting and draws; a new part that costs frame time takes a switch there. Without an atmosphere `src/sky/plain.ts` takes the sky's place: the tables and the sky map that light the scene are kept up, the sky view, aerial perspective, cloud haze, shafts and composite are not.
+
 ## Timing
 
 | Time | Meaning |
@@ -147,6 +155,8 @@ To add a stage:
 **Frame pacing** (`src/shell/pacer.ts`). The next frame is the next animation frame, unless two frames are still on the GPU: then it waits for one to finish, or a WebKit view that is off screen never frees the canvas's surfaces. With **Save memory (60 fps)** on, frames start at most 60 times a second and only after the GPU has finished the last one.
 
 **GPU timer** (`src/shell/gpu-timer.ts`). One timestamp at the start of a small compute pass, one at the end of the last post-processing pass. It covers steps 1 to 20, not the editor overlay or queue uploads. Four read-back buffers; a frame is skipped when all are in flight. The value lags a few frames. It is null without `timestamp-query`.
+
+**Time per stage** (`src/shell/profiler.ts`), only while the [debug HUD](interface.md#debug-hud-backquote) is open; closed, nothing is recorded or made. CPU time is taken between marks in `src/main.ts` and `src/globe.ts`. GPU time is each compute and render pass's own, by timestamps that the encoder adds to the passes of one frame in four; that frame is not timed as a whole. Terrain, roads and rivers share the ground pass, plants, buildings and a game's things the sample pass, and balls, spray and rain the sky's composite: their rows have CPU time only, unless the HUD's **Split passes** gives each its own. Passes overlap on the GPU, so each is counted from the end of the one before it in the frame: the rows add up to about the whole, and a pass that runs beside an earlier one shows less than it costs alone. Some browsers round timestamps to 0.1 ms. The number of trees comes from a copy of the indirect draws' arguments, read back on the same frames.
 
 ## Quality scaling
 
@@ -215,10 +225,10 @@ GPU memory measured at 1920 × 1079, about 1,646 MB in all:
 | Sky | 48 |
 | Plant instances | 47 |
 
-The debug view's **GPU memory** counts every buffer and texture of the world, but not the scene targets and post-processing. It read 1,398 MB at Terra's start and 490 MB on Luna with level ground. Later it read 550 MiB on Mars.
+The debug HUD's **GPU memory** counts every buffer and texture of the world, but not the scene targets and post-processing. It read 1,398 MB at Terra's start and 490 MB on Luna with level ground. Later it read 550 MiB on Mars.
 
 ## Limits
 
 - Only the scene pass is multisampled, and shading is once a pixel: shimmer from inside a surface remains, which FXAA softens.
 - No WebGL fallback.
-- The GPU time is one total; passes are not timed separately.
+- Passes are timed one by one only while the debug HUD is open. Stages that share a pass share its GPU time, and work in command buffers of its own, such as one-off bakes, is not timed.

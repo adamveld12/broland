@@ -40,7 +40,11 @@ Each frame, starting from the six root tiles:
 2. Split a tile if the camera is closer than `split` × tile size. `split` is between 1.6 and 2. Tile size shrinks towards cube corners to match the projection.
 3. Draw the children that exist. Where a child is still missing, draw a **stand-in**: the child's area on the parent's mesh.
 
+Tiles are drawn near to far, as they are visited: the camera's face first, and of four children the one on the camera's side first. Ground behind drawn ground then fails the depth test before it is shaded.
+
 `split` goes down by 0.4 % per frame when more than 488 tiles are wanted and up by 0.1 % per frame below 400, so that the finest tiles always fit the cache.
+
+The [Pipeline tab](interface.md#pipeline) can lower the finest level, and freeze the split: distances, morph and the split factor are then taken from where the camera was, which the vertex shader is told as a shift. Culling follows the live camera, so tiles seen for the first time are made at the frozen detail, and where the cache has no room their parent stands.
 
 ### Production and cache
 
@@ -60,7 +64,7 @@ After a tile is produced, a small compute pass (`bounds.wgsl`) finds its lowest 
 ### Geometry (`terrain.wgsl`)
 
 - All tiles share one index buffer: a 67 × 67 vertex grid. The outer ring repeats the edge vertices, lowered by 5 % of the tile size (at most 5 km), as a **skirt** that hides cracks.
-- One instanced draw call draws every tile.
+- The tiles are instances, drawn in runs that take turns between two pipelines: one for tiles whose lowest point, as read back, is over 1 m above sea level, which has the sea's shading compiled out, and one for the others. Without a sea, one draw call draws every tile.
 - Vertex positions come from the four tile corners, relative to the camera, using Proland's spherical deformation.
 - **Morphing.** A vertex blends from its own height to the height of the parent mesh. The blend starts at `(split + √2 + 0.03)` tile sizes and ends where the parent stops splitting. Root tiles do not morph. Waves are blended the same way.
 

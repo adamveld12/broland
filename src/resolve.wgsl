@@ -43,3 +43,23 @@ fn resolve_fs(@builtin(position) position: vec4f) -> @builtin(frag_depth) f32 {
   let third = min(min(high.x, high.y), max(low.x, low.y));
   return select(first, second, third > 0.0);
 }
+
+// The depth of the trees drawn ahead of the ground (`cover`), into the
+// ground's pass, so that the ground is not shaded where they will lie. Only
+// where all eight pixels around are covered too, and a little farther than the
+// trees, so that no edge of theirs is left without ground behind it.
+@group(0) @binding(3) var cover: texture_depth_2d;
+
+@fragment
+fn cover_fs(@builtin(position) position: vec4f) -> Carried {
+  let at = vec2i(position.xy);
+  var depth = textureLoad(cover, at, 0);
+  for (var y = -1; y <= 1 && depth > 0.0; y++) {
+    for (var x = -1; x <= 1; x++) {
+      depth = min(depth, textureLoad(cover, at + vec2i(x, y), 0));
+    }
+  }
+  if (depth == 0.0) { discard; }
+  // The colour is masked off; WebKit wants one for the pass's target.
+  return Carried(vec4f(0.0), depth * 0.999);
+}

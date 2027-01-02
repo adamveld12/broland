@@ -10,6 +10,7 @@ import { Plane } from "./plane.ts";
 import { groupsOf, MEASURES, measures, template, TEMPLATE_VERTICES, TEMPLATE_WORDS } from "./shape.ts";
 import { mean, SQUARE, Squares, tile, type Ground, type Tile, type TileMesh } from "./squares.ts";
 import type { Looks, Lot, Standing } from "./types.ts";
+import { drawTriangles, wire } from "../wireframe.ts";
 
 const REACH = 6000;
 /** Bytes of `Instance` in buildings.wgsl. */
@@ -73,8 +74,9 @@ export class Buildings extends Squares<Square, Mesh> {
       if (!square.bindGroup || (cascade ? square.distance - square.radius > 1.5 * cascade.radius : !square.seen)) continue;
       pass.setBindGroup(1, square.bindGroup);
       const { acrossCount, count } = square;
-      if (acrossCount > 0) pass.draw(TEMPLATE_VERTICES, acrossCount);
-      if (count > acrossCount) pass.draw(TEMPLATE_VERTICES, count - acrossCount, TEMPLATE_VERTICES, acrossCount);
+      const lined = !cascade && wire.towns;
+      if (acrossCount > 0) drawTriangles(pass, lined, TEMPLATE_VERTICES, acrossCount);
+      if (count > acrossCount) drawTriangles(pass, lined, TEMPLATE_VERTICES, count - acrossCount, TEMPLATE_VERTICES, acrossCount);
     }
   }
 

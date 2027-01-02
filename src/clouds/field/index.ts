@@ -289,6 +289,9 @@ export class Clouds implements CloudField {
     this.changed = performance.now();
   }
 
+  /** The planet's shadow is behind the weather map. */
+  private unshaded = false;
+
   /** `light` is from the camera to the main light, whose shadows the clouds cast. */
   update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder): void {
     const weather = this.weather;
@@ -301,6 +304,11 @@ export class Clouds implements CloudField {
     }
     if (weather.update(view.weatherTime, view.sunOffset, this.spinAt, encoder)) {
       this.paintings++;
+      this.unshaded = true;
+    }
+    // What is only for the picture waits while the clouds are not drawn: the weather goes on.
+    if (this.unshaded && this.present) {
+      this.unshaded = false;
       const pass = encoder.beginComputePass();
       pass.setPipeline(this.planetShadow.pipeline);
       pass.setBindGroup(0, this.planetShadow.group);
@@ -316,7 +324,7 @@ export class Clouds implements CloudField {
     const camQ = wind(view.surfacePos);
     const sun = wind(normalize(light));
 
-    this.drifting.update(view.surfacePos, encoder);
+    if (this.present) this.drifting.update(view.surfacePos, encoder);
     writeParams(this.params, camQ, spin, time, weather.settings.stability, this.drifting.phases);
     const radius = Math.hypot(camQ[0], camQ[1], camQ[2]);
     const t = Math.min(1, Math.max(0, (radius - this.body.radius - ORBIT_FROM) / (ORBIT_FULL - ORBIT_FROM)));

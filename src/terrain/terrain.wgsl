@@ -29,6 +29,11 @@ struct Detail {
   treeRange: f32,
   // Height of the ground under the camera.
   ground: f32,
+  // Metres to the camera from where the morph is measured, which is elsewhere
+  // while the detail is frozen. Three numbers, as a vector would need a row of its own.
+  shiftX: f32,
+  shiftY: f32,
+  shiftZ: f32,
   // For paving_metres(), all of the camera: cos and sin of its longitude,
   // metres from the axis, metres north of its band's south edge.
   paveAxis: vec4f,
@@ -52,6 +57,11 @@ struct Detail {
 @group(1) @binding(9) var grainSampler: sampler;
 // Ruts in soft ground. 0: none; 1: the plain mesh, which leaves the patch open; 2: the patch.
 override TRACKS: u32 = 0u;
+// For tiles with no ground below sea level: the sea's shading is compiled out,
+// which spares about half the terrain's GPU time, as it is large.
+override LAND: bool = false;
+// What the debug HUD shows as wireframe instead: 1 the land, 2 the water.
+override HIDE: u32 = 0u;
 // Patch quads per side of a mesh quad.
 const SUB = ${SUB}u;
 
@@ -194,7 +204,8 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   let at = sphere_point(t, f);
 
   // The same distance the CPU uses to split, so morph is 1 wherever the parent takes over.
-  let dist = length(at.base + at.m * ((detail.ground + at.sag) / at.k));
+  let shift = vec3f(detail.shiftX, detail.shiftY, detail.shiftZ);
+  let dist = length(shift + at.base + at.m * ((detail.ground + at.sag) / at.k));
   let standIn = (draw >> 21u) == 31u;
   // The least morph while the tile fades in.
   let fade = f32(draw >> 21u) / FADE_FRAMES;
@@ -726,8 +737,9 @@ fn fs(in: Varyings) -> @location(0) vec4f {
   let texel = sqrt((dot(dx, dx) + dot(dy, dy)) / max(dot(gridDx, gridDx) + dot(gridDy, gridDy), 1e-12)) / SPLIT;
   let sunPixels = forest_sunPixels(dx, dy, normalize(in.vertical), max(forest_RELIEF_REACH, texel * (1.0 + in.heightMorph.y)));
   // The shore is cut per pixel from the interpolated height.
-  let water = f32(SEA) * saturate(-h / max(SHORE_DEPTH, heightWidth));
+  let water = select(0.0, saturate(-h / max(SHORE_DEPTH, heightWidth)), SEA && !LAND);
   if (ocean_WAKE && water > 0.0 && ocean_inHull(in.offset)) { discard; }
+  if ((HIDE == 1u && water < 0.5) || (HIDE == 2u && water >= 0.5)) { discard; }
   var color = vec3f(0.0);
   if (water < 1.0 || -h < WATER_BED_DEPTH) { color = ground_color(in, footprint, heightWidth, gridDx, gridDy, dx, dy, sunPixels); }
   if (water > 0.0) {
@@ -735,4 +747,16 @@ fn fs(in: Varyings) -> @location(0) vec4f {
     color = mix(color, water_shade(in.sea, seaDx, seaDy, in.offset, up, max(-h, 0.0), color, rain_rings(in.offset, up, footprint)), water);
   }
   return vec4f(color, 1.0);
+}
+
+// The wireframe of the land and the water, in their own colours. Its HIDE is
+// what is drawn solid, and so left out here.
+override LAND_R: f32 = 0.0; override LAND_G: f32 = 0.0; override LAND_B: f32 = 0.0;
+override WATER_R: f32 = 0.0; override WATER_G: f32 = 0.0; override WATER_B: f32 = 0.0;
+
+@fragment
+fn fs_wire(in: Varyings) -> @location(0) vec4f {
+  let water = SEA && in.heightMorph.x < 0.0;
+  if ((HIDE == 1u && !water) || (HIDE == 2u && water)) { discard; }
+  return vec4f(select(vec3f(LAND_R, LAND_G, LAND_B), vec3f(WATER_R, WATER_G, WATER_B), water), 1.0);
 }

@@ -15,6 +15,7 @@ import { BLOCK, buildingsOf, CORE, FRINGE, Kind, TOWN, placeIn, sprawlAt, urbanA
 import { type City, type CitySites } from "./sites.ts";
 import { footprintOf, groundAt, type Footprint } from "./bend.ts";
 import { outerOf } from "./suburbs.ts";
+import { drawTriangles, sequenceLines, wire, wirePipeline } from "../wireframe.ts";
 
 /** Metres to which houses, blocks and towers are drawn, by `Kind`; the streets and roofs in the terrain's tiles go on beyond. */
 const REACHES = [5_000, 16_000, 25_000] as const;
@@ -122,6 +123,9 @@ export class Cities implements ShadowCaster {
   private readonly group: GPUBindGroup;
   private readonly pipeline: GPURenderPipeline;
   private readonly masks: GPURenderPipeline;
+  private readonly makeWire: () => GPURenderPipeline;
+  /** The wireframe's pipeline, once shown. */
+  private lines: GPURenderPipeline | null = null;
   private readonly caster: GPURenderPipeline;
   private full = false;
   /** Where the camera was when the cities in reach were last looked for. */
@@ -154,7 +158,7 @@ export class Cities implements ShadowCaster {
     const split = code.indexOf("@group(0) @binding(0) var<uniform> cascade");
     const depthStencil: GPUDepthStencilState = { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" };
     const module = device.createShaderModule({ label: "buildings", code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${code.slice(0, split)}` });
-    this.pipeline = device.createRenderPipeline({
+    const describe: GPURenderPipelineDescriptor = {
       label: "buildings",
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, lighting.layout] }),
       vertex: { module, entryPoint: "vs" },
@@ -162,7 +166,9 @@ export class Cities implements ShadowCaster {
       primitive: { topology: "triangle-list", cullMode: "back" },
       depthStencil,
       multisample: { count: SCENE_SAMPLES },
-    });
+    };
+    this.pipeline = device.createRenderPipeline(describe);
+    this.makeWire = () => wirePipeline(device, describe, "towns");
     this.masks = device.createRenderPipeline({
       label: "building masks",
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout] }),
@@ -186,8 +192,16 @@ export class Cities implements ShadowCaster {
     return this.queue.length === 0 && [...this.standing.values()].every(({ rows, half }) => rows === 2 * half);
   }
 
+  private askedAt = -Infinity;
+
+  /** Whether `buildings` was asked for in the last second, so that they are to be kept up though none is drawn. */
+  get asked(): boolean {
+    return performance.now() - this.askedAt < 1000;
+  }
+
   /** The buildings, as drawn, whose walls come within `radius` metres of `at`, measured along the ground. */
   buildings(at: Vec3, radius: number): Building[] {
+    this.askedAt = performance.now();
     const found: Building[] = [];
     const up = Math.hypot(...at);
     const v: Vec3 = [at[0] / up, at[1] / up, at[2] / up];
@@ -454,7 +468,7 @@ export class Cities implements ShadowCaster {
 
   /** Before the ground, in the pass whose group 0 is the frame: keeps what is behind buildings from being shaded. `draw` has to follow. */
   mask(pass: GPURenderPassEncoder): void {
-    if (this.seen === 0) return;
+    if (this.seen === 0 || wire.towns) return;
     pass.setPipeline(this.masks);
     pass.setBindGroup(1, this.group);
     pass.draw(MASK_VERTICES, this.seen);
@@ -463,10 +477,12 @@ export class Cities implements ShadowCaster {
   /** In the multisampled pass, whose group 0 is the frame. */
   draw(pass: GPURenderPassEncoder): void {
     if (this.seen === 0) return;
-    pass.setPipeline(this.pipeline);
+    const lined = wire.towns;
+    pass.setPipeline(lined ? (this.lines ??= this.makeWire()) : this.pipeline);
+    if (lined) pass.setIndexBuffer(sequenceLines(this.device, VERTICES), "uint32");
     pass.setBindGroup(1, this.group);
     pass.setBindGroup(2, this.lighting.bindGroup);
-    pass.draw(VERTICES, this.seen);
+    drawTriangles(pass, lined, VERTICES, this.seen);
   }
 
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {

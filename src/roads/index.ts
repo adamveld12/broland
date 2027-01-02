@@ -15,6 +15,7 @@ import { halfOf, medianColour, PAINT_COLOUR, PATTERNS, SURFACE, SURFACES, totalW
 import frameShader from "../frame.wgsl" with { type: "text" };
 import source from "./roads.wgsl" with { type: "text" };
 import settsSource from "./setts.wgsl" with { type: "text" };
+import { lineIndices, wire, wirePipeline } from "../wireframe.ts";
 
 const MAX_MESHES = 1024;
 /** Twice what the pieces can use at once, so that rows can stay while others are added. */
@@ -160,6 +161,10 @@ export class Roads implements ShadowCaster {
   private readonly heights: Heights;
   private readonly forward: [number, number, number] = [0, 0, 0];
 
+  private readonly makeWire: (thin: boolean) => GPURenderPipeline;
+  /** The wireframe's pipelines, once shown: on the ground and thin. */
+  private readonly wires: GPURenderPipeline[] = [];
+
   constructor(
     private readonly device: GPUDevice,
     private readonly body: Body,
@@ -208,8 +213,10 @@ export class Roads implements ShadowCaster {
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
     };
+    const thin: GPURenderPipelineDescriptor = { ...describe, label: "thin roads", multisample: { count: SCENE_SAMPLES } };
     this.pipeline = device.createRenderPipeline(describe);
-    this.thinPipeline = device.createRenderPipeline({ ...describe, label: "thin roads", multisample: { count: SCENE_SAMPLES } });
+    this.thinPipeline = device.createRenderPipeline(thin);
+    this.makeWire = (samples) => wirePipeline(device, samples ? thin : describe, "vectors");
     this.casterInstances = device.createBuffer({ size: this.casterData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     const caster = device.createShaderModule({ label: "bridge shadows", code: casterSource });
     this.casterPipeline = device.createRenderPipeline({
@@ -235,8 +242,16 @@ export class Roads implements ShadowCaster {
     });
   }
 
+  private riddenAt = -Infinity;
+
+  /** Whether rails were asked for in the last second, so that the meshes that hold them are to stay true. */
+  get ridden(): boolean {
+    return performance.now() - this.riddenAt < 1000;
+  }
+
   /** The rails, as built to be drawn, that come within `radius` metres of `at`, measured along the ground. */
   rails(at: Vec3, radius: number): Rail[] {
+    this.riddenAt = performance.now();
     const found: Rail[] = [];
     const up = Math.hypot(...at);
     for (const mesh of this.meshes.values()) {
@@ -345,7 +360,8 @@ export class Roads implements ShadowCaster {
    */
   draw(pass: GPURenderPassEncoder, thin: boolean): void {
     if (this.drawn.length === 0) return;
-    pass.setPipeline(thin ? this.thinPipeline : this.pipeline);
+    const lined = wire.vectors;
+    pass.setPipeline(lined ? (this.wires[Number(thin)] ??= this.makeWire(thin)) : thin ? this.thinPipeline : this.pipeline);
     pass.setBindGroup(1, this.bindGroup);
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.setVertexBuffer(0, this.instances);
@@ -355,8 +371,8 @@ export class Roads implements ShadowCaster {
         const mesh = this.drawn[i];
         if ((mesh.rank === RAIL_RANK) !== rails || isThin(mesh) !== thin) continue;
         pass.setVertexBuffer(1, mesh.vertices);
-        pass.setIndexBuffer(mesh.indices, "uint32");
-        pass.drawIndexed(mesh.count, 1, 0, 0, i);
+        pass.setIndexBuffer(lined ? lineIndices(this.device, mesh.indices, "uint32") : mesh.indices, "uint32");
+        pass.drawIndexed(lined ? 2 * mesh.count : mesh.count, 1, 0, 0, i);
       }
     }
   }
@@ -689,7 +705,7 @@ export class Roads implements ShadowCaster {
       serial: this.serial++,
       rank: piece.rank,
       vertices: buffer(data.vertices, GPUBufferUsage.VERTEX),
-      indices: buffer(data.indices, GPUBufferUsage.INDEX),
+      indices: buffer(data.indices, GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE),
       count: data.indices.length,
       cast: data.cast ?? 0,
       rails: data.rails ?? [],

@@ -162,6 +162,19 @@ export function switchRow(parent: HTMLElement, label: string, onValue: (on: bool
   return { row, set: (value) => (node.checked = value) };
 }
 
+/** One tick box of a set, which stands in a `fieldset` with a legend. */
+export function checkRow(parent: HTMLElement, label: string, onValue: (on: boolean) => void): Control<boolean> {
+  const row = element(parent, "label", "h-choice");
+  const node = input(row, "checkbox", nextId());
+  row.append(label);
+  node.addEventListener("change", () => {
+    onValue(node.checked);
+    // A focused box would keep Space from the camera.
+    node.blur();
+  });
+  return { row, set: (value) => (node.checked = value) };
+}
+
 export interface Option<T extends string> {
   readonly id: T;
   readonly name: string;

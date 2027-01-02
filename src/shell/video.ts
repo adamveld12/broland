@@ -1,4 +1,6 @@
 /** The picture's settings, kept in this browser and not in the world. */
+import { MAX_LEVEL } from "../contracts.ts";
+
 const STORAGE_KEY = "video";
 
 const DEFAULTS = {
@@ -18,6 +20,18 @@ const DEFAULTS = {
   brightness: 0,
   /** The interface's size, times what style.css draws it at. */
   uiScale: 1,
+  // The parts of the rendering pipeline: one that is off does no work.
+  flora: true,
+  clouds: true,
+  /** Rivers and lakes. */
+  water: true,
+  roads: true,
+  towns: true,
+  atmosphere: true,
+  /** The terrain's tiles stay as chosen from where the camera was. */
+  freezeTerrain: false,
+  /** Levels taken off the terrain's finest, 0 for all. */
+  terrainCoarser: 0,
 };
 
 export type VideoSettings = Readonly<typeof DEFAULTS>;
@@ -28,6 +42,8 @@ export const SUPER_RESOLUTIONS = [1, 1.25, 1.33, 1.5, 2, 4] as const;
 export const BLOOM_MOST = 0.2;
 export const BRIGHTNESS_MOST = 2;
 export const UI_SCALES = [0.75, 0.9, 1, 1.1, 1.25, 1.5] as const;
+/** The coarsest the terrain's finest level may be set to. */
+export const LEAST_DEPTH = 4;
 /** Fired on `window` when the interface's size has changed. */
 export const UI_SCALE_EVENT = "uiscale";
 
@@ -42,6 +58,14 @@ const VALID: { readonly [K in keyof VideoSettings]: (value: unknown) => boolean 
   bloomStrength: (value) => typeof value === "number" && value >= 0 && value <= BLOOM_MOST,
   brightness: (value) => typeof value === "number" && Math.abs(value) <= BRIGHTNESS_MOST,
   uiScale: (value) => UI_SCALES.some((scale) => scale === value),
+  flora: (value) => typeof value === "boolean",
+  clouds: (value) => typeof value === "boolean",
+  water: (value) => typeof value === "boolean",
+  roads: (value) => typeof value === "boolean",
+  towns: (value) => typeof value === "boolean",
+  atmosphere: (value) => typeof value === "boolean",
+  freezeTerrain: (value) => typeof value === "boolean",
+  terrainCoarser: (value) => Number.isInteger(value) && (value as number) >= 0 && (value as number) <= MAX_LEVEL - LEAST_DEPTH,
 };
 
 /** Anything missing or unusable gets its default. */

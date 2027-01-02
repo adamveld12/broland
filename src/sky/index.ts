@@ -7,12 +7,14 @@ import { smoothstep } from "../planet/biomes.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import { FLASHES } from "../lightning/index.ts";
 import { AIR_FLOATS, type Air } from "./air.ts";
+import { PlainSky } from "./plain.ts";
 import atmosphereSrc from "./atmosphere.wgsl" with { type: "text" };
 import ballsSrc from "../bodies/balls.wgsl" with { type: "text" };
 import cloudSkySrc from "./cloudsky.wgsl" with { type: "text" };
 import eclipseSrc from "../bodies/eclipse.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import type { MainLight } from "./light.ts";
+import type { Part, Profiler } from "../shell/profiler.ts";
 import lightingSrc from "./lighting.wgsl" with { type: "text" };
 import lutSrc from "./luts.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
@@ -213,6 +215,8 @@ export class Sky {
   private cloudColor: GPUTextureView | null = null;
   private hazeGroup: GPUBindGroup | null = null;
   private readonly tables: Tables;
+  /** Made at the first frame without a sky. */
+  private made: PlainSky | null = null;
   /** Version of the air the tables show. */
   private airShown: number;
   /** Airglow and starlight of the air shown, before any moon outshines them. */
@@ -367,6 +371,10 @@ export class Sky {
     this.cloudCompositePipeline = atmospherePipeline("sky_composite", this.compositeLayout, [HDR_FORMAT], { sky_CLOUDS: 1 });
   }
 
+  private get plain(): PlainSky {
+    return (this.made ??= new PlainSky(this.device));
+  }
+
   /** What the finished image is to be multiplied by before tone mapping. */
   get exposure(): number {
     return this.data[20];
@@ -377,8 +385,11 @@ export class Sky {
     this.logExposure = Math.log(exposure);
   }
 
-  /** `ground` tells of the air on the ground around the camera. */
-  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, ground: GroundAir, light: MainLight): void {
+  /**
+   * `ground` tells of the air on the ground around the camera. With `plain` no sky
+   * will be shown, and only what lights the scene is kept up.
+   */
+  prepare(encoder: GPUCommandEncoder, frameBindGroup: GPUBindGroup, view: ViewState, ground: GroundAir, light: MainLight, plain = false): void {
     this.readCurve(encoder);
     this.readMeter();
     const altitude = (view.altitudeSea ?? Math.hypot(view.surfacePos[0], view.surfacePos[1], view.surfacePos[2]) - this.body.radius) - airFloor(this.body);
@@ -404,7 +415,7 @@ export class Sky {
     this.device.queue.writeBuffer(this.uniforms, 0, this.data);
     if (renewed) this.computeTables(encoder);
     if (rebuild) this.drawSkyMap(encoder);
-    if (altitude >= VIEW_TABLE_CEILING * this.air.settings.height) return;
+    if (plain || altitude >= VIEW_TABLE_CEILING * this.air.settings.height) return;
     const pass = this.pass(encoder, this.viewTable);
     pass.setPipeline(this.viewPipeline);
     pass.setBindGroup(0, frameBindGroup);
@@ -415,13 +426,24 @@ export class Sky {
   }
 
   /**
-   * The finished image, in linear light and not yet exposed. `overlay` draws into it;
-   * `glow` then adds to it what should bloom.
+   * The finished image, in linear light and not yet exposed. `overlay` draws its parts into it;
+   * `glow` then adds to it what should bloom. With `plain` there is no air and no
+   * sky: the scene and its clouds stand before one colour.
    */
-  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void, glow?: (color: GPUTextureView) => void): GPUTextureView {
+  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, perf: Profiler, clouds?: CloudLayer, overlay?: (part: Part) => void, glow?: (color: GPUTextureView) => void, plain = false): GPUTextureView {
     const { encoder, frameBindGroup } = targets;
     const own = this.resize(targets.width, targets.height);
     const { aurora } = this;
+    const again = (): GPURenderPassEncoder => encoder.beginRenderPass({ colorAttachments: [{ view: own.colorView, loadOp: "load", storeOp: "store" }] });
+    if (plain) {
+      perf.stage("sky composite");
+      const pass = this.pass(encoder, own.colorView);
+      this.plain.draw(pass, scene.color, clouds?.color, this.exposure);
+      // The overlays bind what they need themselves; the balls, which do not, are the sky's.
+      perf.parts(pass, again, () => {}, (part) => overlay?.(part));
+      glow?.(own.colorView);
+      return own.colorView;
+    }
     if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || (aurora?.front ?? null) !== this.auroraShown || !this.aerialGroup) {
       this.auroraShown = aurora?.front ?? null;
       const city = this.cityGlow ?? this.noGlow;
@@ -469,6 +491,7 @@ export class Sky {
       this.blurGroup = this.device.createBindGroup({ layout: this.blurLayout, entries: [{ binding: 13, resource: own.shaftViews[0] }] });
     }
 
+    perf.stage("aerial perspective");
     const aerial = this.pass(encoder, own.apLightView, own.apTransView);
     aerial.setPipeline(this.aerialPipeline);
     aerial.setBindGroup(0, frameBindGroup);
@@ -478,6 +501,7 @@ export class Sky {
     aerial.end();
 
     if (this.hazeGroup) {
+      perf.stage("cloud haze");
       const haze = this.pass(encoder, own.cloudHazedView, own.cloudSpanView);
       haze.setPipeline(this.hazePipeline);
       haze.setBindGroup(0, frameBindGroup);
@@ -489,9 +513,11 @@ export class Sky {
 
     if (this.data[SHAFTS_AT] === 1) {
       const { clear, clouded, blur } = this.shaftPipelines;
-      for (const [view, pipeline, group] of [
-        [own.shaftViews[0], this.hazeGroup ? clouded : clear, this.shaftGroup!], [own.shaftViews[1], blur, this.blurGroup!],
+      for (const [stage, view, pipeline, group] of [
+        ["shaft march", own.shaftViews[0], this.hazeGroup ? clouded : clear, this.shaftGroup!],
+        ["shaft blur", own.shaftViews[1], blur, this.blurGroup!],
       ] as const) {
+        perf.stage(stage);
         const pass = this.pass(encoder, view);
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, frameBindGroup);
@@ -502,14 +528,17 @@ export class Sky {
       }
     }
 
+    perf.stage("sky composite");
     const sky = this.pass(encoder, own.colorView);
     sky.setPipeline(this.hazeGroup ? this.cloudCompositePipeline : this.compositePipeline);
-    sky.setBindGroup(0, frameBindGroup);
-    sky.setBindGroup(1, this.commonGroup);
-    sky.setBindGroup(2, this.compositeGroup!);
+    const setup = (pass: GPURenderPassEncoder): void => {
+      pass.setBindGroup(0, frameBindGroup);
+      pass.setBindGroup(1, this.commonGroup);
+      pass.setBindGroup(2, this.compositeGroup!);
+    };
+    setup(sky);
     sky.draw(3);
-    overlay?.(sky);
-    sky.end();
+    perf.parts(sky, again, setup, (part) => overlay?.(part));
     glow?.(own.colorView);
     return own.colorView;
   }

@@ -90,7 +90,7 @@ Build and look with the `broland-test-in-browser` skill. Start in the new world 
 - Standing, 100 m, a few km, orbit, and as a ball from its parent or moon; each entry of **Go to**.
 - Day, night ground, the sunlit edge from over the night side, facing a low sun, and an eclipse.
 - Travel there and back by the list and by key, then stand on both. Watch for a path through a moon, and the `[crossing]` log.
-- GPU time and memory with the `broland-measure-performance` skill: at most 7 ms and 2.5 GB, and less memory than Terra. Read memory in the debug view (`G`) while two worlds exist too.
+- GPU time and memory with the `broland-measure-performance` skill: at most 7 ms and 2.5 GB, and less memory than Terra. Read memory in the debug HUD (backquote key) while two worlds exist too.
 - After three round trips memory is what it was. No GPU errors. Terra looks as before and the games start.
 
 ## 7. Docs

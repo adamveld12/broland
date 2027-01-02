@@ -11,6 +11,7 @@ const SHUTTER_MS = 1000 / 120;
 const UNIFORM_FLOATS = 20;
 
 export class MotionBlur implements PostStage {
+  readonly name = "motion blur";
   readonly at = "hdr";
   readonly inPlace = false;
 

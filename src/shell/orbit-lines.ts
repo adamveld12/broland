@@ -1,4 +1,4 @@
-/** Debug view: each body's equator, poles, sphere of influence, orbit and name, as lines that the land hides. */
+/** Debug HUD: each body's equator, poles, sphere of influence, orbit and name, as lines that the land hides. */
 import type { Placed, System } from "../bodies/body.ts";
 import { bodyRotation, bodyState, orbitalPeriod, placedOf, sphereOfInfluence } from "../bodies/system.ts";
 import { DEPTH_FORMAT, HDR_FORMAT, type Vec3, type ViewState } from "../contracts.ts";

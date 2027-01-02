@@ -25,6 +25,8 @@ export interface PostFrame extends Omit<FrameTargets, "hdr"> {
 }
 
 export interface PostStage {
+  /** As the debug HUD shows it. */
+  readonly name: string;
   readonly at: PostPoint;
   /** Draws onto the image, without reading it in the same pass; `target` is then `source`. Not for `display`. */
   readonly inPlace: boolean;
@@ -66,7 +68,9 @@ export class PostPipeline {
   private readonly tonemap: GPURenderPipeline;
 
   /** Stages of the same point run in the order given. `format` is the canvas's, which `display` stages write. */
-  constructor(private readonly passes: PostPasses, format: GPUTextureFormat, private readonly stages: readonly PostStage[]) {
+  constructor(private readonly passes: PostPasses, format: GPUTextureFormat, private readonly stages: readonly PostStage[],
+    /** Called with the name of each pass or stage before it is recorded. */
+    private readonly mark: (name: string) => void) {
     const { device } = passes;
     this.spares = {
       scene: new Spares(device, "post scene", HDR_FORMAT),
@@ -80,6 +84,7 @@ export class PostPipeline {
   apply(point: "scene" | "hdr", frame: PostFrame, color: GPUTextureView): GPUTextureView {
     return this.active(point).reduce((source, stage) => {
       const target = stage.inPlace ? source : this.spares[point].other(source, frame.width, frame.height);
+      this.mark(stage.name);
       stage.encode(frame, source, target);
       return target;
     }, color);
@@ -95,11 +100,13 @@ export class PostPipeline {
     // A scene larger than the canvas is scaled down by the tone mapping.
     const width = Math.min(frame.width, canvas.width), height = Math.min(frame.height, canvas.height);
     let target = stages.length === 0 ? output : this.spares.display.other(null, width, height);
+    this.mark("tone map");
     this.passes.draw(frame.encoder, this.tonemap, source, target, "clear", stages.length === 0 ? timestampWrites : undefined);
     stages.forEach((stage, i) => {
       const last = i === stages.length - 1;
       source = target;
       target = last ? output : this.spares.display.other(source, width, height);
+      this.mark(stage.name);
       stage.encode(frame, source, target, last ? timestampWrites : undefined);
     });
     this.passes.upload();

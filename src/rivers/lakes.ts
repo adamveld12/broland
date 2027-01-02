@@ -114,7 +114,7 @@ export class Lakes {
         index.set([a, b, c, b, d, c], n);
       }
     }
-    this.indices = buffer(index.byteLength, GPUBufferUsage.INDEX);
+    this.indices = buffer(index.byteLength, GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE);
     device.queue.writeBuffer(this.indices, 0, index);
 
     this.texture = this.makeMap(1, 1);

@@ -22,7 +22,8 @@ mise exec -- bunx serve dist-examples/backcountry
 | `C` | Camera behind or in the driver's seat |
 | Drag | Look around |
 | Wheel | Zoom the chase camera, out to 4 km |
-| `G` | The engine's debug view |
+| \` (backquote) | The engine's debug HUD |
+| \\ (backslash) | The engine's video settings |
 | `R` | Set the vehicle upright where it is, with the same fuel |
 | `V` | Edit the world |
 

@@ -11,6 +11,7 @@ import type { VectorRegion } from "../vector/types.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import type { Plane } from "./plane.ts";
 import type { Standing, TownId } from "./types.ts";
+import { sequenceLines, wire, wirePipeline } from "../wireframe.ts";
 
 /** Side of the squares, metres. */
 export const SQUARE = 128;
@@ -102,6 +103,10 @@ interface Kind {
 export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements ShadowCaster {
   private readonly pipeline: GPURenderPipeline;
   private readonly casterPipeline: GPURenderPipeline;
+  private readonly makeWire: () => GPURenderPipeline;
+  /** The wireframe's pipeline, once shown. */
+  private lines: GPURenderPipeline | null = null;
+  private readonly vertexCount: number;
   protected readonly originLayout: GPUBindGroupLayout;
   private readonly geometry: GPUBuffer;
   private readonly towns = new Map<TownId, Entry<M>>();
@@ -138,7 +143,7 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
     const [shadow, scene] = stages.split("//#scene");
     const module = device.createShaderModule({ label, code: `${bodyWgsl(body)}${frameShader}\n${lighting.wgsl}\n${shared}${scene}` });
     const caster = device.createShaderModule({ label: casterLabel, code: `${shared}${shadow}` });
-    this.pipeline = device.createRenderPipeline({
+    const describe: GPURenderPipelineDescriptor = {
       label,
       layout: device.createPipelineLayout({ bindGroupLayouts: [frameLayout, this.originLayout, lighting.layout] }),
       vertex: { module, entryPoint: "vs", buffers },
@@ -146,7 +151,10 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
       primitive: { topology: "triangle-list", cullMode: "none" },
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
       multisample: { count: SCENE_SAMPLES },
-    });
+    };
+    this.pipeline = device.createRenderPipeline(describe);
+    this.makeWire = () => wirePipeline(device, describe, "towns");
+    this.vertexCount = vertices.byteLength / buffers[0]!.arrayStride;
     this.casterPipeline = device.createRenderPipeline({
       label: casterLabel,
       layout: device.createPipelineLayout({ bindGroupLayouts: [casterLayout, this.originLayout] }),
@@ -260,7 +268,9 @@ export abstract class Squares<S extends Tile, M extends TileMesh<S>> implements 
   /** In the pass with SCENE_SAMPLES samples. Leaves group 0 as it was. */
   draw(pass: GPURenderPassEncoder): void {
     if (!this.seen) return;
-    pass.setPipeline(this.pipeline);
+    const lined = wire.towns;
+    pass.setPipeline(lined ? (this.lines ??= this.makeWire()) : this.pipeline);
+    if (lined) pass.setIndexBuffer(sequenceLines(this.device, this.vertexCount), "uint32");
     pass.setBindGroup(2, this.lighting.bindGroup);
     pass.setVertexBuffer(0, this.geometry);
     for (const { mesh } of this.towns.values()) {

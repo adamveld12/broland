@@ -13,7 +13,7 @@ This page is enough to add a panel section. For what the existing panel contains
 | You want to | Use | Builder |
 |---|---|---|
 | Turn one setting on or off, at once | [Toggle switch](#switchrow) | `switchRow` |
-| Tick several items of a list | [Tick boxes](#tick-boxes) | none yet |
+| Tick several items of a list | [Tick boxes](#tick-boxes) | `checkRow` |
 | Pick one of 2 to about 10, all worth seeing | [Round choices](#choicerow) | `choiceRow` |
 | Pick one of many, or where space is short | [Select](#selectrow) | `selectRow` |
 | Set a quantity by feel | [Slider](#sliderrow) | `sliderRow` |
@@ -197,7 +197,7 @@ All lengths in the style sheets are design pixels. The interface is drawn at `--
 | `h-label` | Small uppercase name | `element(..., "h-label", text)`, every row |
 | `h-field` | Bordered box for one input, its unit and steppers | `textRow`, `numberRow`, `colourRow`, `selectRow` |
 | `h-select` | Added to `h-field` around a `<select>`; draws the arrow | `selectRow` |
-| `h-choice` | Label around a tick box or radio | `choiceRow` |
+| `h-choice` | Label around a tick box or radio | `choiceRow`, `checkRow` |
 | `h-switch` | Label around a toggle switch | `switchRow` |
 | `h-button` | Push button | `button` |
 | `primary` | Filled variant of `h-button` | `button(..., "h-button primary")`, `press` |
@@ -340,6 +340,7 @@ interface Control<T> {
 | `sliderRow` | `number` | on every input | A quantity set by feel |
 | `colourRow` | linear `[r, g, b]`, 0 to 1 | on every input | A colour |
 | `switchRow` | `boolean` | on change | On or off |
+| `checkRow` | `boolean` | on change | One tick box of a set |
 | `choiceRow` | one of `T` | on pick | A few options that should all be visible |
 | `selectRow` | `string` | on change | Many options |
 
@@ -453,11 +454,15 @@ const drive = selectRow(body, "Drive on the", [["right", "Right"], ["left", "Lef
 
 ## Components without a builder
 
-The style sheet has these; except for the table, `src/shell/dom.ts` and `src/studio/controls.ts` have no function for them. When the first use comes, add the builder there with this markup.
+The style sheet has these; except for the table and the tick boxes, `src/shell/dom.ts` and `src/studio/controls.ts` have no function for them. When the first use comes, add the builder there with this markup.
+
+### Tabs in a card
+
+`tabs(parent, names)` in `src/shell/dom.ts` adds an `h-tabs` strip with a panel for each name, and returns the panels.
 
 ### Tick boxes
 
-For several items of a set. A `fieldset` with an `h-label` legend; each box is an `h-choice` label.
+For several items of a set. A `fieldset` with an `h-label` legend, made by you, and in it a `checkRow(fieldset, label, onValue)` for each box, which is an `h-choice` label.
 
 ```html
 <fieldset>

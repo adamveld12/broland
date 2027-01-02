@@ -95,11 +95,14 @@ export class SceneTargets {
   color!: GPUTextureView;
   depth!: GPUTextureView;
   base!: GPUTextureView;
+  private cover!: GPUTextureView;
   private colorSamples!: GPUTextureView;
   private depthSamples!: GPUTextureView;
   private textures: GPUTexture[] = [];
   private readonly resolve: GPURenderPipeline;
   private readonly carry: GPURenderPipeline;
+  private readonly hide: GPURenderPipeline;
+  private hideGroup!: GPUBindGroup;
   private samplesGroup!: GPUBindGroup;
   private carryGroup!: GPUBindGroup;
 
@@ -120,12 +123,63 @@ export class SceneTargets {
       depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "always" },
       multisample: { count: SCENE_SAMPLES },
     });
+    this.hide = device.createRenderPipeline({
+      label: "tree cover",
+      layout: "auto",
+      vertex: { module, entryPoint: "resolve_vs" },
+      fragment: { module, entryPoint: "cover_fs", targets: [{ format: HDR_FORMAT, writeMask: 0 }] },
+      depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "always" },
+    });
+  }
+
+  /** The depth-only pass for what will hide the ground. End it, then call `drawCover` in the ground's pass. */
+  beginCover(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+    return encoder.beginRenderPass({
+      label: "tree cover",
+      colorAttachments: [],
+      depthStencilAttachment: { view: this.cover, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
+    });
+  }
+
+  /** Writes the depth of that pass, drawn in by a pixel, into a pass of one sample. */
+  drawCover(pass: GPURenderPassEncoder): void {
+    pass.setPipeline(this.hide);
+    pass.setBindGroup(0, this.hideGroup);
+    pass.draw(3);
+  }
+
+  /** With split passes: the ground's pass again, keeping what is there. */
+  moreGround(encoder: GPUCommandEncoder, color: GPUTextureView): GPURenderPassEncoder {
+    return encoder.beginRenderPass({
+      label: "ground",
+      colorAttachments: [{ view: color, loadOp: "load", storeOp: "store" }],
+      depthStencilAttachment: { view: this.depth, depthLoadOp: "load", depthStoreOp: "store" },
+    });
+  }
+
+  /** With split passes: the multisampled pass again, keeping what is there. */
+  moreSamples(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+    return encoder.beginRenderPass({
+      colorAttachments: [{ view: this.colorSamples, loadOp: "load", storeOp: "store" }],
+      depthStencilAttachment: { view: this.depthSamples, depthLoadOp: "load", depthStoreOp: "store" },
+    });
+  }
+
+  /** With split passes: resolves the samples into `color`, after the last of them. */
+  resolveColor(encoder: GPUCommandEncoder): void {
+    encoder.beginRenderPass({
+      colorAttachments: [{ view: this.colorSamples, resolveTarget: this.color, loadOp: "load", storeOp: "discard" }],
+    }).end();
   }
 
   /** The multisampled pass, holding what `base` and `depth` hold. End it, then call `resolveDepth`. */
-  beginSamples(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+  beginSamples(encoder: GPUCommandEncoder, split: boolean): GPURenderPassEncoder {
     const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: this.colorSamples, resolveTarget: this.color, loadOp: "clear", storeOp: "discard", clearValue: [0, 0, 0, 0] }],
+      // Split, the samples are kept for the passes that follow and `resolveColor` resolves them.
+      colorAttachments: [{
+        view: this.colorSamples, resolveTarget: split ? undefined : this.color,
+        loadOp: "clear", storeOp: split ? "store" : "discard", clearValue: [0, 0, 0, 0],
+      }],
       depthStencilAttachment: { view: this.depthSamples, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
     });
     pass.setPipeline(this.carry);
@@ -159,12 +213,16 @@ export class SceneTargets {
     });
     this.textures = [
       texture(HDR_FORMAT), texture(DEPTH_FORMAT), texture(HDR_FORMAT),
-      texture(HDR_FORMAT, SCENE_SAMPLES), texture(DEPTH_FORMAT, SCENE_SAMPLES),
+      texture(HDR_FORMAT, SCENE_SAMPLES), texture(DEPTH_FORMAT, SCENE_SAMPLES), texture(DEPTH_FORMAT),
     ];
-    [this.color, this.depth, this.base, this.colorSamples, this.depthSamples] = this.textures.map((made) => made.createView());
+    [this.color, this.depth, this.base, this.colorSamples, this.depthSamples, this.cover] = this.textures.map((made) => made.createView());
     this.samplesGroup = this.device.createBindGroup({
       layout: this.resolve.getBindGroupLayout(0),
       entries: [{ binding: 0, resource: this.depthSamples }],
+    });
+    this.hideGroup = this.device.createBindGroup({
+      layout: this.hide.getBindGroupLayout(0),
+      entries: [{ binding: 3, resource: this.cover }],
     });
     this.carryGroup = this.device.createBindGroup({
       layout: this.carry.getBindGroupLayout(0),

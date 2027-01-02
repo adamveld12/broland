@@ -21,7 +21,7 @@ import { Markers } from "./markers.ts";
 import { otherPlanes } from "./others.ts";
 import { fitted, flip, Pilot, switches, type Channel } from "./pilot.ts";
 import { rig, type Rig } from "./rig.ts";
-import { settingsPanel } from "./settings.ts";
+import { gearButton } from "./settings.ts";
 
 const AIRFIELDS = airfieldList as Airfield[];
 const DEG = Math.PI / 180;
@@ -138,7 +138,7 @@ async function start(broland: Broland): Promise<void> {
   }, AIRFIELDS);
   keysCard(ui);
   const destination = goalMark(sim, ui);
-  const settings = settingsPanel(ui, broland, () => held.clear());
+  gearButton(ui, broland);
 
   /** Puts the plane at a place, in place of the one that was flying. */
   function put(place: Place, air: boolean): void {
@@ -149,7 +149,7 @@ async function start(broland: Broland): Promise<void> {
     airborne = sink = touchdown = 0;
     descending = false;
     message = "";
-    plane = mount(sim, id, place, air, { away: () => settings.open, controls, render });
+    plane = mount(sim, id, place, air, { away: () => broland.settings.open, controls, render });
     // The kit starts with the skis down.
     plane.state.skisDown = set.skisDown;
     plane.state.skiLift = set.skisDown ? 0 : 0.38;
@@ -245,10 +245,6 @@ async function start(broland: Broland): Promise<void> {
   window.addEventListener("keydown", (event) => {
     // The lobby gets its keys from the browser; the engine gets none.
     if (!menu.root.hidden) return event.stopPropagation();
-    // H hides the settings with the rest, so it closes them and goes on to the engine.
-    if (event.code === "KeyH" || event.code === "Escape") return settings.close();
-    // Under the settings, the keys work their controls and nothing else.
-    if (settings.open) return event.stopPropagation();
     // The tabs have the arrows while one has focus.
     if ((event.target as Element).closest?.('[role="tablist"]') && !event.code.startsWith("Key")) return;
     if (!flying || event.ctrlKey || event.metaKey || event.altKey || !KEYS.includes(event.code)) return;
@@ -474,7 +470,7 @@ async function start(broland: Broland): Promise<void> {
     others.draw(pass, view, menu.link?.others);
     destination.draw(view, goal);
     // The others are still told where a plane that stands for the settings is.
-    if (settings.open && flown && pose) menu.link?.state(pose, set);
+    if (broland.settings.open && flown && pose) menu.link?.state(pose, set);
     if (!pose || !look) return;
     const axes = [pose.right, pose.up, pose.forward.map((c) => -c)];
     look.model.draw(pass, view, pose.position, axes);

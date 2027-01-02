@@ -61,4 +61,4 @@ The lobby is a dialog over the whole view. While it is not hidden, the game keep
 
 ## 10. Be only a game
 
-`data-game` on the page's `body` leaves the world editor, the time speeds, travel and the help out of the engine's page. Its card keeps the Pause button, and `hud.ts` puts its tabs (Flight, Nav, Players, Controls) above it. `broland.settings` builds the engine's settings rows into the game's own panel (`settings.ts`), which holds the plane by not stepping it, so that the others fly on. `goal.ts` marks the goal with the engine's `MarkLayer`, which also draws the arrow to what is out of view.
+`data-game` on the page's `body` leaves the world editor, the time speeds, travel and the help out of the engine's page. Its card keeps the Pause button, and `hud.ts` puts its tabs (Flight, Nav, Players, Controls) above it. `broland.settings` opens the engine's video settings from a gear of the game's (`settings.ts`), and the game holds the plane by not stepping it while they are open, so that the others fly on. `goal.ts` marks the goal with the engine's `MarkLayer`, which also draws the arrow to what is out of view.

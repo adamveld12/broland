@@ -1,10 +1,12 @@
 export { AdaptiveResolution } from "./adaptive";
 export { CursorDistance } from "./cursor";
+export { DebugHud } from "./debug";
 export { createDevice } from "./device";
 export { showFatal } from "./fatal";
 export { GpuTimer } from "./gpu-timer";
 export { Hud } from "./hud";
 export { holdLoading } from "./loading";
 export { FramePacer } from "./pacer";
+export { Profiler, type Part, type TreeCounts } from "./profiler";
 export { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight, type Spot } from "./places";
 export { TimeControl } from "./time";

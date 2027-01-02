@@ -14,6 +14,7 @@ import shader from "./quads.wgsl" with { type: "text" };
 import { Select, SEGMENTS } from "./select.ts";
 import frameShader from "../frame.wgsl" with { type: "text" };
 import treeShader from "./tree.wgsl" with { type: "text" };
+import { wire, wirePipeline } from "../wireframe.ts";
 
 /**
  * Trees of the cells in view, counted whole, which is more than are drawn.
@@ -35,9 +36,14 @@ export class Quads {
   private readonly trees: GPURenderPipeline;
   private readonly smallTrees: GPURenderPipeline;
   private readonly shrubs: GPURenderPipeline;
+  private readonly treeCover: GPURenderPipeline;
+  private readonly smallCover: GPURenderPipeline;
   /** Per cascade. */
   private readonly casters: GPURenderPipeline[];
   private readonly select: Select;
+  private readonly makeWires: () => GPURenderPipeline[];
+  /** The wireframe's pipelines, once shown. */
+  private wires: GPURenderPipeline[] | null = null;
   /** Trees of the cells in view by distance. */
   private readonly rings = new Uint32Array(MAX_RANGE / RANGE_STEP + 1);
 
@@ -63,8 +69,7 @@ export class Quads {
       stepMode: "instance",
       attributes: [{ shaderLocation: 0, offset: 0, format: "uint32" }],
     };
-    const pipeline = (name: string, layer: number, buffers: GPUVertexBufferLayout[]): GPURenderPipeline =>
-      device.createRenderPipeline({
+    const describe = (name: string, layer: number, buffers: GPUVertexBufferLayout[]): GPURenderPipelineDescriptor => ({
         label: `${name} quads`,
         layout,
         vertex: { module, entryPoint: `${name}_vs`, constants: constants(layer), buffers },
@@ -73,9 +78,20 @@ export class Quads {
         depthStencil,
         multisample: { count: SCENE_SAMPLES },
       });
-    this.trees = pipeline("tree", LAYER_TREE, [listed]);
-    this.smallTrees = pipeline("small", LAYER_TREE, [listed]);
-    this.shrubs = pipeline("shrub", LAYER_SHRUB, [instances]);
+    const drawn = [describe("tree", LAYER_TREE, [listed]), describe("small", LAYER_TREE, [listed]), describe("shrub", LAYER_SHRUB, [instances])];
+    [this.trees, this.smallTrees, this.shrubs] = drawn.map((each) => device.createRenderPipeline(each));
+    this.makeWires = () => drawn.map((each) => wirePipeline(device, each, "plants"));
+    const cover = (name: string): GPURenderPipeline =>
+      device.createRenderPipeline({
+        label: `${name} cover`,
+        layout,
+        vertex: { module, entryPoint: `${name}_cover_vs`, constants: constants(LAYER_TREE), buffers: [listed] },
+        fragment: { module, entryPoint: `${name}_cover_fs`, targets: [] },
+        primitive: { topology: "triangle-strip", cullMode: "none" },
+        depthStencil,
+      });
+    this.treeCover = cover("tree");
+    this.smallCover = cover("small");
 
     const caster = device.createShaderModule({ label: "tree shadows", code: `${COMMON_WGSL}\n${treeShader}\n${casterShader}` });
     const casterLayout = device.createPipelineLayout({ bindGroupLayouts: [scene.casterLayout, scene.groupLayout] });
@@ -93,6 +109,14 @@ export class Quads {
 
   get gpuBytes(): number {
     return this.select.gpuBytes;
+  }
+
+  copyCounts(encoder: GPUCommandEncoder, to: GPUBuffer, offset: number): void {
+    this.select.copyCounts(encoder, to, offset);
+  }
+
+  countTrees(words: Uint32Array): number {
+    return this.select.countTrees(words);
   }
 
   /**
@@ -126,15 +150,16 @@ export class Quads {
   }
 
   draw(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
-    pass.setPipeline(this.trees);
+    const [trees, smallTrees, shrubPipeline] = wire.plants ? (this.wires ??= this.makeWires()) : [this.trees, this.smallTrees, this.shrubs];
+    pass.setPipeline(trees);
     pass.setBindGroup(1, groups[LAYER_TREE]);
     this.select.draw(pass, 0);
-    pass.setPipeline(this.smallTrees);
+    pass.setPipeline(smallTrees);
     for (let segment = 1; segment < SEGMENTS; segment++) this.select.draw(pass, segment);
 
     const shrubs = this.layers[LAYER_SHRUB];
     const { spec } = shrubs;
-    pass.setPipeline(this.shrubs);
+    pass.setPipeline(shrubPipeline);
     pass.setBindGroup(1, groups[LAYER_SHRUB]);
     pass.setVertexBuffer(0, shrubs.instances);
     for (let v = 0; v < shrubs.visibleCount; v++) {
@@ -147,6 +172,15 @@ export class Quads {
       if (count === 0) continue;
       pass.draw(4, count, 0, cell.slot * spec.capacity);
     }
+  }
+
+  /** Depth only, of the trees' closed parts. */
+  drawCover(pass: GPURenderPassEncoder, groups: readonly GPUBindGroup[]): void {
+    pass.setBindGroup(1, groups[LAYER_TREE]);
+    pass.setPipeline(this.treeCover);
+    this.select.draw(pass, 0);
+    pass.setPipeline(this.smallCover);
+    for (let segment = 1; segment < SEGMENTS; segment++) this.select.draw(pass, segment);
   }
 
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade, groups: readonly GPUBindGroup[]): void {

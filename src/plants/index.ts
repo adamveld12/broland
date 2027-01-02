@@ -13,7 +13,9 @@ import { startWorker } from "../shell/worker.ts";
 import { splitPosition } from "../upload.ts";
 import { CELL_WORDS, HEADER_WORDS, Layer } from "./layer.ts";
 import { Library, MAX_SPECIES } from "./library.ts";
-import { Near, type Scene } from "./near.ts";
+import { Near, NEAR_COUNT_BYTES, type Scene } from "./near.ts";
+import { SELECT_COUNT_BYTES } from "./select.ts";
+import type { TreeCounts } from "../shell/profiler.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, LAYERS } from "./place.ts";
 import { Quads } from "./quads.ts";
 import { Sway } from "./sway.ts";
@@ -52,6 +54,12 @@ export interface Tree {
 
 /** No trunk is thicker than this, metres. */
 const MAX_TRUNK = 6;
+/**
+ * Metres over the ground above which the tree quads' depth is drawn ahead of the ground, and below which no
+ * longer. Measured in forest on an M2 Max: a loss of 1 ms under 10 m, a gain from 30 m of up to 5 ms.
+ */
+const COVER_ON = 35;
+const COVER_OFF = 25;
 
 /** The rivers, lakes, roads and cities that plants keep out of. */
 export interface PlantFeatures {
@@ -71,6 +79,7 @@ interface Drawing {
 }
 
 export class Plants implements ShadowCaster {
+  private feltAt = -Infinity;
   private readonly layers: Layer[];
   private readonly library: Library;
   private readonly scene: Scene;
@@ -78,6 +87,17 @@ export class Plants implements ShadowCaster {
   /** The instances of each slot of the tree layer, as uploaded. */
   private readonly treeData: { floats: Float32Array; bytes: Uint8Array }[] = [];
   private readonly sway: Sway;
+  /** The trees drawn, near and far, for the debug HUD. */
+  readonly counts: TreeCounts = {
+    bytes: NEAR_COUNT_BYTES + SELECT_COUNT_BYTES,
+    copy: (encoder, to, offset) => {
+      if (!this.drawing) return false;
+      this.drawing.near.copyCounts(encoder, to, offset);
+      this.drawing.quads.copyCounts(encoder, to, offset + NEAR_COUNT_BYTES);
+      return true;
+    },
+    count: (words) => this.drawing!.near.countTrees(words) + this.drawing!.quads.countTrees(words.subarray(NEAR_COUNT_BYTES / 4)),
+  };
   private readonly worker = startWorker(PLANTS_WORKER_URL);
   /** Messages from the worker not yet applied. */
   private readonly inbox: FromWorker[] = [];
@@ -100,6 +120,7 @@ export class Plants implements ShadowCaster {
   private reach = 0;
   /** The same for the tree cells alone, which bound the trees' range. */
   private treeReach = 0;
+  private covering = false;
   /** The placement worker failed. */
   private off = false;
   private readonly right: MVec3 = [0, 0, 0];
@@ -184,8 +205,14 @@ export class Plants implements ShadowCaster {
     return this.drawing?.quads.range ?? LAYERS[LAYER_TREE].range;
   }
 
+  /** Whether `trees` was asked in the last second, so that the cells around the camera are to stay true. */
+  get felt(): boolean {
+    return performance.now() - this.feltAt < 1000;
+  }
+
   /** Trees whose trunk comes within `radius` metres of `at`, along the ground; none where no cell is built yet. */
   trees(at: Vec3, radius: number): Tree[] {
+    this.feltAt = performance.now();
     const { slots, highWater, spec } = this.layers[LAYER_TREE];
     const k = 1 / Math.hypot(at[0], at[1], at[2]);
     const ux = at[0] * k, uy = at[1] * k, uz = at[2] * k;
@@ -246,10 +273,7 @@ export class Plants implements ShadowCaster {
    */
   update(view: ViewState, aspect: number, encoder: GPUCommandEncoder, step: number): void {
     this.sway.update(view, step);
-    this.sendFeatures(view);
-    this.sendPaint();
-    this.report(view);
-    this.receive();
+    this.stream(view);
     this.library.update();
     if (!this.drawing && this.library.loaded) this.drawing = this.start();
 
@@ -268,6 +292,14 @@ export class Plants implements ShadowCaster {
     drawing.near.update(encoder, right, up, forward, tanX, tanY);
   }
 
+  /** Keeps the cells around the camera built and uploaded, as `update` does, without preparing a picture of them. */
+  stream(view: ViewState): void {
+    this.sendFeatures(view);
+    this.sendPaint();
+    this.report(view);
+    this.receive();
+  }
+
   /** Whether `draw` has any cell to draw from this frame. */
   get inView(): boolean {
     return this.drawing !== null && this.layers.some((layer) => layer.visibleCount > 0);
@@ -280,6 +312,26 @@ export class Plants implements ShadowCaster {
     // Meshes first: they hide much of what stands behind them.
     drawing.near.draw(pass, drawing.groups);
     drawing.quads.draw(pass, drawing.groups);
+  }
+
+  /**
+   * Whether drawing the trees' depth ahead of the ground saves more than it costs, `altitude` metres over
+   * the ground: from above the crowns they hide much of it, from among them too little. Call once a frame.
+   */
+  coverPays(altitude: number | null): boolean {
+    this.covering = altitude !== null && altitude > (this.covering ? COVER_OFF : COVER_ON);
+    return this.covering;
+  }
+
+  /**
+   * Depth only, of the parts of the tree quads that fill their pixels. Near meshes are left out: their thin
+   * gaps fall between pixel centres and leave specks of sky.
+   */
+  drawCover(pass: GPURenderPassEncoder): void {
+    const { drawing } = this;
+    if (!drawing) return;
+    pass.setBindGroup(2, this.lighting.bindGroup);
+    drawing.quads.drawCover(pass, drawing.groups);
   }
 
   drawShadow(pass: GPURenderPassEncoder, cascade: ShadowCascade): void {

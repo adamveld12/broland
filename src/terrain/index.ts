@@ -18,6 +18,7 @@ import { Camera, Corners, MAX_SPLIT, MIN_SPLIT, tileKey, tileSize } from "./quad
 import terrainSource from "./terrain.wgsl" with { type: "text" };
 import settsSource from "../roads/setts.wgsl" with { type: "text" };
 import wavesSource from "./waves.wgsl" with { type: "text" };
+import { lineIndices, wire, wirePipeline, WIRE_COLOURS } from "../wireframe.ts";
 
 const SLOTS = 512;
 /** A tile costs about 0.3 ms of GPU time, most of it its detail samples, plus its tree discs. */
@@ -52,6 +53,8 @@ const FINEST_TILE = 52;
 const FINEST_ON_MOONLET = 13;
 /** Tiles a first view takes, about. */
 const FIRST_VIEW = 300;
+/** A tile whose lowest point is above this, metres, has no water to draw. */
+const LAND_ABOVE = 1;
 
 export interface TerrainOptions {
   /** Layout of bindings that `lightingWgsl` declares in group 2. */
@@ -70,12 +73,20 @@ function heightPad(radius: number, level: number): number {
 
 export class Terrain {
   readonly textures: TileTextures;
-  readonly stats = { tilesDrawn: 0, tilesCached: 0, tilesPending: 0, gpuBytes: 0 };
+  readonly stats = {
+    tilesDrawn: 0, tilesCached: 0, tilesPending: 0, gpuBytes: 0,
+    tileSlots: SLOTS, tilesByLevel: new Uint16Array(MAX_LEVEL + 1),
+  };
 
   private readonly pipeline: GPURenderPipeline;
-  /** Other pipelines by `wake` and `tracks`, built once asked for. */
+  /** For tiles that are all land; the same as `pipeline` without a sea. */
+  private readonly landPipeline: GPURenderPipeline;
+  /** Other pipelines by `wake`, `tracks` and `land`, built once asked for. */
   private readonly variants = new Map<string, GPURenderPipeline | null>();
-  private readonly build: (wake: boolean, tracks: number) => Promise<GPURenderPipeline>;
+  private readonly build: (wake: boolean, tracks: number, land: boolean, hide: number) => Promise<GPURenderPipeline>;
+  /** Made when first shown, by what stays solid. */
+  private readonly wires: GPURenderPipeline[] = [];
+  private readonly wirePipelineFor: (hide: number) => GPURenderPipeline;
   private readonly tracks: TrackWindow;
   private readonly patchIndices: GPUBuffer;
   private patchQuads = 0;
@@ -109,6 +120,8 @@ export class Terrain {
   private readonly staleSince = new Float64Array(SLOTS).fill(-1);
   /** Outdated tiles in view this frame, which keep their old content until redone. */
   private readonly stale: number[] = [];
+  /** The faces, the one the camera is nearest first. */
+  private readonly faces = new Uint8Array([0, 1, 2, 3, 4, 5]);
   /** Fades are off until the first view has loaded. */
   private loaded = false;
   private fading = false;
@@ -118,9 +131,27 @@ export class Terrain {
   private readonly heights = new Float32Array(SLOTS * 2);
   private readonly bounds: BoundsReader;
   private readonly camera: Camera;
+  /** What tiles are split and morphed from: `camera`, or `held` while the detail is frozen. */
+  private lod: Camera;
+  private readonly held: Camera;
+  private readonly heldAt: [number, number, number] = [0, 0, 0];
+  /** The finest level to split to. */
+  private depth = MAX_LEVEL;
+  /** Frozen, the view asks for a tile the cache has no room for, and will go on doing so. */
+  private crowded = false;
   private readonly corners = new Corners();
   private frame = 0;
   private drawn = 0;
+  /**
+   * Lowest point read back of each slot's tile, -Infinity until the last one
+   * produced there has been read: a range inherited from the parent may miss water.
+   */
+  private readonly lowest = new Float32Array(SLOTS).fill(-Infinity);
+  private readonly unread = new Uint16Array(SLOTS);
+  /** Where in the draw list each run of all land tiles, or of others, starts; they take turns. */
+  private readonly runs = new Uint32Array(MAX_INSTANCES);
+  private runCount = 0;
+  private firstLand = false;
 
   private requestCount = 0;
   private readonly requestFace = new Uint8Array(MAX_REQUESTS);
@@ -143,7 +174,8 @@ export class Terrain {
     lightingWgsl: string,
     options: TerrainOptions,
   ) {
-    this.camera = new Camera(body);
+    this.camera = this.lod = new Camera(body);
+    this.held = new Camera(body);
     this.finest = Math.min(MAX_LEVEL, Math.ceil(Math.log2(tileSize(body.radius, 0) / (body.axes ? FINEST_ON_MOONLET : FINEST_TILE))));
     const texture = (format: GPUTextureFormat, side: number) => device.createTexture({
       size: [side, side, SLOTS],
@@ -198,8 +230,8 @@ export class Terrain {
     const grain = createGrain(device);
     this.lightingBindGroup = options.lightingBindGroup;
     const pipelineLayout = device.createPipelineLayout({ bindGroupLayouts: [frameLayout, layout, options.lightingLayout, this.ocean.layout] });
-    const describe = (wake: boolean, tracks: number): GPURenderPipelineDescriptor => {
-      const constants: Record<string, number> = { TRACKS: tracks, ...(wake ? { ocean_WAKE: 1 } : {}) };
+    const describe = (wake: boolean, tracks: number, land: boolean, hide = 0): GPURenderPipelineDescriptor => {
+      const constants: Record<string, number> = { TRACKS: tracks, LAND: Number(land), HIDE: hide, ...(wake ? { ocean_WAKE: 1 } : {}) };
       // The vertex stage reads no constant of the tracks.
       const vertex: Record<string, number> = wake ? { ocean_WAKE: 1 } : {};
       return {
@@ -210,9 +242,15 @@ export class Terrain {
         depthStencil: { format: DEPTH_FORMAT, depthWriteEnabled: true, depthCompare: "greater" },
       };
     };
-    this.pipeline = device.createRenderPipeline(describe(false, 0));
+    this.pipeline = device.createRenderPipeline(describe(false, 0, false));
+    this.landPipeline = body.sea ? device.createRenderPipeline(describe(false, 0, true)) : this.pipeline;
     // Built when a hull or a rut first shows, without a stall; a world without either never pays for it.
-    this.build = (wake, tracks) => device.createRenderPipelineAsync(describe(wake, tracks));
+    this.build = (wake, tracks, land, hide) => device.createRenderPipelineAsync(describe(wake, tracks, land, hide));
+    this.wirePipelineFor = (hide) => {
+      const [LAND_R, LAND_G, LAND_B] = WIRE_COLOURS.terrain, [WATER_R, WATER_G, WATER_B] = WIRE_COLOURS.water;
+      const constants = { HIDE: hide, LAND_R, LAND_G, LAND_B, WATER_R, WATER_G, WATER_B };
+      return wirePipeline(device, describe(false, 0, false), "terrain", { module, entryPoint: "fs_wire", constants });
+    };
 
     this.records = device.createBuffer({
       label: "terrain tiles",
@@ -256,7 +294,7 @@ export class Terrain {
     });
 
     // Not mappedAtCreation: WebKit loses index data written that way and skips the draw.
-    this.indices = device.createBuffer({ size: INDEX_COUNT * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
+    this.indices = device.createBuffer({ size: INDEX_COUNT * 2, usage: GPUBufferUsage.INDEX | GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const index = new Uint16Array(INDEX_COUNT);
     let n = 0;
     for (let y = 0; y < GRID - 1; y++) {
@@ -281,10 +319,12 @@ export class Terrain {
     device.queue.writeBuffer(this.patchIndices, 0, patch);
 
     this.bounds = new BoundsReader(device, view(this.textures.height), MOST_PRODUCED, (slot, key, min, max) => {
+      const latest = --this.unread[slot] === 0;
       // A read of an outdated tile would bring back the range that invalidate widened.
       if (this.cache.keyOf(slot) !== key || this.staleSince[slot] >= 0) return;
       this.heights[2 * slot] = min;
       this.heights[2 * slot + 1] = max;
+      if (latest) this.lowest[slot] = min;
     });
     this.fixedBytes = SLOTS * (TILE_TEXELS * TILE_TEXELS * 8 + TILE_FINE_TEXELS * TILE_FINE_TEXELS * (4 + 4 + 4))
       // The grain texture and its mips.
@@ -299,7 +339,7 @@ export class Terrain {
 
   /** Every tile the last update wanted is drawn, current and done fading in. */
   get settled(): boolean {
-    return this.requestCount === 0 && this.stale.length === 0 && !this.fading;
+    return (this.requestCount === 0 || this.crowded) && this.stale.length === 0 && !this.fading;
   }
 
   /**
@@ -338,21 +378,39 @@ export class Terrain {
   /**
    * Selects the tiles to draw and records generation of missing ones. The
    * encoder must be submitted before the next update. `aspect` is width / height.
+   * No tile is split past the `depth` level. With `freeze`, how finely the ground
+   * is split stays as seen from where the camera was when it began; what is in
+   * sight still follows the camera.
    */
-  update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number): void {
+  update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number, depth: number, freeze: boolean): void {
     this.frame++;
     this.drawn = 0;
+    this.runCount = 0;
+    this.stats.tilesByLevel.fill(0);
     this.requestCount = 0;
     this.produced = 0;
     this.stale.length = 0;
     this.fading = false;
+    this.crowded = false;
     this.camera.set(view, aspect);
     this.camera.waveHeight = this.ocean.maxHeight;
+    this.depth = Math.min(this.finest, depth);
+    if (!freeze) this.lod = this.camera;
+    // Not before a first view is whole, or it would stay as coarse as it then was.
+    else if (this.lod === this.camera && this.loaded) {
+      this.held.set(view, aspect);
+      this.held.split = this.camera.split;
+      for (let i = 0; i < 3; i++) this.heldAt[i] = view.surfacePos[i];
+      this.lod = this.held;
+    }
 
     if (this.cache.get(tileKey(0, 0, 0, 0)) < 0) {
       for (let face = 0; face < ROOTS; face++) this.produce(encoder, face, 0, 0, 0, -1);
     }
-    for (let face = 0; face < ROOTS; face++) {
+    // Tiles are drawn as they are visited, near before far: ground that hides
+    // other ground then spares its shading.
+    this.orderFaces();
+    for (const face of this.faces) {
       const slot = this.cache.get(tileKey(face, 0, 0, 0));
       this.visit(face, 0, 0, 0, slot, slot);
     }
@@ -361,7 +419,10 @@ export class Terrain {
     // Demand above capacity would leave the finest tiles, the ones underfoot, missing.
     const demand = this.cache.used + this.requestCount;
     // Every morph ring moves with the factor, so faster steps than these show as pulsing bands.
-    if (demand > SLOTS - 24) this.camera.split = Math.max(MIN_SPLIT, this.camera.split * 0.996);
+    // Frozen, they stay where they are, and what does not fit shows its parent.
+    if (this.lod !== this.camera) {
+      // Nothing to adapt.
+    } else if (demand > SLOTS - 24) this.camera.split = Math.max(MIN_SPLIT, this.camera.split * 0.996);
     else if (demand < SLOTS - 112) this.camera.split = Math.min(MAX_SPLIT, this.camera.split * 1.001);
     if (this.requestCount === 0) this.loaded = true;
     const pending = this.generate(encoder);
@@ -387,17 +448,40 @@ export class Terrain {
   /** The caller binds the Frame uniform to group 0 first. */
   draw(pass: GPURenderPassEncoder): void {
     if (this.drawn === 0) return;
+    pass.setBindGroup(1, this.bindGroup);
+    pass.setBindGroup(2, this.lightingBindGroup);
+    pass.setBindGroup(3, this.ocean.bindGroup);
+    pass.setIndexBuffer(this.indices, "uint16");
+    const { terrain, water } = wire;
+    if (!terrain && !water) return this.drawSolid(pass);
+    // What stays solid, all with the sea's pipeline and without ruts.
+    if (!(terrain && water)) {
+      pass.setPipeline(this.variant(this.ocean.hulls, 0, false, terrain ? 1 : 2) ?? this.pipeline);
+      pass.drawIndexed(INDEX_COUNT, this.drawn);
+    }
+    this.drawWire(pass, terrain && water ? 0 : terrain ? 2 : 1);
+  }
+
+  private drawSolid(pass: GPURenderPassEncoder): void {
     const wake = this.ocean.hulls;
     const open = this.tracks.active ? this.variant(wake, 1) : null;
     const patch = this.tracks.active ? this.variant(wake, 2) : null;
     // Only together: the one leaves a hole that the other fills.
     const rutted = open && patch;
-    pass.setPipeline(rutted ? open : (wake && this.variant(true, 0)) || this.pipeline);
-    pass.setBindGroup(1, this.bindGroup);
-    pass.setBindGroup(2, this.lightingBindGroup);
-    pass.setBindGroup(3, this.ocean.bindGroup);
-    pass.setIndexBuffer(this.indices, "uint16");
-    pass.drawIndexed(INDEX_COUNT, this.drawn);
+    const sea = rutted ? open : (wake && this.variant(true, 0)) || this.pipeline;
+    // Land tiles draw no water, so no wake either.
+    const land = rutted ? (this.body.sea && this.variant(false, 1, true)) || open : this.landPipeline;
+    if (land === sea) {
+      pass.setPipeline(sea);
+      pass.drawIndexed(INDEX_COUNT, this.drawn);
+    } else {
+      for (let run = 0; run < this.runCount; run++) {
+        const start = this.runs[run];
+        const end = run + 1 < this.runCount ? this.runs[run + 1] : this.drawn;
+        pass.setPipeline(this.firstLand === (run % 2 === 0) ? land : sea);
+        pass.drawIndexed(INDEX_COUNT, end - start, 0, 0, start);
+      }
+    }
     if (rutted && this.patchQuads > 0) {
       pass.setPipeline(patch);
       pass.setIndexBuffer(this.patchIndices, "uint16");
@@ -405,13 +489,45 @@ export class Terrain {
     }
   }
 
-  private variant(wake: boolean, tracks: number): GPURenderPipeline | null {
-    const key = `${wake} ${tracks}`;
+  /** The tiles as they are without wakes and ruts; `solid` is what is drawn solid: 1 the land, 2 the water. */
+  private drawWire(pass: GPURenderPassEncoder, solid: number): void {
+    pass.setPipeline((this.wires[solid] ??= this.wirePipelineFor(solid)));
+    pass.setIndexBuffer(lineIndices(this.device, this.indices, "uint16"), "uint32");
+    pass.drawIndexed(2 * INDEX_COUNT, this.drawn);
+  }
+
+  private variant(wake: boolean, tracks: number, land = false, hide = 0): GPURenderPipeline | null {
+    const key = `${wake} ${tracks} ${land} ${hide}`;
     const built = this.variants.get(key);
     if (built !== undefined) return built;
     this.variants.set(key, null);
-    this.build(wake, tracks).then((pipeline) => this.variants.set(key, pipeline), console.error);
+    this.build(wake, tracks, land, hide).then((pipeline) => this.variants.set(key, pipeline), console.error);
     return null;
+  }
+
+  private orderFaces(): void {
+    const faces = this.faces;
+    for (let i = 1; i < ROOTS; i++) {
+      const face = faces[i], toward = this.along(FACE_AXIS[face]);
+      let at = i;
+      for (; at > 0 && this.along(FACE_AXIS[faces[at - 1]]) < toward; at--) faces[at] = faces[at - 1];
+      faces[at] = face;
+    }
+  }
+
+  private along(axis: Vec3): number {
+    return this.camera.x * axis[0] + this.camera.y * axis[1] + this.camera.z * axis[2];
+  }
+
+  /**
+   * The child on the camera's side of both planes that halve a tile. Visiting
+   * it first, its two neighbours next and the opposite one last is near to far.
+   */
+  private nearChild(face: number, level: number, x: number, y: number): number {
+    const half = 1 / 2 ** level;
+    const u = -1 + (2 * x + 1) * half, v = -1 + (2 * y + 1) * half;
+    const depth = this.along(FACE_AXIS[face]);
+    return (this.along(FACE_U[face]) > u * depth ? 1 : 0) | (this.along(FACE_V[face]) > v * depth ? 2 : 0);
   }
 
   private visit(face: number, level: number, x: number, y: number, slot: number, parentSlot: number): void {
@@ -425,13 +541,16 @@ export class Terrain {
     const fade = Math.max(0, FADE_FRAMES - (this.frame - this.born[slot]));
     if (fade > 0) this.fading = true;
 
-    if (level < this.finest && this.drawn < SLOTS) {
-      const distance = this.camera.distance(chord2);
-      if (distance < this.camera.splitDistance(level)) {
+    if (level < this.depth && this.drawn < SLOTS) {
+      const { lod } = this;
+      const distance = lod.distance(lod === this.camera ? chord2 : lod.nearestChord2(dirs));
+      if (distance < lod.splitDistance(level)) {
         const standIns = this.requestChildren(face, level, x, y, slot, distance);
         // A fading tile is not yet the mesh its children start from.
         if (standIns >= 0 && fade === 0) {
-          for (let child = 0; child < 4; child++) {
+          const near = this.nearChild(face, level, x, y);
+          for (let i = 0; i < 4; i++) {
+            const child = near ^ i;
             const cx = 2 * x + (child & 1), cy = 2 * y + (child >> 1);
             const childSlot = this.cache.get(tileKey(face, level + 1, cx, cy));
             if (childSlot >= 0) {
@@ -483,6 +602,16 @@ export class Terrain {
   }
 
   private emit(face: number, level: number, x: number, y: number, record: number, parentSlot: number, fade: number): void {
+    // A stand-in reads its parent's heights, the record's slot like any other's.
+    const land = this.lowest[Math.floor(record / 5)] > LAND_ABOVE;
+    // Whether the last run is of land follows from how many there are.
+    if (this.runCount === 0) {
+      this.firstLand = land;
+      this.runs[this.runCount++] = 0;
+    } else if (land !== (this.firstLand === (this.runCount % 2 === 1))) {
+      this.runs[this.runCount++] = this.drawn;
+    }
+    this.stats.tilesByLevel[level]++;
     this.listData[this.drawn++] = record | (parentSlot << 12) | (fade << 21);
     const key = tileKey(face, level, x, y);
     if (this.recordKeys[record] === key) return;
@@ -512,12 +641,15 @@ export class Terrain {
     const f = this.detailFloats;
     splitPosition(this.detailCell, f, 0, position[0], position[1], position[2]);
     f[7] = treeRange;
-    f[8] = this.camera.ground;
+    const { lod } = this;
+    f[8] = lod.ground;
+    // Metres to the camera from where the morph is measured.
+    for (let i = 0; i < 3; i++) f[9 + i] = lod === this.camera ? 0 : position[i] - this.heldAt[i];
     this.writePaving(position);
     for (let level = 0; level <= MAX_LEVEL; level++) {
       const at = LEVELS_AT + 4 * level;
-      f[at] = this.camera.morphStart(level);
-      f[at + 1] = this.camera.morphEnd(level);
+      f[at] = lod.morphStart(level);
+      f[at + 1] = lod.morphEnd(level);
       f[at + 2] = Math.min(tileSize(this.body.radius, level) * 0.05, 5_000);
     }
     this.detail.write(this.detailWords);
@@ -570,7 +702,10 @@ export class Terrain {
           (this.requestLevel[r] === this.requestLevel[best] && this.requestDistance[r] < this.requestDistance[best])) best = r;
       }
       if (best < 0) break;
-      if (!this.produce(encoder, this.requestFace[best], this.requestLevel[best], this.requestX[best], this.requestY[best], this.requestParent[best])) break;
+      if (!this.produce(encoder, this.requestFace[best], this.requestLevel[best], this.requestX[best], this.requestY[best], this.requestParent[best])) {
+        this.crowded = this.lod !== this.camera;
+        break;
+      }
       this.requestLevel[best] = 0;
       pending--;
     }
@@ -600,6 +735,8 @@ export class Terrain {
 
   private record(encoder: GPUCommandEncoder, tile: TileId, slot: number, key: number): void {
     this.producer.produce(encoder, tile, slot, this.textures);
+    this.lowest[slot] = -Infinity;
+    this.unread[slot]++;
     this.producedSlots[this.produced] = slot;
     this.producedKeys[this.produced] = key;
     this.produced++;
