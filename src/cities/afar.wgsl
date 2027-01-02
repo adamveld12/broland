@@ -49,6 +49,42 @@ struct Varyings {
 
 const CORNERS = array(vec2f(-1.0, -1.0), vec2f(1.0, -1.0), vec2f(-1.0, 1.0), vec2f(-1.0, 1.0), vec2f(1.0, -1.0), vec2f(1.0, 1.0));
 
+// 0 to 1, by the region: some are lit densely and some lie nearly dark, over two or three thousand kilometres.
+fn wealth(dir: vec3f) -> f32 {
+  var sum = 0.0;
+  var p = dir * 2.6 + 11.3;
+  for (var octave = 0; octave < 3; octave++) {
+    let c = vec3i(floor(p));
+    let f = fract(p);
+    let w = f * f * (3.0 - 2.0 * f);
+    var corners: array<f32, 8>;
+    for (var i = 0; i < 8; i++) { corners[i] = region_hash(c + vec3i(i & 1, (i >> 1u) & 1, i >> 2u)); }
+    let x = mix(vec4f(corners[0], corners[2], corners[4], corners[6]), vec4f(corners[1], corners[3], corners[5], corners[7]), w.x);
+    let y = mix(x.xz, x.yw, w.y);
+    sum += mix(y.x, y.y, w.z) / f32(1 << u32(octave));
+    p = p.yzx * 2.1 + 3.7;
+  }
+  return smoothstep(0.55, 1.2, sum);
+}
+
+fn region_hash(p: vec3i) -> f32 {
+  var v = bitcast<vec3u>(p) * 1664525u + 1013904223u;
+  v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v ^= v >> vec3u(16u);
+  v.x += v.y * v.z;
+  return f32(v.x >> 8u) / 16777216.0;
+}
+
+// The share of a city's light that shows from `away` metres. The farther off,
+// the more cities share a pixel: if all showed, land would be one sheet of
+// light. So small ones go first, and last in the regions that are lit most.
+fn shown(radius: f32, away: f32, dir: vec3f) -> f32 {
+  let middling = min(380.0 * pow(away / 600000.0, 0.45), 1700.0);
+  if (radius < 0.63 * middling) { return 0.0; }
+  let least = middling * mix(1.8, 0.75, wealth(dir));
+  return smoothstep(0.85 * least, 1.35 * least, radius) * min(1.0, 4e7 / away);
+}
+
 @vertex
 fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -> Varyings {
   var out: Varyings;
@@ -62,7 +98,8 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -
   let corner = CORNERS[vertex];
   let peak = clamp(0.25 + 0.75 * (city.radius - 350.0) / 650.0, 0.25, 1.0);
   // As shade_lamps of src/sky/lighting.wgsl.
-  let light = on * far * 0.3 * clamp(pow(away / 1500.0, 0.55), 1.0, 20.0);
+  var light = on * far * 0.3 * clamp(pow(away / 1500.0, 0.55), 1.0, 20.0);
+  if (light > 0.0) { light *= shown(city.radius, away, city.dir); }
   // Metres that a pixel covers there: the second row of a projection scales by 1 / tan of half the view.
   let tall = length(vec3f(frame.viewProj[0].y, frame.viewProj[1].y, frame.viewProj[2].y));
   let pixel = 2.0 * away / (tall * frame.viewport.y);
@@ -91,10 +128,12 @@ fn vs(@builtin(vertex_index) vertex: u32, @builtin(instance_index) index: u32) -
       // The corners of the square lie beyond the city.
       dry = min(1.0, 1.27 * f32(fit) / f32(32u * words));
     }
+    // Towards the limb as many lie behind each other as are spread out below.
+    light *= mix(1.0, mix(0.15, 1.0, smoothstep(0.0, 0.5, -dot(city.dir, centre) / away)), smoothstep(1e6, 5e6, away));
     out.size = vec3f(0.0, peak, light * 0.07 * city.radius / side * clamp(city.radius / 900.0, 0.4, 2.0) * mix(0.4, 1.0, dry));
     out.day = far * (1.0 - on) * dry * min(1.0, pow(0.8 * city.size / side, 2.0));
     // Nothing that would show.
-    if (on <= 0.0 && out.day < 0.01) { return Varyings(); }
+    if (light <= 0.0 && out.day < 0.01) { return Varyings(); }
   }
   out.position = frame.viewProj * vec4f(out.offset, 1.0);
   out.seed = city.seed;
