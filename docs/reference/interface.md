@@ -88,7 +88,23 @@ Under it, **Wireframe** switches draw a kind of thing as the edges of its triang
 | Ocean and lakes | The sea and the lakes |
 | Towns | Buildings, and borders of plots |
 
-The table gives each stage of the frame its CPU and GPU time in milliseconds ([The frame](frame.md#timing)). A page without the engine, as the flight lab is, shows the frame times and `n/a` for the rest.
+On a world with rivers, further rows count them:
+
+| Row | Meaning |
+|---|---|
+| Rivers drawn | Rivers and lakes in view, of those that have a mesh |
+| River draw calls | Of the last frame, depth and colour |
+| Built this second | Meshes finished in the last second |
+| Re-ranks a minute | Choices of which water gets a mesh, in the last minute or since the HUD was opened |
+| Basin queries a minute | Queries of the river network, same period |
+| Build overrun max | The most that mesh building ran past its 4 ms share of a frame, same period |
+| Flow rebuilds a minute | New velocity fields for the sprites, same period |
+
+The table gives each stage of the frame its CPU and GPU time in milliseconds ([The frame](frame.md#timing)): the current one, smoothed, and the mean (`avg`) and largest (`max`) of the last 10 s. The rows are every stage in frame order and stay put; one that has not run shows `n/a`, and one with no pass of its own shows `–` for the GPU. A click on a number column's head sorts by its 10 s values, largest first, again once a second; a click on **Stage** goes back to frame order.
+
+**Split passes**, off when the page loads and of no effect while the HUD is shut, gives each draw marked `·` a pass of its own, so that the GPU times it: terrain, roads, rocks, rivers, plants, buildings, a game's things, and the balls, spray and rain over the sky. Storing and loading the picture between passes costs time, so the timings, the whole frame's too, are not those of the frame as it is normally drawn.
+
+A page without the engine, as the flight lab is, shows the frame times and `n/a` for the rest.
 
 ### Markers (N)
 

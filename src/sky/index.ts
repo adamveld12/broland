@@ -13,6 +13,7 @@ import cloudSkySrc from "./cloudsky.wgsl" with { type: "text" };
 import eclipseSrc from "../bodies/eclipse.wgsl" with { type: "text" };
 import commonSrc from "./common.wgsl" with { type: "text" };
 import type { MainLight } from "./light.ts";
+import type { Part, Profiler } from "../shell/profiler.ts";
 import lightingSrc from "./lighting.wgsl" with { type: "text" };
 import lutSrc from "./luts.wgsl" with { type: "text" };
 import marchSrc from "./march.wgsl" with { type: "text" };
@@ -391,10 +392,10 @@ export class Sky {
   }
 
   /**
-   * The finished image, in linear light and not yet exposed. `overlay` draws into it;
+   * The finished image, in linear light and not yet exposed. `overlay` draws its parts into it;
    * `glow` then adds to it what should bloom.
    */
-  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, clouds?: CloudLayer, overlay?: (pass: GPURenderPassEncoder) => void, glow?: (color: GPUTextureView) => void): GPUTextureView {
+  composite(targets: FrameTargets, scene: { color: GPUTextureView; depth: GPUTextureView }, perf: Profiler, clouds?: CloudLayer, overlay?: (part: Part) => void, glow?: (color: GPUTextureView) => void): GPUTextureView {
     const { encoder, frameBindGroup } = targets;
     const own = this.resize(targets.width, targets.height);
     if (scene.color !== this.sceneColor || scene.depth !== this.sceneDepth || (clouds?.color ?? null) !== this.cloudColor || !this.aerialGroup) {
@@ -435,6 +436,7 @@ export class Sky {
       this.blurGroup = this.device.createBindGroup({ layout: this.blurLayout, entries: [{ binding: 13, resource: own.shaftViews[0] }] });
     }
 
+    perf.stage("aerial perspective");
     const aerial = this.pass(encoder, own.apLightView, own.apTransView);
     aerial.setPipeline(this.aerialPipeline);
     aerial.setBindGroup(0, frameBindGroup);
@@ -444,6 +446,7 @@ export class Sky {
     aerial.end();
 
     if (this.hazeGroup) {
+      perf.stage("cloud haze");
       const haze = this.pass(encoder, own.cloudHazedView, own.cloudSpanView);
       haze.setPipeline(this.hazePipeline);
       haze.setBindGroup(0, frameBindGroup);
@@ -455,9 +458,11 @@ export class Sky {
 
     if (this.data[SHAFTS_AT] === 1) {
       const { clear, clouded, blur } = this.shaftPipelines;
-      for (const [view, pipeline, group] of [
-        [own.shaftViews[0], this.hazeGroup ? clouded : clear, this.shaftGroup!], [own.shaftViews[1], blur, this.blurGroup!],
+      for (const [stage, view, pipeline, group] of [
+        ["shaft march", own.shaftViews[0], this.hazeGroup ? clouded : clear, this.shaftGroup!],
+        ["shaft blur", own.shaftViews[1], blur, this.blurGroup!],
       ] as const) {
+        perf.stage(stage);
         const pass = this.pass(encoder, view);
         pass.setPipeline(pipeline);
         pass.setBindGroup(0, frameBindGroup);
@@ -468,14 +473,18 @@ export class Sky {
       }
     }
 
+    perf.stage("sky composite");
     const sky = this.pass(encoder, own.colorView);
     sky.setPipeline(this.hazeGroup ? this.cloudCompositePipeline : this.compositePipeline);
-    sky.setBindGroup(0, frameBindGroup);
-    sky.setBindGroup(1, this.commonGroup);
-    sky.setBindGroup(2, this.compositeGroup!);
+    const setup = (pass: GPURenderPassEncoder): void => {
+      pass.setBindGroup(0, frameBindGroup);
+      pass.setBindGroup(1, this.commonGroup);
+      pass.setBindGroup(2, this.compositeGroup!);
+    };
+    setup(sky);
     sky.draw(3);
-    overlay?.(sky);
-    sky.end();
+    const again = (): GPURenderPassEncoder => encoder.beginRenderPass({ colorAttachments: [{ view: own.colorView, loadOp: "load", storeOp: "store" }] });
+    perf.parts(sky, again, setup, (part) => overlay?.(part));
     glow?.(own.colorView);
     return own.colorView;
   }

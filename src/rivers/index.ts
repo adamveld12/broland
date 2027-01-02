@@ -3,7 +3,7 @@
  * Neyret, Bruneton and Holzschuch 2009, "Scalable real-time animation of rivers".
  */
 import { bodyWgsl, type Body } from "../bodies/body.ts";
-import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, type Lighting, type OceanSurface, type Vec3, type ViewState } from "../contracts.ts";
+import { DEPTH_FORMAT, FACE_U, FACE_V, HDR_FORMAT, type Lighting, type OceanSurface, type RiverCounts, type Vec3, type ViewState } from "../contracts.ts";
 import { faceOf } from "../cube.ts";
 import { smoothstep } from "../planet/biomes.ts";
 import type { Precipitation } from "../precipitation/index.ts";
@@ -125,6 +125,8 @@ export class Rivers {
   private fadeTime = 0;
   private lastUpdate = 0;
   private gpuMeshBytes = 0;
+
+  readonly counts: RiverCounts = { loaded: 0, drawn: 0, calls: 0, built: 0, ranks: 0, queries: 0, flows: 0, overrun: 0 };
 
   private readonly makeWire: (samples: number) => GPURenderPipeline[];
   /** The wireframe's pipelines, once shown, by the pass's samples. */
@@ -277,18 +279,25 @@ export class Rivers {
    */
   update(view: ViewState, width: number, height: number, dt: number, encoder: GPUCommandEncoder): void {
     this.drawn.length = 0;
+    const { counts } = this;
+    counts.drawn = counts.calls = 0;
     const camera = view.surfacePos;
     const radius = Math.hypot(camera[0], camera[1], camera[2]);
     const altitude = radius - this.body.radius;
     if (altitude > CEILING) {
       if (this.found.length > 0) this.release();
+      counts.loaded = 0;
       this.ocean.lakeBelow = Infinity;
       return;
     }
     const ground: Vec3 = [camera[0] / radius, camera[1] / radius, camera[2] / radius];
 
     // Choosing and building on different frames, to keep the worst one short.
-    if (!this.gather(camera, ground, altitude) && this.pending) this.build(camera);
+    if (!this.gather(camera, ground, altitude) && this.pending) {
+      const began = performance.now();
+      this.build(camera);
+      counts.overrun = Math.max(counts.overrun, performance.now() - began - BUILD_BUDGET);
+    }
 
     const forward = rotate(view.orientation, [0, 0, -1], [0, 0, 0]);
     const tan = Math.tan(view.fovY / 2);
@@ -302,6 +311,8 @@ export class Rivers {
       }
       this.drawn.push(mesh);
     }
+    counts.loaded = this.meshes.size;
+    counts.drawn = this.drawn.length;
     this.ocean.lakeBelow = this.lakes.update(camera, forward, cone, this.meshes.values(),
       (centre, reach) => this.touching(centre, reach), encoder);
     if (this.drawn.length === 0) {
@@ -369,6 +380,7 @@ export class Rivers {
         pass.setVertexBuffer(1, mesh.vertices);
         pass.setIndexBuffer(mesh.indices, "uint32");
         pass.drawIndexed(mesh.count, 1, 0, 0, mesh.slot);
+        this.counts.calls++;
       }
       if (water || lakes.draws.length === 0) continue;
       pass.setPipeline(pipelines[i + 1]);
@@ -388,6 +400,7 @@ export class Rivers {
       pass.setVertexBuffer(1, mesh.vertices);
       pass.setIndexBuffer(lineIndices(this.device, mesh.indices, "uint32"), "uint32");
       pass.drawIndexed(2 * mesh.count, 1, 0, 0, mesh.slot);
+      this.counts.calls++;
     }
     if (!wire.water || lakes.draws.length === 0) return;
     pass.setPipeline(grids);
@@ -399,7 +412,9 @@ export class Rivers {
     pass.setVertexBuffer(0, lakes.nodes);
     pass.setIndexBuffer(lined ? lineIndices(this.device, lakes.indices, "uint16") : lakes.indices, lined ? "uint32" : "uint16");
     for (const { first, count } of lakes.draws) {
-      if (count > 0) pass.drawIndexed(lined ? 2 * lakes.indexCount : lakes.indexCount, count, 0, 0, first);
+      if (count === 0) continue;
+      pass.drawIndexed(lined ? 2 * lakes.indexCount : lakes.indexCount, count, 0, 0, first);
+      this.counts.calls++;
     }
   }
 
@@ -525,6 +540,7 @@ export class Rivers {
     const changed = last !== null && last.version !== this.vectors.version && now - last.time > QUERY_INTERVAL;
     let stale = !last || changed || Math.abs(radius - last.radius) > 0.25 * last.radius || apart(this.body.radius, ground, last.position) > 0.1 * radius;
     if (stale) {
+      this.counts.queries++;
       this.queried = { version: this.vectors.version, position: ground, radius, time: now };
       const region = { centre: ground, radius };
       this.found = [
@@ -535,6 +551,7 @@ export class Rivers {
     stale ||= !this.chosenAt || Math.hypot(camera[0] - this.chosenAt[0], camera[1] - this.chosenAt[1], camera[2] - this.chosenAt[2])
       > Math.max(300, 0.1 * altitude);
     if (!stale) return false;
+    this.counts.ranks++;
     // Copies: the navigator rewrites `camera` in place.
     this.chosenAt = [camera[0], camera[1], camera[2]];
 
@@ -639,6 +656,7 @@ export class Rivers {
     const mesh = this.meshes.get(id);
     if (mesh) this.destroy(id, mesh);
     this.meshes.set(id, this.upload(feature, step.value, detail, stale));
+    this.counts.built++;
     // Depths are shared where surfaces overlap, so an edit reaches its neighbours.
     if (mesh ? mesh.feature !== feature : id >= FIRST_USER_ID) {
       if (mesh) this.staleAround(mesh.feature);
@@ -719,6 +737,7 @@ export class Rivers {
     if (same(curves, this.flowCurves) && same(areas, this.flowAreas)) return;
     this.flowCurves = curves;
     this.flowAreas = areas;
+    this.counts.flows++;
     this.next = { flow: new Flow(this.body, curves, areas, (node) => this.vectors.curvesAt(node)), focus: position };
   }
 }

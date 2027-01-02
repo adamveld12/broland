@@ -148,10 +148,38 @@ export class SceneTargets {
     pass.draw(3);
   }
 
+  /** With split passes: the ground's pass again, keeping what is there. */
+  moreGround(encoder: GPUCommandEncoder, color: GPUTextureView): GPURenderPassEncoder {
+    return encoder.beginRenderPass({
+      label: "ground",
+      colorAttachments: [{ view: color, loadOp: "load", storeOp: "store" }],
+      depthStencilAttachment: { view: this.depth, depthLoadOp: "load", depthStoreOp: "store" },
+    });
+  }
+
+  /** With split passes: the multisampled pass again, keeping what is there. */
+  moreSamples(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+    return encoder.beginRenderPass({
+      colorAttachments: [{ view: this.colorSamples, loadOp: "load", storeOp: "store" }],
+      depthStencilAttachment: { view: this.depthSamples, depthLoadOp: "load", depthStoreOp: "store" },
+    });
+  }
+
+  /** With split passes: resolves the samples into `color`, after the last of them. */
+  resolveColor(encoder: GPUCommandEncoder): void {
+    encoder.beginRenderPass({
+      colorAttachments: [{ view: this.colorSamples, resolveTarget: this.color, loadOp: "load", storeOp: "discard" }],
+    }).end();
+  }
+
   /** The multisampled pass, holding what `base` and `depth` hold. End it, then call `resolveDepth`. */
-  beginSamples(encoder: GPUCommandEncoder): GPURenderPassEncoder {
+  beginSamples(encoder: GPUCommandEncoder, split: boolean): GPURenderPassEncoder {
     const pass = encoder.beginRenderPass({
-      colorAttachments: [{ view: this.colorSamples, resolveTarget: this.color, loadOp: "clear", storeOp: "discard", clearValue: [0, 0, 0, 0] }],
+      // Split, the samples are kept for the passes that follow and `resolveColor` resolves them.
+      colorAttachments: [{
+        view: this.colorSamples, resolveTarget: split ? undefined : this.color,
+        loadOp: "clear", storeOp: split ? "store" : "discard", clearValue: [0, 0, 0, 0],
+      }],
       depthStencilAttachment: { view: this.depthSamples, depthLoadOp: "clear", depthStoreOp: "store", depthClearValue: 0 },
     });
     pass.setPipeline(this.carry);

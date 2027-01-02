@@ -6,9 +6,25 @@
  * submit, finish(). While off, every call returns at once and nothing is made.
  */
 
+/** Every stage of a frame, in the order a frame runs them: the HUD's rows. "· " marks a draw within a pass. */
+const FRAME_ORDER = [
+  "frame setup", "world crossing", "simulation and game step", "camera", "loading around the camera",
+  "weather", "ocean", "spray", "simulator compute", "wakes", "rivers update", "plants update", "roads and buildings update",
+  "tracks", "terrain update", "lightning", "shadows", "rocks and shadows", "cloud field", "wind", "precipitation",
+  "rain and snow fall", "relief", "air and sky tables", "next world",
+  "tree cover pass", "ground pass", "· terrain", "· roads", "· rocks", "· rivers",
+  "sample pass", "· plants", "· thin road parts", "· buildings", "· game's things", "· rivers over game", "· resolve samples",
+  "depth resolve", "cursor distance", "ambient occlusion", "lightning on the scene", "clouds",
+  "aerial perspective", "cloud haze", "shaft march", "shaft blur", "sky composite", "· balls", "· spray", "· rain and snow",
+  "lightning bolts", "game's transparent things", "orbit lines", "motion blur", "bloom", "tone map", "FXAA",
+  "editor overlay", "submit and readback", "interface",
+];
+
+/** Seconds that the mean and the largest value are taken over. */
+const SECONDS = 10;
 /** Passes of a sampled frame that are timed; the rest are left out. */
 const PASSES = 256;
-const STAGES = 64;
+const STAGES = 80;
 /** Two timestamps of eight bytes a pass. */
 const STAMP_BYTES = PASSES * 16;
 /** The GPU is read back on one frame in this many, so that the others are timed as a whole. */
@@ -26,6 +42,9 @@ export interface TreeCounts {
   count(words: Uint32Array): number;
 }
 
+/** Draws one part of a pass under the stage `name`. */
+export type Part = (name: string, draw: (pass: GPURenderPassEncoder) => void) => void;
+
 interface Timing {
   readonly querySet: GPUQuerySet;
   readonly resolve: GPUBuffer;
@@ -34,18 +53,39 @@ interface Timing {
 }
 
 export class Profiler {
-  /** Stages in the order first seen, and per stage the mean ms a frame. */
-  readonly names: string[] = [];
+  /** Stages in frame order; one not in the list is added at the end. Per stage the smoothed ms a frame. */
+  readonly names: string[] = [...FRAME_ORDER];
   readonly cpu = new Float64Array(STAGES);
   readonly gpu = new Float64Array(STAGES);
   /** Passes of each stage in the last GPU sample. */
   readonly passes = new Uint16Array(STAGES);
+  /** Stages that ran since the HUD was opened. */
+  readonly seen = new Uint8Array(STAGES);
+  /** Over the last `SECONDS`, as `summarize` leaves them. */
+  readonly cpuMean = new Float64Array(STAGES);
+  readonly cpuMax = new Float64Array(STAGES);
+  readonly gpuMean = new Float64Array(STAGES);
+  readonly gpuMax = new Float64Array(STAGES);
+  /** Passes of each stage timed in the last `SECONDS`. */
+  readonly timed = new Uint32Array(STAGES);
+  /** Wanted by the HUD's switch. */
+  splitting = false;
   /** Null until read back. */
   trees: number | null = null;
   /** Whether the GPU can time passes. */
   readonly timestamps: boolean;
 
   private active = false;
+  /** Sums and largest values of each second, `SECONDS` of them in a ring of `STAGES` each. */
+  private readonly cpuSums = new Float64Array(STAGES * SECONDS);
+  private readonly cpuTops = new Float64Array(STAGES * SECONDS);
+  private readonly gpuSums = new Float64Array(STAGES * SECONDS);
+  private readonly gpuTops = new Float64Array(STAGES * SECONDS);
+  private readonly gpuPasses = new Uint32Array(STAGES * SECONDS);
+  private readonly frames = new Uint32Array(SECONDS);
+  private readonly samples = new Uint32Array(SECONDS);
+  private second = 0;
+  private secondBegan = 0;
   private readonly spent = new Float64Array(STAGES);
   private readonly sample = new Float64Array(STAGES);
   private current = -1;
@@ -77,6 +117,34 @@ export class Profiler {
     this.trees = null;
     this.frame = 0;
     this.current = -1;
+    this.seen.fill(0);
+    for (const ring of [this.cpuSums, this.cpuTops, this.gpuSums, this.gpuTops, this.gpuPasses, this.frames, this.samples]) ring.fill(0);
+    this.secondBegan = performance.now();
+  }
+
+  /** Draws that share a pass are to have passes of their own, so that the GPU times each. */
+  get split(): boolean {
+    return this.active && this.splitting;
+  }
+
+  /**
+   * Draws the parts that `body` gives into the pass `first`, and ends it. With `split`,
+   * each part has a pass of its own from `again`, which keeps what is there.
+   * `setup` binds what every part expects.
+   */
+  parts(first: GPURenderPassEncoder, again: () => GPURenderPassEncoder, setup: (pass: GPURenderPassEncoder) => void, body: (part: Part) => void): void {
+    let pass = first;
+    setup(pass);
+    body((name, draw) => {
+      this.stage(name);
+      if (this.split) {
+        pass.end();
+        pass = again();
+        setup(pass);
+      }
+      draw(pass);
+    });
+    pass.end();
   }
 
   start(): void {
@@ -90,6 +158,7 @@ export class Profiler {
     this.close();
     let at = this.names.indexOf(name);
     if (at < 0 && this.names.length < STAGES) at = this.names.push(name) - 1;
+    if (at >= 0) this.seen[at] = 1;
     this.current = at;
   }
 
@@ -147,7 +216,46 @@ export class Profiler {
     if (!this.active) return;
     this.close();
     this.current = -1;
-    for (let i = 0; i < this.names.length; i++) this.cpu[i] += (this.spent[i] - this.cpu[i]) * CPU_SHARE;
+    if (this.since - this.secondBegan >= 1000) this.nextSecond();
+    const row = this.second * STAGES;
+    this.frames[this.second]++;
+    for (let i = 0; i < this.names.length; i++) {
+      const ms = this.spent[i];
+      this.cpu[i] += (ms - this.cpu[i]) * CPU_SHARE;
+      this.cpuSums[row + i] += ms;
+      if (ms > this.cpuTops[row + i]) this.cpuTops[row + i] = ms;
+    }
+  }
+
+  /** Fills the means, the largest values and `timed` from the last `SECONDS`. */
+  summarize(): void {
+    let frames = 0, samples = 0;
+    for (let s = 0; s < SECONDS; s++) {
+      frames += this.frames[s];
+      samples += this.samples[s];
+    }
+    for (let i = 0; i < this.names.length; i++) {
+      let cpu = 0, cpuTop = 0, gpu = 0, gpuTop = 0, passes = 0;
+      for (let at = i; at < STAGES * SECONDS; at += STAGES) {
+        cpu += this.cpuSums[at];
+        cpuTop = Math.max(cpuTop, this.cpuTops[at]);
+        gpu += this.gpuSums[at];
+        gpuTop = Math.max(gpuTop, this.gpuTops[at]);
+        passes += this.gpuPasses[at];
+      }
+      this.cpuMean[i] = frames ? cpu / frames : 0;
+      this.cpuMax[i] = cpuTop;
+      this.gpuMean[i] = samples ? gpu / samples : 0;
+      this.gpuMax[i] = gpuTop;
+      this.timed[i] = passes;
+    }
+  }
+
+  private nextSecond(): void {
+    this.secondBegan = this.since;
+    const s = (this.second = (this.second + 1) % SECONDS);
+    for (const ring of [this.cpuSums, this.cpuTops, this.gpuSums, this.gpuTops, this.gpuPasses]) ring.fill(0, s * STAGES, (s + 1) * STAGES);
+    this.frames[s] = this.samples[s] = 0;
   }
 
   private close(): void {
@@ -171,7 +279,15 @@ export class Profiler {
       sample[stage] += Number(stop - from) / 1e6;
       ended = stop;
     }
-    for (let i = 0; i < this.names.length; i++) this.gpu[i] += (sample[i] - this.gpu[i]) * GPU_SHARE;
+    const row = this.second * STAGES;
+    this.samples[this.second]++;
+    for (let i = 0; i < this.names.length; i++) {
+      const ms = sample[i];
+      this.gpu[i] += (ms - this.gpu[i]) * GPU_SHARE;
+      this.gpuSums[row + i] += ms;
+      if (ms > this.gpuTops[row + i]) this.gpuTops[row + i] = ms;
+      this.gpuPasses[row + i] += passes[i];
+    }
   }
 
   /** The place of the next pass's timestamps, -1 for one that is not timed. */

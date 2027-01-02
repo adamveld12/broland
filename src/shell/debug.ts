@@ -3,9 +3,11 @@
  * the engine counts. It needs nothing of the engine, so a page without it has
  * the HUD too, with what it cannot know as n/a.
  */
-import type { EngineStats } from "../contracts.ts";
-import { card, element, isTyping, table } from "./dom.ts";
+import type { EngineStats, RiverCounts } from "../contracts.ts";
+import { switchRow } from "../studio/controls.ts";
+import { card, element, isTyping } from "./dom.ts";
 import type { Profiler } from "./profiler.ts";
+import { StageTable } from "./stage-table.ts";
 
 /** Each refresh is a layout of the table, which the next frame waits for. */
 const TEXT_INTERVAL_MS = 250;
@@ -25,7 +27,17 @@ const ROWS = {
   drawn: "Tiles drawn",
   levels: "By level",
   trees: "Trees drawn",
+  meshes: "Rivers drawn",
+  calls: "River draw calls",
+  built: "Built this second",
+  ranks: "Re-ranks a minute",
+  queries: "Basin queries a minute",
+  overrun: "Build overrun max",
+  flows: "Flow rebuilds a minute",
 } as const;
+
+/** The seconds whose events make the counts a minute. */
+const MINUTE = 60;
 
 declare global {
   interface Performance {
@@ -41,12 +53,52 @@ function setText(node: HTMLElement, text: string): void {
 const mebibytes = (bytes: number): string => `${(bytes / 2 ** 20).toFixed(0)} MiB`;
 const milliseconds = (ms: number): string => `${ms.toFixed(1)} ms`;
 
+/** The rivers' running totals once a second, for what happened in the last one and in the last minute. */
+class RiverMeter {
+  private counts: RiverCounts | null = null;
+  private readonly history: { built: number; ranks: number; queries: number; flows: number; overrun: number }[] = [];
+  private sampled = 0;
+
+  reset(): void {
+    this.counts = null;
+  }
+
+  /** True when a second has passed and `rates` has something new. */
+  sample(counts: RiverCounts, now: number): boolean {
+    if (counts !== this.counts) {
+      this.counts = counts;
+      this.history.length = 0;
+      // What gathered while nothing looked.
+      counts.overrun = 0;
+    } else if (now - this.sampled < 1000) return false;
+    this.sampled = now;
+    const { built, ranks, queries, flows, overrun } = counts;
+    counts.overrun = 0;
+    this.history.push({ built, ranks, queries, flows, overrun });
+    if (this.history.length > MINUTE + 1) this.history.shift();
+    return true;
+  }
+
+  rates(): { built: number; ranks: number; queries: number; flows: number; overrun: number } {
+    const { history } = this;
+    const last = history[history.length - 1], first = history[0];
+    return {
+      built: last.built - (history[history.length - 2] ?? last).built,
+      ranks: last.ranks - first.ranks,
+      queries: last.queries - first.queries,
+      flows: last.flows - first.flows,
+      overrun: Math.max(...history.map((second) => second.overrun)),
+    };
+  }
+}
+
 export class DebugHud {
   /** Where switches for things to be looked at go. */
   readonly body: HTMLElement;
   private readonly panel: HTMLElement;
   private readonly values = {} as Record<keyof typeof ROWS, HTMLElement>;
-  private readonly stages: ReturnType<typeof table> | null = null;
+  private readonly stages: StageTable | null = null;
+  private readonly rivers = new RiverMeter();
   private readonly frameMs = new Float32Array(FRAME_SAMPLES);
   private readonly sorted = new Float32Array(FRAME_SAMPLES);
   private frameCount = 0;
@@ -66,9 +118,14 @@ export class DebugHud {
     }
     if (profiler) {
       const stages = element(body, "div");
-      this.stages = table(stages, "Time per stage, ms", [{ name: "Stage, ms" }, { name: "CPU", num: true }, { name: "GPU", num: true }]);
+      // Above the table, which is taller than most windows.
+      if (profiler.timestamps) {
+        switchRow(stages, "Split passes", (on) => (profiler.splitting = on));
+        element(stages, "p", "", "Gives each · stage a pass of its own, so that the GPU times it. Keeping the picture between passes costs time: the timings change.");
+      }
+      this.stages = new StageTable(stages, profiler);
       element(stages, "p", "", profiler.timestamps
-        ? "GPU: each pass from the end of the one before it. A stage with no passes draws in the pass of the stage above."
+        ? "avg and max: the last 10 s. GPU: each pass from the end of the one before it. A stage marked · draws in the pass of the stage above."
         : "This browser does not time the GPU.");
     }
     // Before a game's listeners, which may keep keys to themselves.
@@ -78,11 +135,12 @@ export class DebugHud {
       panel.hidden = !panel.hidden;
       if (this.profiler) this.profiler.on = !panel.hidden;
       this.lastText = -Infinity;
+      this.rivers.reset();
     }, true);
   }
 
-  /** Call once a frame; the frame rate is measured from these calls. `stats` is null without the engine. */
-  frame(cpuMs: number, stats: EngineStats | null): void {
+  /** Call once a frame; the frame rate is measured from these calls. `stats` is null without the engine, `rivers` without rivers. */
+  frame(cpuMs: number, stats: EngineStats | null, rivers: RiverCounts | null = null): void {
     const now = performance.now();
     const interval = now - this.lastFrame;
     // Longer gaps are a hidden tab, not a slow frame.
@@ -120,20 +178,24 @@ export class DebugHud {
       if (stats.tilesByLevel[level] > 0) levels += `${levels && " · "}L${level}\u00a0${stats.tilesByLevel[level]}`;
     }
     setText(v.levels, levels || "none");
-    this.showStages();
+    this.showRivers(rivers, now);
+    const { profiler } = this;
+    if (!profiler) return;
+    setText(v.trees, profiler.trees === null ? "n/a" : profiler.trees.toLocaleString("en-US"));
+    this.stages!.update(now);
   }
 
-  private showStages(): void {
-    const { profiler, stages } = this;
-    if (!profiler || !stages) return;
-    setText(this.values.trees, profiler.trees === null ? "n/a" : profiler.trees.toLocaleString("en-US"));
-    const { names, cpu, gpu, passes, timestamps } = profiler;
-    const rows: string[][] = [];
-    for (let i = 0; i < names.length; i++) {
-      // A stage of another world, or of a setting now off, has no row.
-      if (cpu[i] < 0.001 && gpu[i] < 0.001 && passes[i] === 0) continue;
-      rows.push([names[i], cpu[i].toFixed(2), !timestamps ? "n/a" : passes[i] > 0 || gpu[i] >= 0.005 ? gpu[i].toFixed(2) : "–"]);
-    }
-    stages(rows);
+  private showRivers(counts: RiverCounts | null, now: number): void {
+    if (!counts) return;
+    const v = this.values;
+    setText(v.meshes, `${counts.drawn} of ${counts.loaded}`);
+    setText(v.calls, String(counts.calls));
+    if (!this.rivers.sample(counts, now)) return;
+    const { built, ranks, queries, flows, overrun } = this.rivers.rates();
+    setText(v.built, String(built));
+    setText(v.ranks, String(ranks));
+    setText(v.queries, String(queries));
+    setText(v.overrun, milliseconds(overrun));
+    setText(v.flows, String(flows));
   }
 }

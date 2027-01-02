@@ -249,7 +249,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     hud.update(view, body, timeControl.timeScale, cursor.distance, hour, wind, pressure, waves, air, falling);
     travel.update(view);
     if (loading?.(elapsed)) loading = null;
-    debug.frame(cpuMs, stats);
+    debug.frame(cpuMs, stats, globe.rivers);
     perf.finish();
     test?.frame({ stats, elapsed });
     pacer.next(frame);

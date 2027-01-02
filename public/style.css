@@ -185,7 +185,8 @@ dd {
 }
 
 .debug.wide {
-  width: 600px;
+  width: 880px;
+  max-width: calc((100vw - 24px) / var(--scale));
 }
 
 .debug > div {
@@ -197,7 +198,7 @@ dd {
 }
 
 .debug.wide > div {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 280px minmax(0, 1fr);
 }
 
 .debug dd {
@@ -212,8 +213,24 @@ dd {
   border: 0;
 }
 
+/* Columns of fixed width, and rows of a whole number of pixels at three quarters. */
+.debug .h-table {
+  table-layout: fixed;
+}
+
 .debug .h-table :is(th, td) {
-  padding-block: 1px;
+  padding: 0 4px;
+  line-height: 20px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.debug .h-table th:first-child {
+  width: 216px;
+}
+
+.debug .h-table thead th {
+  cursor: pointer;
 }
 
 .readout summary {

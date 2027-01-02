@@ -7,6 +7,6 @@ export { GpuTimer } from "./gpu-timer";
 export { Hud } from "./hud";
 export { holdLoading } from "./loading";
 export { FramePacer } from "./pacer";
-export { Profiler, type TreeCounts } from "./profiler";
+export { Profiler, type Part, type TreeCounts } from "./profiler";
 export { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./places";
 export { TimeControl } from "./time";
