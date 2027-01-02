@@ -632,10 +632,14 @@ fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
     let dark = exp(-skyLum * 40.0);
     if (dark > 0.001) {
       let d = sky_u.toInertial * dir;
-      // The Milky Way needs a darker sky than the stars, and an eye used to the dark.
+      // The Milky Way needs a darker sky than the stars. An eye used to sunlit
+      // ground sees it only where the sky is black, fainter and without colour.
       let galaxy = textureSampleLevel(sky_galaxy, sky_sampler, d, 0.0).rgb;
+      let used = smoothstep(0.8, 3.0, sky_u.exposure);
+      let pale = dot(galaxy, vec3f(0.2126, 0.7152, 0.0722)) * vec3f(0.93, 0.99, 1.13);
       // Too dim for the eye to see the low air redden it.
-      let band = galaxy * (dot(T, vec3f(0.2126, 0.7152, 0.0722)) * sky_GALAXY * pow(max(sky_u.exposure, 0.3), -0.7) * exp(-skyLum * 200.0) * smoothstep(0.8, 3.0, sky_u.exposure));
+      let band = mix(0.7 * exp(-skyLum * 2000.0) * pale, exp(-skyLum * 200.0) * galaxy, used)
+        * (dot(T, vec3f(0.2126, 0.7152, 0.0722)) * sky_GALAXY * pow(max(sky_u.exposure, 0.3), -0.7));
       color += ((sky_stars(d, pixel, -log(clamp(T.g, 1e-4, 1.0)), galaxy.g) + sky_planet) * T + band) * (dark * (1.0 - disc) * (1.0 - ball.a));
     }
     color += T * ball.rgb;
