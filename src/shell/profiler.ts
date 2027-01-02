@@ -10,12 +10,12 @@
 const FRAME_ORDER = [
   "frame setup", "world crossing", "simulation and game step", "camera", "loading around the camera",
   "weather", "ocean", "spray", "simulator compute", "wakes", "rivers update", "plants update", "roads and buildings update",
-  "tracks", "terrain update", "lightning", "shadows", "rocks and shadows", "cloud field", "wind", "precipitation",
+  "cities update", "aurora and meteors update", "tracks", "terrain update", "lightning", "shadows", "rocks and shadows", "cloud field", "wind", "precipitation",
   "rain and snow fall", "relief", "air and sky tables", "next world",
-  "tree cover pass", "ground pass", "· terrain", "· roads", "· rocks", "· rivers",
-  "sample pass", "· plants", "· thin road parts", "· buildings", "· game's things", "· rivers over game", "· resolve samples",
-  "depth resolve", "cursor distance", "ambient occlusion", "lightning on the scene", "clouds",
-  "aerial perspective", "cloud haze", "shaft march", "shaft blur", "sky composite", "· balls", "· spray", "· rain and snow",
+  "tree cover pass", "ground pass", "· city depth", "· terrain", "· roads", "· far cities", "· rocks", "· rivers",
+  "sample pass", "· city buildings", "· plants", "· thin road parts", "· buildings", "· game's things", "· rivers over game", "· resolve samples",
+  "depth resolve", "cursor distance", "ambient occlusion", "lightning on the scene", "aurora", "clouds",
+  "aerial perspective", "cloud haze", "shaft march", "shaft blur", "sky composite", "· balls", "· meteors", "· spray", "· rain and snow",
   "lightning bolts", "game's transparent things", "orbit lines", "motion blur", "bloom", "tone map", "FXAA",
   "editor overlay", "submit and readback", "interface",
 ];

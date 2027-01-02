@@ -248,16 +248,16 @@ fn balls_fs(@builtin(position) position: vec4f) -> @location(0) vec4f {
   let in = sky_Vertex(position, uv);
   let faded = balls_ball.air.w;
   if (faded > 0.0) {
-    return vec4f(sky_compose(in, dir, pixel, vec4f(0.0)) * (1.0 - ball.a * faded) + ball.rgb * faded, 1.0);
+    return sky_finished(sky_compose(in, dir, pixel, vec4f(0.0)) * (1.0 - ball.a * faded) + ball.rgb * faded);
   }
   let dsize = vec2f(textureDimensions(sky_depth));
   let depth = textureLoad(sky_depth, vec2u(min(uv * dsize, dsize - 1.0)), 0);
   if (depth > 0.0) {
     // From beyond it, a ball lies in front of the planet.
     if (balls_ball.sun.w < length(sky_unproject(uv, depth))) {
-      return vec4f(sky_compose(in, dir, pixel, vec4f(0.0)) * (1.0 - ball.a) + ball.rgb, 1.0);
+      return sky_finished(sky_compose(in, dir, pixel, vec4f(0.0)) * (1.0 - ball.a) + ball.rgb);
     }
     if (textureSampleLevel(sky_scene, sky_sampler, uv, 0.0).a >= 1.0) { discard; return vec4f(0.0); }
   }
-  return vec4f(sky_compose(in, dir, pixel, ball), 1.0);
+  return sky_finished(sky_compose(in, dir, pixel, ball));
 }

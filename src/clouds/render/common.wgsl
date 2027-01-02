@@ -27,6 +27,10 @@ struct Pass {
 }
 @group(1) @binding(0) var<uniform> pass_u: Pass;
 @group(1) @binding(1) var sceneDepth: texture_depth_2d;
+// See src/cities/glow.wgsl; the march alone has these.
+@group(1) @binding(8) var cityMap: texture_2d<f32>;
+@group(1) @binding(9) var<uniform> cityGlow: city_Glow;
+@group(1) @binding(10) var citySampler: sampler;
 
 const CLOUD_BASE = 1200.0;
 const CLOUD_TOP = 9000.0;

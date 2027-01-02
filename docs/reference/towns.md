@@ -10,7 +10,7 @@ Towns are closed outlines that a layout fills with streets, buildings, yards, fi
 
 *Two farmlands side by side, from 260 m up. The land's own trees stay in the woods between the fields.*
 
-To make one, see [Make a town](../how-to/make-a-town.md). For picking and dragging points, see [Editor](editor.md). A game makes them with [`broland.towns`](simulator-api.md#towns). The planet has no generated towns: every outline is drawn by hand. Why it works this way is in [Towns: growth](../design/towns-growth.md) and [Towns: cells](../design/towns-cells.md).
+To make one, see [Make a town](../how-to/make-a-town.md). For picking and dragging points, see [Editor](editor.md). A game makes them with [`broland.towns`](simulator-api.md#towns). Every outline is drawn by hand; the planet's own [cities](cities.md) are made another way, and leave out their buildings where a town has its houses and plots. Why it works this way is in [Towns: growth](../design/towns-growth.md) and [Towns: cells](../design/towns-cells.md).
 
 ## What it does
 

@@ -34,6 +34,16 @@ const ACCEL_TIME = 0.2;
 /** Share of the height flown in a second, at wheel 1; Shift flies this many times it, whatever the height. */
 const CRUISE = 0.25;
 const BOOST = 4;
+/**
+ * m/s flown however low it is, at wheel 1, and how many times that with Shift. It
+ * comes in between these heights, metres, so that lift-off and landing stay slow.
+ */
+const LOW = 50;
+const LOW_BOOST = 6;
+const LOW_FROM = 2;
+const LOW_FULL = 10;
+/** The most of it in a second on a small moon, as a share of its radius. */
+const LOW_SHARE = 0.01;
 /** Time constant with which Shift and the wheel change the speed. */
 const THROTTLE_TIME = 0.3;
 /** Time constant with which the speed follows the height of the ground below, so that a ridge does not jerk it. */
@@ -698,8 +708,11 @@ export class Navigator {
     const factor = BOOST ** this.boost;
     // The most a second is the whole height, times Shift's factor.
     const throttle = Math.min(1, this.wheel * CRUISE ** (1 - this.boost)) * factor;
-    const limit = factor * Math.min(MAX_SPEED, Math.max(this.followed ? FOLLOW_MIN_SPEED : MIN_SPEED, distance));
-    const slowest = factor * MIN_SPEED * Math.min(1, this.wheel);
+    // A followed route has its own least speed.
+    const low = this.followed ? 0
+      : Math.min(LOW, LOW_SHARE * this.body.radius) * smoothstep(LOW_FROM, LOW_FULL, distance) * LOW_BOOST ** this.boost * this.wheel;
+    const limit = Math.max(low, factor * Math.min(MAX_SPEED, Math.max(this.followed ? FOLLOW_MIN_SPEED : MIN_SPEED, distance)));
+    const slowest = Math.max(low, factor * MIN_SPEED * Math.min(1, this.wheel));
     const speed = Math.max(slowest, Math.min(factor * MAX_SPEED, distance * throttle));
     scale(normalize(target, target), speed, target);
     if (this.followed && thrust !== 0) this.thrustToTarget(this.followed, thrust, speed, throttle);

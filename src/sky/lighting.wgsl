@@ -299,6 +299,18 @@ fn shade_occluded(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, o
   return shade_filmed(albedo, roughness, normal, offset, open, lift, 0.0);
 }
 
+// What the ground gives off under street lamps, whose light on it is `level`,
+// 1 below a lamp. They come on as dusk falls on the windows of src/cities. The
+// eye makes more of them the farther they are; afar.wgsl has the same rule for
+// what is not close by.
+fn shade_lamps(light: sky_Light, offset: vec3f, level: f32) -> vec3f {
+  let day = dot(light.diffuse + light.sun * max(light.muS, 0.0), vec3f(0.3, 0.6, 0.1)) / 9.8;
+  let on = 1.0 - smoothstep(0.004, 0.03, day);
+  let away = length(offset);
+  let more = clamp(pow(away / 1500.0, 0.55), 1.0, 20.0) * mix(0.35, 1.0, smoothstep(30.0, 500.0, away));
+  return mix(vec3f(1.0, 0.5, 0.17), vec3f(1.0, 0.66, 0.35), sqrt(level)) * (0.3 * level * more * on);
+}
+
 // shade_occluded under a film of water that mirrors the sky: `film` 0 when dry,
 // 1 for standing water.
 fn shade_filmed(albedo: vec3f, roughness: f32, normal: vec3f, offset: vec3f, open: f32, lift: f32, film: f32) -> vec3f {

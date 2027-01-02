@@ -41,7 +41,7 @@ const OPEN: GroundEdges = { water: Infinity, road: Infinity, roadway: Infinity, 
 const WALL_REACH = 8;
 
 /** A town's ground, made ready for lookups on its own plane. */
-interface TownIndex {
+export interface TownIndex {
   readonly ground: TownGround;
   /** The clearing as x, y pairs along e1 and e2, and its bounds. */
   readonly clearing: Float64Array;
@@ -55,7 +55,7 @@ interface TownIndex {
   readonly plotBuckets: ReadonlyMap<number, readonly number[]>;
 }
 
-function indexTown(ground: TownGround): TownIndex {
+export function indexTown(ground: TownGround): TownIndex {
   const { centre: c, e1, e2, footprints, plots } = ground;
   const clearing = new Float64Array((ground.clearing.length / 3) * 2);
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -119,6 +119,23 @@ function inClearing(town: TownIndex, x: number, y: number): boolean {
     if ((p[i + 1] > y) !== (p[j + 1] > y) && x < p[i] + ((p[j] - p[i]) * (y - p[i + 1])) / (p[j + 1] - p[i + 1])) inside = !inside;
   }
   return inside;
+}
+
+/** The edges at a direction with what the towns there add. */
+export function townEdges(edges: GroundEdges, towns: readonly TownIndex[], R: number, dir: Vec3): GroundEdges {
+  let building = Infinity, trees = 1, plot = -1;
+  for (const town of towns) {
+    const { centre: c, radius, e1, e2 } = town.ground;
+    const dx = dir[0] * R - c[0], dy = dir[1] * R - c[1], dz = dir[2] * R - c[2];
+    if (dx * dx + dy * dy + dz * dz > (radius + WALL_REACH) ** 2) continue;
+    const x = dx * e1[0] + dy * e1[1] + dz * e1[2], y = dx * e2[0] + dy * e2[1] + dz * e2[2];
+    building = Math.min(building, wallDistance(town, x, y));
+    if (inClearing(town, x, y)) trees = Math.min(trees, town.ground.trees);
+    const here = plotAt(town, x, y);
+    if (here >= 0) plot = here;
+  }
+  if (building === Infinity && trees === 1 && plot < 0) return edges;
+  return { water: edges.water, road: edges.road, roadway: edges.roadway, deck: edges.deck, building, trees, plot };
 }
 
 /** Writes the features near `centre` with `pack`; returns the words written. */
@@ -202,19 +219,6 @@ export class FeatureSnapshot extends FeatureCells {
   }
 
   override edges(dir: Vec3): GroundEdges {
-    const edges = super.edges(dir);
-    let building = Infinity, trees = 1, plot = -1;
-    for (const town of this.towns) {
-      const { centre: c, radius, e1, e2 } = town.ground;
-      const dx = dir[0] * this.radius - c[0], dy = dir[1] * this.radius - c[1], dz = dir[2] * this.radius - c[2];
-      if (dx * dx + dy * dy + dz * dz > (radius + WALL_REACH) ** 2) continue;
-      const x = dx * e1[0] + dy * e1[1] + dz * e1[2], y = dx * e2[0] + dy * e2[1] + dz * e2[2];
-      building = Math.min(building, wallDistance(town, x, y));
-      if (inClearing(town, x, y)) trees = Math.min(trees, town.ground.trees);
-      const here = plotAt(town, x, y);
-      if (here >= 0) plot = here;
-    }
-    if (building === Infinity && trees === 1 && plot < 0) return edges;
-    return { water: edges.water, road: edges.road, roadway: edges.roadway, deck: edges.deck, building, trees, plot };
+    return townEdges(super.edges(dir), this.towns, this.radius, dir);
   }
 }

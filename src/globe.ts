@@ -1,9 +1,13 @@
 /** Everything that belongs to one body: made as a whole, a system at a time, and freed as a whole. */
 import { noAir, noRain, noSea, noTrees, noWind } from "./absent.ts";
+import { activityAt, Aurora } from "./aurora/index.ts";
 import { Balls } from "./bodies/balls.ts";
 import type { Placed, System } from "./bodies/body.ts";
 import { Neighbours } from "./bodies/neighbours.ts";
 import { bodyRotation } from "./bodies/system.ts";
+import { Cities } from "./cities/index.ts";
+import { FarCities } from "./cities/afar.ts";
+import { CityGlow } from "./cities/glow.ts";
 import { Clouds } from "./clouds/field/index.ts";
 import { CloudRenderer } from "./clouds/render/index.ts";
 import { MAX_LEVEL, SCENE_SAMPLES, type EngineStats, type FrameTargets, type RiverCounts, type ShadowCaster, type Vec3, type ViewState } from "./contracts.ts";
@@ -12,8 +16,10 @@ import { Fall } from "./fall/index.ts";
 import { Spray } from "./fall/spray.ts";
 import type { FrameUniforms, SceneTargets } from "./frame.ts";
 import { Lightning } from "./lightning/index.ts";
+import { Meteors } from "./meteors/index.ts";
 import { normalize, type Navigator } from "./nav/index.ts";
-import { addScaled, cross, dot, quatFromBasis, rotate, scale } from "./nav/math.ts";
+import { addScaled, cross, dot, quatConjugate, quatFromBasis, rotate, scale } from "./nav/math.ts";
+import { GALAXY_CENTRE, GALAXY_NORTH } from "./sky/galaxy.ts";
 import type { SpawnFilter } from "./nav/spawn.ts";
 import { Ocean } from "./ocean/index.ts";
 import { Owned } from "./owned.ts";
@@ -39,7 +45,7 @@ import { BorderLines } from "./towns/borders.ts";
 import { Buildings } from "./towns/buildings.ts";
 import { Towns } from "./towns/index.ts";
 import { townSection } from "./towns/section.ts";
-import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Part, type Profiler, type Sight, type TreeCounts } from "./shell/index.ts";
+import { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Part, type Profiler, type Sight, type Spot, type TreeCounts } from "./shell/index.ts";
 import type { Simulators } from "./sim/index.ts";
 import { dustOn, landAt } from "./sim/surface.ts";
 import { AridWeather } from "./weather/arid.ts";
@@ -265,7 +271,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   paint.onChange(({ regions, climate: changed }) => cloudField.paintChanged(regions, changed));
   yield;
   const shadows = new TreeShadows(device);
-  const producer = new PlanetProducer(device, body, vectors, paint);
+  const producer = new PlanetProducer(device, body, vectors, paint, vectors.cities);
   yield;
   const relief = new Relief(device, body, producer, paint);
   paint.onChange(({ regions }) => relief.invalidate(regions));
@@ -282,7 +288,14 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
   const balls = new Balls(device, sky.composing, neighbours, body);
   const lighting = { wgsl: sky.lightingWgsl, layout: sky.lightingLayout, bindGroup: sky.lightingBindGroup };
   yield;
-  const clouds = new CloudRenderer(device, body, uniforms.layout, cloudField, lighting);
+  const farCities = new FarCities(device, body, uniforms.layout, lighting, vectors.cities, CITY_CENSUS_URL);
+  const cityGlow = new CityGlow(device, body, farCities);
+  sky.cityGlow = cityGlow;
+  const aurora = new Aurora(device, body, uniforms.layout);
+  sky.aurora = aurora;
+  const meteors = new Meteors(device, body, sky.composing);
+  yield;
+  const clouds = new CloudRenderer(device, body, uniforms.layout, cloudField, lighting, cityGlow);
   yield;
   const fall = new Fall(device, body, uniforms.layout, shadows.casterLayout, lighting, wind, precipitation);
   clouds.rain = fall.curtain;
@@ -338,6 +351,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       if (built) {
         buildings.drawShadow(pass, cascade);
         borders.drawShadow(pass, cascade);
+        cities.drawShadow(pass, cascade);
       }
     },
   };
@@ -351,6 +365,10 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
     borders.invalidate(regions);
     collision.invalidate(regions);
   });
+  yield;
+  const cities = new Cities(device, body, vectors.cities, heightField, uniforms.layout, lighting, shadows.casterLayout);
+  vectors.onChange((regions) => cities.invalidate(regions));
+  paint.onChange(({ regions }) => cities.invalidate(regions));
   yield;
   const plants = new Plants(device, body, uniforms.layout, lighting, shadows.casterLayout, vectors, paint, wind, air);
   const world = new World(body, { sections: [featureSection(vectors), paintSection(body.radius, paint), townSection(towns), cloudField.weather.section, air.section], navigator, weather: cloudField.weather });
@@ -427,6 +445,85 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
     });
   };
+  /** Flies high above the spot, looking down on the land ahead at its hour. */
+  const overlook = (spot: Spot, above: number): void => {
+    navigator.goTo(spot);
+    if (spot.hour !== undefined) navigator.setLocalTime(spot.hour);
+    const up = normalize(navigator.view.surfacePos), turn = ((spot.facing ?? 0) * Math.PI) / 180, down = ((spot.tilt ?? 42) * Math.PI) / 180;
+    const north = normalize([-up[2] * up[0], -up[2] * up[1], 1 - up[2] * up[2]]);
+    const level = addScaled(scale(north, Math.cos(turn)), cross(north, up), Math.sin(turn));
+    const forward = normalize(addScaled(scale(level, Math.cos(down)), up, -Math.sin(down)));
+    const right = normalize(cross(forward, up));
+    const height = body.radius + above;
+    navigator.loadState({
+      ...navigator.saveState(), walking: false, position: [up[0] * height, up[1] * height, up[2] * height],
+      orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
+    });
+  };
+  /**
+   * A clear winter night just off the oval, at the height of a storm: under it on
+   * land, or `above` metres up in space.
+   */
+  const goToAurora = async (above: number): Promise<void> => {
+    // The sun as it stands to longitude 0 at 23:00 there; the pole it is away from has winter.
+    const high = normalize(navigator.view.sunOffset)[2], wide = Math.sqrt(1 - high * high), west = (-11 / 12) * Math.PI;
+    const sun: Vec3 = [wide * Math.cos(west), wide * Math.sin(west), high], north = high < 0 ? 1 : -1;
+    const aside = above > 0 ? 0.08 : 0.022;
+    const spots = Array.from({ length: 72 }, (_, i) => {
+      const lon = i * 5, turn = (lon * Math.PI) / 180, c = Math.cos(turn), s = Math.sin(turn);
+      const there: Vec3 = [c * sun[0] - s * sun[1], s * sun[0] + c * sun[1], sun[2]];
+      const dirOf = (lat: number): Vec3 => [Math.cos(lat) * c, Math.cos(lat) * s, north * Math.sin(lat)];
+      let low = 0.7, top = 1.5;
+      for (let k = 0; k < 24; k++) {
+        const middle = (low + top) / 2;
+        if (aurora.offset(dirOf(middle), there, 0.9) > aside) low = middle;
+        else top = middle;
+      }
+      return { lat: (north * low * 180) / Math.PI, lon, dir: dirOf(low), ahead: dirOf(low + 0.012) };
+    });
+    const over = await precipitation.coverOver([...spots.map(({ dir }) => dir), ...spots.map(({ ahead }) => ahead)]);
+    let best = spots[0], least = Infinity;
+    spots.forEach((spot, i) => {
+      const height = bare.heightAt(spot.dir);
+      const cost = above > 0 ? 0 : over[i] + over[spots.length + i] + (height > 5 && height < 1500 ? 0 : 0.7);
+      if (cost < least) {
+        best = spot;
+        least = cost;
+      }
+    });
+    navigator.goTo(best);
+    navigator.setLocalTime(23);
+    const today = navigator.view.time;
+    let when = today;
+    for (let n = 1; n < 40 && activityAt(when, body.seed) < 0.85; n++) when = today + n * body.day;
+    navigator.setTime(when);
+    const ground = Math.max(0, heightField.heightAt(best.dir)) + 40;
+    overlook({ ...best, facing: north > 0 ? -12 : 168, tilt: above > 0 ? 24 : -21, hour: 23 }, above > 0 ? above : ground);
+    clearView();
+  };
+  /** Above the clouds, where the brightest part of the Milky Way rises from the horizon, at the next time of the year when it does. */
+  const goToGalaxy = (): void => {
+    const today = navigator.view.time;
+    for (let n = 0; n < 40; n++) {
+      navigator.setTime(today + 10 * n * body.day);
+      const back = quatConjugate(bodyRotation(system, placed, navigator.view.time, [0, 0, 0, 1]));
+      const sun = normalize(navigator.view.sunOffset);
+      const [north, middle] = [GALAXY_NORTH, GALAXY_CENTRE].map((v) => normalize(rotate(back, v)));
+      // A little beside its middle, where star clouds and the great rift are.
+      const along = cross(north, middle), aim = normalize(addScaled(middle, along, 0.3));
+      // The band rises aslant from the horizon, and that spot is 22 degrees above it.
+      const slope = normalize(addScaled(north, cross(north, aim), -0.9));
+      const up = addScaled(scale(aim, 0.375), slope, 0.927);
+      if (dot(up, sun) > -0.6) continue;
+      const height = body.radius + 13_000, forward = aim, right = normalize(cross(forward, up));
+      navigator.goTo({ lat: (Math.asin(up[2]) * 180) / Math.PI, lon: (Math.atan2(up[1], up[0]) * 180) / Math.PI });
+      navigator.loadState({
+        ...navigator.saveState(), walking: false, position: [up[0] * height, up[1] * height, up[2] * height],
+        orientation: quatFromBasis(right, cross(right, forward), scale(forward, -1)),
+      });
+      return;
+    }
+  };
   /** Rides the waves in the strong winds of the deepest low, looking to where they come from. */
   const goToStorm = (): void => {
     const dir = wind.stormAtSea();
@@ -465,7 +562,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       return { vectors: vectors.settled, rivers: rivers.settled, roads: roads.settled, towns: towns.settled && buildings.settled && borders.settled, clouds: cloudField.settled };
     },
     get progress() {
-      if (this.ready && (!video.settings.flora || plants.settled)) return 1;
+      if (this.ready && (!video.settings.flora || plants.settled) && (!video.settings.towns || cities.settled)) return 1;
       return Math.min(0.05 + 0.2 * terrain.progress + 0.75 * plants.progress, 0.99);
     },
     get exposure() {
@@ -502,6 +599,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       sim.enter({
         device, body, ocean, wind, weather: cloudField.weather, air, field: heightField, localAir, precipitation, tracks: ruts, landAt,
         iceAt: (dir) => rivers.iceAt(dir), shoreAt: (dir) => rivers.shoreAt(dir), treesAt: (at, radius) => plants.trees(at, radius), railsAt: (at, radius) => roads.rails(at, radius),
+        cityBuildingsAt: (at, radius) => cities.buildings(at, radius),
         collision,
       });
       scene.enter(body, lighting);
@@ -511,8 +609,16 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
           if (place === "storm") goToStorm();
           else if (place === "rain") void goToRain();
           else if (place === "thunder") void goToThunder();
+          else if (place === "aurora") void goToAurora(0);
+          else if (place === "aurora above") void goToAurora(400_000);
+          else if (place === "galaxy") goToGalaxy();
           else if (place && "toward" in place) watch(place);
-          else navigator.goTo(place);
+          else if (place?.above) overlook(place, place.above);
+          else {
+            navigator.goTo(place);
+            if (place?.byDay && dot(normalize(navigator.view.surfacePos), normalize(navigator.view.sunOffset)) < 0.15) navigator.setLocalTime(15);
+            if (place?.facing !== undefined) navigator.faceHeading(place.facing);
+          }
           clearView();
         });
       }
@@ -538,6 +644,7 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       vectors.destroy();
       collision.destroy();
       towns.destroy();
+      farCities.destroy();
       plants.destroy();
       owned.destroy();
     },
@@ -584,6 +691,15 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
         buildings.update(view, aspect);
         borders.update(view, aspect);
       }
+      perf.stage("cities update");
+      // A game that asks for their walls has them still.
+      if (settings.towns || cities.asked) cities.update(view, aspect);
+      farCities.update(view);
+      // It lights the clouds too, which stay without an atmosphere.
+      cityGlow.update(view, encoder);
+      perf.stage("aurora and meteors update");
+      aurora.update(view, waveStep, air.settings.density > 0);
+      meteors.update(view, waveStep);
       perf.stage("tracks");
       // After the simulators' steps, which press the ruts.
       const here = precipitation.here;
@@ -626,11 +742,15 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       const { flora, water, roads: paved, towns: built } = video.settings;
       const covering = flora && !wire.plants && plants.coverPays(view.altitudeGround) && plants.inView;
       drawScene(shared, encoder, sky.exposure, (part) => {
+        // Before the ground, which is not shaded behind them.
+        if (built && cities.inView) part("· city depth", (pass) => cities.mask(pass));
         part("· terrain", (pass) => terrain.draw(pass));
         if (paved) part("· roads", (pass) => roads.draw(pass, false));
+        part("· far cities", (pass) => farCities.draw(pass));
         // Water over a game's things has to be drawn after them, at four samples.
         if (water && !scene.occupied) part("· rivers", (pass) => rivers.draw(pass));
-      }, (flora && plants.inView) || (paved && roads.thin) || (built && (buildings.inView || borders.inView)) || scene.occupied ? (part) => {
+      }, (flora && plants.inView) || (paved && roads.thin) || (built && (cities.inView || buildings.inView || borders.inView)) || scene.occupied ? (part) => {
+        if (built && cities.inView) part("· city buildings", (pass) => cities.draw(pass));
         if (flora) part("· plants", (pass) => plants.draw(pass));
         if (paved) part("· thin road parts", (pass) => roads.draw(pass, true));
         if (built) {
@@ -652,14 +772,17 @@ function* makeLiving(shared: Shared, placed: Placed): Making {
       const { encoder } = frame;
       perf.stage("lightning on the scene");
       lightning.shine(frame);
+      const { atmosphere } = video.settings;
+      perf.stage("aurora");
+      if (atmosphere) aurora.render(frame, view);
       perf.stage("clouds");
       if (cloudField.present) clouds.render(frame, view);
       else clouds.forget();
-      const { atmosphere } = video.settings;
       const image = sky.composite(frame, { color: frame.hdr, depth: targets.depth }, perf, cloudField.present ? clouds : undefined,
         (part) => {
           // The sun, moons and planets are the sky's.
           if (atmosphere) part("· balls", (pass) => balls.draw(pass, cloudField.present));
+          if (atmosphere) part("· meteors", (pass) => meteors.draw(pass, cloudField.present));
           part("· spray", (pass) => spray.draw(pass, targets.depth, uniforms.bindGroup));
           part("· rain and snow", (pass) => fall.draw(pass, targets.depth, uniforms.bindGroup));
         },
@@ -773,7 +896,7 @@ function* makeBare(shared: Shared, placed: Placed): Making {
       sim.enter({
         device, body, ocean: sea, wind: weather?.wind ?? noWind, weather: clock, air, field, localAir: weather?.air ?? noAir,
         precipitation: { here: null }, tracks: ruts, landAt: dustOn(land),
-        iceAt: () => -Infinity, shoreAt: () => 0, treesAt: () => [], railsAt: () => [], collision: null,
+        iceAt: () => -Infinity, shoreAt: () => 0, treesAt: () => [], railsAt: () => [], cityBuildingsAt: () => [], collision: null,
       });
       scene.enter(body, lighting);
       if (controls) {

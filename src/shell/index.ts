@@ -8,5 +8,5 @@ export { Hud } from "./hud";
 export { holdLoading } from "./loading";
 export { FramePacer } from "./pacer";
 export { Profiler, type Part, type TreeCounts } from "./profiler";
-export { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight } from "./places";
+export { BARE_PLACES, PlacesMenu, START, TERRA_PLACES, type Sight, type Spot } from "./places";
 export { TimeControl } from "./time";

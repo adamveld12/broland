@@ -123,10 +123,17 @@ fn radiance(offset: vec3f, altitude: f32, up: vec3f, cosSun: f32, footprint: f32
   let vertical = total * steep;
   let passed = cloud_share(vertical);
   let skyShare = mix(passed * kept, 1.0 - passed, below) + (below - 0.5) * exp(-min(vertical, 60.0));
+  // The lamps of a city light the cloud over it from below, whose lit face is its base.
+  var lamps = vec3f(0.0);
+  if (cityGlow.on > 0.0) {
+    let light = city_glow(cityMap, citySampler, cityGlow, offset, altitude, footprint);
+    let above = pow(saturate((cloud_share(own * steep) - passed) / max(1.0 - passed, 1e-4)), 1.0 + 1.5 * heap);
+    lamps = city_LAMPS * (light * mix(passed * kept, 1.0 - passed, above));
+  }
   let ground = sky_GROUND * (sun * max(muS, 0.0) + skyE) * passed;
   let diffuse = sun * (max(muS, 0.0) * max(sunShare - OCTAVE_SHARE * below, 0.0))
     + skyE * skyShare + ground * (1.0 - skyShare);
-  return sun * lobes + (diffuse + sky_u.night * 0.05) / sky_PI + flashGlow(offset, extinction);
+  return sun * lobes + (diffuse + lamps + sky_u.night * 0.05) / sky_PI + flashGlow(offset, extinction);
 }
 
 // A flash is a light in its tower: it falls off with distance, and faster

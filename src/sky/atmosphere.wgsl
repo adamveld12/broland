@@ -17,6 +17,15 @@
 @group(2) @binding(8) var sky_cloudColor: texture_2d<f32>;
 // See shafts.wgsl.
 @group(2) @binding(14) var sky_shaftLight: texture_2d<f32>;
+// See src/aurora: what is in front of the planet and its clouds, from space, and the rest.
+@group(2) @binding(15) var sky_auroraFront: texture_2d<f32>;
+@group(2) @binding(16) var sky_auroraBehind: texture_2d<f32>;
+// See galaxy.wgsl; in the axes of the stars.
+@group(2) @binding(17) var sky_galaxy: texture_cube<f32>;
+// See src/cities/glow.wgsl.
+@group(2) @binding(18) var sky_cityMap: texture_2d<f32>;
+@group(2) @binding(19) var<uniform> sky_city: city_Glow;
+@group(2) @binding(20) var sky_citySampler: sampler;
 
 override sky_CLOUDS: bool = false;
 // Stands for the distance of open sky, in km.
@@ -115,9 +124,66 @@ fn sky_aerial(dir: vec3f, dist: f32, steps: i32) -> sky_Light {
   return result;
 }
 
+// Altitude, km, above which there is too little haze and air to show the light of cities.
+const sky_CITY_TOP = 14.0;
+const sky_CITY_STEPS = 18;
+// Smoke and dust that a city adds to its air, per km near the ground, and the km in which it thins out.
+const sky_CITY_DUST = 0.05;
+const sky_CITY_DUST_FALLOFF = 1.0;
+// The air scatters light on that it has scattered before; and beside stars that
+// are drawn brighter than a moonlit land leaves them, the true glow would be lost.
+const sky_CITY_AGAIN = 7.0;
+
+// Light of cities that the air throws to the camera, as far as `dist` km along dir.
+fn sky_cityHaze(dir: vec3f, dist: f32) -> vec3f {
+  let h = max(frame.camAltitude * 0.001, 0.0005);
+  let mu = dot(frame.camUp, dir);
+  let ray = sky_ray(h, mu, length(cross(frame.camUp, dir)));
+  let top = sky_RG + sky_CITY_TOP;
+  if (ray.perp >= top) { return vec3f(0.0); }
+  let from_ = ray.r * mu;
+  let reach = sqrt((top - ray.perp) * (top + ray.perp));
+  let start = max(from_, -reach);
+  var end = min(from_ + dist, reach);
+  // Without a surface in the way the ray may still meet the sea.
+  if (ray.ground) { end = min(end, -sqrt(max((sky_RG - ray.perp) * (sky_RG + ray.perp), 0.0))); }
+  if (end <= start) { return vec3f(0.0); }
+  let down = mu < 0.0 && h > 2.0;
+  var last = start;
+  var T = vec3f(1.0);
+  var sum = vec3f(0.0);
+  for (var i = 1; i <= sky_CITY_STEPS; i++) {
+    let x = f32(i) / f32(sky_CITY_STEPS);
+    // Close together near the ground, where the light is.
+    let next = select(start + (end - start) * x * x, end - (end - start) * (1.0 - x) * (1.0 - x), down);
+    let dt = next - last;
+    let s = 0.5 * (last + next);
+    last = next;
+    let height = max(sqrt(ray.perp * ray.perp + s * s) - sky_RG, 0.0);
+    let offset = dir * ((s - from_) * 1000.0);
+    let m = sky_medium(height);
+    let step = exp(-m.extinction * dt);
+    let light = city_glow(sky_cityMap, sky_citySampler, sky_city, offset, height * 1000.0, 800.0 * dt);
+    if (light > 1e-5) {
+      // It comes up from below, though from all over the city.
+      let nu = -0.7 * dot(normalize(frame.camUp * frame.camRadius + offset), dir);
+      let dust = sky_CITY_DUST * exp(-height / sky_CITY_DUST_FALLOFF) * saturate(0.25 + 2.0 * light);
+      // Of coarse dust, thrown forward less than by the haze around the sun.
+      let ahead = 0.75 / (4.0 * sky_PI * pow(1.25 - nu, 1.5));
+      // Lamps shine mostly near 590 nm, between red and green, and all of that light scatters alike:
+      // colour by colour it would turn green.
+      let gas = 0.5 * (m.rayleigh.r + m.rayleigh.g) * sky_phaseRayleigh(nu);
+      sum += T * step * (gas + (m.mie + dust) * ahead) * (light * dt);
+    }
+    T *= step;
+  }
+  return sum * city_LAMPS * sky_CITY_AGAIN;
+}
+
 struct sky_Aerial {
-  // a: surface distance in km, negative where there is no surface.
+  // a: surface distance in km, negative where there is no surface: the light is that of cities alone there.
   @location(0) light: vec4f,
+  // a: luminance of the light of cities, where there is a surface.
   @location(1) trans: vec4f,
 }
 
@@ -128,11 +194,17 @@ fn sky_aerialHalf(@builtin(position) pos: vec4f) -> sky_Aerial {
   // Centre of the full-resolution pixel this texel stands for.
   let uv = (floor(pos.xy) * 2.0 + 0.5) / size;
   let depth = textureLoad(sky_depth, vec2u(min(uv * dsize, dsize - 1.0)), 0);
-  if (depth <= 0.0) { return sky_Aerial(vec4f(0.0, 0.0, 0.0, -1.0), vec4f(1.0)); }
+  if (depth <= 0.0) {
+    var glow = vec3f(0.0);
+    if (sky_u.cityGlow > 0.0) { glow = sky_cityHaze(normalize(sky_unproject(uv, 1.0)), sky_FAR); }
+    return sky_Aerial(vec4f(glow, -1.0), vec4f(1.0));
+  }
   let p = sky_unproject(uv, depth);
   let dist = length(p) * 0.001;
   let light = sky_aerial(normalize(p), dist, 12);
-  return sky_Aerial(vec4f(light.L, min(dist, sky_FAR)), vec4f(light.T, 1.0));
+  var glow = vec3f(0.0);
+  if (sky_u.cityGlow > 0.0) { glow = sky_cityHaze(normalize(p), dist); }
+  return sky_Aerial(vec4f(light.L + glow, min(dist, sky_FAR)), vec4f(light.T, dot(glow, vec3f(0.2126, 0.7152, 0.0722))));
 }
 
 struct sky_Cloud {
@@ -216,7 +288,7 @@ fn sky_aerialAt(pixel: vec2u, uv: vec2f, depth: f32) -> sky_Light {
   let f = vec2f(pixel % 2u) * 0.5;
   let last = vec2i(textureDimensions(sky_apLight)) - 1;
   var L = vec3f(0.0);
-  var T = vec3f(0.0);
+  var T = vec4f(0.0);
   var total = 0.0;
   for (var i = 0; i < 4; i++) {
     let o = vec2i(i & 1, i >> 1);
@@ -227,12 +299,31 @@ fn sky_aerialAt(pixel: vec2u, uv: vec2f, depth: f32) -> sky_Light {
     if (light.a < 0.0 || diff > 0.15 * stored + 0.05) { continue; }
     let w = w2.x * w2.y / (diff / max(stored, 0.05) + 0.02);
     L += light.rgb * w;
-    T += textureLoad(sky_apTrans, at, 0).rgb * w;
+    T += textureLoad(sky_apTrans, at, 0) * w;
     total += w;
   }
-  if (total > 1e-5) { return sky_Light(L / total, T / total); }
+  if (total > 1e-5) {
+    sky_coloured += vec3f(T.a / total);
+    return sky_Light(L / total, T.rgb / total);
+  }
   // Silhouettes with no matching halfTexel-resolution neighbour.
   return sky_aerial(normalize(p), dist, 12);
+}
+
+// Light of cities in the air of a pixel of open sky.
+fn sky_cityHazeAt(pixel: vec2u) -> vec3f {
+  if (sky_u.cityGlow == 0.0) { return vec3f(0.0); }
+  let base = vec2i(pixel / 2u);
+  let f = vec2f(pixel % 2u) * 0.5;
+  let last = vec2i(textureDimensions(sky_apLight)) - 1;
+  var sum = vec4f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let o = vec2i(i & 1, i >> 1);
+    let w2 = mix(1.0 - f, f, vec2f(o));
+    let light = textureLoad(sky_apLight, min(base + o, last), 0);
+    if (light.a < 0.0) { sum += vec4f(light.rgb, 1.0) * (w2.x * w2.y); }
+  }
+  return sum.rgb / max(sum.a, 1e-4);
 }
 
 // The light that shadows in the air take off a pixel whose surface is `dist` km away.
@@ -268,8 +359,39 @@ fn sky_hash(p: vec3u) -> vec3f {
   return vec3f(v >> vec3u(8u)) / 16777216.0;
 }
 
-// One candidate star per cell of a grid on each cube face.
-fn sky_stars(d: vec3f, pixel: f32) -> vec3f {
+// Radiance of the brightest parts of the Milky Way, in the terms of the stars.
+const sky_GALAXY = 0.27;
+
+// How a star shines through moving air, whose optical depth on the way is
+// `depth`: a few in a hundred brighter and dimmer overhead, near the horizon by
+// more than half, and in changing colours. A planet's disc is too wide for that.
+fn sky_twinkle(r: vec3f, depth: f32) -> vec3f {
+  let much = sky_u.twinkle * min(0.13 * pow(depth / 0.12, 1.2), 0.8);
+  if (much < 0.005) { return vec3f(1.0); }
+  // Whole turns in a minute, as the seconds wrap around.
+  let rate = floor(60.0 * (vec3f(1.7, 3.9, 7.3) + 1.9 * r)) / 60.0;
+  let phase = fract(rate * sky_u.seconds) + r.yzx;
+  // Red and blue take ways through the air that lie the farther apart the lower the star.
+  let apart = 0.16 * smoothstep(0.35, 1.5, depth);
+  var out: vec3f;
+  for (var k = 0; k < 3; k++) {
+    let turn = 2.0 * sky_PI * (phase + apart * f32(k) * vec3f(1.0, 1.3, 1.7));
+    out[k] = dot(sin(turn), vec3f(0.3, 0.4, 0.3));
+  }
+  return max(vec3f(1.0) + 1.6 * much * out, vec3f(0.05));
+}
+
+// The stars that are seen one by one, more of them near the plane of the Milky
+// Way, and a dust of faint ones where that is bright, `band`.
+fn sky_stars(d: vec3f, pixel: f32, depth: f32, band: f32) -> vec3f {
+  let crowd = exp(-abs(dot(d, sky_GALAXY_NORTH)) / 0.25);
+  var light = sky_starLayer(d, pixel, 160.0, 0u, 0.13 + 0.12 * crowd, depth);
+  if (band > 0.1) { light += 0.3 * sky_starLayer(d, pixel, 430.0, 12u, min(0.6 * band, 0.5), depth); }
+  return light;
+}
+
+// One candidate star per cell of a grid on each cube face, of which `share` are there.
+fn sky_starLayer(d: vec3f, pixel: f32, cells: f32, layer: u32, share: f32, depth: f32) -> vec3f {
   let a = abs(d);
   var major = d.z;
   var st = d.xy;
@@ -278,12 +400,11 @@ fn sky_stars(d: vec3f, pixel: f32) -> vec3f {
   else if (a.y >= a.z) { major = d.y; st = d.zx; face = 2u; }
   if (major < 0.0) { face += 1u; }
   let uv = st / abs(major);
-  const cells = 160.0;
   let grid = (uv * 0.5 + 0.5) * cells;
   let cell = floor(grid);
-  let r = sky_hash(vec3u(vec2u(cell), face));
-  if (r.z > 0.35) { return vec3f(0.0); }
-  let r2 = sky_hash(vec3u(vec2u(cell), face + 6u));
+  let r = sky_hash(vec3u(vec2u(cell), layer + face));
+  if (r.z > share) { return vec3f(0.0); }
+  let r2 = sky_hash(vec3u(vec2u(cell), layer + face + 6u));
   let centre = (cell + 0.2 + 0.6 * r.xy) / cells * 2.0 - 1.0;
   // Approximate angle from the face-plane offset.
   let off = uv - centre;
@@ -291,13 +412,33 @@ fn sky_stars(d: vec3f, pixel: f32) -> vec3f {
   let angle = sqrt(max(dot(off, off) - along * dot(off, uv), 0.0) / (1.0 + dot(uv, uv)));
   let sigma = max(pixel * 0.7, 1e-5);
   // Partly undoes exposure so stars read in space without flaring at night.
-  let brightness = (0.02 + 0.8 * pow(r2.x, 8.0)) * pow(max(sky_u.exposure, 0.3), -0.7);
+  let brightness = (0.006 + 0.05 * pow(r2.x, 3.0) + 0.9 * pow(r2.x, 14.0)) * pow(max(sky_u.exposure, 0.3), -0.7);
   let tint = mix(vec3f(1.0, 0.82, 0.65), vec3f(0.72, 0.82, 1.0), r2.y);
-  return tint * brightness * exp(-angle * angle / (sigma * sigma));
+  let spot = exp(-angle * angle / (sigma * sigma));
+  if (spot < 0.001) { return vec3f(0.0); }
+  return tint * sky_twinkle(vec3f(r2.z, fract(r.z / share), fract(r2.x * 97.0)), depth) * (brightness * spot);
 }
 
 // Light of a body too far to have a size, which shows as the stars do: see balls.wgsl.
 var<private> sky_planet: vec3f;
+
+// Even over two by two pixels of the aurora's pass, which begin at four places in a step.
+fn sky_auroraAt(map: texture_2d<f32>, uv: vec2f) -> vec3f {
+  let middle = textureSampleLevel(map, sky_sampler, uv, 0.0).rgb;
+  if (all(middle == vec3f(0.0))) { return middle; }
+  let o = 0.5 / vec2f(textureDimensions(map));
+  return 0.25 * (textureSampleLevel(map, sky_sampler, uv - o, 0.0).rgb + textureSampleLevel(map, sky_sampler, uv + o, 0.0).rgb
+    + textureSampleLevel(map, sky_sampler, uv + vec2f(o.x, -o.y), 0.0).rgb + textureSampleLevel(map, sky_sampler, uv + vec2f(-o.x, o.y), 0.0).rgb);
+}
+
+// Light of auroras and of cities in the air of the pixel, for `sky_finished`.
+var<private> sky_coloured: vec3f;
+
+// A finished pixel; its alpha tells post_nightSight what share of it keeps its colour in the dark.
+fn sky_finished(color: vec3f) -> vec4f {
+  const luminance = vec3f(0.2126, 0.7152, 0.0722);
+  return vec4f(color, saturate(dot(sky_coloured, luminance) / max(dot(color, luminance), 1e-9)));
+}
 
 // Lays the fog over what the camera sees `dist` metres along `dir`, over `share` of the pixel.
 fn sky_fogged(color: vec3f, share: f32, dir: vec3f, dist: f32) -> vec3f {
@@ -329,7 +470,7 @@ fn sky_composite(in: sky_Vertex) -> @location(0) vec4f {
   let dir = normalize(sky_unproject(in.uv, 1.0));
   // Taken before any branch: derivatives need uniform control flow.
   let pixel = length(fwidth(dir)) * 0.7071;
-  return vec4f(sky_compose(in, dir, pixel, vec4f(0.0)), 1.0);
+  return sky_finished(sky_compose(in, dir, pixel, vec4f(0.0)));
 }
 
 // The finished pixel. `ball` is another body behind it all, see balls.wgsl.
@@ -366,6 +507,11 @@ fn sky_solid(in: sky_Vertex, depth: f32, color: vec3f, cover: f32) -> vec3f {
   // off more than the air in front of it gives.
   solid += max(haze - sky_shaftsAt(in.position.xy, dist), vec3f(0.0)) * cover;
   if (sky_u.fog.x > 0.0) { solid = sky_fogged(solid, cover, normalize(p), min(length(p), 50000.0)); }
+  if (sky_u.aurora > 0.0) {
+    let aurora = sky_auroraAt(sky_auroraFront, in.uv) * cover;
+    solid += aurora;
+    sky_coloured += aurora;
+  }
   return solid;
 }
 
@@ -442,6 +588,7 @@ fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
     L *= sky_skylit(dir * (max(s - ray.r * ray.mu, 0.0) * 1000.0));
   }
 
+  let glow = sky_cityHazeAt(vec2u(in.position.xy));
   var color = L;
   // The sun also hides whatever lies behind it, the planet included.
   let cosSun = dot(dir, sky_u.sunView);
@@ -481,9 +628,31 @@ fn sky_open(in: sky_Vertex, dir: vec3f, pixel: f32, ball: vec4f) -> vec3f {
       let through = select(cloud.a, 1.0, behind);
       color += T * (sky_SUN_E / 10.0) * (1500.0 * disc * through * (1.0 - ball.a)) * (vec3f(1.0) - vec3f(0.5, 0.62, 0.74) * limb);
     }
-    let skyLum = dot(L, vec3f(0.2126, 0.7152, 0.0722));
-    color += (sky_stars(sky_u.toInertial * dir, pixel) + sky_planet) * T * exp(-skyLum * 40.0) * (1.0 - disc) * (1.0 - ball.a);
+    let skyLum = dot(L + glow, vec3f(0.2126, 0.7152, 0.0722));
+    let dark = exp(-skyLum * 40.0);
+    if (dark > 0.001) {
+      let d = sky_u.toInertial * dir;
+      // The Milky Way needs a darker sky than the stars, and an eye used to the dark.
+      let galaxy = textureSampleLevel(sky_galaxy, sky_sampler, d, 0.0).rgb;
+      // Too dim for the eye to see the low air redden it.
+      let band = galaxy * (dot(T, vec3f(0.2126, 0.7152, 0.0722)) * sky_GALAXY * pow(max(sky_u.exposure, 0.3), -0.7) * exp(-skyLum * 200.0) * smoothstep(0.8, 3.0, sky_u.exposure));
+      color += ((sky_stars(d, pixel, -log(clamp(T.g, 1e-4, 1.0)), galaxy.g) + sky_planet) * T + band) * (dark * (1.0 - disc) * (1.0 - ball.a));
+    }
     color += T * ball.rgb;
+    if (sky_u.aurora > 0.0) {
+      let aurora = T * sky_auroraAt(sky_auroraBehind, in.uv);
+      color += aurora;
+      sky_coloured += aurora * cloud.a;
+    }
   }
-  return max(color * cloud.a + cloud.rgb - sky_shaftsAt(in.position.xy, sky_FAR), vec3f(0.0));
+  sky_coloured += glow;
+  // Most haze lies below the clouds: behind them from above, before them from the ground.
+  let under = 1.0 - smoothstep(0.8, 2.5, h);
+  color = max((color + glow * (1.0 - under)) * cloud.a + glow * under + cloud.rgb - sky_shaftsAt(in.position.xy, sky_FAR), vec3f(0.0));
+  if (sky_u.aurora > 0.0) {
+    let aurora = sky_auroraAt(sky_auroraFront, in.uv);
+    color += aurora;
+    sky_coloured += aurora;
+  }
+  return color;
 }

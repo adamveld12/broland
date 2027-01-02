@@ -91,7 +91,7 @@ Under it, **Wireframe** switches draw a kind of thing as the edges of its triang
 | Trees and plants | Meshes near by, and the quads of the far ones, of which only a zigzag of each shows |
 | Roads and rivers | Roads with their bridges, and rivers |
 | Ocean and lakes | The sea and the lakes |
-| Towns | Buildings, and borders of plots |
+| Towns | Buildings, those of cities too, and borders of plots |
 
 On a world with rivers, further rows count them:
 
@@ -107,7 +107,7 @@ On a world with rivers, further rows count them:
 
 The table gives each stage of the frame its CPU and GPU time in milliseconds ([The frame](frame.md#timing)): the current one, smoothed, and the mean (`avg`) and largest (`max`) of the last 10 s. The rows are every stage in frame order and stay put; one that has not run shows `n/a`, and one with no pass of its own shows `–` for the GPU. A click on a number column's head sorts by its 10 s values, largest first, again once a second; a click on **Stage** goes back to frame order.
 
-**Split passes**, off when the page loads and of no effect while the HUD is shut, gives each draw marked `·` a pass of its own, so that the GPU times it: terrain, roads, rocks, rivers, plants, buildings, a game's things, and the balls, spray and rain over the sky. Storing and loading the picture between passes costs time, so the timings, the whole frame's too, are not those of the frame as it is normally drawn.
+**Split passes**, off when the page loads and of no effect while the HUD is shut, gives each draw marked `·` a pass of its own, so that the GPU times it: terrain, roads, rocks, rivers, cities, plants, buildings, a game's things, and the balls, meteors, spray and rain over the sky. Storing and loading the picture between passes costs time, so the timings, the whole frame's too, are not those of the frame as it is normally drawn.
 
 A page without the engine, as the flight lab is, shows the frame times and `n/a` for the rest.
 
@@ -151,6 +151,12 @@ A movement key (W A S D, Q, E, Space, C), F, 1, 2 or 3 ends any of the three at 
 |---|---|
 | Start | Stand at the start point |
 | Temperate forest, Rainforest, Savanna, Shrubland, Steppe, Desert, Wetland, Boreal forest, Tundra, Mountains | Stand at a fixed place of that kind |
+| City | Stand on a street of a [city](cities.md), looking to its towers, in the afternoon if it is dark there |
+| City lights | Fly 450 km up at 23:00 and look down on the lights of a coast |
+| City glow | Fly 700 m up at 22:00 beside one of the largest cities and look to the light it throws into the air |
+| Aurora | Stand 40 m up at 23:00 near the [oval](auroras.md) of the pole that has winter, where the sky is clearest, on the next night with a strong one |
+| Aurora from orbit | The same from 400 km up |
+| Milky Way | Fly 13 km up where its brightest part rises from the horizon, on the next night of the year when it does |
 | Storm at sea | Ride the waves near a deep low, about 3 m above them |
 | Rain | Stand where it rains on land |
 | Thunderstorm | Fly 15 km from the tower with the most flashes, looking at it |
@@ -329,8 +335,8 @@ A part that is off does no work: no updates for the picture, no compute, no shad
 | Clouds, a tick box | No clouds or their shadows. The weather, rain included, goes on | ticked |
 | Rivers and lakes, a tick box | No water in them: their beds show. The sea stays, and distant rivers stay painted on the ground | ticked |
 | Roads, a tick box | No road, rail or bridge meshes. The ground stays painted | ticked |
-| Towns, a tick box | No buildings, walls or hedges. Fields and streets stay painted | ticked |
-| Atmosphere, a tick box | No sky, haze, fog, sun shafts, sun, planets or stars: one colour behind the scene, which is still lit. Nothing changes on a world without air | ticked |
+| Towns, a tick box | No buildings, walls or hedges, in towns or [cities](cities.md). Fields and streets stay painted, and so do cities seen from far up, with their lights | ticked |
+| Atmosphere, a tick box | No sky, haze, fog, sun shafts, sun, planets, stars or auroras: one colour behind the scene, which is still lit. Nothing changes on a world without air | ticked |
 | Freeze detail where it is, a tick box | The ground stays split as seen from where the camera was when it was ticked. What is in view still follows the camera | unticked |
 | Finest terrain level | The deepest level the terrain's tiles split to, 4 to 18 | 18 |
 

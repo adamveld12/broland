@@ -10,6 +10,11 @@ import landformShader from "./landforms.wgsl" with { type: "text" };
 import featureShader from "./features.wgsl" with { type: "text" };
 import { densityTables } from "../forest/density.ts";
 import { DISC_TILE_BYTES, DISCS_WGSL, writeDiscTile } from "../forest/discs.ts";
+import cityShader from "../cities/ground.wgsl" with { type: "text" };
+import { layoutWgsl, peakOf, placeIn } from "../cities/layout.ts";
+import { MOST, type City, type CitySites } from "../cities/sites.ts";
+import { SIDE } from "../cities/bend.ts";
+import { packReach } from "../cities/suburbs.ts";
 import type { PaintStore } from "../paint/store.ts";
 import { fillPaintGrid, PAINT_GRID_BYTES } from "./paint-grid.ts";
 import paintShader from "./paint.wgsl" with { type: "text" };
@@ -20,7 +25,12 @@ import { OCTAVE_COUNT, terrainFor, warpAt, type Terrain } from "./terrain.ts";
 
 /** produce() calls that may be recorded before the queue is submitted. */
 const UNIFORM_SLOTS = 512;
-const HEADER_WORDS = 20;
+/** `Tile` up to its octaves; its cities begin at CITY_AT. */
+const CITY_AT = 20;
+const CITY_WORDS = 20;
+/** Cities whose bends are on the GPU at once: many more than the tiles of one submission have. */
+const BENDS = 256;
+const HEADER_WORDS = CITY_AT + MOST * CITY_WORDS;
 const OCTAVE_WORDS = 8;
 const DISC_OFFSET = (HEADER_WORDS + OCTAVE_COUNT * OCTAVE_WORDS) * 4;
 export const TILE_BYTES = DISC_OFFSET + DISC_TILE_BYTES;
@@ -47,7 +57,7 @@ function dispatch(pass: GPUComputePassEncoder, pipeline: GPUComputePipeline, wid
 
 /** The producer's height function for passes of their own: `Tile`, terrain() and what it calls. */
 export const terrainCode = (body: Body): string =>
-  [bodyWgsl(body), climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, DISCS_WGSL, featureShader, landformShader, paintShader,
+  [bodyWgsl(body), climateTable(), shapeConstants(), biomeShader, densityTables(), densityShader, DISCS_WGSL, featureShader, landformShader, paintShader, layoutWgsl(), cityShader,
     shader.replace("${MIN_HEIGHT}", body.minHeight.toFixed(1)).replace("${MAX_HEIGHT}", body.maxHeight.toFixed(1)).replace("${SPLIT}", String(TILE_SPLIT)).replace("${TEXELS}", String(TILE_FINE_TEXELS))].join("\n");
 
 /** Vector features that shape tiles. */
@@ -89,11 +99,14 @@ export class PlanetProducer implements TileProducer {
   private paintShorts: Int16Array | null = null;
   private readonly paintStride: number;
   private nextPaint = 0;
+  private readonly bends: GPUBuffer;
+  /** The place in `bends` of each city there. */
+  private readonly bent = new Map<City, number>();
   /** Centre and sample spacings of the tile being produced. */
   private readonly centre: [number, number, number] = [0, 0, 0];
   private readonly spacings: [number, number] = [0, 0];
 
-  constructor(device: GPUDevice, readonly body: Body, private readonly features: TileFeatures, private readonly paint: PaintStore) {
+  constructor(device: GPUDevice, readonly body: Body, private readonly features: TileFeatures, private readonly paint: PaintStore, private readonly cities: Pick<CitySites, "ofTile">) {
     this.device = device;
     this.terrain = terrainFor(body);
     const alignment = device.limits.minUniformBufferOffsetAlignment;
@@ -110,6 +123,7 @@ export class PlanetProducer implements TileProducer {
     });
     this.kept = device.createBuffer({ label: "planet tile held terms", size: GRID * GRID * HELD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.spread = device.createBuffer({ label: "planet tile spread terms", size: FINE_GRID * ROWS * HELD_BYTES, usage: GPUBufferUsage.STORAGE });
+    this.bends = device.createBuffer({ label: "planet tile cities", size: BENDS * SIDE * SIDE * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const storageAlignment = device.limits.minStorageBufferOffsetAlignment;
     this.shapeStride = Math.ceil((SHAPE_WORDS * 4) / storageAlignment) * storageAlignment;
     this.paintStride = Math.ceil(PAINT_GRID_BYTES / storageAlignment) * storageAlignment;
@@ -136,6 +150,7 @@ export class PlanetProducer implements TileProducer {
         { binding: 7, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage", hasDynamicOffset: true } },
         { binding: 8, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
         { binding: 9, visibility: GPUShaderStage.COMPUTE, buffer: { type: "storage" } },
+        { binding: 10, visibility: GPUShaderStage.COMPUTE, buffer: { type: "read-only-storage" } },
       ],
     });
     const module = device.createShaderModule({ label: "planet terrain", code: terrainCode(body) });
@@ -203,6 +218,7 @@ export class PlanetProducer implements TileProducer {
           { binding: 7, resource: { buffer: this.paintBuffer, size: this.paintFloats ? PAINT_GRID_BYTES : 16 } },
           { binding: 8, resource: { buffer: this.kept } },
           { binding: 9, resource: { buffer: this.spread } },
+          { binding: 10, resource: { buffer: this.bends } },
         ],
       });
       this.bindGroups.set(out, group);
@@ -246,6 +262,7 @@ export class PlanetProducer implements TileProducer {
     this.f32[16] = spacing;
     this.u32[17] = 0;
     this.u32[18] = 0;
+    this.f32[CITY_AT + 8] = 0;
     return this.data;
   }
 
@@ -264,8 +281,50 @@ export class PlanetProducer implements TileProducer {
     this.spacings[0] = spacing; this.spacings[1] = this.f32[16];
     this.u32[17] = slot;
     writeDiscTile(this.body, tile, this.data, DISC_OFFSET);
+    this.writeCities(this.cities.ofTile(tile.face, tile.level, tile.x, tile.y));
   }
 
+  /** Where the bend of a city begins in `bends`, after uploading it if need be, in place of the one used longest ago. */
+  private bendOf(city: City): number {
+    let slot = this.bent.get(city);
+    if (slot === undefined) {
+      slot = this.bent.size;
+      if (slot === BENDS) {
+        const [oldest] = this.bent.keys();
+        slot = this.bent.get(oldest)!;
+        this.bent.delete(oldest);
+      }
+      this.device.queue.writeBuffer(this.bends, slot * SIDE * SIDE * 4, city.bend.points as Int16Array<ArrayBuffer>);
+    } else this.bent.delete(city);
+    // The last in the map is the one used last.
+    this.bent.set(city, slot);
+    return slot * SIDE * SIDE;
+  }
+
+  /** An array of `struct city_Tile`; `centre` is the tile's. */
+  private writeCities(cities: readonly City[]): void {
+    const { f32, u32, centre } = this;
+    const { radius } = this.body;
+    const middle: Vec3 = [centre[0] / radius, centre[1] / radius, centre[2] / radius];
+    for (let i = 0; i < MOST; i++) {
+      const at = CITY_AT + i * CITY_WORDS;
+      const city = cities[i];
+      f32[at + 11] = city ? city.outer : 0;
+      if (!city) continue;
+      const [x, y] = placeIn(city, radius, middle);
+      f32.set(city.x, at);
+      f32[at + 3] = x;
+      f32.set(city.y, at + 4);
+      f32[at + 7] = y;
+      f32[at + 8] = city.radius;
+      u32[at + 9] = city.seed;
+      f32[at + 10] = peakOf(city.radius);
+      packReach(city.reach, u32, at + 12);
+      u32[at + 16] = this.bendOf(city);
+      u32[at + 17] = city.bend.side;
+      f32[at + 18] = city.bend.spacing;
+    }
+  }
 }
 
 const warp = new Float64Array(3);

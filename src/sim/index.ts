@@ -20,6 +20,7 @@ import type { Ocean } from "../ocean/index.ts";
 import type { SeaState } from "../ocean/state.ts";
 import { FELT_BYTES, WAVES_MADE, type HullShape, type SplashShape, type WakeHull } from "../ocean/wake.ts";
 import type { GroundField } from "../planet/terrain.ts";
+import type { Building } from "../cities/index.ts";
 import type { Tree } from "../plants/index.ts";
 import type { Precipitation } from "../precipitation/index.ts";
 import type { Rail } from "../roads/rails.ts";
@@ -38,6 +39,7 @@ export type { BorderCollider, BuildingBlock, BuildingCollider, BuildingRef, Cont
 
 export type { BodyWorld, State, World } from "../bodies/worlds.ts";
 export type { HullShape, SplashShape } from "../ocean/wake.ts";
+export type { Building } from "../cities/index.ts";
 export type { Tree } from "../plants/index.ts";
 export type { Rail } from "../roads/rails.ts";
 export type { GroundKind, Surface, SurfaceKind } from "./surface.ts";
@@ -268,6 +270,7 @@ export interface Surroundings {
   treesAt(at: Vec3, radius: number): Tree[];
   railsAt(at: Vec3, radius: number): Rail[];
   readonly collision: CollisionQueries | null;
+  cityBuildingsAt(at: Vec3, radius: number): Building[];
 }
 
 interface Gpu {
@@ -465,6 +468,14 @@ export class Simulators {
    */
   rails(at: Point, radius: number): Rail[] {
     return this.at.railsAt(this.position(at), radius);
+  }
+
+  /**
+   * The buildings, as drawn, whose walls come within `radius` metres of `at` along
+   * the ground; none where they have not been put up, which is far from the camera.
+   */
+  cityBuildings(at: Point, radius: number): Building[] {
+    return this.at.cityBuildingsAt(this.position(at), radius);
   }
 
   /**

@@ -16,13 +16,16 @@ export interface Group {
   readonly edited: { readonly nodes: readonly NodeRecord[]; readonly curves: readonly CurveRecord[]; readonly areas: readonly AreaRecord[] };
 }
 
+const same = (a?: ArrayLike<number>, b?: ArrayLike<number>): boolean =>
+  a === b || (!!a && !!b && a.length === b.length && Array.prototype.every.call(a, (v: number, i: number) => v === b[i]));
+
 /**
  * Solves a group into the empty `network`, a few features at a time, and
  * returns whether paint reaches any of them, as `painted` tells. `built` keeps
  * curves sampled from the painted ground until it changes under them.
  *
- * Roads are solved after the waters have their final beds, banks and buried
- * stretches, which they ford and lie against.
+ * Roads, drawn and generated, are solved after the waters have their final beds,
+ * banks and buried stretches, which they ford and lie against.
  */
 export function* relevel(
   network: Network, { natural, edited }: Group,
@@ -54,7 +57,8 @@ export function* relevel(
     // Solving writes into records, which must not reach the cache.
     return { ...record, natural: NaN, excess: 0 };
   }
-  for (const c of natural.curves) {
+  const streams = natural.curves.filter((c) => c.curve.kind === "river"), tracks = natural.curves.filter((c) => c.curve.kind === "road");
+  for (const c of streams) {
     const footprintWidth = basinFootprint(c.curve.width);
     if (++tested % 64 === 0) yield;
     if (reached.has(c.curve.id)) {
@@ -82,7 +86,7 @@ export function* relevel(
   }
   yield* network.solving(network.curves.keys());
 
-  for (const c of natural.curves) {
+  for (const c of streams) {
     const id = c.curve.id;
     const solved = network.curves.get(id)!;
     if (!reached.has(id) && solved.z.every((z, i) => z === c.z[i])) {
@@ -114,7 +118,21 @@ export function* relevel(
     }
   }
   for (const c of roads) network.put(yield* build(c, c.curve.footprintWidth));
-  yield* network.solving(roads.map((c) => c.curve.id));
+  // Generated roads keep their profiles, but where paint or other water reaches them.
+  const wetter = new Set<FeatureId>();
+  for (const c of streams) if (!same(network.curves.get(c.curve.id)!.z, c.z)) wetter.add(c.curve.id);
+  const moved = [...network.curves.values()].filter((c) => wetter.has(c.curve.id)).map((c) => c.bounds);
+  for (const a of natural.areas) if (network.areas.get(a.area.id)!.z !== a.z) moved.push(a.bounds);
+  const again = roads.map((c) => c.curve.id);
+  for (const c of tracks) {
+    const b = c.bounds;
+    const wet = moved.some((m) => Math.hypot(m[0] - b[0], m[1] - b[1], m[2] - b[2]) < m[3] + b[3]);
+    if (reached.has(c.curve.id)) network.put(yield* build(c, c.curve.footprintWidth));
+    else network.put(c);
+    if (wet || reached.has(c.curve.id)) again.push(c.curve.id);
+    yield;
+  }
+  yield* network.solving(again);
   return reached.size > 0;
 }
 
@@ -140,9 +158,6 @@ export interface Features {
 
 /** A group and the basins it spans. */
 type Walked = Group & { readonly keys: ReadonlySet<number> };
-
-const same = (a?: ArrayLike<number>, b?: ArrayLike<number>): boolean =>
-  a === b || (!!a && !!b && a.length === b.length && Array.prototype.every.call(a, (v: number, i: number) => v === b[i]));
 
 /**
  * Keeps profiles in step with the paint: queues the groups that a change

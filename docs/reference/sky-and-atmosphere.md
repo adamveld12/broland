@@ -14,7 +14,9 @@ The sky module draws the air of the planet from the ground to orbit, lights ever
 | Haze | Damp air holds more haze | Weather humidity; only while clouds are on |
 | Ground fog | A layer of fog in low places, gone when the wind picks up | Weather; only while clouds are on |
 | Light shafts | Shadows of mountains and clouds through the air | Air tab, **Light shafts** |
-| Sun, stars | Sun disc with limb darkening and halo; stars when the sky is dark or in space | Sun position |
+| Sun, stars | Sun disc with limb darkening and halo; twinkling stars when the sky is dark, steady ones in space | Sun position |
+| Milky Way, meteors | A band of light with dark clouds of dust; a streak now and then | Sun and moon, light of cities |
+| Auroras | See [auroras.md](auroras.md) | Place, time of the clock |
 | Moon and planets | Other bodies as lit balls with their phase, behind terrain, cloud and air | Their orbits and the clock |
 | Surface lighting | Sun, skylight, ground bounce, wet and snowy surfaces, water | Shadows, weather |
 | Reflections | The sky and clouds in water | Water roughness |
@@ -137,7 +139,7 @@ The water's sky map is a 512 × 512 stereographic map with mips (`src/sky/skymap
 | 5 | Aerial perspective, 12 steps | half | `sky_aerialHalf` |
 | 6 | Air in front of clouds, 4 steps | half | `sky_cloudHaze` |
 | 7 | Light shafts, then a blur | half | `src/sky/shafts.wgsl` |
-| 8 | Composite: sky, aerial perspective, clouds, sun, stars, fog; then rain and snow drawn on top | full | `sky_composite` |
+| 8 | Composite: sky, auroras, Milky Way, aerial perspective, clouds, sun, stars, fog; then rain and snow drawn on top | full | `sky_composite` |
 | 9 | [Lightning](lightning.md) bolt | full | `src/lightning/bolt.wgsl` |
 | 10 | Bloom, up to 5 levels | half and down | `src/post/bloom.wgsl` |
 | 11 | Tone mapping | scene | `src/post/tonemap.wgsl` |
@@ -148,7 +150,17 @@ Passes 1 to 3 are recorded by `Sky.prepare`, 5 to 9 by `Sky.composite`, 10 and 1
 
 **Surface pixels.** The half-resolution aerial result is upsampled with weights that reject neighbours at another depth. A pixel with no matching neighbour is marched at full resolution.
 
-**Sun and stars.** The sun's angular radius follows from its distance (0.00465 rad at 1 AU). Thick cloud hides the disc. Stars are procedural, one candidate per cell of a 160 × 160 grid on each cube face, turn with the planet's rotation and fade as the sky brightens. A small night glow (airglow and starlight) scales with the thickness of the air.
+**Sun and stars.** The sun's angular radius follows from its distance (0.00465 rad at 1 AU). Thick cloud hides the disc. Stars are procedural, one candidate per cell of a 160 × 160 grid on each cube face, more of them towards the Milky Way, and turn with the planet's rotation. They fade as the sky brightens.
+
+**Twinkling.** A star's light goes up and down by sums of sines at 1.7 to 9 Hz, each star at its own. How much follows the optical depth of the air on the way to it: 13 % at the zenith of the Earth's air, and up to 80 % near the horizon, where red and blue also go apart. In space and without air stars are steady, and so are planets, whose discs are too wide for it.
+
+**Milky Way.** `galaxy.wgsl` marches once, a face of a cube map a frame, through a model of the galaxy as seen from the sun, 8.2 kpc from its middle: a disc of stars with four arms and star clouds, a bulge with a bar, a thinner disc of dust, and four sheets of dust clouds within 1.2 kpc, which make the great rift. The map has 384 texels a side (6.8 MB) and lies as the real one does to the Earth's ecliptic, so it stands highest in the nights of the season when the sun is opposite. Structures come from noise, not from a chart. It is drawn some 50 times brighter against a moonlit land than it is, as an eye used to the dark sees it, and fades out in moonlight, twilight and over cities.
+
+**Meteors.** `src/meteors/` lights one every 12 s on average somewhere within 450 km, about twice the best hour of the Geminids and 30 times an ordinary night. They run in real time from about 115 km down to 85 km at 18 to 66 km/s, white at the head and green behind it. For each one, two and a half times as many are a magnitude fainter. From orbit they are below the camera. Each is a quad in the composite pass, so without one in the sky there is no cost.
+
+With reduced motion asked for by the system, stars do not twinkle, there are no meteors and auroras keep still.
+
+**Night glow.** A small night glow (airglow and starlight) scales with the thickness of the air.
 
 **Other bodies.** `src/bodies/balls.ts` draws every body but the one the camera is at as a ball at its true place, size and orientation: a square on screen around each, in the composite pass, farthest first (`balls.wgsl`). The sun and stars are hidden behind it, the air dims it and clouds cover it. Below about two pixels of radius it is drawn as a spot with the disc's light; a planet too far for that shows as a star of its own colour, larger than the others. Each has a cube map of 384 texels a side (4.7 MB), made once at load: for a world of bare ground from the functions of its land (9.4 MB for Mars, whose map has colour); one without air is lit by Lommel-Seeliger with relief and faint light from the planet on its night side; for a world with air from the planet's height and colour functions, with a layer of cloud that is not the current weather. By night it is shown dimmer than the open exposure would make it, so that its markings stay.
 
@@ -215,7 +227,7 @@ There is one main light, which casts the shadows (`src/sky/light.ts`): the sun, 
 
 The full Moon lights the ground 1/80 as strongly as the sun. The real share is 1/400,000, which the night's exposure would show as nothing. Phases follow the square root of the Moon's real curve of brightness (Allen), so a half moon gives about 0.3 of full and a new moon nothing. The colour is a slightly warm grey; Mars gives its moons an ochre light, held to a tenth of the sun's. A moonlit sky is shown at 0.4 (red) to 1 (blue) of what that light would make it. A full moon high up outshines a quarter of the airglow and starlight; without a moon the night is as bright as before.
 
-Once the sun's light is gone, tone mapping takes up to three quarters of the colour from whatever is dim after exposure and leaves it bluish grey, as an eye sees at night (`post_nightSight`). Lamps, glows and a sunlit moon keep their colour.
+Auroras and the light of cities in the air keep their colour too: the alpha of the composite's image says what share of a pixel's light they are. Once the sun's light is gone, tone mapping takes up to three quarters of the colour from whatever is dim after exposure and leaves it bluish grey, as an eye sees at night (`post_nightSight`). Lamps, glows and a sunlit moon keep their colour; warm light keeps it when dimmer than the rest.
 
 A solar eclipse is the share of the sun's disc that another body covers, from the overlap of two discs (`src/bodies/eclipse.ts` and `eclipse.wgsl`), worked out at each lit point, so the shadow is a soft spot that crosses the globe. The sky and air keep at least 0.02 of their light. When the planet hides the sun from a moon, the moonlight falls and turns copper.
 
@@ -293,3 +305,4 @@ Not measured. The HUD's GPU time covers the whole frame; see [measure-performanc
 - One sun. Another body casts no light or shadow, and its ball does not show painting or edits.
 - The air is the same everywhere. Only haze and fog follow the place, and both are taken from the camera's surroundings for the whole view.
 - Trees cast no shafts.
+- Water does not mirror stars, the Milky Way or auroras.

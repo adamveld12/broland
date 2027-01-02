@@ -23,6 +23,7 @@ Tasks: [fly between worlds](../how-to/fly-between-worlds.md), [look up the weath
 | `sim.probe()` | A set of points. `probe.sample(points)` returns one `Sample` for each. `probe.close()` frees it. |
 | `sim.read(points?)` | Samples once, as a promise. Without points it samples at sea level under the camera. It waits at most 60 steps for the water to be read. |
 | `sim.trees(at, radius)` | The trees whose trunk comes within `radius` metres of `at`, measured along the ground: `{ point, trunk, height }` each, with `point` at the foot and `trunk` the radius in metres. These are the trees as drawn (see [plants](plants.md#asking-for-trees)). |
+| `sim.cityBuildings(at, radius)` | The buildings whose walls come within `radius` metres of `at`, measured along the ground: `{ point, along, width, depth, height }` each (see [cities](cities.md#asking-for-buildings)). |
 | `sim.rails(at, radius)` | The guardrails within `radius` metres of `at`, measured along the ground, bridges' included: straight pieces of about 2 m as `{ a, b, height }`, with `a` and `b` at the foot on the face towards the road and `height` in metres to the top of the beam. These are the rails as drawn: they are built within about 500 m of the camera, a little after its roads, and not while a road is being edited. |
 | `sim.collision` | [Town areas, nearby building bounds, and sphere contacts and sweeps](#structure-collision). Works away from the camera too. |
 | `sim.press(from, to, width, load)` | Presses a tyre or runner track into soft ground. See [ruts](#ruts). |
@@ -440,9 +441,11 @@ interface Scene {
 
 interface Probe { sample(points: readonly Point[]): readonly Sample[]; close(): void }
 interface Tree { readonly point: Vec3; readonly trunk: number; readonly height: number }
+interface Building { readonly point: Vec3; readonly along: Vec3; readonly width: number; readonly depth: number; readonly height: number }
 interface Rail { readonly a: Vec3; readonly b: Vec3; readonly height: number }
 /** Of `Simulators`. */
 trees(at: Point, radius: number): Tree[];
+cityBuildings(at: Point, radius: number): Building[];
 rails(at: Point, radius: number): Rail[];
 press(from: Point, to: Point, width: number, load: number): void;
 interface LocalFrame {

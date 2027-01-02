@@ -600,12 +600,18 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
       let laid = paving(albedo.rgb, normal, normalize(in.vertical), in.offset, dx, dy);
       ground = Ground(mix(ground.albedo, laid.albedo, paved), normalize(mix(ground.normal, laid.normal, paved)));
     }
+    // The paving of cities is grey as rock, but smooth.
+    let street = f32(SEA) * smoothstep(0.925, 0.945, albedo.a);
+    if (street > 0.0) {
+      let flat = mix(dot(ground.albedo, vec3f(1.0)) / max(dot(albedo.rgb, vec3f(1.0)), 1e-4), 1.0, 0.8);
+      ground = Ground(mix(ground.albedo, albedo.rgb * flat, street), normalize(mix(ground.normal, normal, 0.93 * street)));
+    }
   }
   // Sand stays dark and a little glossy just above the water. The band fades
   // where it is thinner than a pixel.
   let h = in.heightMorph.x;
   let wet = f32(SEA) * (1.0 - smoothstep(0.08, 0.35, h)) * min(1.0, 0.35 / max(heightWidth, 1e-6));
-  let roughness = mix(albedo.a, 0.4, select(0.0, wet, h > 0.0));
+  let roughness = mix(min(albedo.a, 0.92), 0.4, select(0.0, wet, h > 0.0));
   let open = sky_standOpenness(cover.x / forest_GEOMETRIC_SHARE * forest_MAX_DENSITY, 10.0);
   // The cover a little towards the sun, within the textures' border of two texels.
   var sunStep = SPLIT * (sunPixels.x * gridDx + sunPixels.y * gridDy);
@@ -698,7 +704,18 @@ fn ground_color(in: Varyings, footprint: f32, heightWidth: f32, gridDx: vec2f, g
   if (seen) { color = shade_lit(light, surfaced.albedo, gloss, surfaced.normal, in.offset, open, film); }
   // The blue is there where crowns are drawn: see the end of the tile's shade pass.
   let tint = 0.25 * vec3f(max(surfaceTexel.w, 0.0), cover.yw);
-  return forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather, light, toAverage);
+  let shaded = forest_shade(color, vec4f(tint, cover.x), sunward, bare, ground.normal, in.offset, detail.treeRange, weather, light, toAverage);
+  if (SEA) { return shaded + street_lamps(albedo, light, in.offset); }
+  return shaded;
+}
+
+// What the lamps of a city light by night. src/planet/terrain.wgsl keeps their
+// light in a roughness above any natural ground's. Far off the lights of
+// src/cities/afar.ts take over.
+fn street_lamps(albedo: vec4f, light: sky_Light, offset: vec3f) -> vec3f {
+  let level = saturate((albedo.a - 0.945) / 0.055);
+  if (level <= 0.0) { return vec3f(0.0); }
+  return shade_lamps(light, offset, level * level) * (1.0 - smoothstep(${LIGHTS}, length(offset)));
 }
 
 @fragment

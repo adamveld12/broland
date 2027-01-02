@@ -4,6 +4,7 @@
  */
 import type { Body } from "../bodies/body.ts";
 import type { Vec3 } from "../contracts.ts";
+import { CitySites, type City } from "../cities/sites.ts";
 import { faceOf, project } from "../cube.ts";
 import { PaintStore, type PaintDelta } from "../paint/index.ts";
 import { CpuHeightField } from "../planet/index.ts";
@@ -17,8 +18,8 @@ export type ToWorker =
   | { type: "init"; body: Body }
   | { type: "view"; pos: Vec3; altitude: number | null; speed: number }
   | { type: "exclude"; dir: Vec3; trees: number; shrubs: number }
-  /** Rivers, lakes and roads around the camera, and where they changed since the last message. */
-  | { type: "features"; data: FeatureData; changed: readonly VectorRegion[] }
+  /** Rivers, lakes, roads and cities around the camera, and where they changed since the last message. */
+  | { type: "features"; data: FeatureData; cities: readonly City[]; changed: readonly VectorRegion[] }
   | { type: "paint"; delta: PaintDelta; changed: readonly VectorRegion[] }
   | { type: "taken" };
 
@@ -153,6 +154,7 @@ const send = (message: FromWorker, transfer: Transferable[] = []): void => postM
 
 const layers = LAYERS.map((spec) => new Layer(spec));
 const features = new FeatureSnapshot();
+const cities = new CitySites();
 const paint = new PaintStore();
 let builder: CellBuilder;
 /** The world, from the first message. */
@@ -372,9 +374,10 @@ onmessage = ({ data }: MessageEvent<ToWorker>): void => {
   }
   if (data.type === "init") {
     body = data.body;
-    builder = new CellBuilder(body, new CpuHeightField(body, features, paint), features);
+    builder = new CellBuilder(body, new CpuHeightField(body, features, paint), features, cities);
   } else if (data.type === "features") {
     features.load(data.data);
+    cities.load(data.cities);
     outdate(data.changed);
   } else if (data.type === "paint") {
     paint.apply(data.delta);

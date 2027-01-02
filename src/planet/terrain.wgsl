@@ -21,6 +21,7 @@ struct Tile {
   parentSpacing: f32,
   slot: u32,
   painted: u32,         // 1 if paint_words holds this tile's samples
+  cities: array<city_Tile, city_MOST>, // see src/cities/ground.wgsl
   octaves: array<Octave, 45>,
   discs: forest_Tile,   // see src/forest/discs.wgsl
 }
@@ -820,7 +821,13 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   let aspect = dot(broad, land_north(dir)) * select(-1.0, 1.0, dir.z >= 0.0);
   let plot = shape_plots(delta * body_RADIUS, spacings.x, 0.1 * clamp(2.0 * here.tint, -1.0, 1.0), clamp(here.patches.z, -0.6, 0.6));
   plotted = plot.color;
-  let albedo = features_surface(surface(k, here, 1.0 - dot(normal, dir), 1.0 - dot(broad, dir), aspect, shares), here);
+  let natural = surface(k, here, 1.0 - dot(normal, dir), 1.0 - dot(broad, dir), aspect, shares);
+  let city = city_ground(natural.rgb, delta * body_RADIUS, here.height, rise, spacings.x);
+  // A roughness that no natural ground has marks what is paved or lit by street
+  // lamps, and holds the root of their light.
+  let lit = mix(0.945, 1.0, sqrt(city.lamps));
+  let marked = max(city.built, smoothstep(0.002, 0.012, city.lamps));
+  let albedo = features_surface(vec4f(city.color, mix(natural.a, lit, marked)), here);
 
   textureStore(albedoOut, id.xy, tile.slot, albedo);
 
@@ -835,13 +842,13 @@ fn shade(@builtin(global_invocation_id) id: vec3u) {
   // No trees stand in fields; yards keep what their town's clearing leaves.
   let growth = here.growth * (1.0 - plot.field);
   cover.a *= growth * (1.0 - saturate(max(max(m.x, m.y), max(m.z, m.w))));
-  cover.a *= 1.0 - here.mark.w;
+  cover.a *= (1.0 - here.mark.w) * city.open;
   // As src/plants: hardly anything grows on loose dune sand.
   cover.a *= 1.0 - 0.97 * shares[biome_DESERT].x * smoothstep(0.3, 0.75, here.mark.x) * (1.0 - paint.trees.x);
   // For the detail close up: above or below one half sand or gravel, and
   // cracked ground or litter and moss.
   let desert = shares[biome_DESERT].x;
-  let dry = saturate(1.0 - max(max(m.x, m.z), here.mark.w)) * select(0.0, 1.0, here.height > 0.0) * (1.0 - plot.color.a);
+  let dry = saturate(1.0 - max(max(m.x, m.z), max(here.mark.w, city.built))) * select(0.0, 1.0, here.height > 0.0) * (1.0 - plot.color.a);
   let sand = desert * saturate(here.mark.x - here.mark.z) * dry;
   let cracked = desert * here.mark.z + shares[biome_TUNDRA].x * 0.2 * here.mark.z;
   let organic = shares[biome_RAINFOREST].x + shares[biome_TEMPERATE].x * saturate(stand * 2.0) + 0.6 * shares[biome_BOREAL].x

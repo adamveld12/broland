@@ -19,6 +19,7 @@ import type { TreeCounts } from "../shell/profiler.ts";
 import { INSTANCE_STRIDE, LAYER_SHRUB, LAYER_TREE, LAYERS } from "./place.ts";
 import { Quads } from "./quads.ts";
 import { Sway } from "./sway.ts";
+import type { CitySites } from "../cities/sites.ts";
 import type { Air } from "../sky/air.ts";
 import type { Wind } from "../wind/index.ts";
 import type { Body } from "../bodies/body.ts";
@@ -30,6 +31,8 @@ const UPLOADS_PER_FRAME = 6;
 const REPORT_STEP = 3;
 /** The worker's features reach this far, metres: past the farthest cell it may build before the next copy. */
 const FEATURE_RADIUS = 5_700;
+/** Farthest that a city goes from its middle, metres. */
+const CITY_REACH = 16_000;
 /** Trees this near, metres, are there before the plants count as settled; the rest follow. */
 const SETTLE_REACH = 2_000;
 const FEATURE_STEP = 500;
@@ -58,8 +61,10 @@ const MAX_TRUNK = 6;
 const COVER_ON = 35;
 const COVER_OFF = 25;
 
-/** The rivers, lakes and roads that plants keep out of. */
+/** The rivers, lakes, roads and cities that plants keep out of. */
 export interface PlantFeatures {
+  readonly body: Body;
+  readonly cities: Pick<CitySites, "near">;
   snapshot(region: VectorRegion): FeatureData;
   onChange(listener: (regions: readonly VectorRegion[]) => void): void;
 }
@@ -403,8 +408,9 @@ export class Plants implements ShadowCaster {
     const now = performance.now();
     if (!moved && (this.changed.length === 0 || now - this.featuresSent < FEATURE_INTERVAL)) return;
     const k = 1 / Math.hypot(x, y, z);
-    const data = this.features.snapshot({ centre: [x * k, y * k, z * k], radius: FEATURE_RADIUS });
-    this.send({ type: "features", data, changed: this.changed });
+    const centre: Vec3 = [x * k, y * k, z * k];
+    const data = this.features.snapshot({ centre, radius: FEATURE_RADIUS });
+    this.send({ type: "features", data, cities: this.features.cities.near(centre, (FEATURE_RADIUS + CITY_REACH) / this.features.body.radius), changed: this.changed });
     this.changed.length = 0;
     this.featuresAt = [x, y, z];
     this.featuresSent = now;
