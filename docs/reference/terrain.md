@@ -44,6 +44,8 @@ Tiles are drawn near to far, as they are visited: the camera's face first, and o
 
 `split` goes down by 0.4 % per frame when more than 488 tiles are wanted and up by 0.1 % per frame below 400, so that the finest tiles always fit the cache.
 
+The [Pipeline tab](interface.md#pipeline) can lower the finest level, and freeze the split: distances, morph and the split factor are then taken from where the camera was, which the vertex shader is told as a shift. Culling follows the live camera, so tiles seen for the first time are made at the frozen detail, and where the cache has no room their parent stands.
+
 ### Production and cache
 
 | Item | Value |

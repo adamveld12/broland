@@ -12,7 +12,7 @@ Everything in the interface is made of these components. The look is in `public/
 | You want to | Use | Builder |
 |---|---|---|
 | Turn one setting on or off, at once | Toggle switch | `switchRow` |
-| Tick several items of a list | Tick boxes (`h-choice`) | none yet |
+| Tick several items of a list | Tick boxes (`h-choice`) | `checkRow` |
 | Pick one of 2 to about 10, all worth seeing | Round choices (`h-choice`) | `choiceRow` |
 | Pick one of many, or where space is short | Select | `selectRow` |
 | Set a quantity by feel, and see it change | Slider | `sliderRow` |
@@ -22,7 +22,7 @@ Everything in the interface is made of these components. The look is in `public/
 | Pick a colour | Colour field | `colourRow` |
 | Do something now | Button | `button` |
 | Keep a mode on until pressed again | Button that stays down | `button` with `press` |
-| Switch between 2 to 4 views | Tabs | `h-tabs` |
+| Switch between 2 to 4 views | Tabs | `tabs` |
 | Switch between 5 or more views | Tabs over several lines | `h-tabs h-tabs--multi`, as in `Panel` |
 | Box things that belong together over the view | Section card | `card` |
 | Group rows in a long tab, so they can be put away | Folding card | `fold` |
@@ -109,7 +109,7 @@ A label around the name, the percentage as text and a `progress` with an `aria-l
 
 ## Add a component we do not build yet
 
-Tick boxes are in the style sheet, but have no builder because nothing uses them. Add the builder to `src/studio/controls.ts` (rows) or `src/shell/dom.ts` (containers) when the first use comes, with the markup above. If the look itself is missing, it goes into the design system first.
+A component that is in the style sheet and has no builder gets one in `src/studio/controls.ts` (rows) or `src/shell/dom.ts` (containers) when the first use comes, with the markup above. If the look itself is missing, it goes into the design system first.
 
 ## Copy in a new version
 

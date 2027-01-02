@@ -110,6 +110,11 @@ export class CloudRenderer implements CloudLayer {
     );
   }
 
+  /** A frame without clouds: the last ones are not to be carried into the next. */
+  forget(): void {
+    this.hasHistory = false;
+  }
+
   render(targets: FrameTargets, view: ViewState): void {
     const width = Math.ceil(targets.width / 2);
     const height = Math.ceil(targets.height / 2);

@@ -28,7 +28,7 @@ The lobby asks for a name and shows who is on. After joining, or with **Fly alon
 
 The card at the bottom left has four tabs. **Flight** shows speed, height above the ground, vertical speed, heading and the plane's state. **Nav** has the goal and the distances to the airfields: the chosen goal is marked in the world, with an arrow at the screen's edge while it is out of view. **Players** says how many are online and lists the 10 closest. **Controls** has flight assistance and the lights, with the ground under you and the flight time. Under the tabs are **Pause** and **Plane and airfield**.
 
-The gear beside the card opens the engine's settings. Your plane stands still while they are open; the others fly on. The **Keys** card at the bottom right lists the keys.
+The gear beside the card, or the backslash key, opens the engine's [video settings](../../../docs/reference/interface.md#video-settings-backslash). Your plane stands still while they are open; the others fly on. The **Keys** card at the bottom right lists the keys.
 
 ## Keys
 
@@ -52,6 +52,7 @@ The gear beside the card opens the engine's settings. Your plane stands still wh
 | `C`, drag, wheel | Next camera, look around, zoom |
 | `R` | Start over |
 | `H` | Hide, show the interface |
+| `\` | Video settings |
 | `Esc` | Close the settings |
 
 The jet and the transports stand on the runway with the parking brake on and takeoff flaps set. Release the brake with `B`, give full power, and pull at about 250 km/h. They drift on the ground, most on skis: steer with `Q` and `E`.
@@ -79,7 +80,7 @@ In the pilot's view, a click on a cockpit switch works it; Shift-click steps fla
 | `fleet.ts`, `fleet.wgsl` | Draws the other planes, instanced. |
 | `turntable.ts` | The chosen plane, turning. |
 | `hud.ts` | The card's tabs and the card of keys. |
-| `settings.ts` | The settings over a flight and the gear that opens them. |
+| `settings.ts` | The gear that opens the engine's video settings. |
 | `goal.ts` | The mark over the goal. |
 | `airfields.json` | Name, biome, surface, middle, heading, length and width of each airfield. |
 | `airfields-shared.ts` | What the game and the world script both use. |

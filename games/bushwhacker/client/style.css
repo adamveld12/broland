@@ -1,8 +1,8 @@
 /* Where things go; how they look is the engine's hermes.css and style.css. */
 
-/* The engine's marks and crosshair do nothing in the game. While the lobby shows, only it does, and the debug HUD. */
+/* The engine's marks and crosshair do nothing in the game. While the lobby shows, only it does, and the debug HUD and the video settings. */
 #ui > :is(.crosshair, .markers:not(.others, .goal)),
-#ui:has(> .lobby:not([hidden])) > :not(.lobby, .fatal, .debug) {
+#ui:has(> .lobby:not([hidden])) > :not(.lobby, .fatal, .debug, .video-screen) {
   display: none;
 }
 
@@ -70,25 +70,6 @@
 .keys ul {
   grid-template-columns: 1fr 1fr;
   align-items: start;
-}
-
-/* In the middle of the view. */
-.settings {
-  zoom: var(--scale);
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 420px);
-  place-content: center;
-  padding: 16px;
-  pointer-events: auto;
-}
-
-.settings > section {
-  align-self: center;
-  max-height: 100%;
-  overflow-y: auto;
-  overflow-x: hidden;
 }
 
 /* Over the whole view, which shows through between its cards. */

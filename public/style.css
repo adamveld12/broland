@@ -233,6 +233,35 @@ dd {
   cursor: pointer;
 }
 
+/* The video settings, in the middle of the view. Fixed, for a page without #ui. Only the card takes the mouse. */
+.video-screen {
+  zoom: var(--scale);
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 420px);
+  place-content: center;
+  padding: 16px;
+  pointer-events: none;
+}
+
+.video-screen[hidden] {
+  display: none;
+}
+
+.video-screen > section {
+  align-self: center;
+  max-height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  pointer-events: auto;
+}
+
+.video-screen [role="tabpanel"][hidden] {
+  display: none;
+}
+
 .readout summary {
   pointer-events: auto;
 }
@@ -419,14 +448,14 @@ kbd {
   overflow: hidden;
 }
 
-.studio .h-tabs {
+.studio > .h-tray-body > .h-tabs {
   flex: none;
   margin: 16px 16px 0;
   padding: 0;
 }
 
 /* Eight tabs: rows of three, three and two. */
-.studio .h-tabs button:nth-last-child(-n + 2) {
+.studio > .h-tray-body > .h-tabs button:nth-last-child(-n + 2) {
   grid-column: span 3;
 }
 

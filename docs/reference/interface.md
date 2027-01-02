@@ -16,6 +16,7 @@ It is part of `public/index.html`: title, subtitle, percentage and bar. It stays
 |---|---|---|
 | BROLAND | top left | A folding card: **Help (/)** and **Edit world (V)** on one row, under them **Pause**, **1×**, **60×**, **600×**, **3600×**, then the **Go to** places menu and the flight data. Its title folds it away |
 | Debug | top right | The debug HUD, hidden until the backquote key |
+| Video settings | middle | The [Settings](#settings), hidden until the backslash key |
 | Help | bottom centre | Key summary; open at every start. **/**, **Help (/)** or **Got it** closes it |
 
 A small round crosshair marks the centre; it is hidden in edit mode. H hides everything except a failure message.
@@ -29,7 +30,7 @@ A page whose `<body>` has the attribute `data-game` has no world editor and no t
 - No places menu, **Travel** menu, **Orbit** or **Land**; O does nothing, and the marks of other bodies cannot be clicked.
 - No **Help** button or card; / does nothing. The flight data is not shown.
 
-H, N and the backquote key work as usual. The game can show the [Settings](#settings) rows itself with `broland.settings` ([Simulator API](simulator-api.md#world-and-editor)).
+H, N, the backquote key and the [video settings](#video-settings-backslash) work as usual. The game can open those itself with `broland.settings` ([Simulator API](simulator-api.md#world-and-editor)).
 
 ### Flight data
 
@@ -52,6 +53,10 @@ Updated every 100 ms (`Hud` in `src/shell/hud.ts`).
 | Distance to cursor | to what is under the mouse (the crosshair when the mouse is captured), the sun included; N/A for sky | always |
 | Mode | Flying, Walking or Swimming | always |
 | Time speed | the multiplier, or Paused | always |
+
+### Video settings (backslash)
+
+The backslash key, `\`, shows and hides the [Settings](#settings) over the view (`src/shell/video-screen.ts`), on every world and in every game and example. **Close** and Esc close it, and H closes it with the rest of the interface. While it shows, key presses work its controls and nothing else; the mouse still reaches the view beside it and the debug HUD. The [flight lab](../../examples/flight-lab/README.md), which runs without the engine, has the UI scale only.
 
 ### Debug HUD (backquote)
 
@@ -295,7 +300,9 @@ See [World files](world-files.md) and [Save and share a world](../how-to/save-an
 
 ### Settings
 
-All are kept in this browser, not in the world, and apply at once.
+All are kept in this browser, not in the world, and apply at once. The same two tabs, **Video** and **Pipeline**, are in the editor and in the [video settings](#video-settings-backslash) over the view.
+
+#### Video
 
 | Row | Effect | Default |
 |---|---|---|
@@ -311,6 +318,21 @@ All are kept in this browser, not in the world, and apply at once.
 | Bloom strength | 0 to 20 % of the image | 4 % |
 | Brightness | −2 to +2 EV over the automatic exposure | 0 |
 | Save memory (60 fps), a toggle switch | At most 60 frames a second, each started after the GPU has finished the last. For browsers that reload the page after a while | off |
+
+#### Pipeline
+
+A part that is off does no work: no updates for the picture, no compute, no shadows and no draws, so the [debug HUD](#debug-hud-backquote) shows what it costs. Its memory stays, so it comes back at once. Physics and collision stay as they are: while a game asks for trunks or rails, their cells and meshes are still kept up. A world without a part is not changed by its box.
+
+| Row | Off, or lowered | Default |
+|---|---|---|
+| Flora, a tick box | No trees, shrubs or grass, near or far. The ground keeps its colour | ticked |
+| Clouds, a tick box | No clouds or their shadows. The weather, rain included, goes on | ticked |
+| Rivers and lakes, a tick box | No water in them: their beds show. The sea stays, and distant rivers stay painted on the ground | ticked |
+| Roads, a tick box | No road, rail or bridge meshes. The ground stays painted | ticked |
+| Towns, a tick box | No buildings, walls or hedges. Fields and streets stay painted | ticked |
+| Atmosphere, a tick box | No sky, haze, fog, sun shafts, sun, planets or stars: one colour behind the scene, which is still lit. Nothing changes on a world without air | ticked |
+| Freeze detail where it is, a tick box | The ground stays split as seen from where the camera was when it was ticked. What is in view still follows the camera | unticked |
+| Finest terrain level | The deepest level the terrain's tiles split to, 4 to 18 | 18 |
 
 ## Keys and mouse
 
@@ -332,6 +354,7 @@ Movement is described in [Navigation](navigation.md).
 | P | Pause time |
 | H | Hide the interface |
 | \` (backquote) | Debug HUD |
+| \\ (backslash) | Video settings |
 | N | Markers |
 | V | Edit mode |
 | Ctrl or ⌘ Z | Undo, while the panel is visible |

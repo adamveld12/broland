@@ -33,6 +33,7 @@ Open the address in a browser with WebGPU.
 | Drag | Look around |
 | Wheel | Zoom, out to 4 km; not at the helm |
 | \` (backquote) | The engine's debug HUD |
+| \\ (backslash) | The engine's video settings |
 | `R` | Start over |
 | `P` | Pause |
 | `V` or Edit world | The world editor. The game stands still until it closes |

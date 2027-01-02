@@ -242,8 +242,16 @@ export class Roads implements ShadowCaster {
     });
   }
 
+  private riddenAt = -Infinity;
+
+  /** Whether rails were asked for in the last second, so that the meshes that hold them are to stay true. */
+  get ridden(): boolean {
+    return performance.now() - this.riddenAt < 1000;
+  }
+
   /** The rails, as built to be drawn, that come within `radius` metres of `at`, measured along the ground. */
   rails(at: Vec3, radius: number): Rail[] {
+    this.riddenAt = performance.now();
     const found: Rail[] = [];
     const up = Math.hypot(...at);
     for (const mesh of this.meshes.values()) {

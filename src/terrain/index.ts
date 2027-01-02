@@ -130,6 +130,14 @@ export class Terrain {
   private readonly heights = new Float32Array(SLOTS * 2);
   private readonly bounds: BoundsReader;
   private readonly camera: Camera;
+  /** What tiles are split and morphed from: `camera`, or `held` while the detail is frozen. */
+  private lod: Camera;
+  private readonly held: Camera;
+  private readonly heldAt: [number, number, number] = [0, 0, 0];
+  /** The finest level to split to. */
+  private depth = MAX_LEVEL;
+  /** Frozen, the view asks for a tile the cache has no room for, and will go on doing so. */
+  private crowded = false;
   private readonly corners = new Corners();
   private frame = 0;
   private drawn = 0;
@@ -165,7 +173,8 @@ export class Terrain {
     lightingWgsl: string,
     options: TerrainOptions,
   ) {
-    this.camera = new Camera(body);
+    this.camera = this.lod = new Camera(body);
+    this.held = new Camera(body);
     this.finest = Math.min(MAX_LEVEL, Math.ceil(Math.log2(tileSize(body.radius, 0) / (body.axes ? FINEST_ON_MOONLET : FINEST_TILE))));
     const texture = (format: GPUTextureFormat, side: number) => device.createTexture({
       size: [side, side, SLOTS],
@@ -328,7 +337,7 @@ export class Terrain {
 
   /** Every tile the last update wanted is drawn, current and done fading in. */
   get settled(): boolean {
-    return this.requestCount === 0 && this.stale.length === 0 && !this.fading;
+    return (this.requestCount === 0 || this.crowded) && this.stale.length === 0 && !this.fading;
   }
 
   /**
@@ -367,8 +376,11 @@ export class Terrain {
   /**
    * Selects the tiles to draw and records generation of missing ones. The
    * encoder must be submitted before the next update. `aspect` is width / height.
+   * No tile is split past the `depth` level. With `freeze`, how finely the ground
+   * is split stays as seen from where the camera was when it began; what is in
+   * sight still follows the camera.
    */
-  update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number): void {
+  update(view: ViewState, encoder: GPUCommandEncoder, aspect: number, treeRange: number, depth: number, freeze: boolean): void {
     this.frame++;
     this.drawn = 0;
     this.runCount = 0;
@@ -377,8 +389,18 @@ export class Terrain {
     this.produced = 0;
     this.stale.length = 0;
     this.fading = false;
+    this.crowded = false;
     this.camera.set(view, aspect);
     this.camera.waveHeight = this.ocean.maxHeight;
+    this.depth = Math.min(this.finest, depth);
+    if (!freeze) this.lod = this.camera;
+    // Not before a first view is whole, or it would stay as coarse as it then was.
+    else if (this.lod === this.camera && this.loaded) {
+      this.held.set(view, aspect);
+      this.held.split = this.camera.split;
+      for (let i = 0; i < 3; i++) this.heldAt[i] = view.surfacePos[i];
+      this.lod = this.held;
+    }
 
     if (this.cache.get(tileKey(0, 0, 0, 0)) < 0) {
       for (let face = 0; face < ROOTS; face++) this.produce(encoder, face, 0, 0, 0, -1);
@@ -395,7 +417,10 @@ export class Terrain {
     // Demand above capacity would leave the finest tiles, the ones underfoot, missing.
     const demand = this.cache.used + this.requestCount;
     // Every morph ring moves with the factor, so faster steps than these show as pulsing bands.
-    if (demand > SLOTS - 24) this.camera.split = Math.max(MIN_SPLIT, this.camera.split * 0.996);
+    // Frozen, they stay where they are, and what does not fit shows its parent.
+    if (this.lod !== this.camera) {
+      // Nothing to adapt.
+    } else if (demand > SLOTS - 24) this.camera.split = Math.max(MIN_SPLIT, this.camera.split * 0.996);
     else if (demand < SLOTS - 112) this.camera.split = Math.min(MAX_SPLIT, this.camera.split * 1.001);
     if (this.requestCount === 0) this.loaded = true;
     const pending = this.generate(encoder);
@@ -514,9 +539,10 @@ export class Terrain {
     const fade = Math.max(0, FADE_FRAMES - (this.frame - this.born[slot]));
     if (fade > 0) this.fading = true;
 
-    if (level < this.finest && this.drawn < SLOTS) {
-      const distance = this.camera.distance(chord2);
-      if (distance < this.camera.splitDistance(level)) {
+    if (level < this.depth && this.drawn < SLOTS) {
+      const { lod } = this;
+      const distance = lod.distance(lod === this.camera ? chord2 : lod.nearestChord2(dirs));
+      if (distance < lod.splitDistance(level)) {
         const standIns = this.requestChildren(face, level, x, y, slot, distance);
         // A fading tile is not yet the mesh its children start from.
         if (standIns >= 0 && fade === 0) {
@@ -613,12 +639,15 @@ export class Terrain {
     const f = this.detailFloats;
     splitPosition(this.detailCell, f, 0, position[0], position[1], position[2]);
     f[7] = treeRange;
-    f[8] = this.camera.ground;
+    const { lod } = this;
+    f[8] = lod.ground;
+    // Metres to the camera from where the morph is measured.
+    for (let i = 0; i < 3; i++) f[9 + i] = lod === this.camera ? 0 : position[i] - this.heldAt[i];
     this.writePaving(position);
     for (let level = 0; level <= MAX_LEVEL; level++) {
       const at = LEVELS_AT + 4 * level;
-      f[at] = this.camera.morphStart(level);
-      f[at + 1] = this.camera.morphEnd(level);
+      f[at] = lod.morphStart(level);
+      f[at + 1] = lod.morphEnd(level);
       f[at + 2] = Math.min(tileSize(this.body.radius, level) * 0.05, 5_000);
     }
     this.detail.write(this.detailWords);
@@ -671,7 +700,10 @@ export class Terrain {
           (this.requestLevel[r] === this.requestLevel[best] && this.requestDistance[r] < this.requestDistance[best])) best = r;
       }
       if (best < 0) break;
-      if (!this.produce(encoder, this.requestFace[best], this.requestLevel[best], this.requestX[best], this.requestY[best], this.requestParent[best])) break;
+      if (!this.produce(encoder, this.requestFace[best], this.requestLevel[best], this.requestX[best], this.requestY[best], this.requestParent[best])) {
+        this.crowded = this.lod !== this.camera;
+        break;
+      }
       this.requestLevel[best] = 0;
       pending--;
     }

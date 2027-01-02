@@ -24,6 +24,7 @@ const HINTS = [
   ["O", "hold an orbit"],
   ["[ ]", "time speed"],
   ["P", "pause"],
+  ["\\", "video settings"],
   ["/", "help"],
   ["H", "hide interface"],
   ["`", "debug HUD"],

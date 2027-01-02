@@ -7,8 +7,8 @@ import type { Driven, Sky } from "../../src/world/index.ts";
 export interface Broland {
   sim: Simulators;
   scene: Scene;
-  /** Builds the rows of the Settings tab into `parent`, for a game without the editor. Call `refresh` while they show. */
-  settings(parent: HTMLElement): { refresh(): void };
+  /** The video settings over the view, which the backslash key opens too. While open the game hears no key presses. */
+  settings: { readonly open: boolean; show(open: boolean): void };
   /** These two are there once the saved world has loaded. */
   world?: { readonly name: string; load(file: Blob): Promise<void>; sky(sky: Sky | null): Promise<void>; drive(source: Driven | null): Promise<void> };
   /** True while the world editor is open. */

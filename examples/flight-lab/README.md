@@ -18,6 +18,8 @@ bunx serve dist-examples/flight-lab
 
 **Run check** moves every visible part without touching the flight.
 
+The backslash key opens the video settings, which here hold the UI scale only, and the backquote key the debug HUD.
+
 ## Files
 
 | File | What it is |

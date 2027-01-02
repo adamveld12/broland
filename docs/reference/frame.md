@@ -138,6 +138,10 @@ To add a stage:
 5. A shader that only reads one image can use `PostPasses` (`src/post/passes.ts`). One that needs depth or more textures makes its own pipeline and bind groups.
 6. Add it to the list in `src/main.ts`, and its switch to `src/shell/video.ts` and the Settings tab.
 
+### Pipeline switches
+
+The [Pipeline tab](interface.md#pipeline) turns whole parts of a world off. `globe.ts` reads them from `Shared.video` each frame and skips their updates, shadow casting and draws; a new part that costs frame time takes a switch there. Without an atmosphere `src/sky/plain.ts` takes the sky's place: the tables and the sky map that light the scene are kept up, the sky view, aerial perspective, cloud haze, shafts and composite are not.
+
 ## Timing
 
 | Time | Meaning |

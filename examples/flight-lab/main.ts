@@ -6,6 +6,8 @@ import { createAirframe } from "../../games/bushwhacker/client/assets/airframe.m
 import { fromFlight, paintPanel } from "../../games/bushwhacker/client/assets/instruments.mjs";
 import { DebugHud } from "../../src/shell/debug.ts";
 import { button, card, element, fold, press } from "../../src/shell/dom.ts";
+import { VideoScreen } from "../../src/shell/video-screen.ts";
+import { UI_SCALES, Video } from "../../src/shell/video.ts";
 import { choiceRow, selectRow, sliderRow, switchRow } from "../../src/studio/controls.ts";
 import { demo, weather } from "./demo.ts";
 import { dot, flat, IDENTITY, orbiting, place, renderer, studio, type Batch, type Projection, type Vec3 } from "../shared/draw.ts";
@@ -619,6 +621,14 @@ function write({ state: s, samples, step, elapsed }: Frame): void {
 
 // Without the engine there is no GPU time or world to count.
 const debug = new DebugHud(document.body, null);
+const video = new Video();
+new VideoScreen(document.body, (body) => {
+  const rows = element(body, "div", "rows");
+  const size = selectRow(rows, "UI scale", UI_SCALES.map((s) => [String(s), `${Math.round(s * 100)} %`]),
+    (value) => video.set({ uiScale: Number(value) }));
+  element(rows, "p", "", "The lab draws without the engine, so the picture's other settings are not here.");
+  return { refresh: () => size.set(String(video.settings.uiScale)) };
+});
 
 function frame(next: Frame): void {
   const began = performance.now();

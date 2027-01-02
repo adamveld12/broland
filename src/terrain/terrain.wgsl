@@ -29,6 +29,11 @@ struct Detail {
   treeRange: f32,
   // Height of the ground under the camera.
   ground: f32,
+  // Metres to the camera from where the morph is measured, which is elsewhere
+  // while the detail is frozen. Three numbers, as a vector would need a row of its own.
+  shiftX: f32,
+  shiftY: f32,
+  shiftZ: f32,
   // For paving_metres(), all of the camera: cos and sin of its longitude,
   // metres from the axis, metres north of its band's south edge.
   paveAxis: vec4f,
@@ -199,7 +204,8 @@ fn mesh_vertex(instance: u32, ring: vec2i) -> Varyings {
   let at = sphere_point(t, f);
 
   // The same distance the CPU uses to split, so morph is 1 wherever the parent takes over.
-  let dist = length(at.base + at.m * ((detail.ground + at.sag) / at.k));
+  let shift = vec3f(detail.shiftX, detail.shiftY, detail.shiftZ);
+  let dist = length(shift + at.base + at.m * ((detail.ground + at.sag) / at.k));
   let standIn = (draw >> 21u) == 31u;
   // The least morph while the tile fades in.
   let fade = f32(draw >> 21u) / FADE_FRAMES;

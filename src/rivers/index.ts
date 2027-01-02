@@ -357,6 +357,20 @@ export class Rivers {
   }
 
   /**
+   * In place of `update` while the water is not drawn: keeps what `iceAt` and
+   * `shoreAt` read around the camera, and no more.
+   */
+  survey(view: ViewState): void {
+    this.ocean.lakeBelow = Infinity;
+    this.counts.drawn = this.counts.calls = 0;
+    const camera = view.surfacePos;
+    const radius = Math.hypot(camera[0], camera[1], camera[2]);
+    const altitude = radius - this.body.radius;
+    if (altitude <= CEILING) this.gather(camera, [camera[0] / radius, camera[1] / radius, camera[2] / radius], altitude);
+    else if (this.found.length > 0) this.release();
+  }
+
+  /**
    * Call after everything opaque in a pass of `samples` samples, so that what is
    * under the water shows through it. Leaves group 0 as it was.
    */

@@ -11,10 +11,10 @@ import { Navigator } from "./nav/index.ts";
 import { addScaled, dot, normalize } from "./nav/math.ts";
 import { Bloom, Fxaa, MotionBlur, PostPasses, PostPipeline, Ssao } from "./post/index.ts";
 import { Scene } from "./scene.ts";
-import { element } from "./shell/dom.ts";
 import { AdaptiveResolution, createDevice, CursorDistance, DebugHud, FramePacer, GpuTimer, holdLoading, Hud, Profiler, showFatal, TimeControl } from "./shell/index.ts";
 import { OrbitLines } from "./shell/orbit-lines.ts";
 import { TravelControls } from "./shell/travel.ts";
+import { VideoScreen } from "./shell/video-screen.ts";
 import { Video } from "./shell/video.ts";
 import { Simulators } from "./sim/index.ts";
 import { Studio } from "./studio/index.ts";
@@ -49,7 +49,7 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   const scene = new Scene(device, uniforms);
   const sim = new Simulators(HOME, navigator);
   const perf = new Profiler(device);
-  const shared: Shared = { device, format, canvas, ui, system: HOME, uniforms, targets, navigator, sim, scene, perf };
+  const shared: Shared = { device, format, canvas, ui, video, system: HOME, uniforms, targets, navigator, sim, scene, perf };
   // Behind the loading screen there is no picture to hold up.
   const finish = (making: Making) => {
     let step = making.next();
@@ -75,11 +75,17 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
   }
   const hud = new Hud(ui, game);
   const debug = new DebugHud(ui, perf);
+  const pacer = new FramePacer(device.queue);
+  // Before the keys of the editor, the camera's helpers and a game's.
+  const screen = new VideoScreen(ui, (body) => {
+    const tab = new SettingsTab(video, pacer, canvas, targets);
+    tab.mount(body);
+    return tab;
+  });
   const orbits = new OrbitLines(device, HOME, placed, uniforms, canvas, ui, debug.body);
   wireSwitches(debug.body);
   const timeControl = new TimeControl(hud.controls, game);
   const studio = new Studio({ canvas, ui, corner: hud.corner, navigator, game });
-  const pacer = new FramePacer(device.queue);
   const passes = new PostPasses(device);
   const bloom = new Bloom(passes);
   const fxaa = new Fxaa(passes, format);
@@ -111,12 +117,8 @@ async function start(canvas: HTMLCanvasElement, ui: HTMLElement): Promise<void> 
     get lightning() {
       return crossing.globe.lightning;
     },
-    /** The Settings tab's rows in an element of a game's. */
-    settings: (parent: HTMLElement) => {
-      const tab = new SettingsTab(video, pacer, canvas, targets);
-      tab.mount(element(parent, "div", "rows"));
-      return { refresh: () => tab.refresh() };
-    },
+    /** The video settings over the view. */
+    settings: screen,
   };
   // Before the world's own places, which come and go with it.
   const travel = new TravelControls(ui, hud.controls, HOME, navigator.travel, game);

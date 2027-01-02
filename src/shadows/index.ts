@@ -98,11 +98,18 @@ export class TreeShadows implements TreeShadowMap {
   /**
    * Redraws the cascades that are due. Call after the caster's own update for this frame.
    * `strike` is where a lightning strike shines from, in surface axes, the same array as long as it lasts.
+   * While nothing is `casting`, the sun's maps are neither drawn nor read.
    */
-  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster, strike: Vec3 | null = null): void {
-    this.updateSun(view, light, encoder, caster);
+  update(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster, strike: Vec3 | null = null, casting = true): void {
+    this.updateSun(view, light, encoder, caster, casting);
     this.updateStrike(view, strike, encoder, caster);
     this.device.queue.writeBuffer(this.params, 0, this.data);
+  }
+
+  /** What casts has changed: every cascade is drawn again at the next update. */
+  redraw(): void {
+    for (const cascade of this.cascades) cascade.drawn = false;
+    this.struck = null;
   }
 
   private updateStrike(view: ViewState, strike: Vec3 | null, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
@@ -154,7 +161,7 @@ export class TreeShadows implements TreeShadowMap {
     data[bias] = (0.15 + (1.5 * radius) / SIZE) / (2 * DEPTH);
   }
 
-  private updateSun(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster): void {
+  private updateSun(view: ViewState, light: Vec3, encoder: GPUCommandEncoder, caster: ShadowCaster, casting: boolean): void {
     const data = this.data;
     const [px, py, pz] = view.surfacePos;
     const [sx, sy, sz] = light;
@@ -162,7 +169,7 @@ export class TreeShadows implements TreeShadowMap {
     const muS = ((px * sx + py * sy + pz * sz) * sunK) / Math.hypot(px, py, pz);
     const altitude = view.altitudeGround;
     // From just below the horizon, where its light ends, to full just above it.
-    const strength = altitude === null || altitude > CEILING ? 0 : Math.min(1, Math.max(0, (muS + 0.02) / 0.04));
+    const strength = !casting || altitude === null || altitude > CEILING ? 0 : Math.min(1, Math.max(0, (muS + 0.02) / 0.04));
     data[51] = strength;
     if (strength === 0) {
       for (const cascade of this.cascades) cascade.drawn = false;

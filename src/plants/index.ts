@@ -74,6 +74,7 @@ interface Drawing {
 }
 
 export class Plants implements ShadowCaster {
+  private feltAt = -Infinity;
   private readonly layers: Layer[];
   private readonly library: Library;
   private readonly scene: Scene;
@@ -199,8 +200,14 @@ export class Plants implements ShadowCaster {
     return this.drawing?.quads.range ?? LAYERS[LAYER_TREE].range;
   }
 
+  /** Whether `trees` was asked in the last second, so that the cells around the camera are to stay true. */
+  get felt(): boolean {
+    return performance.now() - this.feltAt < 1000;
+  }
+
   /** Trees whose trunk comes within `radius` metres of `at`, along the ground; none where no cell is built yet. */
   trees(at: Vec3, radius: number): Tree[] {
+    this.feltAt = performance.now();
     const { slots, highWater, spec } = this.layers[LAYER_TREE];
     const k = 1 / Math.hypot(at[0], at[1], at[2]);
     const ux = at[0] * k, uy = at[1] * k, uz = at[2] * k;
@@ -261,10 +268,7 @@ export class Plants implements ShadowCaster {
    */
   update(view: ViewState, aspect: number, encoder: GPUCommandEncoder, step: number): void {
     this.sway.update(view, step);
-    this.sendFeatures(view);
-    this.sendPaint();
-    this.report(view);
-    this.receive();
+    this.stream(view);
     this.library.update();
     if (!this.drawing && this.library.loaded) this.drawing = this.start();
 
@@ -281,6 +285,14 @@ export class Plants implements ShadowCaster {
     drawing.views.update(encoder);
     for (const layer of this.layers) layer.cells.write(layer.headerWords);
     drawing.near.update(encoder, right, up, forward, tanX, tanY);
+  }
+
+  /** Keeps the cells around the camera built and uploaded, as `update` does, without preparing a picture of them. */
+  stream(view: ViewState): void {
+    this.sendFeatures(view);
+    this.sendPaint();
+    this.report(view);
+    this.receive();
   }
 
   /** Whether `draw` has any cell to draw from this frame. */
